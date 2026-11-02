@@ -43,6 +43,9 @@ _Last updated: **2026-11-02 ~17:45 UK** · working branch `claude/review-merge-b
   - `claude/dazzling-bohr-b0j0b4` is the branch #130 came from (just those two Dependabot commits).
   - 2 Nov 06:19: Dependabot opened **#131 (alpha), #132 (main), #133 (beta), #134
     (release-candidate)**: testing tool PHPUnit `^10.0` → `^13.4`. Not reviewed yet (queue item 8).
+- **#135 result (2 Nov):** SIGNula's own code is **not vulnerable** to HTTP2Shell. Remaining
+  risk is in system software (hosting server, developer machines, CI runner image), which
+  needs patching, not code changes. Details in the issue comment.
 - **This session (2 Nov):** logged four tasks as issues and put them at the top of the
   queue: **#135** (CVE-2026-111497 "HTTP2Shell" security review), **#136** (audit of the AI
   instruction files, report first), **#137** (polish audit + standing rule). **No app code was changed.**
@@ -80,7 +83,7 @@ _Last updated: **2026-11-02 ~17:45 UK** · working branch `claude/review-merge-b
 | # | Task | Status |
 |---|---|---|
 | 0 | **Watchdog rule + start-of-session hook** (#129) | ✅ done 24 Sep (on the working branch) |
-| 1 | 🔒 **Security review for CVE-2026-111497 "HTTP2Shell"** (#135). Brotli decoder bug, rated critical. Check every outbound/inbound request, bundled libraries, dev tools, CI and hosting. A first quick scan found no Brotli use in the code, but the full review must confirm it. **First because it's security** | 🔜 **next** |
+| 1 | 🔒 **Security review for CVE-2026-111497 "HTTP2Shell"** (#135). Brotli decoder bug, rated critical | ✅ **code side done 2 Nov: the app is NOT vulnerable** (never asks for or unpacks Brotli; proved with a live test). ⏳ Owner: hosting check, CISA KEV check, update own computers. 🔁 Re-check in about a week that CI uses a runner image newer than `20261025` (Composer in CI can use the decoder) |
 | 2 | **Audit the AI instruction files** against Anthropic's current guidance (#136). Report and recommendations **first, no changes until the owner approves** | 🔜 queued (reading done 5 Oct; guidance to be re-fetched) |
 | 3 | **Polish audit**: find and fix signs of a rushed/AI-built app (page titles, social previews, 404/empty/error states, headings, alt text, dead links, leftovers, screen sizes, consistency) + standing rule here and device-wide (#137) | 🔜 queued |
 | 4 | Answer the open questions below (owner) | ⏳ waiting on owner |
@@ -91,7 +94,7 @@ _Last updated: **2026-11-02 ~17:45 UK** · working branch `claude/review-merge-b
 | ✅ | ~~Decide on PRs #118/#93~~ | done by the owner 13 Oct (combined into #130) |
 | ✅ | ~~Bring `beta` / `release-candidate` up to date with `main`~~ | not needed (found 24 Sep) |
 | 9 | Remaining feature tail: #94 regenerate install snapshot v2.8.0 · #101 track self-hosted libraries (incl. `web/_lib/xmlseclibs` 3.1.5) | 🔜 queued |
-| 10 | Owner-only items: turn on entitlement shadow-logging; #70 billing go-live; #71 staging; #73 pen-test; #76 accessibility audit; #81 legal review; #83–85 live credentials/cron; #102 Dependency graph; SAML (#100) needs real-world testing before switching on; #9 cross-project integration (blocked on repo access approval); #135 server check + allow CVE sites in network settings | 👤 owner |
+| 10 | Owner-only items: turn on entitlement shadow-logging; #70 billing go-live; #71 staging; #73 pen-test; #76 accessibility audit; #81 legal review; #83–85 live credentials/cron; #102 Dependency graph; SAML (#100) needs real-world testing before switching on; #9 cross-project integration (blocked on repo access approval); #135 hosting check + CISA KEV check + update own computers (Node/curl/brotli/VS Code) | 👤 owner |
 
 ---
 

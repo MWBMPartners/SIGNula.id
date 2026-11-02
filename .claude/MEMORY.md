@@ -22,7 +22,10 @@
   **all three** lower tiers (`alpha` #110/#116, `beta` #111/#126, `release-candidate` #117/#127).
   13 Oct: owner merged PR #130 into `main` (same updates; #93/#118 closed), so all four tiers match on these.
 - Security/priority order (owner, 2 Nov): security reviews go to the top of the queue, e.g. #135
-  (CVE-2026-111497 "HTTP2Shell", a Brotli decompression bug).
+  (CVE-2026-111497 "HTTP2Shell", a Brotli decompression bug). Result 2 Nov: app code NOT vulnerable
+  (no CURLOPT_ENCODING / Accept-Encoding anywhere; live test proved curl/streams don't decode br).
+  Composer sets CURLOPT_ENCODING "" so dev machines/CI depend on patched system libbrotli.
+  Keep it that way: don't add CURLOPT_ENCODING '' / 'br' to app code without a reason.
 - Cloud-session network: cve.org, nvd.nist.gov, claude.dev and most security news sites are
   **blocked**; Anthropic's docs site (platform.claude.com) and GitHub are reachable.
 
