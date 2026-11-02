@@ -8,7 +8,7 @@
 >
 > Older history: `.claude/archive/HANDOFF_2026-08-04.md` · internal backlog: `.dev-team/`
 
-_Last updated: **2026-09-24 ~17:40 UK** · working branch `claude/review-merge-branches-main-ckh2sr` (built on `alpha`) · tree clean after this commit_
+_Last updated: **2026-11-02 ~17:45 UK** · working branch `claude/review-merge-branches-main-ckh2sr` (built on `alpha`) · tree clean after this commit_
 
 ---
 
@@ -36,22 +36,30 @@ _Last updated: **2026-09-24 ~17:40 UK** · working branch `claude/review-merge-b
   hook** (`.claude/hooks/session-watchdog.sh`) now prints this reminder, plus any
   leftover unsaved/unpushed work, every time a Claude Code session starts, resumes or
   is compacted. **No app code was changed.**
-- The owner may restart the session (to update Claude Code) **before the 00:08 Codex
-  review**. That review is scheduled on the owner's side — it is *not* a scheduled job in
-  this cloud account (checked: none exist).
+- **Watchdog check (2 Nov), after ~5 weeks idle. Changes made on GitHub outside this session:**
+  - 13 Oct: the owner's account merged **PR #130** into `main`, combining the two old
+    library updates (code-style checker v4 + GitHub Actions bumps). PRs **#93 and #118 were
+    closed** in its favour. `main` now has the same library updates as the other three branches.
+  - `claude/dazzling-bohr-b0j0b4` is the branch #130 came from (just those two Dependabot commits).
+  - 2 Nov 06:19: Dependabot opened **#131 (alpha), #132 (main), #133 (beta), #134
+    (release-candidate)**: testing tool PHPUnit `^10.0` → `^13.4`. Not reviewed yet (queue item 8).
+- **This session (2 Nov):** logged four tasks as issues and put them at the top of the
+  queue: **#135** (CVE-2026-111497 "HTTP2Shell" security review), **#136** (audit of the AI
+  instruction files, report first), **#137** (polish audit + standing rule). **No app code was changed.**
 
 ### Branch picture
 | Branch | State |
 |---|---|
-| `main` | `7b3d991` (PR #128) |
+| `main` | `a5b0b09` (PR #130, 13 Oct: library updates) |
 | `alpha` | `6d72b96` = `main` + the two library-update merges (#110, #116) + the 23 Sep docs commits |
 | `beta` | `b8f5e1f` = `main` + the two library-update merges (#111, #126) |
 | `release-candidate` | `1406b73` = `main` + the two library-update merges (#117, #127) |
+| `claude/dazzling-bohr-b0j0b4` | source of PR #130 (already merged); safe to delete once the owner confirms |
 | `claude/review-merge-branches-main-ckh2sr` | this session's working branch = `alpha` + the watchdog work (#129); goes into `alpha` in **one PR when the owner asks** (rule 6) |
 
-### Open PRs (both automatic library updates aimed at `main`)
-- #118 — GitHub Actions updates (same change already merged into `alpha` via #116)
-- #93 — code-style checker v3 → v4 (same change already merged into `alpha` via #110)
+### Open PRs (all automatic library updates, opened 2 Nov)
+- #131 → `alpha`, #132 → `main`, #133 → `beta`, #134 → `release-candidate`: PHPUnit `^10.0` → `^13.4`
+  (a jump of three major versions; check it supports PHP 8.3, the project's minimum, and that tests still pass)
 
 ---
 
@@ -63,7 +71,7 @@ _Last updated: **2026-09-24 ~17:40 UK** · working branch `claude/review-merge-b
 
 | Started | Job | Where to check the result | Status |
 |---|---|---|---|
-| — | _Nothing in flight_ (checked 2026-09-24 ~17:40 UK) | — | — |
+| — | _Nothing in flight_ (checked 2026-11-02 ~17:45 UK) | — | — |
 
 ---
 
@@ -72,14 +80,18 @@ _Last updated: **2026-09-24 ~17:40 UK** · working branch `claude/review-merge-b
 | # | Task | Status |
 |---|---|---|
 | 0 | **Watchdog rule + start-of-session hook** (#129) | ✅ done 24 Sep (on the working branch) |
-| 1 | Answer the open questions below (owner) | ⏳ waiting on owner |
-| 2 | Run the Codex review (owner's 00:08 slot) over `alpha`; fix → re-review until clean | ⏳ scheduled (owner side) |
-| 3 | **Thorough documentation update** (all `.md`, in-app help, `.claude/`, `.OpenAI/`, OpenAPI) | 🔜 queued |
-| 4 | Add the missing **self-hosted Swagger UI backup files** (`web/public_html/assets/lib/swagger-ui/`, v5.18.2) so the API docs page works if the CDN is down; check Swagger page vs `openapi.yaml` (53 paths) | 🔜 queued |
-| 5 | Decide what to do with PRs #118/#93 (merge to `main`, or close). All three other tiers already have these updates, so `main` is the odd one out | 🔜 queued |
-| 6 | ~~Bring `beta` / `release-candidate` up to date with `main`~~ | ✅ no longer needed. The 24 Sep watchdog check found they already contain all of `main` |
-| 7 | Remaining feature tail: #94 regenerate install snapshot v2.8.0 · #101 track self-hosted libraries (incl. `web/_lib/xmlseclibs` 3.1.5) | 🔜 queued |
-| 8 | Owner-only items: turn on entitlement shadow-logging; #70 billing go-live; #71 staging; #73 pen-test; #76 accessibility audit; #81 legal review; #83–85 live credentials/cron; #102 Dependency graph; SAML (#100) needs real-world testing before switching on; #9 cross-project integration (blocked on repo access approval) | 👤 owner |
+| 1 | 🔒 **Security review for CVE-2026-111497 "HTTP2Shell"** (#135). Brotli decoder bug, rated critical. Check every outbound/inbound request, bundled libraries, dev tools, CI and hosting. A first quick scan found no Brotli use in the code, but the full review must confirm it. **First because it's security** | 🔜 **next** |
+| 2 | **Audit the AI instruction files** against Anthropic's current guidance (#136). Report and recommendations **first, no changes until the owner approves** | 🔜 queued (reading done 5 Oct; guidance to be re-fetched) |
+| 3 | **Polish audit**: find and fix signs of a rushed/AI-built app (page titles, social previews, 404/empty/error states, headings, alt text, dead links, leftovers, screen sizes, consistency) + standing rule here and device-wide (#137) | 🔜 queued |
+| 4 | Answer the open questions below (owner) | ⏳ waiting on owner |
+| 5 | Run the Codex review over the working branch; fix → re-review until clean | ⏳ owner side (Codex runs on the Mac) |
+| 6 | **Thorough documentation update** (all `.md`, in-app help, `.claude/`, `.OpenAI/`, OpenAPI) | 🔜 queued |
+| 7 | Add the missing **self-hosted Swagger UI backup files** (`web/public_html/assets/lib/swagger-ui/`, v5.18.2) so the API docs page works if the CDN is down; check Swagger page vs `openapi.yaml` (53 paths) | 🔜 queued |
+| 8 | Review the PHPUnit 10 → 13 PRs (#131–#134): check PHP 8.3 support and test results, then merge or close all four together | 🔜 queued |
+| ✅ | ~~Decide on PRs #118/#93~~ | done by the owner 13 Oct (combined into #130) |
+| ✅ | ~~Bring `beta` / `release-candidate` up to date with `main`~~ | not needed (found 24 Sep) |
+| 9 | Remaining feature tail: #94 regenerate install snapshot v2.8.0 · #101 track self-hosted libraries (incl. `web/_lib/xmlseclibs` 3.1.5) | 🔜 queued |
+| 10 | Owner-only items: turn on entitlement shadow-logging; #70 billing go-live; #71 staging; #73 pen-test; #76 accessibility audit; #81 legal review; #83–85 live credentials/cron; #102 Dependency graph; SAML (#100) needs real-world testing before switching on; #9 cross-project integration (blocked on repo access approval); #135 server check + allow CVE sites in network settings | 👤 owner |
 
 ---
 
@@ -102,6 +114,13 @@ _Last updated: **2026-09-24 ~17:40 UK** · working branch `claude/review-merge-b
   **Added 24 Sep:** the same applies to the new **Watchdog** rule. A ready-to-copy version
   (plus an optional automatic start-of-session reminder for every project) is in
   `.claude/device-rules/GLOBAL_WATCHDOG_RULE.md`.
+- **Q4 (from #136).** Your 5 Oct request ended with an unfinished sentence: *"Also find …"*.
+  What should it have said?
+- **Q5 (from #137).** The brief spells the domains two ways: **SIGNula.id / .com** and
+  **SIGNulo.id / .com**. Both appear in the code. Which is correct?
+- **Q6 (network).** This cloud session can't reach `cve.org`, `nvd.nist.gov`, `claude.dev`
+  or most security news sites. To let it check sources directly, allow them in the cloud
+  environment's network settings. Otherwise those checks are done from your Mac.
 - ~~Q3. Codex reviews~~ ✅ **Answered 23 Sep:** Codex reviews run from the owner's Mac
   (Codex and the dev-team plugins are not installed in the cloud computer — that's fine).
 

@@ -20,7 +20,11 @@
   `claude/review-merge-branches-main-ckh2sr` (built on `alpha`, 24 Sep). Q1 in the handoff is still open.
 - 23 Sep: Dependabot library updates were merged by the owner's account (Salem874) into
   **all three** lower tiers (`alpha` #110/#116, `beta` #111/#126, `release-candidate` #117/#127).
-  `main`'s copies (#118/#93) are still open.
+  13 Oct: owner merged PR #130 into `main` (same updates; #93/#118 closed), so all four tiers match on these.
+- Security/priority order (owner, 2 Nov): security reviews go to the top of the queue, e.g. #135
+  (CVE-2026-111497 "HTTP2Shell", a Brotli decompression bug).
+- Cloud-session network: cve.org, nvd.nist.gov, claude.dev and most security news sites are
+  **blocked**; Anthropic's docs site (platform.claude.com) and GitHub are reachable.
 
 ## 🐕 Watchdog (owner rule 11, 2026-09-24 — issue #129)
 - Every background job (helper agent, PR checks/CI, merge, backport, long command) gets a

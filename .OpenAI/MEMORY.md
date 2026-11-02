@@ -10,7 +10,9 @@ and the other should be updated).
   it starts, and don't move on until its real result is confirmed.
 - `beta` / `release-candidate` already contain all of `main` + the 23 Sep library updates (found 24 Sep).
 - Open PRs: #118, #93 (automatic library updates, both already merged into `alpha`).
-- Next queue: owner's Codex review → thorough docs update → self-hosted Swagger UI backup
-  files → tidy PRs #118/#93 → #94, #101.
+- Last checked 2026-11-02: `main` = PR #130 (library updates; #93/#118 closed). Open: #131–#134 (PHPUnit 10 → 13, one per tier).
+- Next queue: #135 CVE-2026-111497 "HTTP2Shell" security review → #136 AI-instruction audit (report first,
+  no edits until approved) → #137 polish audit + standing rule → Codex review → thorough docs update →
+  self-hosted Swagger UI backup files → PHPUnit PRs #131–#134 → #94, #101.
 - Switched off by default: SAML, age-gate, retention purge, entitlement enforcement;
   billing is test-mode only.
