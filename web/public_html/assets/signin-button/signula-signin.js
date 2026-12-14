@@ -75,6 +75,28 @@
     var STORAGE_LATEST_KEY = STORAGE_PREFIX + 'latest';
     var AUTHORIZE_PATH = '/oauth/authorize-idp';
 
+    /**
+     * 🛡️ Turn a configured base address into a safe origin string.
+     * Only http: and https: are accepted; anything else (or anything that does
+     * not parse) is refused with an error rather than silently replaced, so a
+     * misconfigured button fails visibly.
+     * @param {string|null|undefined} raw
+     * @returns {string} origin plus any path prefix, no trailing slash
+     */
+    function safeBase(raw) {
+        var text = (raw || DEFAULT_BASE).trim();
+        var parsed;
+        try {
+            parsed = new URL(text);
+        } catch (e) {
+            throw new Error('SignulaSignin: "signulaBase" (data-signula-base) is not a valid URL.');
+        }
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+            throw new Error('SignulaSignin: "signulaBase" must use http or https.');
+        }
+        return (parsed.origin + parsed.pathname).replace(/\/+$/, '');
+    }
+
     // ========================================================================
     // 🔐 PKCE / random-value helpers
     // ========================================================================
@@ -202,7 +224,11 @@
             var clientId = (config.clientId || '').trim();
             var redirectUri = (config.redirectUri || '').trim();
             var scope = (config.scope || DEFAULT_SCOPE).trim();
-            var signulaBase = (config.signulaBase || DEFAULT_BASE).replace(/\/+$/, '');
+            // 🛡️ The base comes from a DOM attribute (data-signula-base), so it is
+            //    parsed and limited to http(s) before it is ever used as a
+            //    navigation target. A `javascript:` or `data:` value would
+            //    otherwise run script on click (CodeQL js/xss-through-dom).
+            var signulaBase = safeBase(config.signulaBase);
             var prompt = (config.prompt || '').trim();
 
             if (!clientId) {
