@@ -18,6 +18,14 @@
     RewriteCond %{REQUEST_FILENAME}/index.php -f
     RewriteRule ^(.*[^/])$ $1/index.php [L]
 
+    # Clean addresses for single scripts (webauthn/register-options etc.). This
+    # folder has its own rewrite rules, so the site-wide ".php" rule never
+    # applies here; without this these addresses fall through to v1 and 404.
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{REQUEST_FILENAME} !-d
+    RewriteCond %{REQUEST_FILENAME}.php -f
+    RewriteRule ^(.+?)/?$ $1.php [QSA,L]
+
     # Redirect all requests to v1/index.php (default version)
     RewriteCond %{REQUEST_FILENAME} !-f
     RewriteCond %{REQUEST_FILENAME} !-d
@@ -39,8 +47,9 @@
     Header always set X-XSS-Protection "1; mode=block"
     Header always set Referrer-Policy "strict-origin-when-cross-origin"
 
-    # Content-Type enforcement
-    Header always set Content-Type "application/json; charset=utf-8"
+    # No Content-Type here: every handler sends its own. Forcing JSON from this
+    # file also relabelled the documentation pages under docs/ (shown as plain
+    # text) and the Excel/PDF downloads.
 </IfModule>
 
 # ============================================================================

@@ -171,7 +171,7 @@ async function registerPassKey() {
         // Step 1: Get registration options from server
         showStatus('info', '📡 Contacting server...');
 
-        const optionsResponse = await fetch('/api/webauthn/register-options.php', {
+        const optionsResponse = await fetch('/api/webauthn/register-options', {
             method: 'GET',
             credentials: 'same-origin'
         });
@@ -227,7 +227,7 @@ async function registerPassKey() {
         // Step 5: Send to server for verification
         showStatus('info', '✅ Verifying credential...');
 
-        const verifyResponse = await fetch('/api/webauthn/register-verify.php', {
+        const verifyResponse = await fetch('/api/webauthn/register-verify', {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json'

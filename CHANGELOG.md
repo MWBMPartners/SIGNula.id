@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### API description (#167)
+- `openapi.yaml` now gives the right server address for the OpenID Connect,
+  `/.well-known` and passkey paths, uses signula.id, and matches what the routes
+  accept and return. A test fails when a route and the description disagree.
+- Self-hosted Swagger UI (swagger-ui-dist 5.18.2) added, and its fallback loader
+  fixed so it actually runs when the CDN cannot be reached.
+- Fixed on Apache: the API folder labelled every response as JSON, so the
+  documentation pages showed as plain text; clean passkey addresses answered
+  404; the two `/.well-known` documents redirected before answering.
+
 ### Our own apps (#166, migration 061)
 - Apps marked first-party by a SIGNula global administrator no longer show the
   consent screen (consent is still recorded and listed under Connected Apps).

@@ -4,12 +4,12 @@
 # This specification documents all public REST API endpoints for SIGNula,
 # the universal single sign-on and identity management platform.
 #
-# Swagger UI:  https://signulo.id/api/docs/swagger/
-# Markdown:    https://signulo.id/api/docs/
-# Base URL:    https://signulo.id/api/v1
+# Swagger UI:  https://signula.id/api/docs/swagger/
+# Markdown:    https://signula.id/api/docs/
+# Base URL:    https://signula.id/api/v1
 #
 # Version:     2.0.0
-# Last Updated: 2026-03-08
+# Last Updated: 2026-12-23
 # ============================================================================
 
 openapi: "3.0.3"
@@ -44,7 +44,7 @@ info:
 
     ### Getting Started
 
-    1. Create an account at [signulo.id/register](https://signulo.id/register)
+    1. Create an account at [signula.id/register](https://signula.id/register)
     2. Generate an API key from **Settings > API Keys**
     3. Make your first request (see the Health Check endpoint below)
 
@@ -66,27 +66,27 @@ info:
     }
     ```
 
-  termsOfService: https://signulo.com/terms
+  termsOfService: https://signula.id/terms
   contact:
     name: SIGNula API Support
-    email: api@signulo.id
-    url: https://signulo.id/support
+    email: api@signula.id
+    url: https://signula.id/support
   license:
     name: Proprietary
-    url: https://signulo.com/license
+    url: https://signula.id/license
   x-logo:
-    url: https://signulo.com/assets/img/logo.svg
+    url: https://signula.id/assets/img/logo.svg
     altText: SIGNula
 
 # ============================================================================
 # Servers
 # ============================================================================
 servers:
-  - url: https://signulo.id/api/v1
+  - url: https://signula.id/api/v1
     description: Production
-  - url: https://beta.signulo.id/api/v1
+  - url: https://beta.signula.id/api/v1
     description: Beta / Staging
-  - url: https://alpha.signulo.id/api/v1
+  - url: https://alpha.signula.id/api/v1
     description: Alpha / Development
 
 # ============================================================================
@@ -195,15 +195,13 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: |
-        Obtain an access token from `POST /auth/login` (or `POST /mfa/verify`
-        when MFA is enabled). Pass it via the `Authorization` header:
-
-        ```
-        Authorization: Bearer eyJhbGciOiJIUzI1NiIs...
-        ```
-
-        Tokens expire after **3600 seconds** (1 hour). Use `POST /auth/refresh`
-        to obtain a new token.
+        An access token from `POST /auth/token`. It lasts 15 minutes by default
+        (`jwt.access_ttl`); get a new one with `POST /auth/refresh`.
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: signula_session
+      description: The browser session cookie set when someone signs in on the website.
 
     APIKeyAuth:
       type: apiKey
@@ -334,172 +332,6 @@ components:
 
     # -- Authentication schemas -----------------------------------------------
 
-    RegisterRequest:
-      type: object
-      required:
-        - username
-        - email
-        - password
-        - accept_terms
-      properties:
-        username:
-          type: string
-          minLength: 3
-          maxLength: 30
-          pattern: "^[a-zA-Z0-9_]+$"
-          description: Alphanumeric + underscore, 3-30 characters
-          example: "johndoe"
-        email:
-          type: string
-          format: email
-          example: "john@example.com"
-        password:
-          type: string
-          format: password
-          minLength: 8
-          description: Must include uppercase, lowercase, and a number
-          example: "SecurePass123!"
-        first_name:
-          type: string
-          maxLength: 100
-          example: "John"
-        last_name:
-          type: string
-          maxLength: 100
-          example: "Doe"
-        display_name:
-          type: string
-          maxLength: 255
-          example: "John Doe"
-        accept_terms:
-          type: boolean
-          description: Must be `true` to accept Terms of Service
-          example: true
-
-    RegisterResponse:
-      type: object
-      properties:
-        success:
-          type: boolean
-          example: true
-        message:
-          type: string
-          example: "Account created successfully. Please verify your email."
-        data:
-          type: object
-          properties:
-            user_id:
-              type: string
-              example: "usr_abc123"
-            username:
-              type: string
-              example: "johndoe"
-            email:
-              type: string
-              format: email
-              example: "john@example.com"
-            email_verified:
-              type: boolean
-              example: false
-            created_at:
-              type: string
-              format: date-time
-              example: "2026-02-18T12:00:00Z"
-        meta:
-          $ref: "#/components/schemas/Meta"
-
-    LoginRequest:
-      type: object
-      required:
-        - email
-        - password
-      properties:
-        email:
-          type: string
-          format: email
-          example: "john@example.com"
-        password:
-          type: string
-          format: password
-          example: "SecurePass123!"
-        remember_me:
-          type: boolean
-          default: false
-          description: Extend session / refresh token lifetime
-          example: false
-
-    LoginSuccessResponse:
-      type: object
-      properties:
-        success:
-          type: boolean
-          example: true
-        message:
-          type: string
-          example: "Login successful"
-        data:
-          type: object
-          properties:
-            access_token:
-              type: string
-              description: JWT access token
-              example: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
-            refresh_token:
-              type: string
-              description: Refresh token for obtaining new access tokens
-              example: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
-            expires_in:
-              type: integer
-              description: Access token TTL in seconds
-              example: 3600
-            token_type:
-              type: string
-              example: "Bearer"
-            user:
-              $ref: "#/components/schemas/UserSummary"
-        meta:
-          $ref: "#/components/schemas/Meta"
-
-    LoginMFARequiredResponse:
-      type: object
-      description: Returned when MFA verification is needed to complete login
-      properties:
-        success:
-          type: boolean
-          example: false
-        message:
-          type: string
-          example: "MFA verification required"
-        data:
-          type: object
-          properties:
-            mfa_token:
-              type: string
-              description: Temporary token to pass to `POST /mfa/verify`
-              example: "mfa_temp_token_xyz"
-            mfa_methods:
-              type: array
-              items:
-                type: string
-                enum: [totp, email, sms, push, backup_codes]
-              description: MFA methods available for this user
-              example: ["totp", "email"]
-            expires_in:
-              type: integer
-              description: Seconds until the MFA token expires
-              example: 300
-        meta:
-          $ref: "#/components/schemas/Meta"
-
-    LogoutRequest:
-      type: object
-      properties:
-        all_devices:
-          type: boolean
-          default: false
-          description: Set to `true` to terminate all sessions (logout everywhere)
-          example: false
-
     RefreshRequest:
       type: object
       required:
@@ -550,27 +382,6 @@ components:
           type: string
           format: email
           example: "john@example.com"
-
-    ResetPasswordRequest:
-      type: object
-      required:
-        - token
-        - password
-        - password_confirmation
-      properties:
-        token:
-          type: string
-          description: Reset token received via email
-          example: "reset_token_xyz"
-        password:
-          type: string
-          format: password
-          minLength: 8
-          example: "NewSecurePass123!"
-        password_confirmation:
-          type: string
-          format: password
-          example: "NewSecurePass123!"
 
     # -- User schemas ---------------------------------------------------------
 
@@ -624,7 +435,7 @@ components:
         profile_picture:
           type: string
           format: uri
-          example: "https://signulo.id/avatars/usr_abc123.jpg"
+          example: "https://signula.id/avatars/usr_abc123.jpg"
         phone_number:
           type: string
           description: E.164 format
@@ -1087,7 +898,7 @@ components:
               example: "SIGNula"
             id:
               type: string
-              example: "signulo.id"
+              example: "signula.id"
         user:
           type: object
           properties:
@@ -1148,7 +959,7 @@ components:
           example: 60000
         rpId:
           type: string
-          example: "signulo.id"
+          example: "signula.id"
         allowCredentials:
           type: array
           items:
@@ -2029,7 +1840,7 @@ paths:
                       documentation:
                         type: string
                         format: uri
-                        example: "https://signulo.id/api/docs"
+                        example: "https://signula.id/api/docs"
                       status:
                         type: string
                         example: "active"
@@ -2044,38 +1855,56 @@ paths:
     post:
       tags: [Authentication]
       operationId: register
-      summary: Register a new user
+      summary: "Register a new user"
       description: |
-        Create a new SIGNula user account. A verification email will be sent
-        to the provided email address. The user must verify their email before
-        logging in.
-
-        **Off by default.** Unless the `api.registration.enabled` setting is on,
-        this returns 403: send people to the SIGNula sign-up page (`/register`).
-
-        **Rate limit:** 10 requests per minute (sensitive endpoint).
+        Create a SIGNula account. A verification email is sent; the address must be
+        confirmed before signing in.
+        
+        **Off by default.** Unless the `api.registration.enabled` setting is on, this
+        returns 403: send people to the SIGNula sign-up page (`/register`).
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/RegisterRequest"
+              type: object
+              required: [email, password, displayName]
+              properties:
+                email: {type: string, format: email}
+                password: {type: string, minLength: 8, maxLength: 100}
+                displayName: {type: string, minLength: 2, maxLength: 100}
+                username: {type: string, minLength: 3, maxLength: 30, description: "Made from the email address when left out"}
       responses:
         "201":
-          description: Account created successfully
+          description: Account created
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/RegisterResponse"
-        "409":
-          description: Username or email already exists
+                type: object
+                properties:
+                  success: {type: boolean}
+                  message: {type: string}
+                  data:
+                    type: object
+                    properties:
+                      user_id: {type: integer}
+                      email: {type: string}
+                      display_name: {type: string}
+                      username: {type: string}
+                      email_verified: {type: boolean}
+                  meta: {$ref: "#/components/schemas/Meta"}
+        "400":
+          description: "The account could not be created"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-              example:
-                success: false
-                message: "Email address is already registered"
+        "403":
+          description: "Registration through the API is turned off"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "422":
           $ref: "#/components/responses/ValidationError"
         "429":
@@ -2087,61 +1916,62 @@ paths:
     post:
       tags: [Authentication]
       operationId: login
-      summary: Authenticate user
+      summary: "Sign in with email and password"
       description: |
-        Authenticate a user with email and password. Returns access and refresh tokens.
-
-        If the user has MFA enabled, a `202 Accepted` response is returned with a
-        temporary `mfa_token`. Use this token with `POST /mfa/verify` to complete
-        the authentication.
-
-        **Rate limit:** 10 requests per minute (sensitive endpoint).
+        Starts a **browser session** (cookie). It does not return access or refresh
+        tokens; for tokens use `POST /auth/token`, and for apps use the sign-in page
+        (`/oauth/authorize-idp`).
+        
+        **Off by default.** Unless the `api.password_login.enabled` setting is on, this
+        returns 403.
+        
+        When the account has two-step sign-in, the answer is 200 with
+        `requires_mfa: true` and an `mfa_token`; finish with `POST /mfa/verify` using
+        the same cookie.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/LoginRequest"
+              type: object
+              required: [email, password]
+              properties:
+                email: {type: string, format: email}
+                password: {type: string}
+                remember: {type: boolean}
       responses:
         "200":
-          description: Login successful (no MFA required)
+          description: Signed in, or a second step is needed
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/LoginSuccessResponse"
-        "202":
-          description: MFA verification required
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/LoginMFARequiredResponse"
+                type: object
+                properties:
+                  success: {type: boolean}
+                  message: {type: string}
+                  data:
+                    type: object
+                    properties:
+                      requires_mfa: {type: boolean}
+                      user_id: {type: integer}
+                      email: {type: string}
+                      display_name: {type: string}
+                      username: {type: string}
+                      session_token: {type: string}
+                      mfa_token: {type: string}
+                  meta: {$ref: "#/components/schemas/Meta"}
         "401":
-          description: Invalid credentials, email not verified, or account locked/suspended
+          description: "Wrong details, or the account cannot sign in"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-              examples:
-                invalid_credentials:
-                  summary: Wrong email or password
-                  value:
-                    success: false
-                    message: "Invalid email or password"
-                email_not_verified:
-                  summary: Email not yet verified
-                  value:
-                    success: false
-                    message: "Please verify your email address before logging in"
-                account_locked:
-                  summary: Account locked after too many attempts
-                  value:
-                    success: false
-                    message: "Account locked due to too many failed login attempts. Please reset your password."
-                account_suspended:
-                  summary: Account suspended by admin
-                  value:
-                    success: false
-                    message: "Your account has been suspended. Please contact support."
+        "403":
+          description: "Password sign-in through the API is turned off"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "422":
           $ref: "#/components/responses/ValidationError"
         "429":
@@ -2151,29 +1981,22 @@ paths:
     post:
       tags: [Authentication]
       operationId: logout
-      summary: Logout user
+      summary: "End the session"
       description: |
-        Invalidate the current access token and end the session.
-        Optionally revoke all active sessions by setting `all_devices: true`.
+        Signs out the current browser session. No request body. To cancel tokens use
+        `POST /auth/revoke`.
       security:
         - BearerAuth: []
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/LogoutRequest"
+        - SessionCookie: []
       responses:
         "200":
-          description: Logged out successfully
+          description: Signed out
+        "401":
+          description: "Not signed in"
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/SuccessMessage"
-              example:
-                success: true
-                message: "Logged out successfully"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
+                $ref: "#/components/schemas/ErrorResponse"
 
   /auth/token:
     post:
@@ -2187,7 +2010,7 @@ paths:
 
         1. **Session grant** — an existing authenticated browser session (cookie). No
            body required. The SPA calls this to bootstrap a token from its session.
-        2. **Password grant** — `email` (or `username`) + `password`. Internally
+        2. **Password grant** (off by default) — `email` (or `username`) + `password`. Internally
            verified via `Auth::login()` — lockout, account-status, and MFA gate all
            apply. On MFA-required, a `401` with `mfa_required: true` is returned;
            complete MFA, then retry.
@@ -2258,6 +2081,12 @@ paths:
                     message: "MFA verification required"
                     data:
                       mfa_required: true
+        "403":
+          description: "Password sign-in through the API is turned off (the `api.password_login.enabled` setting is off by default); the session grant is not affected"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "429":
           $ref: "#/components/responses/RateLimited"
         "500":
@@ -2399,9 +2228,6 @@ paths:
                       email_verified:
                         type: boolean
                         example: true
-                      verified_at:
-                        type: string
-                        format: date-time
                   meta:
                     $ref: "#/components/schemas/Meta"
         "400":
@@ -2441,9 +2267,6 @@ paths:
                       email_verified:
                         type: boolean
                         example: true
-                      verified_at:
-                        type: string
-                        format: date-time
                   meta:
                     $ref: "#/components/schemas/Meta"
         "400":
@@ -2484,28 +2307,37 @@ paths:
     post:
       tags: [Authentication]
       operationId: resetPassword
-      summary: Reset password
+      summary: "Reset password"
       description: |
-        Reset the user's password using a valid reset token received via email.
-        The token expires after a configurable period (default: 15-30 minutes).
+        Set a new password using the token from the reset email. All sessions and
+        tokens for the account are ended.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/ResetPasswordRequest"
+              type: object
+              required: [token, password]
+              properties:
+                token: {type: string}
+                password: {type: string, minLength: 8, maxLength: 100}
       responses:
         "200":
-          description: Password reset successfully
+          description: Password changed
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/SuccessMessage"
-              example:
-                success: true
-                message: "Password reset successfully. You can now login with your new password."
+                type: object
+                properties:
+                  success: {type: boolean}
+                  message: {type: string}
+                  data:
+                    type: object
+                    properties:
+                      password_reset: {type: boolean}
+                  meta: {$ref: "#/components/schemas/Meta"}
         "400":
-          description: Invalid or expired reset token
+          description: "Invalid or expired token, or the password was used before"
           content:
             application/json:
               schema:
@@ -2521,77 +2353,88 @@ paths:
     get:
       tags: [User Management]
       operationId: getProfile
-      summary: Get user profile
-      description: Retrieve the authenticated user's full profile.
+      summary: "Get your profile"
+      description: |
+        Account details, avatar addresses and counts.
       security:
         - BearerAuth: []
+        - SessionCookie: []
         - APIKeyAuth: []
       responses:
         "200":
-          description: User profile
+          description: Profile
           content:
             application/json:
               schema:
                 type: object
                 properties:
-                  success:
-                    type: boolean
-                    example: true
+                  success: {type: boolean}
+                  message: {type: string}
                   data:
-                    $ref: "#/components/schemas/UserProfile"
-                  meta:
-                    $ref: "#/components/schemas/Meta"
+                    type: object
+                    properties:
+                      profile: {type: object}
+                      stats: {type: object}
+                  meta: {$ref: "#/components/schemas/Meta"}
         "401":
-          $ref: "#/components/responses/Unauthorized"
-
+          description: "Not signed in"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
     put:
       tags: [User Management]
       operationId: updateProfile
-      summary: Update user profile
+      summary: "Change your name, username or time zone"
       description: |
-        Update the authenticated user's profile fields.
-        Only the fields included in the request body will be updated.
+        Send only what should change.
       security:
         - BearerAuth: []
+        - SessionCookie: []
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/UpdateProfileRequest"
+              type: object
+              properties:
+                displayName: {type: string, minLength: 2, maxLength: 100}
+                username: {type: string, minLength: 3, maxLength: 50}
+                timezone: {type: string}
       responses:
         "200":
-          description: Profile updated
+          description: Updated profile
           content:
             application/json:
               schema:
                 type: object
                 properties:
-                  success:
-                    type: boolean
-                    example: true
-                  message:
-                    type: string
-                    example: "Profile updated successfully"
+                  success: {type: boolean}
+                  message: {type: string}
                   data:
                     type: object
                     properties:
-                      user_id:
-                        type: string
-                        example: "usr_abc123"
-                      first_name:
-                        type: string
-                      last_name:
-                        type: string
-                      display_name:
-                        type: string
-                      updated_at:
-                        type: string
-                        format: date-time
-                  meta:
-                    $ref: "#/components/schemas/Meta"
+                      profile: {type: object}
+                      stats: {type: object}
+                  meta: {$ref: "#/components/schemas/Meta"}
+        "400":
+          description: "Nothing to change"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          description: "Not signed in"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: "Username already taken"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "422":
           $ref: "#/components/responses/ValidationError"
 
@@ -2675,28 +2518,30 @@ paths:
       security:
         - BearerAuth: []
       parameters:
-        - $ref: "#/components/parameters/PageParam"
-        - $ref: "#/components/parameters/LimitParam"
+        - name: limit
+          in: query
+          required: false
+          schema: {type: integer, default: 25, minimum: 1, maximum: 100}
+        - name: page
+          in: query
+          required: false
+          schema: {type: integer, default: 1}
         - name: type
           in: query
-          schema:
-            type: string
-          description: "Filter by activity type (e.g., `login`, `logout`, `profile_update`)"
-          example: "login"
-        - name: from
+          required: false
+          schema: {type: string}
+        - name: result
           in: query
-          schema:
-            type: string
-            format: date-time
-          description: Start date filter (ISO 8601)
-          example: "2026-01-01T00:00:00Z"
-        - name: to
+          required: false
+          schema: {type: string, enum: [success, failure]}
+        - name: from_date
           in: query
-          schema:
-            type: string
-            format: date-time
-          description: End date filter (ISO 8601)
-          example: "2026-02-18T23:59:59Z"
+          required: false
+          schema: {type: string}
+        - name: to_date
+          in: query
+          required: false
+          schema: {type: string}
       responses:
         "200":
           description: Activity log entries
@@ -2751,61 +2596,79 @@ paths:
     put:
       tags: [User Management]
       operationId: updatePreferences
-      summary: Update user preferences
+      summary: "Save preferences"
       description: |
-        Update one or more user preferences. Only provided fields are changed;
-        omitted fields retain their current values.
+        A flat object of name and value, at most 50. Names starting `privacy.` or
+        `avatar.` cannot be set here.
       security:
         - BearerAuth: []
+        - SessionCookie: []
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/UserPreferences"
+              type: object
+              additionalProperties: true
       responses:
         "200":
-          description: Preferences updated
+          description: Saved
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/SuccessMessage"
-              example:
-                success: true
-                message: "Preferences updated successfully"
+                type: object
+                properties:
+                  success: {type: boolean}
+                  message: {type: string}
+                  data:
+                    type: object
+                    properties:
+                      preferences: {type: object}
+                  meta: {$ref: "#/components/schemas/Meta"}
+        "400":
+          description: "A name cannot be set here, or too many"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "401":
-          $ref: "#/components/responses/Unauthorized"
-        "422":
-          $ref: "#/components/responses/ValidationError"
+          description: "Not signed in"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 
   /user/change-password:
     post:
       tags: [User Management]
       operationId: changePassword
-      summary: Change password
+      summary: "Change your password"
       description: |
-        Change the authenticated user's password. Requires the current password
-        for verification. All other active sessions will remain valid.
+        Other sessions and tokens are ended.
       security:
         - BearerAuth: []
+        - SessionCookie: []
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/ChangePasswordRequest"
+              type: object
+              required: [current_password, new_password]
+              properties:
+                current_password: {type: string}
+                new_password: {type: string, minLength: 8, maxLength: 100}
       responses:
         "200":
-          description: Password changed
+          description: Changed
+        "400":
+          description: "The new password is not acceptable"
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/SuccessMessage"
-              example:
-                success: true
-                message: "Password changed successfully"
+                $ref: "#/components/schemas/ErrorResponse"
         "401":
-          description: Current password is incorrect
+          description: "Not signed in, or the current password is wrong"
           content:
             application/json:
               schema:
@@ -3167,72 +3030,110 @@ paths:
   /mfa/enable:
     post:
       tags: [Multi-Factor Authentication]
-      operationId: enableMFA
-      summary: Enable MFA
+      operationId: enableMfa
+      summary: "Turn on an authenticator app (two calls)"
       description: |
-        Enable multi-factor authentication for the authenticated user, in two
-        calls: first with the password only (returns the secret), then with the
-        password and a code from the authenticator app (switches it on).
-
-        An account with no password sends no password. The first call emails it
-        a one-time code (the response says `email_code_required: true`), and
-        the second call must send that code as `email_code`.
-
-        For TOTP, the response includes a Base32 secret and QR code for
-        authenticator apps (Google Authenticator, Microsoft Authenticator, etc.).
-
-        **Important:** Store the backup codes securely. They are the only way
-        to recover access if the primary MFA method is lost.
+        1. Send `password`. The answer holds the `secret` and `qr_code_data`. Accounts
+           with no other way to prove it is them are also emailed a code
+           (`email_code_required`).
+        2. Send `password`, the 6-digit `code` from the app, and `email_code` if one
+           was asked for. The answer holds the backup codes, shown once.
       security:
         - BearerAuth: []
+        - SessionCookie: []
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/MFAEnableRequest"
+              type: object
+              required: [password]
+              properties:
+                password: {type: string}
+                code: {type: string}
+                email_code: {type: string}
       responses:
         "200":
-          description: MFA enabled with setup data
+          description: Setup details (first call) or enabled (second call)
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/MFAEnableResponse"
+                type: object
+                properties:
+                  success: {type: boolean}
+                  message: {type: string}
+                  data:
+                    type: object
+                    properties:
+                      mfa_enabled: {type: boolean}
+                      secret: {type: string}
+                      qr_code_data: {type: string}
+                      email_code_required: {type: boolean}
+                      email_code_message: {type: string}
+                      backup_codes: {type: array, items: {type: string}}
+                  meta: {$ref: "#/components/schemas/Meta"}
+        "400":
+          description: "Already on, or the code is wrong"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "401":
-          $ref: "#/components/responses/Unauthorized"
-        "422":
-          $ref: "#/components/responses/ValidationError"
+          description: "Not signed in, or the password or email code is wrong"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: "Too many wrong codes"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 
   /mfa/disable:
     post:
       tags: [Multi-Factor Authentication]
-      operationId: disableMFA
-      summary: Disable MFA
+      operationId: disableMfa
+      summary: "Turn off two-step sign-in"
       description: |
-        Disable multi-factor authentication. Requires the current password
-        or a current MFA code (or backup code). Wrong guesses are limited.
+        Needs proof it is the account owner: the password, or a current code in
+        `mfa_code`.
       security:
         - BearerAuth: []
+        - SessionCookie: []
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/MFADisableRequest"
+              type: object
+              properties:
+                password: {type: string}
+                mfa_code: {type: string}
       responses:
         "200":
-          description: MFA disabled
+          description: Turned off
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/SuccessMessage"
-              example:
-                success: true
-                message: "MFA disabled successfully"
+                type: object
+                properties:
+                  success: {type: boolean}
+                  message: {type: string}
+                  data:
+                    type: object
+                    properties:
+                      mfa_enabled: {type: boolean}
+                  meta: {$ref: "#/components/schemas/Meta"}
+        "400":
+          description: "Not turned on"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          description: Invalid MFA code
+          description: "Not signed in, or the proof is wrong"
           content:
             application/json:
               schema:
@@ -3241,153 +3142,176 @@ paths:
   /mfa/verify:
     post:
       tags: [Multi-Factor Authentication]
-      operationId: verifyMFA
-      summary: Verify MFA code
+      operationId: verifyMfa
+      summary: "Finish a sign-in that needs a second step"
       description: |
-        Complete MFA verification during login. Called after `POST /auth/login`
-        returns a `202` response with an `mfa_token`.
-
-        On success, returns the full set of access/refresh tokens as if the
-        login had succeeded without MFA.
+        Use the `mfa_token` returned by `POST /auth/login`, with the same session
+        cookie, within 5 minutes. `code` may be an authenticator, backup or (where
+        allowed) emailed code.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/MFAVerifyRequest"
+              type: object
+              required: [mfa_token, code]
+              properties:
+                mfa_token: {type: string}
+                code: {type: string}
       responses:
         "200":
-          description: MFA verified, tokens issued
+          description: Signed in
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/LoginSuccessResponse"
+                type: object
+                properties:
+                  success: {type: boolean}
+                  message: {type: string}
+                  data:
+                    type: object
+                    properties:
+                      user_id: {type: integer}
+                      email: {type: string}
+                      display_name: {type: string}
+                      session_token: {type: string}
+                  meta: {$ref: "#/components/schemas/Meta"}
+        "400":
+          description: "No sign-in is waiting for a code"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "401":
-          description: MFA token expired
+          description: "Wrong or expired token or code"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "403":
-          description: Invalid MFA code
+          description: "Sign-in is not available for this account"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-              example:
-                success: false
-                message: "Invalid MFA code. Please try again."
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          $ref: "#/components/responses/RateLimited"
 
   /mfa/setup:
     get:
       tags: [Multi-Factor Authentication]
-      operationId: getMFASetup
-      summary: Get MFA setup information
+      operationId: getMfaSetup
+      summary: "Two-step sign-in status"
       description: |
-        Retrieve available MFA methods and setup instructions for the
-        authenticated user. Shows whether MFA is currently enabled.
+        Whether it is on, which methods, and how many backup codes are left.
       security:
         - BearerAuth: []
+        - SessionCookie: []
       responses:
         "200":
-          description: MFA setup information
+          description: Status
           content:
             application/json:
               schema:
                 type: object
                 properties:
-                  success:
-                    type: boolean
-                    example: true
+                  success: {type: boolean}
+                  message: {type: string}
                   data:
-                    $ref: "#/components/schemas/MFASetupInfo"
-                  meta:
-                    $ref: "#/components/schemas/Meta"
+                    type: object
+                    properties:
+                      mfa_enabled: {type: boolean}
+                      setup_required: {type: boolean}
+                      mfa_methods: {type: array, items: {type: string}}
+                      backup_codes_count: {type: integer}
+                  meta: {$ref: "#/components/schemas/Meta"}
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          description: "Not signed in"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 
   /mfa/backup-codes:
     get:
       tags: [Multi-Factor Authentication]
       operationId: getBackupCodes
-      summary: Get backup codes
+      summary: "Count of unused backup codes"
       description: |
-        Retrieve the user's MFA backup / recovery codes, including which
-        codes have been used.
+        The codes themselves cannot be read back.
       security:
         - BearerAuth: []
+        - SessionCookie: []
       responses:
         "200":
-          description: Backup codes
+          description: Count
           content:
             application/json:
               schema:
                 type: object
                 properties:
-                  success:
-                    type: boolean
-                    example: true
+                  success: {type: boolean}
+                  message: {type: string}
                   data:
                     type: object
                     properties:
-                      backup_codes:
-                        type: array
-                        items:
-                          $ref: "#/components/schemas/BackupCode"
-                      remaining:
-                        type: integer
-                        description: Number of unused codes remaining
-                        example: 4
-                      total:
-                        type: integer
-                        example: 5
-                  meta:
-                    $ref: "#/components/schemas/Meta"
+                      backup_codes_count: {type: integer}
+                  meta: {$ref: "#/components/schemas/Meta"}
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          description: "Not signed in"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 
   /mfa/backup-codes/regenerate:
     post:
       tags: [Multi-Factor Authentication]
       operationId: regenerateBackupCodes
-      summary: Regenerate backup codes
+      summary: "Make new backup codes"
       description: |
-        Generate a new set of backup codes. **All previous codes are immediately
-        invalidated.** Store the new codes securely.
+        Needs the password or a current code. The old codes stop working.
       security:
         - BearerAuth: []
+        - SessionCookie: []
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/RegenerateBackupCodesRequest"
+              type: object
+              properties:
+                password: {type: string}
+                mfa_code: {type: string}
       responses:
         "200":
-          description: New backup codes generated
+          description: New codes, shown once
           content:
             application/json:
               schema:
                 type: object
                 properties:
-                  success:
-                    type: boolean
-                    example: true
-                  message:
-                    type: string
-                    example: "Backup codes regenerated successfully. Previous codes are now invalid."
+                  success: {type: boolean}
+                  message: {type: string}
                   data:
                     type: object
                     properties:
-                      backup_codes:
-                        type: array
-                        items:
-                          type: string
-                        example: ["12345-67890", "23456-78901", "34567-89012", "45678-90123", "56789-01234"]
-                  meta:
-                    $ref: "#/components/schemas/Meta"
+                      backup_codes: {type: array, items: {type: string}}
+                  meta: {$ref: "#/components/schemas/Meta"}
+        "400":
+          description: "Two-step sign-in is not on"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          description: "Not signed in, or the proof is wrong"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 
   # ==========================================================================
   # OAUTH ACCOUNT LINKING
@@ -3460,30 +3384,22 @@ paths:
     post:
       tags: [OAuth Account Linking]
       operationId: linkOAuthAccount
-      summary: Link OAuth account (not available through the API)
+      summary: "Not available through the API"
       description: |
-        Always answers 403. An API request cannot prove that the caller owns
-        the provider account. People link accounts on the website, under
-        Settings, Connected accounts.
+        Always answers 403: an account is linked by signing in to the provider from
+        Settings on the website, never by sending its identifiers here.
       security:
         - BearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/LinkOAuthRequest"
+        - SessionCookie: []
       responses:
-        "200":
-          description: Authorization URL generated
+        "401":
+          description: "Not signed in"
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/LinkOAuthResponse"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "409":
-          description: Provider account already linked
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: "Linking is done on the website"
           content:
             application/json:
               schema:
@@ -3493,36 +3409,40 @@ paths:
     delete:
       tags: [OAuth Account Linking]
       operationId: unlinkOAuthAccount
-      summary: Unlink OAuth account
+      summary: "Unlink an account"
       description: |
-        Remove the link between the user's SIGNula account and the specified
-        OAuth provider. The user must have at least one authentication method
-        remaining (password or another linked account).
+        Refused when it is the only way left to sign in.
       security:
         - BearerAuth: []
+        - SessionCookie: []
       parameters:
         - name: provider
           in: path
           required: true
-          schema:
-            type: string
-            enum: [google, microsoft, apple, facebook, linkedin, github]
-          description: OAuth provider to unlink
-          example: "google"
+          schema: {type: string}
       responses:
         "200":
-          description: Account unlinked
+          description: Unlinked
+        "400":
+          description: "Invalid provider"
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/SuccessMessage"
-              example:
-                success: true
-                message: "Google account unlinked successfully"
+                $ref: "#/components/schemas/ErrorResponse"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          description: "Not signed in"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: "It is the only way to sign in"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "404":
-          description: Provider not linked
+          description: "Not linked"
           content:
             application/json:
               schema:
@@ -3531,228 +3451,266 @@ paths:
   /oauth/set-primary:
     post:
       tags: [OAuth Account Linking]
-      operationId: setPrimaryOAuth
-      summary: Set primary OAuth account
+      operationId: setPrimaryOAuthAccount
+      summary: "Choose the main linked account"
       description: |
-        Set a linked OAuth account as the primary one. The primary account
-        is used for avatar resolution and as the preferred login method.
+        `account_id` comes from `GET /oauth/linked`.
       security:
         - BearerAuth: []
+        - SessionCookie: []
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/SetPrimaryOAuthRequest"
+              type: object
+              required: [account_id]
+              properties:
+                account_id: {type: integer}
       responses:
         "200":
-          description: Primary account set
+          description: Saved
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/SuccessMessage"
-              example:
-                success: true
-                message: "Google account set as primary"
+                type: object
+                properties:
+                  success: {type: boolean}
+                  message: {type: string}
+                  data:
+                    type: object
+                    properties:
+                      account_id: {type: integer}
+                  meta: {$ref: "#/components/schemas/Meta"}
         "401":
-          $ref: "#/components/responses/Unauthorized"
-        "404":
-          description: Provider not linked
+          description: "Not signed in"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: "Not found"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          $ref: "#/components/responses/ValidationError"
 
   # ==========================================================================
   # WEBAUTHN / PASSKEYS
   # ==========================================================================
 
   /webauthn/register-options:
+    servers:
+      - url: https://signula.id/api
+        description: Production
+      - url: https://beta.signula.id/api
+        description: Beta / Staging
+      - url: https://alpha.signula.id/api
+        description: Alpha / Development
     get:
       tags: [WebAuthn / PassKeys]
-      operationId: getWebAuthnRegisterOptions
-      summary: Get PassKey registration options
+      operationId: webauthnRegisterOptions
+      summary: "Options for creating a passkey"
       description: |
-        Generate `PublicKeyCredentialCreationOptions` for the Web Authentication API.
-        Pass the returned options to `navigator.credentials.create()` in the browser.
-
-        **Note:** This endpoint is outside the `/api/v1` prefix.
-        Full URL: `https://signulo.id/api/webauthn/register-options`
+        Signed-in browser session required.
       security:
-        - BearerAuth: []
+        - SessionCookie: []
       responses:
         "200":
-          description: WebAuthn registration options
+          description: "`{success, options}` for navigator.credentials.create()"
+        "401":
+          description: "Not signed in"
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                    example: true
-                  data:
-                    $ref: "#/components/schemas/WebAuthnRegisterOptions"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: "Too many requests"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: "Server error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 
   /webauthn/register-verify:
+    servers:
+      - url: https://signula.id/api
+        description: Production
+      - url: https://beta.signula.id/api
+        description: Beta / Staging
+      - url: https://alpha.signula.id/api
+        description: Alpha / Development
     post:
       tags: [WebAuthn / PassKeys]
-      operationId: verifyWebAuthnRegistration
-      summary: Verify PassKey registration
+      operationId: webauthnRegisterVerify
+      summary: "Save a new passkey"
       description: |
-        Submit the attestation response from `navigator.credentials.create()` to
-        complete PassKey registration. The credential is stored and associated
-        with the user's account.
-
-        **Note:** This endpoint is outside the `/api/v1` prefix.
-        Full URL: `https://signulo.id/api/webauthn/register-verify`
+        Signed-in browser session required.
       security:
-        - BearerAuth: []
+        - SessionCookie: []
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              description: "The PublicKeyCredential response from navigator.credentials.create()"
+              required: [credential]
               properties:
-                id:
-                  type: string
-                  description: Base64url-encoded credential ID
-                rawId:
-                  type: string
-                  description: Base64url-encoded raw credential ID
-                type:
-                  type: string
-                  example: "public-key"
-                response:
-                  type: object
-                  properties:
-                    attestationObject:
-                      type: string
-                      description: Base64url-encoded attestation object
-                    clientDataJSON:
-                      type: string
-                      description: Base64url-encoded client data
-                device_name:
-                  type: string
-                  description: Optional user-friendly name for this PassKey
-                  example: "MacBook Pro Touch ID"
+                credential: {type: object, description: "id, rawId, type and response from the browser, binary values as base64"}
+                deviceName: {type: string, nullable: true}
       responses:
-        "201":
-          description: PassKey registered
+        "200":
+          description: Passkey saved
+        "400":
+          description: "Missing or rejected credential"
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                    example: true
-                  message:
-                    type: string
-                    example: "PassKey registered successfully"
-                  data:
-                    type: object
-                    properties:
-                      credential_id:
-                        type: string
-                      device_name:
-                        type: string
-                      device_type:
-                        type: string
-                        enum: [platform, cross-platform]
-                      created_at:
-                        type: string
-                        format: date-time
-        "400":
-          description: Invalid attestation
+                $ref: "#/components/schemas/ErrorResponse"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          description: "Not signed in"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: "Too many requests"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: "Server error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 
   /webauthn/auth-options:
+    servers:
+      - url: https://signula.id/api
+        description: Production
+      - url: https://beta.signula.id/api
+        description: Beta / Staging
+      - url: https://alpha.signula.id/api
+        description: Alpha / Development
     get:
       tags: [WebAuthn / PassKeys]
-      operationId: getWebAuthnAuthOptions
-      summary: Get PassKey authentication options
+      operationId: webauthnAuthOptions
+      summary: "Options for signing in with a passkey"
       description: |
-        Generate `PublicKeyCredentialRequestOptions` for the Web Authentication API.
-        Pass the returned options to `navigator.credentials.get()` in the browser.
-
-        **Note:** This endpoint is outside the `/api/v1` prefix.
-        Full URL: `https://signulo.id/api/webauthn/auth-options`
-      parameters:
-        - name: email
-          in: query
-          schema:
-            type: string
-            format: email
-          description: Optional email to narrow credential selection
+        No sign-in needed. Send `email` as JSON (POST) to limit the choice to one account.
+      security: []
       responses:
         "200":
-          description: WebAuthn authentication options
+          description: "`{success, options}` for navigator.credentials.get()"
+        "429":
+          description: "Too many requests"
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                    example: true
-                  data:
-                    $ref: "#/components/schemas/WebAuthnAuthOptions"
-
-  /webauthn/auth-verify:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: "Server error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
     post:
       tags: [WebAuthn / PassKeys]
-      operationId: verifyWebAuthnAuth
-      summary: Verify PassKey authentication
+      operationId: webauthnAuthOptionsForEmail
+      summary: "Options for signing in with a passkey"
       description: |
-        Submit the assertion response from `navigator.credentials.get()` to
-        complete PassKey authentication. On success, returns access and refresh
-        tokens.
+        No sign-in needed. Send `email` as JSON (POST) to limit the choice to one account.
+      security: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email: {type: string, format: email}
+      responses:
+        "200":
+          description: "`{success, options}` for navigator.credentials.get()"
+        "429":
+          description: "Too many requests"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: "Server error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 
-        **Note:** This endpoint is outside the `/api/v1` prefix.
-        Full URL: `https://signulo.id/api/webauthn/auth-verify`
+  /webauthn/auth-verify:
+    servers:
+      - url: https://signula.id/api
+        description: Production
+      - url: https://beta.signula.id/api
+        description: Beta / Staging
+      - url: https://alpha.signula.id/api
+        description: Alpha / Development
+    post:
+      tags: [WebAuthn / PassKeys]
+      operationId: webauthnAuthVerify
+      summary: "Sign in with a passkey"
+      description: |
+        Starts a browser session. `requiresMFA` means a second step on the website.
+      security: []
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              description: "The PublicKeyCredential response from navigator.credentials.get()"
+              required: [credential]
               properties:
-                id:
-                  type: string
-                rawId:
-                  type: string
-                type:
-                  type: string
-                  example: "public-key"
-                response:
-                  type: object
-                  properties:
-                    authenticatorData:
-                      type: string
-                    clientDataJSON:
-                      type: string
-                    signature:
-                      type: string
-                    userHandle:
-                      type: string
+                credential: {type: object, description: "id, rawId, type and response from the browser, binary values as base64"}
       responses:
         "200":
-          description: Authentication successful
+          description: "`{success, message, requiresMFA, redirectUrl}`"
+        "400":
+          description: "Missing credential"
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/LoginSuccessResponse"
-        "400":
-          description: Invalid assertion
+                $ref: "#/components/schemas/ErrorResponse"
         "401":
-          description: Authentication failed
+          description: "Verification failed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: "Sign-in is not available for this account"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: "Too many requests"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: "Server error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 
   # ==========================================================================
   # USAGE & BILLING
@@ -3762,87 +3720,116 @@ paths:
     post:
       tags: [Usage & Billing]
       operationId: recordUsage
-      summary: Record a usage event
+      summary: "Record usage for a user"
       description: |
-        Record a single usage metric event (e.g. API call, storage consumed).
-        Requires API key authentication (partner scope).
+        Partner API key required.
       security:
-        - apiKeyAuth: []
+        - APIKeyAuth: []
+        - APIKeyQuery: []
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [metric_code, quantity]
+              required: [user_id, metric_code, quantity]
               properties:
-                metric_code:
-                  type: string
-                  example: "api_calls"
-                  description: Code identifying the usage metric
-                quantity:
-                  type: number
-                  example: 1
-                  description: Amount of usage to record
-                user_id:
-                  type: integer
-                  description: User ID (defaults to authenticated user)
-                metadata:
-                  type: object
-                  description: Optional metadata for the usage event
+                user_id: {type: integer}
+                metric_code: {type: string, maxLength: 100}
+                quantity: {type: number, minimum: 0}
+                metadata: {type: object, nullable: true}
       responses:
         "201":
-          description: Usage recorded successfully
+          description: Recorded
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/SuccessResponse"
-        "400":
-          description: Invalid metric code or quantity
+                type: object
+                properties:
+                  success: {type: boolean}
+                  message: {type: string}
+                  data:
+                    type: object
+                    properties:
+                      record_id: {type: integer}
+                      user_id: {type: integer}
+                      metric_code: {type: string}
+                      quantity: {type: number}
+                  meta: {$ref: "#/components/schemas/Meta"}
         "401":
-          description: Authentication required
+          description: "Missing or invalid API key"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: "This key may not record usage for that user"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          $ref: "#/components/responses/ValidationError"
         "429":
-          description: Rate limited
+          $ref: "#/components/responses/RateLimited"
 
   /usage/batch:
     post:
       tags: [Usage & Billing]
       operationId: recordBatchUsage
-      summary: Record multiple usage events
+      summary: "Record several items for one user"
       description: |
-        Record multiple usage metric events in a single request.
-        Accepts an array of usage records for efficient batch processing.
+        Partner API key required. At most `usage.max_batch_size` items (default 100).
       security:
-        - apiKeyAuth: []
+        - APIKeyAuth: []
+        - APIKeyQuery: []
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [records]
+              required: [user_id, items]
               properties:
-                records:
-                  type: array
-                  items:
-                    type: object
-                    required: [metric_code, quantity]
-                    properties:
-                      metric_code:
-                        type: string
-                      quantity:
-                        type: number
-                      user_id:
-                        type: integer
-                      metadata:
-                        type: object
+                user_id: {type: integer}
+                items: {type: array, items: {type: object, required: [metric_code, quantity], properties: {metric_code: {type: string}, quantity: {type: number, minimum: 0}, metadata: {type: object, nullable: true}}}}
       responses:
         "201":
-          description: Batch recorded successfully
+          description: Recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: {type: boolean}
+                  message: {type: string}
+                  data:
+                    type: object
+                    properties:
+                      user_id: {type: integer}
+                      items_recorded: {type: integer}
+                      result: {}
+                  meta: {$ref: "#/components/schemas/Meta"}
         "400":
-          description: Invalid request body
+          description: "Empty or too large"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "401":
-          description: Authentication required
+          description: "Missing or invalid API key"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: "This key may not record usage for that user"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          $ref: "#/components/responses/ValidationError"
 
   /usage/current:
     get:
@@ -3853,7 +3840,7 @@ paths:
         Returns aggregated usage for the current billing period,
         broken down by metric.
       security:
-        - bearerAuth: []
+        - BearerAuth: []
       responses:
         "200":
           description: Current usage data
@@ -3899,35 +3886,16 @@ paths:
       description: |
         Returns historical usage data with optional date range and metric filters.
       security:
-        - bearerAuth: []
+        - BearerAuth: []
       parameters:
-        - name: start_date
+        - name: limit
           in: query
-          schema:
-            type: string
-            format: date
-          description: Start date (YYYY-MM-DD)
-        - name: end_date
+          required: false
+          schema: {type: integer, default: 12, minimum: 1, maximum: 100}
+        - name: offset
           in: query
-          schema:
-            type: string
-            format: date
-          description: End date (YYYY-MM-DD)
-        - name: metric_code
-          in: query
-          schema:
-            type: string
-          description: Filter by metric code
-        - name: page
-          in: query
-          schema:
-            type: integer
-            default: 1
-        - name: per_page
-          in: query
-          schema:
-            type: integer
-            default: 50
+          required: false
+          schema: {type: integer, default: 0, minimum: 0}
       responses:
         "200":
           description: Usage history data
@@ -3944,7 +3912,7 @@ paths:
         based on current usage rates and trends. For hybrid billing,
         shows both raw usage cost and capped amount.
       security:
-        - bearerAuth: []
+        - BearerAuth: []
       responses:
         "200":
           description: Projected cost data
@@ -3984,18 +3952,16 @@ paths:
       description: |
         Returns past billing period summaries with costs, caps, and status.
       security:
-        - bearerAuth: []
+        - BearerAuth: []
       parameters:
-        - name: status
+        - name: limit
           in: query
-          schema:
-            type: string
-            enum: [pending, invoiced, paid, void]
-        - name: page
+          required: false
+          schema: {type: integer, default: 12, minimum: 1, maximum: 100}
+        - name: offset
           in: query
-          schema:
-            type: integer
-            default: 1
+          required: false
+          schema: {type: integer, default: 0, minimum: 0}
       responses:
         "200":
           description: Billing summaries
@@ -4010,7 +3976,7 @@ paths:
       description: |
         Returns all active usage metrics (e.g. api_calls, storage_gb, emails_sent).
       security:
-        - bearerAuth: []
+        - BearerAuth: []
       responses:
         "200":
           description: List of metrics
@@ -4044,31 +4010,59 @@ paths:
     put:
       tags: [Usage & Billing]
       operationId: changeBillingMode
-      summary: Change billing mode
+      summary: "Change how a subscription is billed"
       description: |
-        Switch the billing mode for the authenticated user's subscription.
-        Available modes: `fixed` (standard tier price), `usage` (pay per use),
-        `hybrid` (usage-based with tier cap).
+        The subscription must be your own.
       security:
-        - bearerAuth: []
+        - BearerAuth: []
+        - SessionCookie: []
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [billing_mode]
+              required: [subscription_id, mode]
               properties:
-                billing_mode:
-                  type: string
-                  enum: [fixed, usage, hybrid]
+                subscription_id: {type: integer}
+                mode: {type: string, enum: [fixed, usage, hybrid]}
       responses:
         "200":
-          description: Billing mode updated
-        "400":
-          description: Invalid billing mode or tier does not support usage billing
+          description: Changed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: {type: boolean}
+                  message: {type: string}
+                  data:
+                    type: object
+                    properties:
+                      subscription_id: {type: integer}
+                      mode: {type: string}
+                      result: {}
+                  meta: {$ref: "#/components/schemas/Meta"}
         "401":
-          description: Authentication required
+          description: "Not signed in"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: "Not your subscription"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: "No such subscription"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          $ref: "#/components/responses/ValidationError"
 
   # ==========================================================================
   # SUBSCRIPTION TIERS
@@ -4099,7 +4093,7 @@ paths:
         headers and rows, returns the formatted file. CSV exports are handled
         client-side and do not use this endpoint.
       security:
-        - bearerAuth: []
+        - BearerAuth: []
       requestBody:
         required: true
         content:
@@ -4158,7 +4152,7 @@ paths:
         After authorization, data is exported and the user is redirected to the
         created document.
       security:
-        - bearerAuth: []
+        - BearerAuth: []
       parameters:
         - name: format
           in: query
@@ -4193,6 +4187,13 @@ paths:
   # ==========================================================================
 
   /.well-known/jwks.json:
+    servers:
+      - url: https://signula.id
+        description: Production
+      - url: https://beta.signula.id
+        description: Beta / Staging
+      - url: https://alpha.signula.id
+        description: Alpha / Development
     get:
       tags: [JWT Auth]
       operationId: getJwks
@@ -4216,7 +4217,7 @@ paths:
 
         **Verifying a token (example with `firebase/php-jwt`):**
         ```php
-        $jwks = json_decode(file_get_contents('https://signulo.id/.well-known/jwks.json'), true);
+        $jwks = json_decode(file_get_contents('https://signula.id/.well-known/jwks.json'), true);
         $keySet = Firebase\JWT\JWK::parseKeySet($jwks);
         $claims = Firebase\JWT\JWT::decode($accessToken, $keySet);
         ```
@@ -4263,6 +4264,13 @@ paths:
   # ==========================================================================
 
   /oauth/authorize-idp:
+    servers:
+      - url: https://signula.id
+        description: Production
+      - url: https://beta.signula.id
+        description: Beta / Staging
+      - url: https://alpha.signula.id
+        description: Alpha / Development
     get:
       tags: [OIDC Provider]
       operationId: oidcAuthorize
@@ -4434,6 +4442,13 @@ paths:
                 type: string
 
   /oauth/token:
+    servers:
+      - url: https://signula.id
+        description: Production
+      - url: https://beta.signula.id
+        description: Beta / Staging
+      - url: https://alpha.signula.id
+        description: Alpha / Development
     post:
       tags: [OIDC Provider]
       operationId: oidcToken
@@ -4539,6 +4554,13 @@ paths:
           $ref: "#/components/responses/OidcRateLimited"
 
   /oauth/userinfo:
+    servers:
+      - url: https://signula.id
+        description: Production
+      - url: https://beta.signula.id
+        description: Beta / Staging
+      - url: https://alpha.signula.id
+        description: Alpha / Development
     get:
       tags: [OIDC Provider]
       operationId: oidcUserInfoGet
@@ -4620,6 +4642,13 @@ paths:
                 $ref: "#/components/schemas/OAuthErrorResponse"
 
   /oauth/revoke:
+    servers:
+      - url: https://signula.id
+        description: Production
+      - url: https://beta.signula.id
+        description: Beta / Staging
+      - url: https://alpha.signula.id
+        description: Alpha / Development
     post:
       tags: [OIDC Provider]
       operationId: oidcRevoke
@@ -4694,6 +4723,13 @@ paths:
           $ref: "#/components/responses/OidcRateLimited"
 
   /.well-known/openid-configuration:
+    servers:
+      - url: https://signula.id
+        description: Production
+      - url: https://beta.signula.id
+        description: Beta / Staging
+      - url: https://alpha.signula.id
+        description: Alpha / Development
     get:
       tags: [OIDC Provider]
       operationId: getOidcDiscovery

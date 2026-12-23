@@ -22,10 +22,17 @@
     Allow from all
 </IfModule>
 
-# 2️⃣ Disable inherited rewriting inside this directory so index.php is served
-#    directly for /.well-known/jwks.json (no .php-append / dot-file rules run).
+# 2️⃣ Serve index.php at the address clients ask for (no trailing slash),
+#    without redirecting first. This replaces the site-wide rewrite rules here,
+#    so no .php-append or dot-file rule runs.
+<IfModule mod_dir.c>
+    DirectorySlash Off
+</IfModule>
 <IfModule mod_rewrite.c>
-    RewriteEngine Off
+    RewriteEngine On
+    RewriteOptions AllowNoSlash
+    RewriteCond %{REQUEST_URI} "^/\.well-known/jwks\.json/?$"
+    RewriteRule ^ /.well-known/jwks.json/index.php [L]
 </IfModule>
 
 # 3️⃣ Serve index.php for the bare directory URL.

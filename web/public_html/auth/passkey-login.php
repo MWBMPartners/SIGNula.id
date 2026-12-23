@@ -175,7 +175,7 @@ async function loginWithPassKey() {
         // Step 1: Get authentication options from server
         showStatus('info', '📡 Contacting server...');
 
-        const optionsResponse = await fetch('/api/webauthn/auth-options.php', {
+        const optionsResponse = await fetch('/api/webauthn/auth-options', {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json'
@@ -233,7 +233,7 @@ async function loginWithPassKey() {
         // Step 5: Send to server for verification
         showStatus('info', '✅ Verifying authentication...');
 
-        const verifyResponse = await fetch('/api/webauthn/auth-verify.php', {
+        const verifyResponse = await fetch('/api/webauthn/auth-verify', {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json'
