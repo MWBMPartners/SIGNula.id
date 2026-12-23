@@ -934,6 +934,34 @@ class Auth
     }
 
     /**
+     * Would the account still have a way to sign in after unlinking a social
+     * account? A password, another linked social account or a passkey that is
+     * still active counts. Every unlink route must ask this first.
+     *
+     * @param int      $userID    The account
+     * @param string   $provider  Provider being unlinked
+     * @param int|null $accountID Only this one link is being removed; null
+     *                            means every link to that provider
+     */
+    public static function canUnlinkSocialAccount(int $userID, string $provider, ?int $accountID = null): bool
+    {
+        if (self::getPasswordHash($userID) !== '') {
+            return true;
+        }
+
+        [$others, $value, $type] = $accountID === null
+            ? ['provider <> ?', $provider, 's']
+            : ['oauthAccountID <> ?', $accountID, 'i'];
+
+        return Database::fetchOne(
+            "SELECT 1 AS other FROM tblOAuthAccounts WHERE userID = ? AND {$others}
+             UNION SELECT 1 FROM tblWebAuthnCredentials WHERE userID = ? AND isActive = 1 LIMIT 1",
+            [$userID, $value, $userID],
+            "i{$type}i"
+        ) !== null;
+    }
+
+    /**
      * The stored password hash, or '' when the account has none.
      * getCurrentUser() leaves it out on purpose, so pages that must check the
      * current password ask for it here.

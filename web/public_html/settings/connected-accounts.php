@@ -72,6 +72,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new Exception('Account not found or does not belong to you');
             }
 
+            // 🚪 Never remove the only way into the account
+            if (!Auth::canUnlinkSocialAccount((int) $userID, $provider, (int) $existing['oauthAccountID'])) {
+                throw new Exception('Set a password or add another sign-in method before unlinking this account.');
+            }
+
             // 🗑️ Delete linked account
             $query = "DELETE FROM tblOAuthAccounts WHERE oauthAccountID = ?";
             $result = Database::query($query, [$existing['oauthAccountID']], 'i');

@@ -217,7 +217,7 @@ class OAuthController extends BaseController
 
         try {
             // 🔒 Prevent unlinking if it's the only login method
-            if (!$this->canUnlinkProvider($user['userID'], $provider)) {
+            if (!Auth::canUnlinkSocialAccount((int) $user['userID'], $provider)) {
                 $this->error('Cannot unlink your only login method. Set a password first.', Response::HTTP_FORBIDDEN);
                 return;
             }
@@ -294,55 +294,6 @@ class OAuthController extends BaseController
         } catch (Exception $e) {
             ErrorLogger::log($e);
             $this->error('Failed to set primary account', Response::HTTP_INTERNAL_ERROR);
-        }
-    }
-
-    /**
-     * 🔒 Check if user can unlink provider
-     *
-     * @param int $userId User ID
-     * @param string $provider Provider to unlink
-     * @return bool True if can unlink
-     */
-    private function canUnlinkProvider(int $userId, string $provider): bool
-    {
-        try {
-            // Get user
-            $userQuery = "SELECT * FROM tblUsers WHERE userID = ?";
-            $result = Database::query($userQuery, [$userId], 'i');
-            $user = $result ? $result->fetch_assoc() : null;
-
-            if (!$user) {
-                return false;
-            }
-
-            // Has password?
-            $hasPassword = !empty($user['passwordHash']);
-
-            // Has PassKey?
-            $passkeyQuery = "SELECT COUNT(*) as count FROM tblWebAuthnCredentials WHERE userID = ?";
-            $result = Database::query($passkeyQuery, [$userId], 'i');
-            $hasPassKey = false;
-
-            if ($result && $row = $result->fetch_assoc()) {
-                $hasPassKey = $row['count'] > 0;
-            }
-
-            // Count other OAuth accounts
-            $oauthQuery = "SELECT COUNT(*) as count FROM tblOAuthAccounts WHERE userID = ? AND provider != ?";
-            $result = Database::query($oauthQuery, [$userId, $provider], 'is');
-            $otherOAuthCount = 0;
-
-            if ($result && $row = $result->fetch_assoc()) {
-                $otherOAuthCount = $row['count'];
-            }
-
-            // Can unlink if has password, PassKey, or other OAuth accounts
-            return $hasPassword || $hasPassKey || $otherOAuthCount > 0;
-
-        } catch (Exception $e) {
-            ErrorLogger::log($e);
-            return false;
         }
     }
 }

@@ -150,13 +150,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                     if (empty($provider)) {
                         $error = 'Provider not specified.';
-                    } elseif (Auth::getPasswordHash((int) $user['userID']) === ''
-                        && Database::fetchOne(
-                            "SELECT 1 AS other FROM tblOAuthAccounts WHERE userID = ? AND provider != ?
-                             UNION SELECT 1 FROM tblWebAuthnCredentials WHERE userID = ? LIMIT 1",
-                            [$user['userID'], $provider, $user['userID']],
-                            'isi'
-                        ) === null) {
+                    } elseif (!Auth::canUnlinkSocialAccount((int) $user['userID'], $provider)) {
                         // Do not remove the only way into the account
                         $error = 'Set a password or add another sign-in method before unlinking this account.';
                     } else {
