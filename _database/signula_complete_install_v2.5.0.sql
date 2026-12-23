@@ -4861,6 +4861,14 @@ VALUES
     ('mfa.email_otp.as_fallback', '0', 'boolean', 'authentication', FALSE,
      'Off (default): an emailed code is accepted only for accounts that use email as an MFA method. On: any account with MFA may use one instead.');
 
+-- 🚦 OAuth token endpoint limits (also migration 056)
+INSERT IGNORE INTO `tblSettings`
+    (`settingKey`, `settingValue`, `settingType`, `settingCategory`, `isSensitive`, `description`)
+VALUES
+    ('oauth.rate_limit.window_seconds', '900', 'integer', 'oauth', FALSE, 'Rate-limit window (seconds) for /oauth/token'),
+    ('oauth.rate_limit.token_per_ip', '600', 'integer', 'oauth', FALSE, 'Max /oauth/token requests per IP address per window'),
+    ('oauth.rate_limit.token_per_client', '600', 'integer', 'oauth', FALSE, 'Max /oauth/token requests per client ID per window');
+
 -- ============================================================================
 -- ✅ INSTALLATION COMPLETE (v2.5.0-beta)
 -- ============================================================================
