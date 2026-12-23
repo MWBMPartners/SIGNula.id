@@ -69,13 +69,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             INSERT INTO tblSupportTickets (
                 userID, email, name, subject, description, category, priority,
                 relatedProduct, relatedURL, errorMessage, browserInfo,
-                ipAddress, userAgent, referrer
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ipAddress, userAgent, referrer, ticketNumber, slaDeadline
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                      DATE_ADD(NOW(), INTERVAL ? HOUR))
         ";
+
+        // Made here, not left to the database trigger: on shared hosting the
+        // trigger often cannot be created (see SqlScript).
+        $prefix = 'SIGN-' . gmdate('Y') . '-';
+        $numberStmt = $mysqli->prepare(
+            'SELECT COALESCE(MAX(CAST(SUBSTRING(ticketNumber, -5) AS UNSIGNED)), 0) + 1 AS n
+               FROM tblSupportTickets WHERE ticketNumber LIKE ?'
+        );
+        $like = $prefix . '%';
+        $numberStmt->bind_param('s', $like);
+        $numberStmt->execute();
+        $newNumber = $prefix . str_pad((string) $numberStmt->get_result()->fetch_assoc()['n'], 5, '0', STR_PAD_LEFT);
+        $numberStmt->close();
+        $slaHours = ['Urgent' => 4, 'High' => 24, 'Low' => 72][ucfirst((string) $priority)] ?? 48;
         
         $insertStmt = $mysqli->prepare($insertQuery);
         $insertStmt->bind_param(
-            'isssssssssssss',
+            'issssssssssssssi',
             $_SESSION['user_id'],
             $user['email'],
             $user['displayName'],
@@ -89,7 +104,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $browserInfo,
             $ipAddress,
             $userAgent,
-            $referrer
+            $referrer,
+            $newNumber,
+            $slaHours
         );
 
         if ($insertStmt->execute()) {

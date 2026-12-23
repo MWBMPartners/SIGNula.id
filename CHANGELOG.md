@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Installer (#94)
+
+- The install script and migrations no longer create or select a database; they
+  install into the one the installer (or the command line) was given.
+- Triggers and scheduled events the database user may not create (usual on
+  shared hosting) are left out with a note instead of stopping the install.
+  Support ticket numbers and response deadlines are now set by the application.
+- The installer cannot be completed while database changes are missing.
+
 ### Security and sign-in fixes (migrations 051-060)
 
 - Public forms no longer fail with an error, and their rate limits now apply.

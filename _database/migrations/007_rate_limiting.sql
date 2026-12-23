@@ -16,7 +16,6 @@
 -- =====================================================
 
 -- Use the signula database
-USE signula;
 
 -- =====================================================
 -- 1. Rate Limits Tracking Table
@@ -145,8 +144,8 @@ AND blockedUntil < DATE_SUB(NOW(), INTERVAL 7 DAY);
 
 -- Verify tables created
 SELECT 'Rate limit tables created successfully' as Status,
-    (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'signula' AND table_name = 'tblRateLimits') as tblRateLimits_exists,
-    (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'signula' AND table_name = 'tblRateLimitConfig') as tblRateLimitConfig_exists;
+    (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'tblRateLimits') as tblRateLimits_exists,
+    (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'tblRateLimitConfig') as tblRateLimitConfig_exists;
 
 -- Verify default configurations inserted
 SELECT 'Default rate limit configs' as Status, COUNT(*) as ConfigCount FROM tblRateLimitConfig;

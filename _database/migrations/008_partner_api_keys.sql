@@ -16,7 +16,6 @@
 -- =====================================================
 
 -- Use the signula database
-USE signula;
 
 -- =====================================================
 -- 1. Partners Table
@@ -266,10 +265,10 @@ ON DUPLICATE KEY UPDATE partnerName = partnerName;
 
 -- Verify tables created
 SELECT 'API key tables created successfully' as Status,
-    (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'signula' AND table_name = 'tblPartners') as tblPartners_exists,
-    (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'signula' AND table_name = 'tblAPIKeys') as tblAPIKeys_exists,
-    (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'signula' AND table_name = 'tblAPIKeyUsage') as tblAPIKeyUsage_exists,
-    (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'signula' AND table_name = 'tblAPIKeyAudit') as tblAPIKeyAudit_exists;
+    (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'tblPartners') as tblPartners_exists,
+    (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'tblAPIKeys') as tblAPIKeys_exists,
+    (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'tblAPIKeyUsage') as tblAPIKeyUsage_exists,
+    (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'tblAPIKeyAudit') as tblAPIKeyAudit_exists;
 
 -- Verify settings added
 SELECT 'API key settings' as Status, COUNT(*) as SettingsCount FROM tblSettings WHERE settingKey LIKE 'api_keys.%';

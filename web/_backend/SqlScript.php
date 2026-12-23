@@ -16,6 +16,12 @@
  * database the connection is already using (shared hosting often gives the
  * database a name other than "signula").
  *
+ * Triggers and scheduled events need extra database rights that shared hosting
+ * often does not give (with binary logging on, MySQL refuses a trigger from a
+ * user without SUPER). Those two kinds of statement, and only those, are
+ * skipped with a note instead of stopping the whole install. Nothing in the
+ * application may depend on a trigger or event having been created.
+ *
  * No SIGNULA_INIT guard: the installer loads this before the app is set up.
  *
  * @package SIGNula
@@ -100,29 +106,53 @@ final class SqlScript
         return $statements;
     }
 
+    /** MySQL error numbers that mean "you are not allowed to create this" */
+    private const NO_RIGHT = [1044, 1142, 1227, 1419];
+
     /**
-     * Run every statement in a script, stopping at the first failure.
+     * Run every script statement, stopping at the first failure.
      *
+     * @param string[]|null $skipped Filled with a note for each trigger or event
+     *                               the database user was not allowed to create
      * @return int Statements run
      * @throws RuntimeException when a statement fails
      */
-    public static function run(mysqli $conn, string $sql): int
+    public static function run(mysqli $conn, string $sql, ?array &$skipped = null): int
     {
+        $skipped = [];
         $count = 0;
         foreach (self::statements($sql) as $statement) {
-            // multi_query so that every result of a CALL is read
-            $ok = $conn->multi_query($statement);
-            while ($ok) {
-                if ($result = $conn->store_result()) {
-                    $result->free();
+            $error = '';
+            $errno = 0;
+            try {
+                // multi_query so that every result of a CALL is read
+                $ok = $conn->multi_query($statement);
+                while ($ok) {
+                    if ($result = $conn->store_result()) {
+                        $result->free();
+                    }
+                    if (!$conn->more_results()) {
+                        break;
+                    }
+                    $ok = $conn->next_result();
                 }
-                if (!$conn->more_results()) {
-                    break;
+                if (!$ok || $conn->errno) {
+                    $error = $conn->error;
+                    $errno = $conn->errno;
                 }
-                $ok = $conn->next_result();
+            } catch (mysqli_sql_exception $e) {
+                // The application connection reports errors as exceptions
+                $error = $e->getMessage();
+                $errno = $e->getCode();
             }
-            if (!$ok || $conn->errno) {
-                throw new RuntimeException('SQL Error: ' . $conn->error);
+
+            if ($errno !== 0 || $error !== '') {
+                if (in_array($errno, self::NO_RIGHT, true)
+                    && preg_match('/^CREATE\s+(DEFINER\s*=\s*\S+\s+)?(TRIGGER|EVENT)\s+(IF\s+NOT\s+EXISTS\s+)?`?(\w+)/i', $statement, $m)) {
+                    $skipped[] = strtolower($m[2]) . ' ' . $m[4];
+                    continue;
+                }
+                throw new RuntimeException('SQL Error: ' . $error);
             }
             $count++;
         }

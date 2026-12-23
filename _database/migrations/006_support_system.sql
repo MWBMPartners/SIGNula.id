@@ -15,7 +15,6 @@
 -- Author: SIGNula Development Team
 -- ============================================
 
-USE signula;
 
 -- ============================================
 -- Table: tblSupportTickets

@@ -366,12 +366,15 @@ cd SIGNula.id
 
 Use the comprehensive installation script that includes everything through v2.2.3-beta:
 
+The easiest way is the web installer (`/install/`), which also runs the migrations.
+By hand, load the script into a database that already exists (it does not create
+or select one), then run the upgrade wizard (`/install/upgrade.php`):
+
 ```bash
-# Single command installs complete database with all features
-mysql -u your_username -p < _database/signula_complete_install_v2.2.3.sql
+mysql -u your_username -p your_database < _database/signula_complete_install_v2.5.0.sql
 ```
 
-This creates the `signula` database with:
+The script provides:
 - ✅ Core authentication system & MFA
 - ✅ OAuth integration (Google, Microsoft, Apple, etc.)
 - ✅ Email system with templates, tracking, campaigns
