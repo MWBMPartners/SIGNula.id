@@ -909,6 +909,27 @@ class Auth
     }
 
     /**
+     * Cancel every link and code already emailed to this account. Called when
+     * the address changes: whoever reads the old inbox must not be able to
+     * confirm the new address, reset the password or sign in.
+     */
+    public static function voidEmailedTokens(int $userID): void
+    {
+        Database::query(
+            "UPDATE tblVerificationTokens SET isUsed = TRUE, usedAt = NOW()
+             WHERE userID = ? AND tokenType IN ('email_verification', 'password_reset', 'email_otp')
+               AND isUsed = FALSE",
+            [$userID],
+            'i'
+        );
+        Database::query(
+            "UPDATE tblPasswordlessTokens SET isUsed = 1, used = 1 WHERE userID = ? AND isUsed = 0",
+            [$userID],
+            'i'
+        );
+    }
+
+    /**
      * The stored password hash, or '' when the account has none.
      * getCurrentUser() leaves it out on purpose, so pages that must check the
      * current password ask for it here.

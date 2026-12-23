@@ -258,9 +258,11 @@ class AuthController extends BaseController
         try {
             // Tokens are stored the same way the website stores them
             $tokenRecord = Database::fetchOne(
-                "SELECT tokenID, userID FROM tblVerificationTokens
-                 WHERE token = ? AND tokenType = 'email_verification'
-                   AND isUsed = FALSE AND expiresAt > NOW()",
+                // The link only counts for the address it was sent to
+                "SELECT t.tokenID, t.userID FROM tblVerificationTokens t
+                 JOIN tblUsers u ON u.userID = t.userID AND u.email = t.email AND u.deletedAt IS NULL
+                 WHERE t.token = ? AND t.tokenType = 'email_verification'
+                   AND t.isUsed = FALSE AND t.expiresAt > NOW()",
                 [(string) $token],
                 's'
             );

@@ -87,12 +87,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             $verificationCode = strtoupper(substr(bin2hex(random_bytes(3)), 0, 6));
                             $expiryMinutes = getSetting('security.email_verification_expiry_minutes', 1440); // 24 hours
 
-                            // Store verification token
+                            // Store the token with the address it is for
+                            Auth::voidEmailedTokens((int) $user['userID']);
                             Database::query(
-                                "INSERT INTO tblVerificationTokens (userID, token, tokenType, code, expiresAt)
-                                 VALUES (?, ?, 'email_verification', ?, DATE_ADD(NOW(), INTERVAL ? MINUTE))",
-                                [$user['userID'], $verificationToken, $verificationCode, $expiryMinutes],
-                                'issi'
+                                "INSERT INTO tblVerificationTokens (userID, token, tokenType, email, code, expiresAt)
+                                 VALUES (?, ?, 'email_verification', ?, ?, DATE_ADD(NOW(), INTERVAL ? MINUTE))",
+                                [$user['userID'], $verificationToken, $newEmail, $verificationCode, $expiryMinutes],
+                                'isssi'
                             );
 
                             $baseURL = getSetting('url.base', 'https://signula.id');

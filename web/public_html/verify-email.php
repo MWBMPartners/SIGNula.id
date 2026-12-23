@@ -27,11 +27,13 @@ if (!empty($token)) {
     try {
         // 🔍 Lookup verification token
         $tokenData = Database::fetchOne(
-            "SELECT * FROM tblVerificationTokens
-             WHERE token = ?
-             AND tokenType = 'email_verification'
-             AND isUsed = FALSE
-             AND expiresAt > NOW()",
+            // The link only counts for the address it was sent to
+            "SELECT t.tokenID, t.userID FROM tblVerificationTokens t
+             JOIN tblUsers u ON u.userID = t.userID AND u.email = t.email AND u.deletedAt IS NULL
+             WHERE t.token = ?
+             AND t.tokenType = 'email_verification'
+             AND t.isUsed = FALSE
+             AND t.expiresAt > NOW()",
             [$token],
             's'
         );
@@ -45,7 +47,8 @@ if (!empty($token)) {
             // ✅ Mark email as verified
             Database::query(
                 "UPDATE tblUsers
-                 SET emailVerified = TRUE, emailVerifiedAt = NOW(), accountStatus = 'active'
+                 SET emailVerified = TRUE, emailVerifiedAt = NOW(),
+                     accountStatus = IF(accountStatus = 'pending', 'active', accountStatus)
                  WHERE userID = ?",
                 [$tokenData['userID']],
                 'i'
@@ -123,7 +126,7 @@ $pageTitle = 'Email Verification - SIGNula';
                         <i class="fas fa-check-circle"></i>
                     </div>
                     <h1>Email Verified!</h1>
-                    <p>Your account is now active</p>
+                    <p>Your email address is confirmed</p>
                 <?php else: ?>
                     <div class="auth-logo" style="color: var(--danger-color);">
                         <i class="fas fa-exclamation-circle"></i>

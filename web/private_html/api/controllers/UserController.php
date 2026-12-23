@@ -555,13 +555,8 @@ class UserController extends BaseController
                 'si'
             );
 
-            // A link already sent to the old address must not verify the new one
-            Database::query(
-                "UPDATE tblVerificationTokens SET isUsed = TRUE, usedAt = NOW()
-                 WHERE userID = ? AND tokenType = 'email_verification' AND isUsed = FALSE",
-                [$user['userID']],
-                'i'
-            );
+            // Links already sent to the old address must stop working
+            Auth::voidEmailedTokens((int) $user['userID']);
 
             // Same token and email as the website's profile page
             $token = SecurityUtils::generateToken();
