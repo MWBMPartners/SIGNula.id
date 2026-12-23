@@ -1,0 +1,123 @@
+<?php
+/**
+ * ============================================================================
+ * 🧪 Auth::signIn() — the one sign-in path
+ * ============================================================================
+ *
+ * Passkey, emailed-link and social sign-in call Auth::signIn(). These tests
+ * prove it creates a real session, asks for MFA, and refuses locked,
+ * suspended and deleted accounts; and that an emailed link works once.
+ *
+ * @package SIGNula\Tests\Integration\Auth
+ */
+
+namespace SIGNula\Tests\Integration\Auth;
+
+use SIGNula\Tests\DatabaseTestCase;
+use ReflectionClass;
+
+requireSource('_config/database.php');
+requireSource('private_html/security/SecurityUtils.php');
+requireSource('private_html/security/TOTP.php');
+requireSource('private_html/security/MFA.php');
+requireSource('private_html/utils/ActivityLogger.php');
+requireSource('private_html/utils/ErrorLogger.php');
+requireSource('private_html/auth/Organization.php');
+requireSource('private_html/auth/Auth.php');
+requireSource('private_html/email/EmailService.php');
+requireSource('private_html/auth/PasswordlessLoginHandler.php');
+
+class AuthSignInPathTest extends DatabaseTestCase
+{
+    protected array $truncateTables = [
+        'tblUsers', 'tblActivityLog', 'tblUserSessions', 'tblUserMFA',
+        'tblPasswordlessTokens',
+    ];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $_SESSION = [];
+        $prop = (new ReflectionClass(\Auth::class))->getProperty('currentUserID');
+        $prop->setAccessible(true);
+        $prop->setValue(null, null);
+        \Auth::$currentUser = null;
+    }
+
+    private function user(string $status = 'active', array $extra = []): int
+    {
+        return $this->insertRecord('tblUsers', array_merge([
+            'userUUID' => self::generateTestUuid(),
+            'email' => random_email('signin_path'),
+            'username' => 'signin_' . uniqid(),
+            'displayName' => 'Sign In Path',
+            'accountStatus' => $status,
+            'emailVerified' => 1,
+            'createdAt' => date('Y-m-d H:i:s'),
+        ], $extra));
+    }
+
+    public function testCreatesAResolvableSession(): void
+    {
+        $userID = $this->user();
+
+        $result = \Auth::signIn($userID);
+
+        $this->assertTrue($result['success'], $result['message']);
+        $this->assertFalse($result['requiresMFA']);
+        $this->assertSame($userID, \Auth::getCurrentUserID());
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('blockedStatuses')]
+    public function testRefusesBlockedAccounts(string $status): void
+    {
+        $userID = $this->user($status);
+
+        $result = \Auth::signIn($userID);
+
+        $this->assertFalse($result['success']);
+        $this->assertArrayNotHasKey('session_token', $_SESSION);
+        $this->assertFalse(\Auth::loginOAuth($userID), 'the post-MFA route must refuse too');
+    }
+
+    public static function blockedStatuses(): array
+    {
+        return [['locked'], ['suspended'], ['deleted']];
+    }
+
+    public function testAsksForMfaBeforeCreatingASession(): void
+    {
+        $userID = $this->user();
+        $this->insertRecord('tblUserMFA', [
+            'userID' => $userID, 'mfaType' => 'totp', 'mfaEnabled' => 1,
+            'mfaSecret' => 'x', 'isVerified' => 1,
+        ]);
+
+        $result = \Auth::signIn($userID, false, 'https://evil.example/');
+
+        $this->assertTrue($result['requiresMFA']);
+        $this->assertSame($userID, $_SESSION['mfa_user_id']);
+        $this->assertArrayNotHasKey('user_id', $_SESSION);
+        $this->assertArrayNotHasKey('userID', $_SESSION);
+        $this->assertSame('/dashboard', $_SESSION['redirect_after_login']);
+    }
+
+    public function testEmailedLinkWorksExactlyOnce(): void
+    {
+        $userID = $this->user();
+        $token = bin2hex(random_bytes(32));
+        $this->insertRecord('tblPasswordlessTokens', [
+            'userID' => $userID, 'email' => 'x@example.test',
+            'token' => hash('sha256', $token), 'tokenHash' => hash('sha256', $token),
+            'expiresAt' => date('Y-m-d H:i:s', time() + 900),
+        ]);
+        $handler = new \PasswordlessLoginHandler();
+
+        $first = $handler->verifyLoginToken($token);
+        $second = $handler->verifyLoginToken($token);
+
+        $this->assertTrue($first['success'], $first['error'] ?? '');
+        $this->assertSame($userID, (int) $first['userID']);
+        $this->assertFalse($second['success']);
+    }
+}

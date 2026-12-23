@@ -361,85 +361,9 @@ class Auth
                 );
             }
 
-            // 🔐 Check if MFA is enabled for this user
-            $mfaEnabled = MFA::isEnabled($user['userID']);
-
-            if ($mfaEnabled) {
-                // 🍪 Check if device is trusted (skip MFA for trusted devices)
-                $deviceTrusted = MFA::isDeviceTrusted($user['userID']);
-
-                if (!$deviceTrusted) {
-                    // 🔐 MFA verification required
-                    // Store user ID and metadata in session for MFA verification
-                    $_SESSION['mfa_user_id'] = $user['userID'];
-                    $_SESSION['mfa_required'] = true;
-                    $_SESSION['mfa_remember_me'] = $rememberMe;
-                    // 🔒 B-057: sanitize the caller-supplied ?redirect= BEFORE it is
-                    //    ever stored in the session — an unvalidated value here would
-                    //    let an attacker craft a login link that open-redirects the
-                    //    victim to an external site once MFA verification completes
-                    //    (see mfa/verify.php's consume-time defensive re-sanitize too).
-                    //    sanitizeRedirectUrl() (web/_config/config.php) only accepts a
-                    //    single leading '/' relative path; anything else (absolute,
-                    //    protocol-relative, non-HTTP scheme) is replaced by the fallback.
-                    //    🛡️ Guard against a crafted non-scalar `redirect[]=` query param —
-                    //    sanitizeRedirectUrl()'s `string $url` parameter would otherwise
-                    //    TypeError on an array (this file has no strict_types coercion
-                    //    fallback to lean on), turning a crafted URL into a 500.
-                    $requestedRedirect = isset($_GET['redirect']) && is_scalar($_GET['redirect'])
-                        ? (string) $_GET['redirect']
-                        : '/dashboard';
-                    $_SESSION['redirect_after_login'] = sanitizeRedirectUrl($requestedRedirect);
-
-                    // 📝 Log MFA challenge
-                    ActivityLogger::log($user['userID'], 'mfa_challenge_issued', 'auth', 'info',
-                        'MFA verification required for login');
-
-                    return [
-                        'success' => true,
-                        'userID' => $user['userID'],
-                        'message' => 'MFA verification required',
-                        'requiresMFA' => true
-                    ];
-                } else {
-                    // ✅ Device is trusted - skip MFA
-                    ActivityLogger::log($user['userID'], 'mfa_skipped_trusted_device', 'auth', 'info',
-                        'MFA skipped for trusted device');
-                }
-            }
-
-            // ✅ Complete login (no MFA required) — completeLogin() creates the
-            // tblUserSessions row + populates $_SESSION. If it fails (e.g. a DB
-            // error), NO session exists, so we must NOT report success back to
-            // the caller (B-055: this used to be ignored, producing a phantom
-            // "success" with no working session).
-            $sessionCreated = self::completeLogin($user['userID'], $rememberMe);
-
-            if ($sessionCreated !== true) {
-                // 📝 Log the failure for security/support auditing, matching the
-                // ActivityLogger convention used by the other failure branches
-                // in this method above.
-                ActivityLogger::log($user['userID'], 'login_failed', 'auth', 'error',
-                    'Login failed: completeLogin() could not establish a session');
-
-                ErrorLogger::logError('Warning',
-                    'completeLogin() returned false after successful credential check for userID ' . $user['userID'],
-                    __FILE__, __LINE__);
-
-                return [
-                    'success' => false,
-                    'userID' => null,
-                    'message' => 'Login failed. Please try again later.',
-                    'requiresMFA' => false
-                ];
-            }
-
-            return [
-                'success' => true,
-                'userID' => $user['userID'],
-                'message' => 'Login successful',
-                'requiresMFA' => false
-            ];
+            // 🔐 Password accepted. MFA, account status and session creation are
+            //    shared with every other way of signing in — see signIn().
+            return self::signIn((int) $user['userID'], $rememberMe, $_GET['redirect'] ?? '/dashboard');
 
         } catch (Exception $e) {
             ErrorLogger::logError('Exception', $e->getMessage(), $e->getFile(), $e->getLine());
@@ -451,6 +375,124 @@ class Auth
                 'requiresMFA' => false
             ];
         }
+    }
+
+    // ========================================================================
+    // 🚪 THE ONE SIGN-IN PATH
+    // ========================================================================
+
+    /**
+     * 🚪 Sign in a user whose first factor has already been checked
+     *
+     * Password, passkey, emailed link and social sign-in all end here, so that
+     * none of them can skip the account-status check or multi-factor
+     * authentication. The CALLER must already have proved who the user is.
+     *
+     * When MFA applies (and this device is not trusted) no session is created:
+     * the pending state is stored and the caller must send the browser to
+     * /mfa/verify.
+     *
+     * @param int   $userID     The proven user
+     * @param bool  $rememberMe Whether to set the persistent cookie
+     * @param mixed $redirect   Where to go after MFA (sanitised here)
+     *
+     * @return array{success: bool, userID: int|null, message: string, requiresMFA: bool}
+     */
+    public static function signIn(int $userID, bool $rememberMe = false, mixed $redirect = '/dashboard'): array
+    {
+        $failed = static fn (string $message): array => [
+            'success' => false,
+            'userID' => null,
+            'message' => $message,
+            'requiresMFA' => false
+        ];
+
+        $blocked = self::accountBlockReason($userID);
+        if ($blocked !== null) {
+            ActivityLogger::log($userID, 'login_blocked', 'security', 'warning',
+                'Sign-in refused: ' . $blocked);
+
+            return $failed($blocked);
+        }
+
+        if (MFA::isEnabled($userID)) {
+            // 🍪 Check if device is trusted (skip MFA for trusted devices)
+            if (!MFA::isDeviceTrusted($userID)) {
+                // A new session id for the pending state (session fixation).
+                if (session_status() === PHP_SESSION_ACTIVE && !headers_sent()) {
+                    session_regenerate_id(true);
+                }
+
+                $_SESSION['mfa_user_id'] = $userID;
+                $_SESSION['mfa_required'] = true;
+                $_SESSION['mfa_remember_me'] = $rememberMe;
+                // Sanitised BEFORE it is stored (mfa/verify.php sanitises again).
+                $_SESSION['redirect_after_login'] = sanitizeRedirectUrl($redirect);
+
+                ActivityLogger::log($userID, 'mfa_challenge_issued', 'auth', 'info',
+                    'MFA verification required for login');
+
+                return [
+                    'success' => true,
+                    'userID' => $userID,
+                    'message' => 'MFA verification required',
+                    'requiresMFA' => true
+                ];
+            }
+
+            ActivityLogger::log($userID, 'mfa_skipped_trusted_device', 'auth', 'info',
+                'MFA skipped for trusted device');
+        }
+
+        // completeLogin() creates the tblUserSessions row. If it fails there is
+        // no session, so success must not be reported.
+        if (self::completeLogin($userID, $rememberMe) !== true) {
+            ActivityLogger::log($userID, 'login_failed', 'auth', 'error',
+                'Login failed: completeLogin() could not establish a session');
+
+            ErrorLogger::logError('Warning',
+                'completeLogin() returned false after successful credential check for userID ' . $userID,
+                __FILE__, __LINE__);
+
+            return $failed('Login failed. Please try again later.');
+        }
+
+        return [
+            'success' => true,
+            'userID' => $userID,
+            'message' => 'Login successful',
+            'requiresMFA' => false
+        ];
+    }
+
+    /**
+     * ⛔ Why this account may not sign in, or null if it may
+     *
+     * 'pending' accounts may sign in; unverified e-mail is handled afterwards
+     * by requireAuth().
+     *
+     * @param int $userID User ID
+     * @return string|null Message to show, or null
+     */
+    private static function accountBlockReason(int $userID): ?string
+    {
+        $user = Database::fetchOne(
+            "SELECT accountStatus FROM tblUsers WHERE userID = ? AND deletedAt IS NULL",
+            [$userID],
+            'i'
+        );
+
+        if (!$user || $user['accountStatus'] === 'deleted') {
+            return 'This account is not available.';
+        }
+        if ($user['accountStatus'] === 'locked') {
+            return 'Account is locked. Please contact support.';
+        }
+        if ($user['accountStatus'] === 'suspended') {
+            return 'Account is suspended. Please contact support.';
+        }
+
+        return null;
     }
 
     /**
@@ -465,6 +507,12 @@ class Auth
     private static function completeLogin(int $userID, bool $rememberMe = false): bool
     {
         try {
+            // ⛔ Re-checked here because MFA completion arrives by this route:
+            //    the account may have been suspended since the first factor.
+            if (self::accountBlockReason($userID) !== null) {
+                return false;
+            }
+
             // 🔄 Reset failed login attempts
             Database::query(
                 "UPDATE tblUsers SET failedLoginAttempts = 0, lastFailedLogin = NULL WHERE userID = ?",
@@ -575,10 +623,11 @@ class Auth
     }
 
     /**
-     * 🔑 Complete OAuth Login
+     * 🔑 Create the session after a second factor
      *
-     * Public wrapper around completeLogin() for use by the OAuth callback handler.
-     * Creates a session for a user who has been authenticated via an OAuth provider.
+     * Public wrapper around completeLogin(), used by mfa/verify.php once the
+     * second factor has passed. A FIRST factor (including a social provider)
+     * must go through signIn() instead, which applies MFA.
      *
      * @param int  $userID     The authenticated user's ID
      * @param bool $rememberMe Whether to set a persistent remember-me cookie

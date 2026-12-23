@@ -29,7 +29,7 @@ $error = null;
 $processing = false;
 
 // 🔍 Get token from URL
-$token = $_GET['token'] ?? '';
+$token = is_string($_GET['token'] ?? null) ? $_GET['token'] : '';
 
 if (empty($token)) {
     $error = 'Invalid login link. Please request a new one.';
@@ -43,14 +43,17 @@ if (empty($token)) {
         if ($result['success']) {
             // ✅ Token valid - log in the user
             if (isset($result['userID'])) {
-                // 🔐 Create session
-                $_SESSION['userID'] = $result['userID'];
-                $_SESSION['loginMethod'] = 'passwordless';
-                $_SESSION['loginTime'] = time();
+                // 🔐 The emailed link is only the first step: account status,
+                //    MFA and the real session come from the shared sign-in path.
+                $signIn = Auth::signIn((int) $result['userID'], false, '/dashboard');
 
-                // 🔄 Redirect to dashboard
-                header('Location: /dashboard');
-                exit;
+                if ($signIn['success']) {
+                    header('Location: ' . ($signIn['requiresMFA'] ? '/mfa/verify' : '/dashboard'));
+                    exit;
+                }
+
+                $error = $signIn['message'];
+                $processing = false;
             }
 
             // Handle special actions (like completing registration)

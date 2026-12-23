@@ -62,16 +62,31 @@ try {
     $result = $handler->verifyAuthentication($credentialData);
 
     if ($result['success']) {
-        // 🔐 Create session
-        $_SESSION['userID'] = $result['userID'];
-        $_SESSION['loginMethod'] = 'webauthn';
-        $_SESSION['loginTime'] = time();
+        // 🔐 A verified passkey is only the first step: account status, MFA and
+        //    the real session all come from the shared sign-in path.
+        $signIn = Auth::signIn((int) $result['userID'], false, '/dashboard');
 
-        echo json_encode([
-            'success' => true,
-            'message' => 'Authentication successful',
-            'redirectUrl' => '/dashboard'
-        ]);
+        if ($signIn['success']) {
+            echo json_encode([
+                'success' => true,
+                'message' => $signIn['requiresMFA'] ? $signIn['message'] : 'Authentication successful',
+                'requiresMFA' => $signIn['requiresMFA'],
+                'redirectUrl' => $signIn['requiresMFA'] ? '/mfa/verify' : '/dashboard'
+            ]);
+        } else {
+            http_response_code(403);
+            echo json_encode([
+                'success' => false,
+                'error' => $signIn['message'],
+                'message' => $signIn['message'],
+                'errors' => [$signIn['message']],
+                'meta' => [
+                    'timestamp' => gmdate('c'),
+                    'version' => 'v1',
+                    'request_id' => bin2hex(random_bytes(16)),
+                ],
+            ]);
+        }
     } else {
         http_response_code(401);
         // 🛡️ CAP-API Bucket B (#1): $result is the handler's own

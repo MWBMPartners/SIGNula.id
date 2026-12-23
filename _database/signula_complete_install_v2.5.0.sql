@@ -361,11 +361,18 @@ CREATE TABLE IF NOT EXISTS `tblWebAuthnChallenges` (
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `tblPasswordlessTokens` (
     `tokenID` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY COMMENT 'Token identifier',
-    `userID` BIGINT UNSIGNED NOT NULL COMMENT 'Reference to tblUsers',
+    `userID` BIGINT UNSIGNED NULL COMMENT 'Reference to tblUsers (NULL before registration)',
+    `email` VARCHAR(255) NOT NULL DEFAULT '' COMMENT 'Email address the link was sent to',
     `token` VARCHAR(64) NOT NULL COMMENT 'SHA-256 hashed token',
-    `selector` VARCHAR(32) NOT NULL COMMENT 'Token selector for lookup',
+    `tokenHash` VARCHAR(255) NOT NULL DEFAULT '' COMMENT 'Hashed token used for lookup',
+    `selector` VARCHAR(32) NULL COMMENT 'Unused; kept for older installations',
+    `purpose` ENUM('login', 'register', 'verify') NOT NULL DEFAULT 'login' COMMENT 'Token purpose',
     `expiresAt` DATETIME NOT NULL COMMENT 'Token expiration (typically 15-30 minutes)',
-    `used` BOOLEAN NOT NULL DEFAULT FALSE COMMENT 'Whether token has been used',
+    `validityMinutes` INT UNSIGNED NOT NULL DEFAULT 15 COMMENT 'Validity period in minutes',
+    `used` BOOLEAN NOT NULL DEFAULT FALSE COMMENT 'Unused; kept for older installations',
+    `isUsed` TINYINT(1) NOT NULL DEFAULT 0 COMMENT 'Token has been used',
+    `usedAt` DATETIME NULL COMMENT 'When token was used',
+    `attemptCount` INT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'Number of verification attempts',
     `ipAddress` VARCHAR(45) NULL COMMENT 'IP address of request',
     `userAgent` TEXT NULL COMMENT 'User agent of request',
     `createdAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'Token creation timestamp',
@@ -373,9 +380,11 @@ CREATE TABLE IF NOT EXISTS `tblPasswordlessTokens` (
     FOREIGN KEY (`userID`) REFERENCES `tblUsers`(`userID`) ON DELETE CASCADE ON UPDATE CASCADE,
     UNIQUE KEY `uq_selector` (`selector`),
     INDEX `idx_token` (`token`),
+    INDEX `idx_tokenHash` (`tokenHash`),
+    INDEX `idx_email` (`email`),
     INDEX `idx_userID` (`userID`),
     INDEX `idx_expiresAt` (`expiresAt`),
-    INDEX `idx_used` (`used`)
+    INDEX `idx_isUsed` (`isUsed`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Passwordless magic link tokens';
 
 -- ----------------------------------------------------------------------------
