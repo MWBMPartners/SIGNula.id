@@ -141,7 +141,7 @@ $pageTitle = 'Set Up Multi-Factor Authentication';
           integrity="sha512-DTOQO9RWCH3ppGqcWaEA1BIZOC6xxalwEsw9c2QQeAIftl+Vegovlnee1c9QX4TctnWMn13TZye+giMm8e2LwA==" crossorigin="anonymous">
 
     <!-- 🎨 Custom CSS -->
-    <link rel="stylesheet" href="../assets/css/style.css">
+    <link rel="stylesheet" href="/assets/css/main.css">
 
     <style>
         /* 🎨 MFA Setup specific styles */
@@ -245,7 +245,12 @@ $pageTitle = 'Set Up Multi-Factor Authentication';
 <body>
 
 <!-- 🔝 Navigation -->
-<?php require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'navigation.php'; ?>
+<nav class="navbar navbar-dark bg-primary no-print">
+    <div class="container">
+        <a class="navbar-brand" href="/dashboard"><i class="fas fa-shield-alt me-2"></i>SIGNula</a>
+        <a class="nav-link text-white" href="/security">Security settings</a>
+    </div>
+</nav>
 
 <main class="container my-5">
     <div class="setup-wizard">
