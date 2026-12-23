@@ -97,7 +97,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 // 🔒 Verify current password against stored Argon2id hash
                 // @see https://www.php.net/manual/en/function.password-verify.php
-                if (!password_verify($password, Auth::getPasswordHash((int) $user['userID']))) {
+                $check = Auth::confirmPassword((int) $user['userID'], $password);
+                if (!$check['success']) {
                     // 📊 Log failed password verification attempt for security auditing
                     ActivityLogger::log(
                         $userID,
@@ -111,7 +112,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         ]
                     );
 
-                    $message = 'Incorrect password. Please try again.';
+                    $message = $check['message'];
                     $messageType = 'danger';
                     break;
                 }

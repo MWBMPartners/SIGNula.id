@@ -921,6 +921,44 @@ class Auth
     }
 
     /**
+     * 🔐 Ask a signed-in person for their password again.
+     *
+     * Every "type your password to continue" step must use this rather than
+     * password_verify(): wrong answers count towards the same temporary
+     * lock-out as the sign-in page, so a borrowed session or app token cannot
+     * be used to guess the password without limit.
+     *
+     * @return array{success: bool, message: string}
+     */
+    public static function confirmPassword(int $userID, string $password): array
+    {
+        $user = Database::fetchOne(
+            "SELECT passwordHash, TIMESTAMPDIFF(SECOND, NOW(), lockedUntil) AS lockedSeconds
+             FROM tblUsers WHERE userID = ? AND deletedAt IS NULL",
+            [$userID],
+            'i'
+        );
+
+        if ($user && (int) $user['lockedSeconds'] > 0) {
+            $minutes = (int) ceil($user['lockedSeconds'] / 60);
+            return ['success' => false,
+                'message' => "Too many wrong passwords. Try again in {$minutes} minutes."];
+        }
+
+        if (!$user || empty($user['passwordHash'])
+            || !SecurityUtils::verifyPassword($password, $user['passwordHash'])) {
+            if ($user) {
+                self::handleFailedLogin($userID);
+            }
+            return ['success' => false, 'message' => 'Password is incorrect.'];
+        }
+
+        Database::query("UPDATE tblUsers SET failedLoginAttempts = 0 WHERE userID = ?", [$userID], 'i');
+
+        return ['success' => true, 'message' => ''];
+    }
+
+    /**
      * 👥 Get Current User Data
      *
      * 🐛 B-053 fix (HIGH): the SELECT below previously omitted the 4 admin/
@@ -1180,8 +1218,9 @@ class Auth
                 return ['success' => false, 'message' => 'User not found.'];
             }
 
-            // ✅ Verify current password
-            if (!password_verify($currentPassword, $user['passwordHash'])) {
+            // ✅ Verify current password (counted and limited)
+            $check = self::confirmPassword($userID, $currentPassword);
+            if (!$check['success']) {
                 // 📝 Log failed attempt
                 if (class_exists('ActivityLogger')) {
                     ActivityLogger::log(
@@ -1192,7 +1231,7 @@ class Auth
                         'Incorrect current password provided during password change'
                     );
                 }
-                return ['success' => false, 'message' => 'Current password is incorrect.'];
+                return ['success' => false, 'message' => $check['message']];
             }
 
             // 🔒 Validate new password strength

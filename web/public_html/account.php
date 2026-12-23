@@ -61,8 +61,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                     if (!$newEmail) {
                         $error = 'Please enter a valid email address.';
-                    } elseif (!SecurityUtils::verifyPassword($password, Auth::getPasswordHash((int) $user['userID']))) {
-                        $error = 'Current password is incorrect.';
+                    } else if (!($check = Auth::confirmPassword((int) $user['userID'], $password))['success']) {
+                        $error = $check['message'];
                     } else {
                         // Check if email already exists
                         $existingEmail = Database::fetchOne(
@@ -130,8 +130,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $newPassword = $_POST['new_password'] ?? '';
                     $confirmPassword = $_POST['confirm_password'] ?? '';
 
-                    if (!SecurityUtils::verifyPassword($currentPassword, Auth::getPasswordHash((int) $user['userID']))) {
-                        $error = 'Current password is incorrect.';
+                    $check = Auth::confirmPassword((int) $user['userID'], $currentPassword);
+                    if (!$check['success']) {
+                        $error = $check['message'];
                     } elseif ($newPassword !== $confirmPassword) {
                         $error = 'New passwords do not match.';
                     } else {

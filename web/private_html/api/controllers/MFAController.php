@@ -58,8 +58,9 @@ class MFAController extends BaseController
                 return;
             }
 
-            if (!password_verify($data['password'], (string) $user['passwordHash'])) {
-                $this->error('Password is incorrect', Response::HTTP_UNAUTHORIZED);
+            $check = Auth::confirmPassword((int) $user['userID'], (string) $data['password']);
+            if (!$check['success']) {
+                $this->error($check['message'], Response::HTTP_UNAUTHORIZED);
                 return;
             }
 
@@ -124,8 +125,9 @@ class MFAController extends BaseController
                 return;
             }
 
-            if (!password_verify($data['password'], (string) $user['passwordHash'])) {
-                $this->error('Password is incorrect', Response::HTTP_UNAUTHORIZED);
+            $check = Auth::confirmPassword((int) $user['userID'], (string) $data['password']);
+            if (!$check['success']) {
+                $this->error($check['message'], Response::HTTP_UNAUTHORIZED);
                 return;
             }
 
@@ -426,8 +428,9 @@ class MFAController extends BaseController
 
         try {
             // 🔍 Verify password
-            if (!password_verify($data['password'], (string) $user['passwordHash'])) {
-                $this->error('Password is incorrect', Response::HTTP_UNAUTHORIZED);
+            $check = Auth::confirmPassword((int) $user['userID'], (string) $data['password']);
+            if (!$check['success']) {
+                $this->error($check['message'], Response::HTTP_UNAUTHORIZED);
                 return;
             }
 

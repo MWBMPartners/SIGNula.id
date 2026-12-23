@@ -67,7 +67,8 @@ class AccountManager
             }
 
             // 🔐 Verify password
-            if (!password_verify($password, $user['passwordHash'])) {
+            $check = Auth::confirmPassword($userID, $password);
+            if (!$check['success']) {
                 if (class_exists('ActivityLogger')) {
                     // 🐛 B-066: ActivityLogger::log()'s real signature has no
                     // $activityResult/$activityDetails params — mapped to
@@ -432,7 +433,8 @@ class AccountManager
             }
 
             // 🔐 Verify password
-            if (!password_verify($password, $user['passwordHash'])) {
+            $check = Auth::confirmPassword($userID, $password);
+            if (!$check['success']) {
                 return ['success' => false, 'message' => 'Incorrect password.', 'export_id' => null];
             }
 

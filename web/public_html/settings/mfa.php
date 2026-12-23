@@ -44,8 +44,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new Exception('Password is required to disable MFA');
             }
 
-            if (!password_verify($password, Auth::getPasswordHash((int) $userID))) {
-                throw new Exception('Incorrect password');
+            $check = Auth::confirmPassword((int) $userID, $password);
+            if (!$check['success']) {
+                throw new Exception($check['message']);
             }
 
             // Authenticator and backup codes are both rows in tblUserMFA

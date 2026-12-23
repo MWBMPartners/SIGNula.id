@@ -485,8 +485,9 @@ class UserController extends BaseController
 
         try {
             // 🔍 Verify current password
-            if (!password_verify($data['current_password'], (string) $user['passwordHash'])) {
-                $this->error('Current password is incorrect', Response::HTTP_UNAUTHORIZED);
+            $check = Auth::confirmPassword((int) $user['userID'], (string) $data['current_password']);
+            if (!$check['success']) {
+                $this->error($check['message'], Response::HTTP_UNAUTHORIZED);
                 return;
             }
 
@@ -540,8 +541,9 @@ class UserController extends BaseController
 
         try {
             // 🔍 Verify password
-            if (!password_verify($data['password'], (string) $user['passwordHash'])) {
-                $this->error('Password is incorrect', Response::HTTP_UNAUTHORIZED);
+            $check = Auth::confirmPassword((int) $user['userID'], (string) $data['password']);
+            if (!$check['success']) {
+                $this->error($check['message'], Response::HTTP_UNAUTHORIZED);
                 return;
             }
 
