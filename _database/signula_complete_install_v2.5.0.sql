@@ -4815,6 +4815,17 @@ VALUES
 -- ============================================================================
 
 -- ============================================================================
+-- 🔑 Session fingerprinting salt (see also migration 051)
+--    Starts blank; SessionGuard generates and encrypts it on first use.
+--    INSERT IGNORE so re-running never replaces a salt already in use.
+-- ============================================================================
+INSERT IGNORE INTO `tblSettings` (`settingKey`, `settingValue`, `settingType`, `settingCategory`, `isSensitive`, `description`)
+VALUES
+    ('security.session_fingerprinting.salt', '', 'encrypted', 'security', TRUE,
+        'Server-side salt for fingerprint hashing. Auto-generated on first use if empty. Changing this invalidates all existing sessions.');
+
+
+-- ============================================================================
 -- ✅ INSTALLATION COMPLETE (v2.5.0-beta)
 -- ============================================================================
 

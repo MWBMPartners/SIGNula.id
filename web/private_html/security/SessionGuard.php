@@ -387,35 +387,7 @@ class SessionGuard
 
             // 🗄️ Also try to persist via Database::query if the class is available
             if (class_exists('Database')) {
-                try {
-                    // 🐛 B-068a fix: tblSettings has NO `createdAt` column (real
-                    // columns: settingID, settingKey, settingValue, settingType,
-                    // settingCategory, isSensitive, isEditable, description,
-                    // defaultValue, validationRules, updatedAt, updatedBy — see
-                    // _database/signula_complete_install_v2.5.0.sql). The old
-                    // INSERT referenced `createdAt`, so every call threw
-                    // "Unknown column 'createdAt'" and the generated salt was
-                    // NEVER persisted — each new request regenerated a DIFFERENT
-                    // salt, so returning sessions always failed fingerprint
-                    // validation (session fingerprinting was effectively
-                    // non-functional). `settingCategory` is VARCHAR(100) NOT NULL
-                    // with NO default, so it must also be supplied explicitly or
-                    // the INSERT fails the same way for a different column.
-                    Database::query(
-                        "INSERT INTO tblSettings (settingKey, settingValue, settingType, settingCategory, isSensitive, description, updatedAt)
-                         VALUES (?, ?, 'string', 'security', 0, 'Auto-generated salt for session fingerprinting', NOW())
-                         ON DUPLICATE KEY UPDATE settingValue = ?, updatedAt = NOW()",
-                        [
-                            'security.session_fingerprinting.salt',
-                            $salt,
-                            $salt
-                        ],
-                        'sss'
-                    );
-                } catch (Exception $e) {
-                    // 📝 Log the failure but continue — the in-memory salt still works
-                    error_log('SessionGuard: Failed to persist fingerprinting salt: ' . $e->getMessage());
-                }
+                self::persistSalt($salt);
             }
         }
 
@@ -423,6 +395,56 @@ class SessionGuard
         self::$cachedSalt = $salt;
 
         return $salt;
+    }
+
+    /**
+     * 💾 Save a newly generated salt so that the NEXT request can read it back.
+     *
+     * The row is read by loadSettings(), which decrypts every value marked
+     * isSensitive. So the value and the flag must always agree. Writing plain
+     * text while the flag stayed at 1 made every later request fail to decrypt,
+     * generate a different salt, and end the session as a fingerprint mismatch.
+     * ON DUPLICATE KEY UPDATE therefore sets type and flag too, not just the value.
+     *
+     * If no encryption key is configured the salt is stored as plain text with
+     * isSensitive = 0: still stable, which matters more here than secrecy.
+     *
+     * @param string $salt The new salt (hex)
+     * @return void
+     */
+    private static function persistSalt(string $salt): void
+    {
+        $stored    = $salt;
+        $type      = 'string';
+        $sensitive = 0;
+
+        try {
+            if (class_exists('SecurityUtils')) {
+                $stored    = SecurityUtils::encrypt($salt);
+                $type      = 'encrypted';
+                $sensitive = 1;
+            }
+        } catch (\Throwable $e) {
+            error_log('SessionGuard: storing fingerprinting salt unencrypted: ' . $e->getMessage());
+        }
+
+        try {
+            // `settingCategory` is NOT NULL with no default, so it must be given.
+            Database::query(
+                "INSERT INTO tblSettings (settingKey, settingValue, settingType, settingCategory, isSensitive, description, updatedAt)
+                 VALUES (?, ?, ?, 'security', ?, 'Auto-generated salt for session fingerprinting', NOW())
+                 ON DUPLICATE KEY UPDATE settingValue = ?, settingType = ?, isSensitive = ?, updatedAt = NOW()",
+                [
+                    'security.session_fingerprinting.salt',
+                    $stored, $type, $sensitive,
+                    $stored, $type, $sensitive,
+                ],
+                'sssissi'
+            );
+        } catch (\Throwable $e) {
+            // 📝 Log the failure but continue — the in-memory salt still works
+            error_log('SessionGuard: Failed to persist fingerprinting salt: ' . $e->getMessage());
+        }
     }
 }
 
