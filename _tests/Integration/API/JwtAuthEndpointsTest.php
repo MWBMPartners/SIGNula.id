@@ -399,6 +399,7 @@ require_once \$base . 'api' . DIRECTORY_SEPARATOR . 'Router.php';
 require_once \$base . 'api' . DIRECTORY_SEPARATOR . 'Validator.php';
 require_once \$base . 'api' . DIRECTORY_SEPARATOR . 'BaseController.php';
 require_once \$base . 'api' . DIRECTORY_SEPARATOR . 'controllers' . DIRECTORY_SEPARATOR . 'JwtAuthController.php';
+require_once \$base . 'api' . DIRECTORY_SEPARATOR . 'controllers' . DIRECTORY_SEPARATOR . 'AuthController.php';
 
 if (session_status() === PHP_SESSION_NONE) { @session_start(); }
 
@@ -420,6 +421,7 @@ Response::setVersion('v1');
 \$router = new Router();
 \$router->group('/api/v1/auth', function(\$router) {
     \$router->post('/token',   'JwtAuthController@issueToken');
+    \$router->post('/login',   'AuthController@login');
     \$router->post('/refresh', 'JwtAuthController@refreshToken');
     \$router->post('/revoke',  'JwtAuthController@revokeToken');
 });
@@ -731,8 +733,7 @@ PHP;
         $this->db->query('DELETE FROM tblRateLimits');
         $this->setSettingCommitted('api.password_login.enabled', '0');
 
-        // (this harness only registers the /token routes; /login shares the check)
-        foreach (['/api/v1/auth/token'] as $path) {
+        foreach (['/api/v1/auth/token', '/api/v1/auth/login'] as $path) {
             $response = $this->decode($this->httpRequest('POST', $path, [
                 'email'    => $user['email'],
                 'password' => 'anything',
