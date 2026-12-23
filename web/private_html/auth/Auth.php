@@ -493,6 +493,8 @@ class Auth
      * address is verified. Microsoft, Facebook and the rest never link this
      * way, because their answer does not reliably prove who owns the address.
      * An account that is blocked, or that uses MFA, is never linked unasked.
+     * Nor is one whose own e-mail address was never verified: anyone can
+     * register with somebody else's address and wait for them to arrive.
      *
      * @param string $provider      Provider key
      * @param mixed  $emailVerified The provider's claim (bool, or "true"/"false")
@@ -504,6 +506,8 @@ class Auth
             && in_array($provider, ['google', 'apple'], true)
             && filter_var($emailVerified, FILTER_VALIDATE_BOOLEAN)
             && self::accountBlockReason($userID) === null
+            && (int) (Database::fetchOne("SELECT emailVerified FROM tblUsers WHERE userID = ?",
+                [$userID], 'i')['emailVerified'] ?? 0) === 1
             && !MFA::isEnabled($userID);
     }
 

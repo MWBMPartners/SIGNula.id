@@ -125,6 +125,19 @@ class AuthSignInPathTest extends DatabaseTestCase
         setTestSetting('auth.social.auto_link_verified_email', false);
     }
 
+    public function testSocialAutoLinkNeedsTheExistingAccountsEmailToBeVerified(): void
+    {
+        setTestSetting('auth.social.auto_link_verified_email', true);
+        // Anyone can register an account with somebody else's address
+        $userID = $this->user('active', ['emailVerified' => 0]);
+
+        $this->assertFalse(\Auth::mayAutoLinkSocialAccount('google', true, $userID));
+
+        $this->db->query("UPDATE tblUsers SET emailVerified = 1 WHERE userID = {$userID}");
+        $this->assertTrue(\Auth::mayAutoLinkSocialAccount('google', true, $userID));
+        setTestSetting('auth.social.auto_link_verified_email', false);
+    }
+
     public function testSecondFactorAttemptsAreLimitedPerAccount(): void
     {
         setTestSetting('mfa.verify.max_attempts', 3);
