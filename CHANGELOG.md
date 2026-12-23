@@ -9,6 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security and sign-in fixes (migrations 051-059)
+
+- Public forms no longer fail with an error, and their rate limits now apply.
+- Session fingerprinting salt stays the same between requests.
+- Redirects after sign-in can only point to this site.
+- Passkey, emailed-link and social sign-in create a real session and apply the
+  same account-status and MFA checks as password sign-in.
+- A social sign-in matching an existing email asks the person to sign in first
+  (setting `auth.social.auto_link_verified_email`, off; Google and Apple only).
+- Second-factor attempts are limited; authenticator codes work once; emailed
+  codes are accepted (fallback for other methods: `mfa.email_otp.as_fallback`, off).
+- The OAuth token endpoint has its own limits (`oauth.rate_limit.*`).
+- Confirmation, password-reset and sign-in email templates added.
+- PHP runs in UTC, matching the database.
+- Changing or resetting a password signs apps out.
+- Wrong passwords lock password sign-in for 15 minutes, doubling on repeats,
+  instead of locking the account.
+- Apps can no longer send a password to the API (`api.password_login.enabled`, off).
+- Removed a public test page.
+
 ### Added
 
 - **SAML 2.0 Identity-Provider — dormant foundation (G-001 Phase B, #100).**
