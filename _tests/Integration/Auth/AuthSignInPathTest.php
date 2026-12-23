@@ -31,7 +31,7 @@ class AuthSignInPathTest extends DatabaseTestCase
 {
     protected array $truncateTables = [
         'tblUsers', 'tblActivityLog', 'tblUserSessions', 'tblUserMFA',
-        'tblPasswordlessTokens',
+        'tblPasswordlessTokens', 'tblMFAAttempts',
     ];
 
     protected function setUp(): void
@@ -123,6 +123,35 @@ class AuthSignInPathTest extends DatabaseTestCase
         ]);
         $this->assertFalse($may('google'), 'never for an account that uses MFA');
         setTestSetting('auth.social.auto_link_verified_email', false);
+    }
+
+    public function testSecondFactorAttemptsAreLimitedPerAccount(): void
+    {
+        setTestSetting('mfa.verify.max_attempts', 3);
+        $userID = $this->user();
+
+        foreach ([true, true, true, false, false] as $expected) {
+            $this->assertSame($expected, \MFA::registerCodeAttempt($userID));
+        }
+
+        \MFA::clearCodeAttempts($userID);
+        $this->assertTrue(\MFA::registerCodeAttempt($userID));
+    }
+
+    public function testAnAuthenticatorCodeIsAcceptedOnlyOnce(): void
+    {
+        $userID = $this->user();
+        $secret = \TOTP::generateSecret();
+        $this->insertRecord('tblUserMFA', [
+            'userID' => $userID, 'mfaType' => 'totp', 'mfaEnabled' => 1,
+            'mfaSecret' => \SecurityUtils::encrypt($secret), 'isVerified' => 1,
+        ]);
+        $code = \TOTP::generateCode($secret);
+
+        $this->assertTrue(\MFA::verifyTOTP($userID, $code));
+        $this->assertFalse(\MFA::verifyTOTP($userID, $code));
+        $this->assertFalse(\MFA::verifyTOTP($userID, \TOTP::generateCode($secret, time() - 30)),
+            'nor an older one');
     }
 
     public function testEmailedLinkWorksExactlyOnce(): void

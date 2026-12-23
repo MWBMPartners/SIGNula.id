@@ -241,6 +241,15 @@ class MFAController extends BaseController
                 return;
             }
 
+            // 🔢 The counter above is per challenge; this one is per account,
+            //    so signing in again does not give fresh guesses.
+            if (!MFA::registerCodeAttempt((int) $userId)) {
+                unset($_SESSION['mfa_pending']);
+                $this->error('Too many failed MFA attempts. Please wait and log in again.',
+                    Response::HTTP_TOO_MANY_REQUESTS);
+                return;
+            }
+
             // 🔍 Get MFA secret
             $query = "SELECT mfaSecret FROM tblUserMFA WHERE userID = ?";
             $result = Database::query($query, [$userId], 'i');
@@ -252,7 +261,8 @@ class MFAController extends BaseController
             }
 
             // ✅ Verify TOTP code
-            $isValid = $this->verifyTOTP($mfaData['mfaSecret'], $data['code']);
+            $step = $this->matchTotpStep($mfaData['mfaSecret'], $data['code']);
+            $isValid = $step !== null && MFA::consumeTotpStep((int) $userId, $step);
 
             if (!$isValid) {
                 // Try backup code
@@ -275,6 +285,8 @@ class MFAController extends BaseController
                 $this->error('Invalid MFA code', Response::HTTP_UNAUTHORIZED);
                 return;
             }
+
+            MFA::clearCodeAttempts((int) $userId);
 
             // ✅ Complete login
             $user = $this->getUserById($userId);
@@ -533,6 +545,14 @@ class MFAController extends BaseController
      */
     private function verifyTOTP(string $secret, string $code): bool
     {
+        return $this->matchTotpStep($secret, $code) !== null;
+    }
+
+    /**
+     * 🕐 The time step a TOTP code matches, or null when it is wrong
+     */
+    private function matchTotpStep(string $secret, string $code): ?int
+    {
         // Simple TOTP verification (30-second window, +/- 1 period tolerance)
         $timeStep = 30;
         $currentTime = time();
@@ -549,11 +569,11 @@ class MFAController extends BaseController
             ) % 1000000;
 
             if (str_pad($otp, 6, '0', STR_PAD_LEFT) === $code) {
-                return true;
+                return (int) $time;
             }
         }
 
-        return false;
+        return null;
     }
 
     /**
@@ -632,12 +652,12 @@ class MFAController extends BaseController
             if (password_verify($code, $row['codeHash'])) {
                 // Mark code as used
                 Database::query(
-                    "UPDATE tblMFABackupCodes SET usedAt = NOW() WHERE backupCodeID = ?",
+                    "UPDATE tblMFABackupCodes SET usedAt = NOW() WHERE backupCodeID = ? AND usedAt IS NULL",
                     [$row['backupCodeID']],
                     'i'
                 );
 
-                return true;
+                return Database::getAffectedRows() === 1;
             }
         }
 

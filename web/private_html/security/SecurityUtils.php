@@ -387,6 +387,14 @@ class SecurityUtils
             session_start();
         }
 
+        // Keep a recent token. Replacing it on every call broke every page
+        // with more than one form: only the last form's token still matched.
+        $current = $_SESSION['csrf_token'] ?? '';
+        if (is_string($current) && $current !== ''
+            && time() - (int) ($_SESSION['csrf_token_time'] ?? 0) < 1800) {
+            return $current;
+        }
+
         $token = bin2hex(random_bytes(self::CSRF_TOKEN_LENGTH));
         $_SESSION['csrf_token'] = $token;
         $_SESSION['csrf_token_time'] = time();

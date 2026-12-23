@@ -251,6 +251,7 @@ CREATE TABLE IF NOT EXISTS `tblUserMFA` (
     `backupCodes` TEXT NULL COMMENT 'Encrypted JSON array of backup recovery codes',
     `usedBackupCodes` TEXT NULL COMMENT 'JSON array of used backup codes',
     `pushToken` VARCHAR(255) NULL COMMENT 'Encrypted push notification token',
+    `lastTotpStep` BIGINT UNSIGNED NULL COMMENT 'Time step of the last authenticator code used',
     `lastUsedAt` DATETIME NULL COMMENT 'Last time this MFA method was used',
     `createdAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'MFA method creation timestamp',
     `updatedAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT 'Last update timestamp',
@@ -4840,6 +4841,18 @@ INSERT IGNORE INTO `tblSettings`
 VALUES
     ('auth.social.auto_link_verified_email', '0', 'boolean', 'authentication', FALSE,
      'Off (default): a social sign-in whose email matches an existing account must sign in to that account first, then link. On: Google and Apple link automatically when they say the email is verified (never for accounts using MFA). Microsoft and Facebook never link automatically.');
+
+-- 🔢 Second-factor attempt limit (also migration 054)
+CREATE TABLE IF NOT EXISTS `tblMFAAttempts` (
+    `userID` BIGINT UNSIGNED NOT NULL PRIMARY KEY COMMENT 'Account being guessed against',
+    `attempts` INT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'Code attempts in the current window',
+    `windowStart` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'When the window began'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Second-factor code attempts per account';
+INSERT IGNORE INTO `tblSettings`
+    (`settingKey`, `settingValue`, `settingType`, `settingCategory`, `isSensitive`, `description`)
+VALUES
+    ('mfa.verify.max_attempts', '5', 'integer', 'authentication', FALSE, 'Second-factor code attempts allowed per account in one window'),
+    ('mfa.verify.window_seconds', '900', 'integer', 'authentication', FALSE, 'Length of the second-factor attempt window, in seconds');
 
 -- ============================================================================
 -- ✅ INSTALLATION COMPLETE (v2.5.0-beta)

@@ -51,6 +51,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $trustDevice = isset($_POST['trust_device']);
                     $verified = false;
 
+                    // 🔢 Limited number of tries per account
+                    if (!MFA::registerCodeAttempt($userID)) {
+                        $error = 'Too many attempts. Please wait 15 minutes and sign in again.';
+                        ActivityLogger::log($userID, 'mfa_locked', 'security', 'warning',
+                            'Second-factor attempts exhausted');
+                        break;
+                    }
+
                     // Try TOTP first
                     if (MFA::verifyTOTP($userID, $code)) {
                         $verified = true;
@@ -71,6 +79,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
 
                     if ($verified) {
+                        MFA::clearCodeAttempts($userID);
+
                         // 🎉 MFA verification successful — retrieve remember-me preference
                         $rememberMe = $_SESSION['mfa_remember_me'] ?? false;
 

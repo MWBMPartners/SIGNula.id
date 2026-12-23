@@ -266,8 +266,9 @@ class MFA
             // 🔓 Decrypt secret
             $secret = SecurityUtils::decrypt($mfaData['mfaSecret']);
 
-            // ✅ Verify code
-            $isValid = TOTP::verifyCode($secret, $code);
+            // ✅ Verify code, and accept each one only once
+            $step = TOTP::matchTimeStep($secret, $code);
+            $isValid = $step !== null && self::consumeTotpStep($userID, $step);
 
             // 📊 Log verification attempt
             if ($isValid) {
@@ -284,6 +285,67 @@ class MFA
             error_log('TOTP verification error: ' . $e->getMessage());
             return false;
         }
+    }
+
+    // ========================================================================
+    // 🔢 ATTEMPT LIMIT AND SINGLE USE
+    // ========================================================================
+
+    /**
+     * 🔢 Count one code attempt and say whether it may be checked
+     *
+     * Counted per ACCOUNT, before the code is checked, so neither a new
+     * session nor many requests at once gets extra guesses. A successful
+     * sign-in clears the count.
+     *
+     * @return bool False when the account has used up its attempts
+     */
+    public static function registerCodeAttempt(int $userID): bool
+    {
+        $max = (int) getSetting('mfa.verify.max_attempts', 5);
+        $window = max(60, (int) getSetting('mfa.verify.window_seconds', 900));
+        if ($max <= 0) {
+            $max = 5; // a limit cannot be switched off by mistake
+        }
+
+        // attempts is assigned first, so it still sees the old windowStart.
+        Database::query(
+            "INSERT INTO tblMFAAttempts (userID, attempts, windowStart) VALUES (?, 1, NOW())
+             ON DUPLICATE KEY UPDATE
+                attempts = IF(windowStart < NOW() - INTERVAL ? SECOND, 1, attempts + 1),
+                windowStart = IF(attempts = 1, NOW(), windowStart)",
+            [$userID, $window],
+            'ii'
+        );
+
+        $row = Database::fetchOne("SELECT attempts FROM tblMFAAttempts WHERE userID = ?", [$userID], 'i');
+
+        return $row !== null && (int) $row['attempts'] <= $max;
+    }
+
+    /**
+     * 🧹 Forget the attempt count after a correct code
+     */
+    public static function clearCodeAttempts(int $userID): void
+    {
+        Database::query("DELETE FROM tblMFAAttempts WHERE userID = ?", [$userID], 'i');
+    }
+
+    /**
+     * 🎟️ Use up an authenticator time step
+     *
+     * @return bool False when this or a later code has already been used
+     */
+    public static function consumeTotpStep(int $userID, int $step): bool
+    {
+        Database::query(
+            "UPDATE tblUserMFA SET lastTotpStep = ?, lastUsedAt = NOW()
+             WHERE userID = ? AND mfaType = 'totp' AND (lastTotpStep IS NULL OR lastTotpStep < ?)",
+            [$step, $userID, $step],
+            'iii'
+        );
+
+        return Database::getAffectedRows() > 0;
     }
 
     // ========================================================================
@@ -392,10 +454,13 @@ class MFA
                 if (SecurityUtils::verifyPassword($code, $row['mfaSecret'])) {
                     // ✅ Code is valid - mark as used (disable it)
                     Database::query(
-                        "UPDATE tblUserMFA SET mfaEnabled = 0, updatedAt = NOW() WHERE mfaID = ?",
+                        "UPDATE tblUserMFA SET mfaEnabled = 0, updatedAt = NOW() WHERE mfaID = ? AND mfaEnabled = 1",
                         [$row['mfaID']],
                         'i'
                     );
+                    if (Database::getAffectedRows() !== 1) {
+                        return false; // another request used it first
+                    }
 
                     // 📊 Log usage
                     // 🔧 B-043: corrected arg order — category 'security', severity 'info'.
