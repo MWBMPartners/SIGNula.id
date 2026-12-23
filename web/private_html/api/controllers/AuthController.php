@@ -136,38 +136,20 @@ class AuthController extends BaseController
         $this->enforceLoginRateLimit($data['email']);
 
         try {
-            // 🔍 Find user by email
-            $query = "SELECT * FROM tblUsers WHERE email = ?";
-            $result = Database::query($query, [$data['email']], 's');
-            $user = $result ? $result->fetch_assoc() : null;
+            // Same checks as the website: account status, temporary lock,
+            // wrong-password counting and second factor
+            $result = Auth::login($data['email'], $data['password'], (bool) ($data['remember'] ?? false));
 
-            // ❌ Invalid credentials
-            if (!$user || !password_verify($data['password'], $user['passwordHash'])) {
-                // 📊 Log failed attempt
-                ActivityLogger::logGuest('login_failed', 'failed', 'Invalid credentials for ' . $data['email']);
-
-                sleep(1); // Prevent timing attacks
-                $this->unauthorized('Invalid email or password');
+            if (!$result['success']) {
+                $this->unauthorized($result['message']);
                 return;
             }
 
-            // 🚫 Check account status
-            if ($user['accountStatus'] !== 'active') {
-                ActivityLogger::log($user['userID'], 'login_failed', 'failed', 'Account not active');
-                $this->forbidden('Account is not active');
-                return;
-            }
-
-            // ✅ Check if MFA is required
-            if ($user['mfaEnabled']) {
-                // Generate MFA session token
+            if ($result['requiresMFA']) {
                 $mfaToken = bin2hex(random_bytes(32));
-                $mfaTokenHash = hash('sha256', $mfaToken);
-
-                // Store MFA session temporarily
                 $_SESSION['mfa_pending'] = [
-                    'user_id' => $user['userID'],
-                    'token' => $mfaTokenHash,
+                    'user_id' => $result['userID'],
+                    'token' => hash('sha256', $mfaToken),
                     'expires' => time() + 300, // 5 minutes
                 ];
 
@@ -179,26 +161,18 @@ class AuthController extends BaseController
                 return;
             }
 
-            // ✅ Create session
-            $sessionToken = $this->createUserSession($user['userID'], $data['remember'] ?? false);
-
-            // 📊 Update last login
-            Database::query(
-                "UPDATE tblUsers SET lastLoginAt = NOW() WHERE userID = ?",
-                [$user['userID']],
+            $user = Database::fetchOne(
+                "SELECT userID, email, displayName, username FROM tblUsers WHERE userID = ?",
+                [$result['userID']],
                 'i'
             );
 
-            // 📊 Log successful login
-            ActivityLogger::log($user['userID'], 'login', 'success', 'Login via API');
-
-            // ✅ Return success response
             $this->success([
                 'user_id' => $user['userID'],
                 'email' => $user['email'],
                 'display_name' => $user['displayName'],
                 'username' => $user['username'],
-                'session_token' => $sessionToken,
+                'session_token' => $_SESSION['session_token'] ?? null,
                 'requires_mfa' => false,
             ], 'Login successful');
 
@@ -605,48 +579,6 @@ class AuthController extends BaseController
         return false;
     }
 
-    /**
-     * 🎫 Create user session
-     *
-     * @param int $userId User ID
-     * @param bool $remember Remember me flag
-     * @return string Session token
-     */
-    private function createUserSession(int $userId, bool $remember = false): string
-    {
-        $sessionToken = bin2hex(random_bytes(32));
-        $lifetime = $remember ? 2592000 : (int) getSetting('security.session.lifetime', 3600); // 30 days or config
-        $expiresAt = date('Y-m-d H:i:s', time() + $lifetime);
-
-        $query = "
-            INSERT INTO tblUserSessions (
-                userID, sessionToken, ipAddress, userAgent, expiresAt, createdAt
-            ) VALUES (?, ?, ?, ?, ?, NOW())
-        ";
-
-        Database::query(
-            $query,
-            [
-                $userId,
-                hash('sha256', $sessionToken),
-                $_SERVER['REMOTE_ADDR'] ?? 'unknown',
-                $_SERVER['HTTP_USER_AGENT'] ?? 'unknown',
-                $expiresAt
-            ],
-            'issss'
-        );
-
-        // Set session variables
-        $_SESSION['user_id'] = $userId;
-        // 🐛 B-065: camelCase alias so a browser that authenticates through the
-        // API and then navigates to a settings/*.php page (which read
-        // `$_SESSION['userID']`) resolves the same user. Additive — the
-        // snake_case `user_id` every other reader uses is left untouched.
-        $_SESSION['userID'] = $userId;
-        $_SESSION['session_token'] = hash('sha256', $sessionToken);
-
-        return $sessionToken;
-    }
 }
 
 // ✅ AuthController loaded successfully

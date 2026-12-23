@@ -87,6 +87,9 @@ class UserController extends BaseController
             }
 
             // 🔢 Get additional stats
+            // tblUsers.mfaEnabled is not set by every enrolment route, so ask MFA
+            $profile['mfaEnabled'] = (int) MFA::isEnabled((int) $user['userID']);
+
             $stats = $this->getUserStats($user['userID']);
 
             $this->success([

@@ -829,7 +829,6 @@ components:
     MFAEnableRequest:
       type: object
       required:
-        - method
         - password
       properties:
         method:
@@ -842,6 +841,13 @@ components:
           format: password
           description: Current account password for verification
           example: "CurrentPass123!"
+        code:
+          type: string
+          description: >
+            Leave out on the first call to get a secret. Send the 6-digit code
+            from the authenticator app on the second call to switch MFA on;
+            backup codes are returned only then.
+          example: "123456"
 
     MFAEnableResponse:
       type: object
@@ -3149,7 +3155,9 @@ paths:
       operationId: enableMFA
       summary: Enable MFA
       description: |
-        Enable multi-factor authentication for the authenticated user.
+        Enable multi-factor authentication for the authenticated user, in two
+        calls: first with the password only (returns the secret), then with the
+        password and a code from the authenticator app (switches it on).
 
         For TOTP, the response includes a Base32 secret and QR code for
         authenticator apps (Google Authenticator, Microsoft Authenticator, etc.).

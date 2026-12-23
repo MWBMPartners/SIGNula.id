@@ -125,6 +125,10 @@ class MFA
             $encryptedSecret = SecurityUtils::encrypt($secret);
 
             // 💾 Store in database (initially unverified)
+            // tblUserMFA has no unique key on (userID, mfaType), so remove the
+            // old row first; otherwise activation could read a stale secret
+            Database::query("DELETE FROM tblUserMFA WHERE userID = ? AND mfaType = 'totp'", [$userID], 'i');
+
             $query = "
                 INSERT INTO tblUserMFA
                 (userID, mfaType, mfaEnabled, mfaSecret, isVerified, createdAt)
