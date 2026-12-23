@@ -177,15 +177,19 @@ abstract class BaseController
     protected function getCurrentUser(): ?array
     {
         // Check session-based auth
-        if (isset($_SESSION['user_id'])) {
-            $user = $this->getUserById($_SESSION['user_id']);
+        // A web session counts only while its row is still active, so signing
+        // out, ending a session or resetting the password ends API access too
+        $sessionUserID = isset($_SESSION['user_id']) || !empty($_COOKIE['signula_session'])
+            ? Auth::getCurrentUserID()
+            : null;
+        if ($sessionUserID !== null) {
+            $user = $this->getUserById($sessionUserID);
             if ($user !== null) {
                 $user['auth_method'] = 'session';
             }
             return $user;
         }
 
-        // Check JWT token (if implemented)
         $token = $this->router->getBearerToken();
         if ($token) {
             return $this->getUserByToken($token);

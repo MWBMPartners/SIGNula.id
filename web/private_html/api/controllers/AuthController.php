@@ -221,19 +221,9 @@ class AuthController extends BaseController
         $user = $this->requireAuth();
 
         try {
-            // 🗑️ Delete user session
-            if (isset($_SESSION['session_token'])) {
-                $query = "DELETE FROM tblUserSessions WHERE sessionToken = ?";
-                Database::query($query, [$_SESSION['session_token']], 's');
-            }
+            // Removes this session's row, the PHP session and the cookie
+            Auth::logout();
 
-            // 🧹 Clear session
-            session_destroy();
-
-            // 📊 Log logout
-            ActivityLogger::log($user['userID'], 'logout', 'success', 'Logout via API');
-
-            // ✅ Return success
             $this->success(null, 'Logout successful');
 
         } catch (Exception $e) {
@@ -260,7 +250,7 @@ class AuthController extends BaseController
                 $expiresAt = date('Y-m-d H:i:s', strtotime('+' . (getSetting('security.session.lifetime', 3600) . ' seconds')));
 
                 $query = "UPDATE tblUserSessions SET expiresAt = ? WHERE sessionToken = ?";
-                Database::query($query, [$expiresAt, $_SESSION['session_token']], 'ss');
+                Database::query($query, [$expiresAt, hash('sha256', $_SESSION['session_token'])], 'ss');
             }
 
             // ✅ Return refreshed session info

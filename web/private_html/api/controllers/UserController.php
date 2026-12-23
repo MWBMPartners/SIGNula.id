@@ -201,11 +201,12 @@ class UserController extends BaseController
                     END as is_current
                 FROM tblUserSessions
                 WHERE userID = ?
+                AND isActive = 1
                 AND expiresAt > NOW()
                 ORDER BY lastActivityAt DESC
             ";
 
-            $currentSessionToken = $_SESSION['session_token'] ?? '';
+            $currentSessionToken = hash('sha256', $_SESSION['session_token'] ?? '');
 
             $result = Database::query($query, [$currentSessionToken, $user['userID']], 'si');
             $sessions = [];
