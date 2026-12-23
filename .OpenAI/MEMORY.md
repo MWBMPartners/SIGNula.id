@@ -10,3 +10,7 @@ and the other should be updated).
   files → tidy PRs #118/#93 → sync `beta`/`release-candidate` → #94, #101.
 - Switched off by default: SAML, age-gate, retention purge, entitlement enforcement;
   billing is test-mode only.
+- The domain is **signula.id** (not signulo).
+- Social sign-in matching an existing email: an admin setting, default "ask them to sign in first".
+  Microsoft and Facebook never link automatically.
+- First-party apps skip consent; see standing rule 14. First integration: **iHymns**.

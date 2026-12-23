@@ -69,6 +69,14 @@ use whatever is suitable and available.
 ### 10. ⚙️ Be efficient
 Re-order or bundle the tasks in section B however makes the work most efficient.
 
+### 14. 🏠 Which apps are "first-party" (our own)
+An app is first-party when it is one of the owner's own projects on GitHub: the owner's
+account, and the organisations **MeedyaSuite**, **MWBMPartners**, **Skriptey** and
+**SmartyTeky**. Class every integration as first-party or third-party as it is built.
+First-party apps **skip the consent screen** (still listed under the person's connected apps).
+In the software, an app is first-party only when a SIGNula administrator marks it so
+(`isFirstParty`); it is never worked out from anything the app says about itself.
+
 ---
 
 ## B. Standing tasks

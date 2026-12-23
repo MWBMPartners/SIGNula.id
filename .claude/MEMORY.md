@@ -32,3 +32,7 @@
   Codex reviews run from the owner's Mac.
 - The live handoff is `HANDOFF.md` at the **top of the project** (owner decision 2026-09-23) so any
   AI tool can find it. Old versions go in `.claude/archive/`.
+- The domain is **signula.id** (not signulo).
+- Social sign-in matching an existing email: an admin setting, default "ask them to sign in first".
+  Microsoft and Facebook never link automatically.
+- First-party apps skip consent; see standing rule 14. First integration: **iHymns**.
