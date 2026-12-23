@@ -46,9 +46,6 @@ class MFAController extends BaseController
     public function enable(array $params): void
     {
         $user = $this->requireAuth();
-        $data = $this->validate([
-            'password' => 'required',
-        ]);
         $code = trim((string) $this->input('code', ''));
         $userID = (int) $user['userID'];
 
@@ -58,9 +55,10 @@ class MFAController extends BaseController
                 return;
             }
 
-            $check = Auth::confirmPassword((int) $user['userID'], (string) $data['password']);
-            if (!$check['success']) {
-                $this->error($check['message'], Response::HTTP_UNAUTHORIZED);
+            $proof = MFA::confirmChange($userID,
+                (string) $this->input('password', ''), trim((string) $this->input('mfa_code', '')));
+            if (!$proof['success']) {
+                $this->error($proof['message'], Response::HTTP_UNAUTHORIZED);
                 return;
             }
 
@@ -114,9 +112,6 @@ class MFAController extends BaseController
     public function disable(array $params): void
     {
         $user = $this->requireAuth();
-        $data = $this->validate([
-            'password' => 'required',
-        ]);
         $userID = (int) $user['userID'];
 
         try {
@@ -125,9 +120,10 @@ class MFAController extends BaseController
                 return;
             }
 
-            $check = Auth::confirmPassword((int) $user['userID'], (string) $data['password']);
-            if (!$check['success']) {
-                $this->error($check['message'], Response::HTTP_UNAUTHORIZED);
+            $proof = MFA::confirmChange($userID,
+                (string) $this->input('password', ''), trim((string) $this->input('mfa_code', '')));
+            if (!$proof['success']) {
+                $this->error($proof['message'], Response::HTTP_UNAUTHORIZED);
                 return;
             }
 
@@ -421,16 +417,11 @@ class MFAController extends BaseController
     {
         $user = $this->requireAuth();
 
-        // ✅ Validate input
-        $data = $this->validate([
-            'password' => 'required',
-        ]);
-
         try {
-            // 🔍 Verify password
-            $check = Auth::confirmPassword((int) $user['userID'], (string) $data['password']);
-            if (!$check['success']) {
-                $this->error($check['message'], Response::HTTP_UNAUTHORIZED);
+            $proof = MFA::confirmChange((int) $user['userID'],
+                (string) $this->input('password', ''), trim((string) $this->input('mfa_code', '')));
+            if (!$proof['success']) {
+                $this->error($proof['message'], Response::HTTP_UNAUTHORIZED);
                 return;
             }
 

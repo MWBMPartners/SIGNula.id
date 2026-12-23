@@ -37,16 +37,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($action === 'disable_mfa') {
         try {
-            $password = $_POST['password'] ?? '';
-
-            // ✅ Verify password
-            if (empty($password)) {
-                throw new Exception('Password is required to disable MFA');
-            }
-
-            $check = Auth::confirmPassword((int) $userID, $password);
-            if (!$check['success']) {
-                throw new Exception($check['message']);
+            // 🔏 Password or current code, counted and limited
+            $proof = MFA::confirmChange((int) $userID,
+                (string) ($_POST['password'] ?? ''), (string) ($_POST['mfa_code'] ?? ''));
+            if (!$proof['success']) {
+                throw new Exception($proof['message']);
             }
 
             // Authenticator and backup codes are both rows in tblUserMFA
@@ -95,6 +90,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         try {
             if (!MFA::isEnabled((int) $userID)) {
                 throw new Exception('MFA must be enabled to regenerate codes');
+            }
+
+            $proof = MFA::confirmChange((int) $userID,
+                (string) ($_POST['password'] ?? ''), (string) ($_POST['mfa_code'] ?? ''));
+            if (!$proof['success']) {
+                throw new Exception($proof['message']);
             }
 
             // Replaces the old codes; only hashes are stored
@@ -302,6 +303,7 @@ include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATO
                                                   onsubmit="return confirm('This will invalidate your existing backup codes. Are you sure?');">
                                                 <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars(SecurityUtils::generateCSRFToken()); ?>">
                     <input type="hidden" name="action" value="regenerate_codes">
+                                                <?php $confirmId = 'regen'; include SIGNULA_ROOT . '/private_html/layout/mfa-confirm-fields.php'; ?>
                                                 <button type="submit" class="btn btn-outline-primary">
                                                     <i class="fas fa-sync-alt"></i> Regenerate Codes
                                                 </button>
@@ -452,18 +454,7 @@ include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATO
                         </p>
                     </div>
 
-                    <div class="mb-3">
-                        <label for="password" class="form-label">Current Password *</label>
-                        <input
-                            type="password"
-                            class="form-control"
-                            id="password"
-                            name="password"
-                            required
-                            autocomplete="current-password"
-                        >
-                        <div class="form-text">Enter your password to confirm this action</div>
-                    </div>
+                    <?php $confirmId = 'disable'; include SIGNULA_ROOT . '/private_html/layout/mfa-confirm-fields.php'; ?>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">

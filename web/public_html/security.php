@@ -33,6 +33,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $action = $_POST['action'] ?? '';
 
         try {
+            // 🔏 Changing or switching off MFA needs fresh proof
+            if (in_array($action, ['disable_totp', 'regenerate_backup_codes', 'disable_all_mfa'], true)) {
+                $proof = MFA::confirmChange((int) $user['userID'],
+                    (string) ($_POST['password'] ?? ''), (string) ($_POST['mfa_code'] ?? ''));
+                if (!$proof['success']) {
+                    $error = $proof['message'];
+                    $action = '';
+                }
+            }
+
             switch ($action) {
                 case 'terminate_session':
                     // 🗑️ Terminate specific session
@@ -360,6 +370,7 @@ $pageTitle = 'Security Settings - SIGNula';
                         <form method="POST" style="display: inline;">
                             <input type="hidden" name="csrf_token" value="<?php echo SecurityUtils::generateCSRFToken(); ?>">
                             <input type="hidden" name="action" value="disable_totp">
+                            <?php $confirmId = 'disable_totp'; include SIGNULA_ROOT . '/private_html/layout/mfa-confirm-fields.php'; ?>
                             <button type="submit" class="btn btn-outline-danger btn-sm" onclick="return confirm('Are you sure you want to disable authenticator app? This will reduce your account security.')">
                                 <i class="fas fa-times"></i> Disable
                             </button>
@@ -390,6 +401,7 @@ $pageTitle = 'Security Settings - SIGNula';
                     <form method="POST" style="display: inline;">
                         <input type="hidden" name="csrf_token" value="<?php echo SecurityUtils::generateCSRFToken(); ?>">
                         <input type="hidden" name="action" value="regenerate_backup_codes">
+                            <?php $confirmId = 'regenerate_backup_codes'; include SIGNULA_ROOT . '/private_html/layout/mfa-confirm-fields.php'; ?>
                         <button type="submit" class="btn btn-outline-primary btn-sm" onclick="return confirm('Generate new backup codes? This will invalidate your existing codes.')">
                             <i class="fas fa-sync"></i> Regenerate
                         </button>
@@ -401,6 +413,7 @@ $pageTitle = 'Security Settings - SIGNula';
                     <form method="POST">
                         <input type="hidden" name="csrf_token" value="<?php echo SecurityUtils::generateCSRFToken(); ?>">
                         <input type="hidden" name="action" value="disable_all_mfa">
+                            <?php $confirmId = 'disable_all_mfa'; include SIGNULA_ROOT . '/private_html/layout/mfa-confirm-fields.php'; ?>
                         <button type="submit" class="btn btn-danger" onclick="return confirm('⚠️ WARNING: This will disable all two-factor authentication on your account and make it less secure. Are you absolutely sure?')">
                             <i class="fas fa-shield-slash"></i> Disable All MFA
                         </button>

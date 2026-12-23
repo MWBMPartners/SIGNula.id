@@ -46,6 +46,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $action = $_POST['action'] ?? '';
 
         try {
+            // 🔏 Starting a new authenticator or new codes needs fresh proof
+            if (in_array($action, ['setup_totp', 'regenerate_backup_codes'], true)) {
+                $proof = MFA::confirmChange((int) $user['userID'],
+                    (string) ($_POST['password'] ?? ''), (string) ($_POST['mfa_code'] ?? ''));
+                if (!$proof['success']) {
+                    $error = $proof['message'];
+                    $action = '';
+                }
+            }
+
             switch ($action) {
                 case 'setup_totp':
                     // 🔑 Initialize TOTP setup
@@ -319,6 +329,7 @@ $pageTitle = 'Set Up Multi-Factor Authentication';
                                     <form method="POST" class="mt-3">
                                         <input type="hidden" name="csrf_token" value="<?php echo SecurityUtils::generateCSRFToken(); ?>">
                                         <input type="hidden" name="action" value="setup_totp">
+                                        <?php $confirmId = 'totp'; include SIGNULA_ROOT . '/private_html/layout/mfa-confirm-fields.php'; ?>
                                         <button type="submit" class="btn btn-primary w-100">
                                             <i class="fas fa-qrcode me-2"></i>Set Up Authenticator App
                                         </button>

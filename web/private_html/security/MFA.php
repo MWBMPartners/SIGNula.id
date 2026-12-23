@@ -336,6 +336,46 @@ class MFA
     }
 
     /**
+     * 🔏 Fresh proof before MFA is changed or switched off
+     *
+     * A signed-in session is not enough (it may be borrowed or stolen), so
+     * every page and API route that changes MFA asks this first. Either the
+     * account password or a current code (authenticator or backup) will do;
+     * both kinds of guess are counted and limited. An account with no password
+     * and no MFA (social or passkey only) has nothing to ask for, so it may
+     * add its first authenticator.
+     *
+     * @return array{success: bool, message: string}
+     */
+    public static function confirmChange(int $userID, string $password, string $code): array
+    {
+        $hasPassword = Auth::getPasswordHash($userID) !== '';
+        $mfaOn = self::isEnabled($userID);
+
+        if ($password !== '' && $hasPassword) {
+            return Auth::confirmPassword($userID, $password);
+        }
+
+        if ($code !== '' && $mfaOn) {
+            if (!self::registerCodeAttempt($userID)) {
+                return ['success' => false, 'message' => 'Too many wrong codes. Please wait and try again.'];
+            }
+            if (self::verifyTOTP($userID, $code) || self::verifyBackupCode($userID, $code)) {
+                self::clearCodeAttempts($userID);
+                return ['success' => true, 'message' => ''];
+            }
+            return ['success' => false, 'message' => 'That code is not correct.'];
+        }
+
+        if (!$hasPassword && !$mfaOn) {
+            return ['success' => true, 'message' => ''];
+        }
+
+        return ['success' => false,
+            'message' => 'Enter your password or a current authenticator code to make this change.'];
+    }
+
+    /**
      * 🧹 Forget the attempt count after a correct code
      */
     public static function clearCodeAttempts(int $userID): void

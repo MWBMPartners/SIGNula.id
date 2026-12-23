@@ -883,9 +883,10 @@ components:
 
     MFADisableRequest:
       type: object
-      required:
-        - password
-        - mfa_code
+      description: Send the account password or a current MFA code (one is enough).
+      anyOf:
+        - required: [password]
+        - required: [mfa_code]
       properties:
         password:
           type: string
@@ -960,14 +961,20 @@ components:
 
     RegenerateBackupCodesRequest:
       type: object
-      required:
-        - password
+      description: Send the account password or a current MFA code (one is enough).
+      anyOf:
+        - required: [password]
+        - required: [mfa_code]
       properties:
         password:
           type: string
           format: password
           description: Current password for verification
           example: "CurrentPass123!"
+        mfa_code:
+          type: string
+          description: A current authenticator or backup code, instead of the password
+          example: "123456"
 
     # -- OAuth schemas --------------------------------------------------------
 
@@ -3191,7 +3198,7 @@ paths:
       summary: Disable MFA
       description: |
         Disable multi-factor authentication. Requires the current password
-        and a valid MFA code (or backup code) for verification.
+        or a current MFA code (or backup code). Wrong guesses are limited.
       security:
         - BearerAuth: []
       requestBody:

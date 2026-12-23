@@ -19,6 +19,7 @@ require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_S
 requireLogin();
 
 $pageTitle = 'Account Settings';
+require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'security' . DIRECTORY_SEPARATOR . 'MFA.php';
 $user = getCurrentUser();
 $userID = $_SESSION['userID'];
 
@@ -39,7 +40,7 @@ $passkeyCount = Database::fetchOne(
 $stats['passkeys'] = $passkeyCount['count'] ?? 0;
 
 // Check MFA status
-$stats['mfa_enabled'] = !empty($user['mfaEnabled']) && $user['mfaEnabled'] == 1;
+$stats['mfa_enabled'] = MFA::isEnabled((int) $_SESSION['userID']);
 
 // Get connected accounts count
 // 🐛 B-066: `tblOAuthTokens` does not exist (verified against

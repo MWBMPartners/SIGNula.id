@@ -28,7 +28,7 @@ class MfaPagesTest extends PageTestCase
         $secret = $this->enrolTotp($user['userID']);
         $this->login($user['userID']);
 
-        $this->post('/mfa/setup', ['action' => 'setup_totp', 'current_password' => self::PASSWORD]);
+        $this->post('/mfa/setup', ['action' => 'setup_totp', 'password' => self::PASSWORD]);
 
         $this->assertSame($secret, $this->activeTotpSecret($user['userID']));
     }
@@ -38,7 +38,7 @@ class MfaPagesTest extends PageTestCase
         $user = $this->user();
         $old = $this->enrolTotp($user['userID']);
         $this->login($user['userID']);
-        $this->post('/mfa/setup', ['action' => 'setup_totp', 'current_password' => self::PASSWORD]);
+        $this->post('/mfa/setup', ['action' => 'setup_totp', 'password' => self::PASSWORD]);
         $new = $this->session()['totp_secret'];
 
         $code = \TOTP::generateCode($new);
