@@ -206,8 +206,9 @@ class MFA
             // 🔓 Decrypt secret
             $secret = SecurityUtils::decrypt($mfaData['mfaSecret']);
 
-            // ✅ Verify TOTP code
-            if (!TOTP::verifyCode($secret, $code)) {
+            // ✅ Verify TOTP code, remembering which time step it belongs to
+            $step = TOTP::matchTimeStep($secret, $code);
+            if ($step === null) {
                 // 📊 Log failed verification
                 // 🔧 B-043: corrected arg order — category 'security',
                 //    severity 'warning' (a failed verification attempt).
@@ -221,9 +222,12 @@ class MFA
 
             // ✅ Switch the new authenticator on, then drop the one it replaces
             Database::query(
-                "UPDATE tblUserMFA SET mfaEnabled = 1, isVerified = 1, updatedAt = NOW() WHERE mfaID = ?",
-                [$mfaData['mfaID']],
-                'i'
+                // lastTotpStep: the confirming code is used up, so it cannot be
+                // entered again at sign-in
+                "UPDATE tblUserMFA SET mfaEnabled = 1, isVerified = 1, lastTotpStep = ?, updatedAt = NOW()
+                 WHERE mfaID = ?",
+                [$step, $mfaData['mfaID']],
+                'ii'
             );
             Database::query(
                 "DELETE FROM tblUserMFA WHERE userID = ? AND mfaType = 'totp' AND mfaID <> ?",
