@@ -888,6 +888,27 @@ class Auth
     }
 
     /**
+     * Send the normal "confirm your email address" message with a new token,
+     * for an account whose address nobody has checked yet.
+     */
+    public static function startEmailVerification(int $userID, string $email): void
+    {
+        $token = SecurityUtils::generateToken();
+        $code = SecurityUtils::generateNumericCode(6);
+        $days = (int) getSetting('email_verification.token_lifetime_days', 7);
+
+        Database::query(
+            "INSERT INTO tblVerificationTokens
+                (userID, token, tokenType, email, code, ipAddress, userAgent, expiresAt)
+             VALUES (?, ?, 'email_verification', ?, ?, ?, ?, DATE_ADD(NOW(), INTERVAL ? DAY))",
+            [$userID, $token, $email, $code, getClientIP(), getUserAgent(), $days],
+            'isssssi'
+        );
+
+        EmailService::sendVerificationEmail($email, $token, $code);
+    }
+
+    /**
      * The stored password hash, or '' when the account has none.
      * getCurrentUser() leaves it out on purpose, so pages that must check the
      * current password ask for it here.

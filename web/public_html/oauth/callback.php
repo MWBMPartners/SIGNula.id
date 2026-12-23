@@ -371,10 +371,16 @@ try {
                 ActivityLogger::log($userID, 'oauth_registration', 'auth', 'info',
                     "New account created via {$provider}", ['provider' => $provider]);
 
+                // The provider did not vouch for the address: check it ourselves
+                if ($emailVerified === 0 && !empty($userData['email'])) {
+                    Auth::startEmailVerification((int) $userID, $userData['email']);
+                }
+
                 signInFromProvider((int) $userID);
 
                 // ✅ Redirect to dashboard with welcome message
-                $_SESSION['success'] = 'Welcome to SIGNula! Your account has been created successfully.';
+                $_SESSION['success'] = 'Welcome to SIGNula! Your account has been created successfully.'
+                    . ($emailVerified === 0 ? ' Check your email to confirm your address.' : '');
                 redirect('/dashboard');
             }
         }

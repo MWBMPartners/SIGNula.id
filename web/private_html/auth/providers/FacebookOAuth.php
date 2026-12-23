@@ -178,7 +178,9 @@ class FacebookOAuth extends OAuth
         $normalized = [
             'provider_id' => $rawData['id'] ?? '',
             'email' => $rawData['email'] ?? '',
-            'email_verified' => !empty($rawData['email']), // Facebook emails are considered verified
+            // Facebook does not say the person owns this address, so
+            // SIGNula checks it itself
+            'email_verified' => false,
             'name' => $rawData['name'] ?? '',
             'first_name' => $rawData['first_name'] ?? '',
             'last_name' => $rawData['last_name'] ?? '',
