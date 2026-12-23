@@ -23,6 +23,10 @@ None. The second batch (#94 installer, #166 our own apps, #167 API description; 
 committed on `claude/alpha-wip` and **awaits its review**. It was checked on PHP 8.3, MySQL 8 and a
 local Apache, not on DreamHost.
 
+Since then: fixes for installing on hosts that refuse database events, upgrading from the web
+(`/admin/database-updates`), the install guide and two admin page faults. **Also awaiting review.**
+Names of apps saved before this change may still show `&amp;`; saving the corrected name fixes it.
+
 ## Before the first app connects
 Turn on `oidc.enabled` (no working admin page for it, #172) and create the signing key on
 `/admin/oauth-clients`. App redirect schemes must be reverse-domain (e.g. `app.ihymns.signin:/callback`).

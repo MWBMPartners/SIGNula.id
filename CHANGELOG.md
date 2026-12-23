@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Installing and upgrading
+- The installer finishes when the database user may not create triggers or
+  events, records what was left out and says what to do; `cron/maintenance.php`
+  does the events' tidy-up jobs.
+- New page `/admin/database-updates` applies waiting database changes on an
+  installed copy, replacing the old upgrade wizard and migration endpoint.
+- README install and upgrade steps rewritten.
+- Fixed: a failed signing-key creation crashed the page; `&` in an app name was
+  escaped again on every save.
+
 ### API description (#167)
 - `openapi.yaml` now gives the right server address for the OpenID Connect,
   `/.well-known` and passkey paths, uses signula.id, and matches what the routes
