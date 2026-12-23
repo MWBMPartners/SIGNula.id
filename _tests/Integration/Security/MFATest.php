@@ -396,10 +396,9 @@ class MFATest extends DatabaseTestCase
         $activationCode = \TOTP::generateCode($setup['secret'], time());
         \MFA::verifyAndActivateTOTP($user['userID'], $activationCode);
 
-        // 🔢 Generate a fresh code for the verification call
-        // (TOTP window is 30 s; using time() again will produce the same or next step,
-        // both of which are valid within the default window=1 tolerance)
-        $loginCode = \TOTP::generateCode($setup['secret'], time());
+        // 🔢 The enrolment code is used up, so sign in with the next one (the
+        //    next time step is inside the accepted window)
+        $loginCode = \TOTP::generateCode($setup['secret'], time() + 30);
 
         // 🎯 Execute the login-time verification
         $isValid = \MFA::verifyTOTP($user['userID'], $loginCode);
