@@ -43,6 +43,19 @@ header('Cache-Control: no-store');
 
 $e = static fn (mixed $value): string => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
 
+// An installed copy that has new files but not yet the new database changes
+require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'DatabaseUpdates.php';
+$ready = Database::fetchOne(
+    "SELECT COUNT(*) AS n FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'tblOAuthClientRedirectUris' AND COLUMN_NAME = 'channel'"
+);
+if ((int) $ready['n'] === 0) {
+    echo '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>Our own apps | SIGNula Admin</title></head>'
+        . '<body><h1>Our own apps</h1><p>Database updates are waiting, and this page needs them. '
+        . '<a href="/admin/database-updates">Run the database updates</a>, then come back.</p></body></html>';
+    exit;
+}
+
 $channelLabels = ['live' => 'Live', 'beta' => 'Beta', 'alpha' => 'Alpha', 'development' => 'Development (your own computer)'];
 $scopeCatalogue = [
     'profile'        => 'profile: name, avatar, locale',
@@ -234,6 +247,17 @@ $fields = static function (array $client) use ($e, $channelLabels, $scopeCatalog
 
     <?php if ($message !== null): ?>
         <div class="alert alert-<?php echo $e($message[0]); ?>" role="alert"><?php echo $e($message[1]); ?></div>
+    <?php endif; ?>
+
+    <?php
+    try {
+        $updatesWaiting = DatabaseUpdates::pending(Database::getConnection()) !== [];
+    } catch (RuntimeException $ex) {
+        $updatesWaiting = false; // the update page explains what is wrong
+    }
+    if ($updatesWaiting): ?>
+        <div class="alert alert-warning">Database updates are waiting.
+            <a href="/admin/database-updates">Run them</a> before relying on this page.</div>
     <?php endif; ?>
 
     <?php if (!$hasSigningKey()): ?>
