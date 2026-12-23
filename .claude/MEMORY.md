@@ -16,6 +16,28 @@
 - Security fixes on `main` are auto-copied to the other tiers (`.github/workflows/backport.yml`).
 - All GitHub Actions jobs use `runs-on: ubuntu-latest` (PR #128).
 - From 2026-09-23: **no PR stacking** — one working branch, one PR into `alpha` later.
+- Cloud sessions can only push to their own `claude/...` branch. Current working branch:
+  `claude/review-merge-branches-main-ckh2sr` (built on `alpha`, 24 Sep). Q1 in the handoff is still open.
+- 23 Sep: Dependabot library updates were merged by the owner's account (Salem874) into
+  **all three** lower tiers (`alpha` #110/#116, `beta` #111/#126, `release-candidate` #117/#127).
+  13 Oct: owner merged PR #130 into `main` (same updates; #93/#118 closed), so all four tiers match on these.
+- Security/priority order (owner, 2 Nov): security reviews go to the top of the queue, e.g. #135
+  (CVE-2026-111497 "HTTP2Shell", a Brotli decompression bug). Result 2 Nov: app code NOT vulnerable
+  (no CURLOPT_ENCODING / Accept-Encoding anywhere; live test proved curl/streams don't decode br).
+  Composer sets CURLOPT_ENCODING "" so dev machines/CI depend on patched system libbrotli.
+  Keep it that way: don't add CURLOPT_ENCODING '' / 'br' to app code without a reason.
+- Cloud-session network: cve.org, nvd.nist.gov, claude.dev and most security news sites are
+  **blocked**; Anthropic's docs site (platform.claude.com) and GitHub are reachable.
+
+## 🐕 Watchdog (owner rule 11, 2026-09-24 — issue #129)
+- Every background job (helper agent, PR checks/CI, merge, backport, long command) gets a
+  watchdog: log it in HANDOFF.md "⏱️ Jobs in flight", wait until it finishes, check the
+  **real** result, and only then continue the queue.
+- Start of every session: `.claude/hooks/session-watchdog.sh` runs automatically
+  (SessionStart hook in `.claude/settings.json`; offline, never fails, bash 3.2-safe).
+  Other AI tools run it by hand.
+- Use in-session background timers/loops. The owner declined scheduled "remind me later"
+  messages in an earlier session, so don't rely on them without approval.
 
 ## Model / tool routing (owner decision 2026-09-23)
 - Deep analysis + planning: **Opus, one agent at a time** (replaces the old "Fable" rule).
@@ -32,6 +54,12 @@
   Codex reviews run from the owner's Mac.
 - The live handoff is `HANDOFF.md` at the **top of the project** (owner decision 2026-09-23) so any
   AI tool can find it. Old versions go in `.claude/archive/`.
+
+## Owner decisions, 2026-12-23
+- One working branch: `claude/alpha-wip` (answers handoff Q1). Deep planning: Opus, high effort.
+- Decisions are asked as Claude Questions; a GitHub issue for all work; commit after each block.
+- Goal: make SIGNula.id ready to integrate with our own apps first (WebMS-Intra, Go2My.Link,
+  CueRCode, iHymns, NetPLAYERapp), with a working, documented API.
 - The domain is **signula.id** (not signulo).
 - Social sign-in matching an existing email: an admin setting, default "ask them to sign in first".
   Microsoft and Facebook never link automatically.
