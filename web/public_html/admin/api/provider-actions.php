@@ -239,7 +239,7 @@ function handleGetProviders(): void
  * exposing the full secret. For short or empty values, returns "••••••••".
  *
  * Examples:
- *   - "sk_test_4eC39HqLyjWDarjtT1zdp7dc" → "••••7dc"  (last 4 visible)
+ *   - "sk_test_EXAMPLE_ONLY_7dc" → "••••7dc"  (last 4 visible)
  *   - "short"                              → "••••••••" (too short to partially reveal)
  *   - ""                                   → "••••••••" (empty/not configured)
  *

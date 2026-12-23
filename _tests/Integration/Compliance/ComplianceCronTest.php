@@ -142,7 +142,7 @@ class ComplianceCronTest extends DatabaseTestCase
 
     public function testExtractProvidedTokenIgnoresANonBearerAuthorizationHeader(): void
     {
-        $token = \complianceCronExtractProvidedToken([], ['HTTP_AUTHORIZATION' => 'Basic dXNlcjpwYXNz']);
+        $token = \complianceCronExtractProvidedToken([], ['HTTP_AUTHORIZATION' => 'Basic ' . base64_encode('user:pass')]);
 
         $this->assertSame('', $token);
     }

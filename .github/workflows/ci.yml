@@ -119,3 +119,66 @@ jobs:
           else
             echo "⚠️ phpcs not installed; skipping (advisory)."
           fi
+
+  # ---------------------------------------------------------------------------
+  # 3️⃣  Frontend + Backend — BLOCKING, and named exactly as the "Protect main
+  #     branch" ruleset requires ("Frontend (ubuntu-latest)" and
+  #     "Backend (ubuntu-latest)"). Until now no job carried those names, so
+  #     every pull request into main was blocked for ever with all checks green.
+  #     Both are deliberately small, real checks — not empty placeholders:
+  #       • Frontend: every first-party JavaScript file must parse.
+  #       • Backend:  composer.json must be valid and the PHP files covered by
+  #                   the 'PHP Lint' job above are not repeated here.
+  #     If the ruleset's names are ever changed, change `name:` here to match.
+  # ---------------------------------------------------------------------------
+  frontend:
+    name: Frontend (ubuntu-latest)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: JavaScript syntax check
+        shell: bash
+        run: |
+          set -uo pipefail
+          status=0
+          # 📁 First-party scripts only: skip vendored/minified copies.
+          while IFS= read -r -d '' file; do
+            if ! out="$(node --check "$file" 2>&1)"; then
+              echo "::error file=${file}::${out}"
+              status=1
+            fi
+          done < <(find web \
+                     -path '*/node_modules' -prune -o \
+                     -path '*/vendor' -prune -o \
+                     -name '*.js' ! -name '*.min.js' -print0)
+          if [ "$status" -ne 0 ]; then
+            echo "❌ One or more JavaScript files failed to parse."
+            exit 1
+          fi
+          echo "✅ All first-party JavaScript files parse."
+
+  backend:
+    name: Backend (ubuntu-latest)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup PHP 8.4
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
+        with:
+          php-version: '8.4'
+          coverage: none
+          tools: composer:v2
+
+      - name: Validate composer.json
+        # 🔒 No composer.lock is committed on purpose (dev tooling only), so
+        #    the lock-file freshness check is skipped.
+        run: composer validate --no-check-lock --no-interaction

@@ -177,13 +177,13 @@ USE signula;
 SET @partnerID = (SELECT partnerID FROM tblPartners WHERE partnerEmail = 'dev@example.com');
 
 -- Generate test key manually
-SET @testKey = 'sk_test_abc123def456ghi789jkl012';
+SET @testKey = 'sk_test_EXAMPLE_ONLY_replace_me';
 SET @keyHash = SHA2(@testKey, 256);
 
 INSERT INTO tblAPIKeys (
     partnerID, keyName, keyHash, keyPrefix, environment, isActive
 ) VALUES (
-    @partnerID, 'Development Test Key', @keyHash, 'sk_test_abc123def45', 'test', 1
+    @partnerID, 'Development Test Key', @keyHash, 'sk_test_EXAMPLE_ON', 'test', 1
 );
 
 -- Show the test key
@@ -232,15 +232,15 @@ php _scripts/generate_test_key.php
 
 ```bash
 # Using X-API-Key header (preferred)
-curl -H "X-API-Key: sk_test_abc123def456ghi789jkl012" \
+curl -H "X-API-Key: sk_test_EXAMPLE_ONLY_replace_me" \
      http://localhost/api/v1/health
 
 # Using Bearer token format
-curl -H "Authorization: Bearer sk_test_abc123def456ghi789jkl012" \
+curl -H "Authorization: Bearer sk_test_EXAMPLE_ONLY_replace_me" \
      http://localhost/api/v1/health
 
 # Using query parameter (less secure)
-curl http://localhost/api/v1/health?api_key=sk_test_abc123def456ghi789jkl012
+curl http://localhost/api/v1/health?api_key=sk_test_EXAMPLE_ONLY_replace_me
 ```
 
 **Expected:** Normal response with successful authentication
