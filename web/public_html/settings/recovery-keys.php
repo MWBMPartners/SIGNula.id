@@ -97,11 +97,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 // 🔒 Verify current password against stored Argon2id hash
                 // @see https://www.php.net/manual/en/function.password-verify.php
-                if (!password_verify($password, $user['passwordHash'])) {
+                if (!password_verify($password, Auth::getPasswordHash((int) $user['userID']))) {
                     // 📊 Log failed password verification attempt for security auditing
                     ActivityLogger::log(
                         $userID,
                         'recovery_keys_password_failed',
+                        'security',
+                        'warning',
                         'Failed password verification when attempting to regenerate recovery keys',
                         [
                             'ipAddress' => getClientIP(),
@@ -140,6 +142,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     ActivityLogger::log(
                         $userID,
                         'recovery_keys_regenerated',
+                        'security',
+                        'info',
                         'Recovery keys regenerated successfully. Previous keys invalidated.',
                         [
                             'ipAddress' => getClientIP(),

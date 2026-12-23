@@ -215,7 +215,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             // ✅ Verify password
             if (empty($password)) {
                 $errors[] = 'Password is required to change email';
-            } elseif (!password_verify($password, $user['passwordHash'])) {
+            } elseif (!password_verify($password, Auth::getPasswordHash((int) $user['userID']))) {
                 $errors[] = 'Incorrect password';
             }
 

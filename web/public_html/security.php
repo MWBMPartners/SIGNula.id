@@ -73,22 +73,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                     break;
 
-                case 'remove_device':
-                    // 🗑️ Remove trusted device
-                    $deviceID = (int)($_POST['device_id'] ?? 0);
-
-                    Database::query(
-                        "UPDATE tblUserDevices SET isActive = FALSE WHERE deviceID = ? AND userID = ?",
-                        [$deviceID, $user['userID']],
-                        'ii'
-                    );
-
-                    ActivityLogger::log($user['userID'], 'device_removed', 'security', 'info',
-                        'Trusted device removed', ['device_id' => $deviceID]);
-
-                    $success = 'Device removed successfully!';
-                    break;
-
                 case 'disable_totp':
                     // 🚫 Disable TOTP MFA
                     MFA::disableMethod($user['userID'], 'totp');
@@ -115,7 +99,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                     // Also remove all backup codes
                     Database::query(
-                        "DELETE FROM tblUserMFA WHERE userID = ? AND mfaType = 'backup_code'",
+                        "DELETE FROM tblUserMFA WHERE userID = ? AND mfaType = 'backup_codes'",
                         [$user['userID']],
                         'i'
                     );
@@ -143,22 +127,6 @@ try {
          FROM tblUserSessions
          WHERE userID = ? AND isActive = TRUE AND expiresAt > NOW()
          ORDER BY lastActivityAt DESC",
-        [$user['userID']],
-        'i'
-    );
-} catch (Exception $e) {
-    ErrorLogger::logError('Exception', $e->getMessage(), $e->getFile(), $e->getLine());
-}
-
-// 📱 Get trusted devices
-$trustedDevices = [];
-try {
-    $trustedDevices = Database::fetchAll(
-        "SELECT deviceID, deviceName, deviceType, deviceOS, deviceModel,
-                isTrusted, lastSeenAt, registeredAt
-         FROM tblUserDevices
-         WHERE userID = ? AND isActive = TRUE
-         ORDER BY lastSeenAt DESC",
         [$user['userID']],
         'i'
     );
@@ -531,61 +499,6 @@ $pageTitle = 'Security Settings - SIGNula';
                                 </form>
                             <?php endif; ?>
                         </div>
-                    </div>
-                <?php endforeach; ?>
-            <?php endif; ?>
-        </div>
-    </div>
-
-    <!-- 📱 Trusted Devices -->
-    <div class="card mb-4">
-        <div class="card-header">
-            <h3 class="card-title"><i class="fas fa-mobile-alt"></i> Trusted Devices</h3>
-        </div>
-        <div class="card-body">
-            <?php if (empty($trustedDevices)): ?>
-                <div style="text-align: center; color: var(--text-muted); padding: 2rem;">
-                    <i class="fas fa-mobile-alt" style="font-size: 3rem; margin-bottom: 1rem; opacity: 0.3;"></i>
-                    <p style="margin: 0;">No trusted devices registered</p>
-                    <small style="display: block; margin-top: 0.5rem;">Devices will appear here when you register them for quick access</small>
-                </div>
-            <?php else: ?>
-                <p style="color: var(--text-secondary); margin-bottom: 1.5rem; font-size: 0.875rem;">
-                    Trusted devices can be used for faster authentication without requiring MFA each time.
-                </p>
-                <?php foreach ($trustedDevices as $device): ?>
-                    <div class="d-flex align-items-center justify-content-between mb-3 pb-3" style="border-bottom: 1px solid var(--border-color);">
-                        <div class="d-flex align-items-center">
-                            <div style="width: 48px; height: 48px; border-radius: 50%; background: var(--bg-light); display: flex; align-items: center; justify-content: center; margin-right: 1rem;">
-                                <i class="fas fa-<?php
-                                    echo match($device['deviceType']) {
-                                        'mobile_ios', 'mobile_android' => 'mobile-alt',
-                                        'tablet' => 'tablet-alt',
-                                        default => 'laptop'
-                                    };
-                                ?>" style="font-size: 1.25rem; color: var(--primary-color);"></i>
-                            </div>
-                            <div>
-                                <strong><?php echo htmlspecialchars($device['deviceName'] ?? 'Unknown Device'); ?></strong>
-                                <?php if ($device['isTrusted']): ?>
-                                    <span class="badge" style="background: var(--success-color); color: white; margin-left: 0.5rem;">
-                                        <i class="fas fa-check"></i> Trusted
-                                    </span>
-                                <?php endif; ?>
-                                <p style="margin: 0.25rem 0 0; color: var(--text-secondary); font-size: 0.875rem;">
-                                    <?php echo htmlspecialchars($device['deviceOS']); ?>
-                                    • Last seen: <?php echo date('M d, Y', strtotime($device['lastSeenAt'])); ?>
-                                </p>
-                            </div>
-                        </div>
-                        <form method="POST" action="/security" style="margin: 0;" onsubmit="return confirm('Are you sure you want to remove this device?');">
-                            <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken); ?>">
-                            <input type="hidden" name="action" value="remove_device">
-                            <input type="hidden" name="device_id" value="<?php echo $device['deviceID']; ?>">
-                            <button type="submit" class="btn btn-danger btn-sm">
-                                <i class="fas fa-trash"></i> Remove
-                            </button>
-                        </form>
                     </div>
                 <?php endforeach; ?>
             <?php endif; ?>

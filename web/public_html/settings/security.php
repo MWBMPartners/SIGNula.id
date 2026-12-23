@@ -99,7 +99,7 @@ $securityStats['recent_logins'] = count($recentLogins);
 
 // Calculate security score
 $securityScore = 0;
-if (!empty($user['passwordHash'])) $securityScore += 25;
+if (Auth::getPasswordHash((int) $user['userID']) !== '') $securityScore += 25;
 if ($securityStats['mfa_enabled']) $securityScore += 25;
 if ($securityStats['passkeys_count'] > 0) $securityScore += 25;
 if ($securityStats['passwordless_enabled']) $securityScore += 15;

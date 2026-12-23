@@ -138,8 +138,8 @@ try {
             readfile($pdfPath);
 
             // 📝 Log the download
-            if (function_exists('logActivity')) {
-                logActivity($userID, 'invoice_downloaded', 'payment', 'info',
+            if (class_exists('ActivityLogger')) {
+                ActivityLogger::log((int) $userID, 'invoice_downloaded', 'payment', 'info',
                     'Invoice #' . ($invoice['invoiceNumber'] ?? $invoiceID) . ' downloaded as PDF',
                     ['invoiceID' => $invoiceID]
                 );
@@ -190,8 +190,8 @@ try {
     echo '<p>Unable to generate the invoice PDF. Please try again later.</p>';
 
     // 📝 Log the error
-    if (function_exists('logActivity')) {
-        logActivity($userID, 'invoice_download_error', 'payment', 'error',
+    if (class_exists('ActivityLogger')) {
+        ActivityLogger::log((int) $userID, 'invoice_download_error', 'payment', 'error',
             'Failed to download invoice #' . $invoiceID . ': ' . $e->getMessage(),
             ['invoiceID' => $invoiceID, 'error' => $e->getMessage()]
         );

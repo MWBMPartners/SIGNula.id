@@ -548,8 +548,9 @@ class EmailQueueProcessor
             ActivityLogger::log(
                 userID: null,
                 activityType: 'email_queue_cleanup',
-                activityResult: 'success',
-                activityDetails: "Cleaned up {$deleted} old emails (retention: {$retentionDays} days)"
+                category: 'email',
+                severity: 'info',
+                description: "Cleaned up {$deleted} old emails (retention: {$retentionDays} days)"
             );
         }
 
@@ -598,8 +599,9 @@ class EmailQueueProcessor
                 ActivityLogger::log(
                     userID: null,
                     activityType: 'email_queue_retry',
-                    activityResult: 'success',
-                    activityDetails: "Re-queued {$result['requeued']} failed emails for retry"
+                    category: 'email',
+                    severity: 'info',
+                    description: "Re-queued {$result['requeued']} failed emails for retry"
                 );
             }
 

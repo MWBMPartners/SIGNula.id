@@ -166,7 +166,7 @@ class UserController extends BaseController
             Database::query($query, $values, $types);
 
             // 📊 Log activity
-            ActivityLogger::log($user['userID'], 'profile_updated', 'success', 'Profile updated via API');
+            ActivityLogger::log($user['userID'], 'profile_updated', 'account', 'info', 'Profile updated via API');
 
             // ✅ Return updated profile
             $this->getProfile($params);
@@ -268,7 +268,7 @@ class UserController extends BaseController
             }
 
             // 📊 Log activity
-            ActivityLogger::log($user['userID'], 'session_terminated', 'success', "Session $sessionId terminated via API");
+            ActivityLogger::log($user['userID'], 'session_terminated', 'account', 'info', "Session $sessionId terminated via API");
 
             $this->success(null, 'Session terminated successfully');
 
@@ -426,7 +426,7 @@ class UserController extends BaseController
             Database::query($query, [$user['userID'], $preferencesJson], 'is');
 
             // 📊 Log activity
-            ActivityLogger::log($user['userID'], 'preferences_updated', 'success', 'Preferences updated via API');
+            ActivityLogger::log($user['userID'], 'preferences_updated', 'account', 'info', 'Preferences updated via API');
 
             $this->success([
                 'preferences' => $preferences,
@@ -495,7 +495,7 @@ class UserController extends BaseController
             TokenService::revokeAllForUser((int) $user['userID'], TokenService::REASON_PASSWORD_CHANGE);
 
             // 📊 Log activity
-            ActivityLogger::log($user['userID'], 'password_changed', 'success', 'Password changed via API');
+            ActivityLogger::log($user['userID'], 'password_changed', 'account', 'info', 'Password changed via API');
 
             $this->success(null, 'Password changed successfully');
 

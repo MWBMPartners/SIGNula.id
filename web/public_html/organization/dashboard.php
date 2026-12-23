@@ -96,8 +96,8 @@ try {
 
     // Linked accounts from organization members
     $linkedAccounts = Database::fetchOne(
-        "SELECT COUNT(DISTINCT ula.linkedAccountID) as count
-         FROM tblUserLinkedAccounts ula
+        "SELECT COUNT(DISTINCT ula.oauthAccountID) as count
+         FROM tblOAuthAccounts ula
          JOIN tblUsers u ON ula.userID = u.userID
          WHERE u.organizationID = ?",
         [$organizationID],
@@ -117,7 +117,7 @@ try {
          FROM tblActivityLog al
          LEFT JOIN tblUsers u ON al.userID = u.userID
          WHERE u.organizationID = ?
-         AND al.category IN ('organization', 'auth', 'security')
+         AND al.activityCategory IN ('organization', 'auth', 'security')
          ORDER BY al.createdAt DESC
          LIMIT 10",
         [$organizationID],

@@ -175,8 +175,8 @@ try {
     ]);
 
     // 📝 Log successful cron execution
-    if (function_exists('logActivity')) {
-        logActivity(null, 'cron_billing_executed', 'system', 'info',
+    if (class_exists('ActivityLogger')) {
+        ActivityLogger::log(null, 'cron_billing_executed', 'system', 'info',
             "Billing cron processed {$result['processed']} tasks ({$result['succeeded']} succeeded, {$result['failed']} failed)",
             [
                 'processed'    => $result['processed'] ?? 0,
@@ -197,8 +197,8 @@ try {
     ]);
 
     // 📝 Log the error
-    if (function_exists('logActivity')) {
-        logActivity(null, 'cron_billing_error', 'system', 'error',
+    if (class_exists('ActivityLogger')) {
+        ActivityLogger::log(null, 'cron_billing_error', 'system', 'error',
             'Billing cron failed: ' . $e->getMessage(),
             ['exception' => $e->getMessage(), 'file' => $e->getFile(), 'line' => $e->getLine()]
         );

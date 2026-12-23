@@ -132,8 +132,8 @@ try {
     echo '<p>Unable to render the invoice. Please try again later.</p></body></html>';
 
     // 📝 Log the error
-    if (function_exists('logActivity')) {
-        logActivity($userID, 'invoice_render_error', 'payment', 'error',
+    if (class_exists('ActivityLogger')) {
+        ActivityLogger::log((int) $userID, 'invoice_render_error', 'payment', 'error',
             'Failed to render invoice #' . $invoiceID . ': ' . $e->getMessage(),
             ['invoiceID' => $invoiceID, 'error' => $e->getMessage()]
         );

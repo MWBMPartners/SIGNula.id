@@ -195,8 +195,8 @@ try {
     ]);
 
     // 📝 Log execution
-    if (function_exists('logActivity') && $processed > 0) {
-        logActivity(null, 'cron_remittance_executed', 'system', 'info',
+    if (class_exists('ActivityLogger') && $processed > 0) {
+        ActivityLogger::log(null, 'cron_remittance_executed', 'system', 'info',
             "Remittance cron processed {$processed} payouts ({$succeeded} succeeded, {$failed} failed, {$skipped} below threshold)",
             ['processed' => $processed, 'succeeded' => $succeeded, 'failed' => $failed, 'skipped' => $skipped]
         );
@@ -210,8 +210,8 @@ try {
         'timestamp' => date('Y-m-d H:i:s'),
     ]);
 
-    if (function_exists('logActivity')) {
-        logActivity(null, 'cron_remittance_error', 'system', 'error',
+    if (class_exists('ActivityLogger')) {
+        ActivityLogger::log(null, 'cron_remittance_error', 'system', 'error',
             'Remittance cron failed: ' . $e->getMessage(),
             ['exception' => $e->getMessage()]
         );

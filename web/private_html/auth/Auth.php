@@ -888,6 +888,18 @@ class Auth
     }
 
     /**
+     * The stored password hash, or '' when the account has none.
+     * getCurrentUser() leaves it out on purpose, so pages that must check the
+     * current password ask for it here.
+     */
+    public static function getPasswordHash(int $userID): string
+    {
+        $row = Database::fetchOne("SELECT passwordHash FROM tblUsers WHERE userID = ?", [$userID], 'i');
+
+        return (string) ($row['passwordHash'] ?? '');
+    }
+
+    /**
      * 👥 Get Current User Data
      *
      * 🐛 B-053 fix (HIGH): the SELECT below previously omitted the 4 admin/

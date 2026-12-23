@@ -87,8 +87,9 @@ if (!empty($_GET['error'])) {
         ActivityLogger::log(
             userID: $userID,
             activityType: 'cloud_export_failed',
-            activityResult: 'failure',
-            activityDetails: 'Excel Online OAuth denied or errored: ' . $errorCode . ' — ' . $errorDesc
+            category: 'privacy',
+            severity: 'warning',
+            description: 'Excel Online OAuth denied or errored: ' . $errorCode . ' — ' . $errorDesc
         );
     }
 
@@ -130,9 +131,9 @@ if (!hash_equals($expectedState, $receivedState)) {
         ActivityLogger::log(
             userID: $userID,
             activityType: 'cloud_export_failed',
-            activityResult: 'failure',
-            activityDetails: 'OAuth state mismatch — possible CSRF attempt (Excel Online)',
-            severity: 'high'
+            category: 'privacy',
+            severity: 'warning',
+            description: 'OAuth state mismatch — possible CSRF attempt (Excel Online)'
         );
     }
 
@@ -163,8 +164,9 @@ if ((time() - $exportMeta['timestamp']) > $maxAge) {
         ActivityLogger::log(
             userID: $userID,
             activityType: 'cloud_export_failed',
-            activityResult: 'failure',
-            activityDetails: 'OAuth state token expired (>10 min) for Excel Online export'
+            category: 'privacy',
+            severity: 'warning',
+            description: 'OAuth state token expired (>10 min) for Excel Online export'
         );
     }
 
@@ -305,8 +307,9 @@ try {
         ActivityLogger::log(
             userID: $userID,
             activityType: 'cloud_export_completed',
-            activityResult: 'success',
-            activityDetails: 'Excel Online export completed: "' . $title . '" → ' . $workbookUrl
+            category: 'privacy',
+            severity: 'info',
+            description: 'Excel Online export completed: "' . $title . '" → ' . $workbookUrl
         );
     }
 
@@ -331,8 +334,9 @@ try {
         ActivityLogger::log(
             userID: $userID ?? null,
             activityType: 'cloud_export_failed',
-            activityResult: 'failure',
-            activityDetails: 'Excel Online export failed: ' . $e->getMessage()
+            category: 'privacy',
+            severity: 'warning',
+            description: 'Excel Online export failed: ' . $e->getMessage()
         );
     }
 

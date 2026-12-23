@@ -63,7 +63,7 @@ try {
 
     // Get linked accounts count
     $linkedResult = Database::fetchOne(
-        "SELECT COUNT(*) as count FROM tblUserLinkedAccounts WHERE userID = ? AND isActive = TRUE",
+        "SELECT COUNT(*) as count FROM tblOAuthAccounts WHERE userID = ?",
         [$user['userID']],
         'i'
     );

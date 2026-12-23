@@ -61,7 +61,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                     if (!$newEmail) {
                         $error = 'Please enter a valid email address.';
-                    } elseif (!SecurityUtils::verifyPassword($password, $user['passwordHash'] ?? '')) {
+                    } elseif (!SecurityUtils::verifyPassword($password, Auth::getPasswordHash((int) $user['userID']))) {
                         $error = 'Current password is incorrect.';
                     } else {
                         // Check if email already exists
@@ -130,7 +130,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $newPassword = $_POST['new_password'] ?? '';
                     $confirmPassword = $_POST['confirm_password'] ?? '';
 
-                    if (!SecurityUtils::verifyPassword($currentPassword, $user['passwordHash'] ?? '')) {
+                    if (!SecurityUtils::verifyPassword($currentPassword, Auth::getPasswordHash((int) $user['userID']))) {
                         $error = 'Current password is incorrect.';
                     } elseif ($newPassword !== $confirmPassword) {
                         $error = 'New passwords do not match.';
@@ -172,10 +172,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                     if (empty($provider)) {
                         $error = 'Provider not specified.';
+                    } elseif (Auth::getPasswordHash((int) $user['userID']) === ''
+                        && Database::fetchOne(
+                            "SELECT 1 AS other FROM tblOAuthAccounts WHERE userID = ? AND provider != ?
+                             UNION SELECT 1 FROM tblWebAuthnCredentials WHERE userID = ? LIMIT 1",
+                            [$user['userID'], $provider, $user['userID']],
+                            'isi'
+                        ) === null) {
+                        // Do not remove the only way into the account
+                        $error = 'Set a password or add another sign-in method before unlinking this account.';
                     } else {
                         // Delete linked account
                         $deleted = Database::query(
-                            "DELETE FROM tblUserLinkedAccounts WHERE userID = ? AND provider = ?",
+                            "DELETE FROM tblOAuthAccounts WHERE userID = ? AND provider = ?",
                             [$user['userID'], $provider],
                             'is'
                         );
@@ -198,10 +207,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     if (empty($avatarProvider) || !class_exists('AvatarService')) {
                         $error = 'Unable to set profile picture.';
                     } else {
-                        // 🔍 Look up the provider's profile picture from tblUserLinkedAccounts
+                        // 🔍 Look up the provider's profile picture from tblOAuthAccounts
                         $linkedAccount = Database::fetchOne(
                             "SELECT profilePicture, displayName
-                             FROM tblUserLinkedAccounts
+                             FROM tblOAuthAccounts
                              WHERE userID = ? AND provider = ? AND profilePicture IS NOT NULL AND profilePicture != ''",
                             [$user['userID'], $avatarProvider],
                             'is'
@@ -278,10 +287,10 @@ $csrfToken = SecurityUtils::generateCSRFToken();
 $linkedAccounts = [];
 try {
     $linkedAccounts = Database::fetchAll(
-        "SELECT provider, email, displayName, profilePicture, createdAt, updatedAt
-         FROM tblUserLinkedAccounts
+        "SELECT provider, email, displayName, profilePicture, linkedAt AS createdAt, updatedAt
+         FROM tblOAuthAccounts
          WHERE userID = ?
-         ORDER BY createdAt DESC",
+         ORDER BY linkedAt DESC",
         [$user['userID']],
         'i'
     );

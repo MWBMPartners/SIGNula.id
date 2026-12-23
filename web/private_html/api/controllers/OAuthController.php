@@ -286,7 +286,7 @@ class OAuthController extends BaseController
             $accountId = Database::getLastInsertId();
 
             // 📊 Log activity
-            ActivityLogger::log($user['userID'], 'oauth_linked', 'success', "Linked {$data['provider']} ($accountType) account via API");
+            ActivityLogger::log($user['userID'], 'oauth_linked', 'account', 'info', "Linked {$data['provider']} ($accountType) account via API");
 
             $this->created([
                 'account_id' => $accountId,
@@ -338,7 +338,7 @@ class OAuthController extends BaseController
             }
 
             // 📊 Log activity
-            ActivityLogger::log($user['userID'], 'oauth_unlinked', 'success', "Unlinked $provider account via API");
+            ActivityLogger::log($user['userID'], 'oauth_unlinked', 'account', 'info', "Unlinked $provider account via API");
 
             $this->success(null, 'OAuth account unlinked successfully');
 
@@ -390,7 +390,7 @@ class OAuthController extends BaseController
             );
 
             // 📊 Log activity
-            ActivityLogger::log($user['userID'], 'oauth_primary_changed', 'success', 'Changed primary OAuth account via API');
+            ActivityLogger::log($user['userID'], 'oauth_primary_changed', 'account', 'info', 'Changed primary OAuth account via API');
 
             $this->success([
                 'account_id' => $data['account_id'],

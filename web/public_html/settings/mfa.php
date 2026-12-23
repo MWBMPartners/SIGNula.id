@@ -29,6 +29,12 @@ $messageType = null;
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = $_POST['action'] ?? '';
 
+    if (!SecurityUtils::verifyCSRFToken($_POST['csrf_token'] ?? '')) {
+        $action = '';
+        $message = 'Invalid security token. Please try again.';
+        $messageType = 'danger';
+    }
+
     if ($action === 'disable_mfa') {
         try {
             $password = $_POST['password'] ?? '';
@@ -38,17 +44,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new Exception('Password is required to disable MFA');
             }
 
-            if (!password_verify($password, $user['passwordHash'])) {
+            if (!password_verify($password, Auth::getPasswordHash((int) $userID))) {
                 throw new Exception('Incorrect password');
             }
 
-            // 🔄 Disable MFA
-            $query = "UPDATE tblUsers SET mfaEnabled = 0, mfaSecret = NULL, updatedAt = NOW() WHERE userID = ?";
-            $result = Database::query($query, [$userID], 'i');
+            // Authenticator and backup codes are both rows in tblUserMFA
+            $result = Database::query("DELETE FROM tblUserMFA WHERE userID = ?", [$userID], 'i');
 
             if ($result) {
-                // 🗑️ Remove all backup codes
-                Database::query("DELETE FROM tblMFABackupCodes WHERE userID = ?", [$userID], 'i');
+                Database::query("UPDATE tblUsers SET mfaEnabled = 0 WHERE userID = ?", [$userID], 'i');
 
                 // 📝 Log activity
                 // 🐛 B-067: ActivityLogger::log()'s real signature is
@@ -88,28 +92,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     } elseif ($action === 'regenerate_codes') {
         try {
-            // ✅ Verify MFA is enabled
-            if (empty($user['mfaEnabled']) || $user['mfaEnabled'] != 1) {
+            if (!MFA::isEnabled((int) $userID)) {
                 throw new Exception('MFA must be enabled to regenerate codes');
             }
 
-            // 🗑️ Delete existing codes
-            Database::query("DELETE FROM tblMFABackupCodes WHERE userID = ?", [$userID], 'i');
-
-            // 🎲 Generate new backup codes
-            $backupCodes = [];
-            for ($i = 0; $i < 10; $i++) {
-                $code = substr(str_replace(['+', '/', '='], '', base64_encode(random_bytes(6))), 0, 8);
-                $backupCodes[] = strtoupper($code);
-
-                // 💾 Store hashed code
-                $hashedCode = password_hash($code, PASSWORD_ARGON2ID);
-                Database::query(
-                    "INSERT INTO tblMFABackupCodes (userID, codeHash, createdAt) VALUES (?, ?, NOW())",
-                    [$userID, $hashedCode],
-                    'is'
-                );
-            }
+            // Replaces the old codes; only hashes are stored
+            $backupCodes = MFA::generateBackupCodes((int) $userID, true);
 
             // 📝 Log activity
             // 🐛 B-067: see the disable_mfa branch above for why
@@ -137,31 +125,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 // 🔍 Get MFA status
-$mfaEnabled = !empty($user['mfaEnabled']) && $user['mfaEnabled'] == 1;
-$mfaSecret = $user['mfaSecret'] ?? null;
+$mfaEnabled = MFA::isEnabled((int) $userID);
 
 // 🔍 Get backup codes count
 $backupCodesCount = 0;
 if ($mfaEnabled) {
-    $result = Database::fetchOne(
-        "SELECT COUNT(*) as count FROM tblMFABackupCodes WHERE userID = ? AND isUsed = 0",
-        [$userID],
-        'i'
-    );
-    $backupCodesCount = $result['count'] ?? 0;
+    $backupCodesCount = MFA::getRemainingBackupCodes((int) $userID);
 }
 
 // 🔍 Get last MFA usage
 $lastMFAUsage = null;
 if ($mfaEnabled) {
     $lastUsage = Database::fetchOne(
-        "SELECT loggedAt FROM tblActivityLog
+        "SELECT createdAt FROM tblActivityLog
          WHERE userID = ? AND activityType = 'mfa_verified'
-         ORDER BY loggedAt DESC LIMIT 1",
+         ORDER BY createdAt DESC LIMIT 1",
         [$userID],
         'i'
     );
-    $lastMFAUsage = $lastUsage['loggedAt'] ?? null;
+    $lastMFAUsage = $lastUsage['createdAt'] ?? null;
 }
 
 // 🎨 Include header
@@ -317,7 +299,8 @@ include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATO
                                             </div>
                                             <form method="POST" action="" class="d-inline"
                                                   onsubmit="return confirm('This will invalidate your existing backup codes. Are you sure?');">
-                                                <input type="hidden" name="action" value="regenerate_codes">
+                                                <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars(SecurityUtils::generateCSRFToken()); ?>">
+                    <input type="hidden" name="action" value="regenerate_codes">
                                                 <button type="submit" class="btn btn-outline-primary">
                                                     <i class="fas fa-sync-alt"></i> Regenerate Codes
                                                 </button>
@@ -457,6 +440,7 @@ include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATO
                     <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
                 </div>
                 <div class="modal-body">
+                    <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars(SecurityUtils::generateCSRFToken()); ?>">
                     <input type="hidden" name="action" value="disable_mfa">
 
                     <div class="alert alert-danger">

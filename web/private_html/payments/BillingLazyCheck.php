@@ -206,8 +206,8 @@ class BillingLazyCheck
             $result = BillingScheduler::processLazyBatch(self::LAZY_BATCH_SIZE);
 
             // 📝 Log if tasks were processed
-            if (($result['processed'] ?? 0) > 0 && function_exists('logActivity')) {
-                logActivity(null, 'billing_lazy_check', 'system', 'info',
+            if (($result['processed'] ?? 0) > 0 && class_exists('ActivityLogger')) {
+                ActivityLogger::log(null, 'billing_lazy_check', 'system', 'info',
                     "Lazy check processed {$result['processed']} tasks (cron appeared stale)",
                     [
                         'processed' => $result['processed'] ?? 0,
@@ -220,8 +220,8 @@ class BillingLazyCheck
         } catch (\Exception $e) {
             // 🚨 Silently fail — lazy check errors should never affect user experience
             // Log if possible
-            if (function_exists('logActivity')) {
-                logActivity(null, 'billing_lazy_check_error', 'system', 'warning',
+            if (class_exists('ActivityLogger')) {
+                ActivityLogger::log(null, 'billing_lazy_check_error', 'system', 'warning',
                     'Lazy check failed: ' . $e->getMessage(),
                     ['exception' => $e->getMessage()]
                 );
