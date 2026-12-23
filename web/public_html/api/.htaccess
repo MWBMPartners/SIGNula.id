@@ -8,6 +8,16 @@
     RewriteEngine On
     RewriteBase /api/
 
+    # Pass the Authorization header through to PHP (CGI/FastCGI hosts drop it)
+    RewriteCond %{HTTP:Authorization} .
+    RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
+    # Folders with their own index.php (consent, export, ...) are served without
+    # a redirect to the trailing-slash address, which would lose POST bodies
+    RewriteCond %{REQUEST_FILENAME} -d
+    RewriteCond %{REQUEST_FILENAME}/index.php -f
+    RewriteRule ^(.*[^/])$ $1/index.php [L]
+
     # Redirect all requests to v1/index.php (default version)
     RewriteCond %{REQUEST_FILENAME} !-f
     RewriteCond %{REQUEST_FILENAME} !-d
@@ -68,3 +78,10 @@ Options -Indexes
         Require all denied
     </IfVersion>
 </FilesMatch>
+
+# The API uses PUT, PATCH, DELETE and OPTIONS. The site-wide .htaccess allows
+# only GET, POST and HEAD, so lift that limit for this folder.
+<IfModule mod_access_compat.c>
+    Order Allow,Deny
+    Allow from all
+</IfModule>

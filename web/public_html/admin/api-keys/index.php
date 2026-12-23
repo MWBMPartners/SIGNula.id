@@ -25,34 +25,34 @@
 
 /**
  * 📂 Load the main application configuration.
- * dirname(__DIR__, 2) navigates from /web/public_html/admin/api-keys/ up to /web/
+ * dirname(__DIR__, 3) navigates from /web/public_html/admin/api-keys/ up to /web/
  * @see https://www.php.net/manual/en/function.dirname.php — PHP dirname()
  */
-require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_SEPARATOR . 'config.php';
+require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_SEPARATOR . 'config.php';
 
 /**
  * 🗄️ Database singleton — provides MySQLi prepared statement wrappers.
  * @see /_backend/Database.php — Database class documentation
  */
-require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'Database.php';
+require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'Database.php';
 
 /**
  * 🔑 Session management — handles login state and session tokens.
  * @see /_backend/SessionManager.php — SessionManager class documentation
  */
-require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'SessionManager.php';
+require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'SessionManager.php';
 
 /**
  * 🛡️ Access control — role-based permission checks.
  * @see /_backend/AccessControl.php — AccessControl class documentation
  */
-require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'AccessControl.php';
+require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'AccessControl.php';
 
 /**
  * 📝 ActivityLogger — logs all admin actions for audit trail.
  * @see /private_html/utils/ActivityLogger.php — ActivityLogger class documentation
  */
-$activityLoggerPath = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'utils' . DIRECTORY_SEPARATOR . 'ActivityLogger.php';
+$activityLoggerPath = dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'utils' . DIRECTORY_SEPARATOR . 'ActivityLogger.php';
 if (file_exists($activityLoggerPath)) {
     require_once $activityLoggerPath;
 }

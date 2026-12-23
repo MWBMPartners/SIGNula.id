@@ -33,44 +33,22 @@
  * ============================================================================
  */
 
-// 🔧 Initialize application
-define('SIGNULA_INIT', true);
+// 🔧 Initialize application (config.php defines SIGNULA_INIT itself)
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_SEPARATOR . 'config.php';
 
-// 📡 Load API classes
-require_once INCLUDES_DIR . '/api/Response.php';
-require_once INCLUDES_DIR . '/api/Router.php';
-require_once INCLUDES_DIR . '/api/Validator.php';
-require_once INCLUDES_DIR . '/api/BaseController.php';
+// 📂 The API classes live in web/private_html/api/, outside the web root.
+$apiDir = ROOT_DIR . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'api';
+$controllerDir = $apiDir . DIRECTORY_SEPARATOR . 'controllers';
 
-// 🔒 Load security middleware
-require_once PRIVATE_DIR . '/api/RateLimitMiddleware.php';
-require_once PRIVATE_DIR . '/api/APIKeyMiddleware.php';
+// 📡 Load API classes and the security middleware
+foreach (['Response', 'Router', 'Validator', 'BaseController', 'RateLimitMiddleware', 'APIKeyMiddleware'] as $class) {
+    require_once $apiDir . DIRECTORY_SEPARATOR . $class . '.php';
+}
 
 // 📦 Load controllers
-require_once INCLUDES_DIR . DIRECTORY_SEPARATOR . 'api' . DIRECTORY_SEPARATOR . 'controllers' . DIRECTORY_SEPARATOR . 'AuthController.php';
-// 🎫 JWT bearer-auth controller (G-003): /auth/token, /auth/refresh, /auth/revoke.
-//    Loaded with a resilient path lookup: the deploy maps _private/_includes onto
-//    private_html, but we also try the in-repo private_html path and finally rely
-//    on the spl autoloader (which now scans api/controllers/) so `new
-//    JwtAuthController()` resolves regardless of layout.
-(function (): void {
-    $candidates = [
-        PRIVATE_DIR . DIRECTORY_SEPARATOR . 'api' . DIRECTORY_SEPARATOR . 'controllers' . DIRECTORY_SEPARATOR . 'JwtAuthController.php',
-        ROOT_DIR . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'api' . DIRECTORY_SEPARATOR . 'controllers' . DIRECTORY_SEPARATOR . 'JwtAuthController.php',
-    ];
-    foreach ($candidates as $file) {
-        if (is_file($file)) {
-            require_once $file;
-            return;
-        }
-    }
-    // Not found via explicit path — the autoloader will resolve it on first use.
-})();
-require_once INCLUDES_DIR . DIRECTORY_SEPARATOR . 'api' . DIRECTORY_SEPARATOR . 'controllers' . DIRECTORY_SEPARATOR . 'UserController.php';
-require_once INCLUDES_DIR . DIRECTORY_SEPARATOR . 'api' . DIRECTORY_SEPARATOR . 'controllers' . DIRECTORY_SEPARATOR . 'MFAController.php';
-require_once INCLUDES_DIR . DIRECTORY_SEPARATOR . 'api' . DIRECTORY_SEPARATOR . 'controllers' . DIRECTORY_SEPARATOR . 'OAuthController.php';
-require_once PRIVATE_DIR . DIRECTORY_SEPARATOR . 'api' . DIRECTORY_SEPARATOR . 'controllers' . DIRECTORY_SEPARATOR . 'UsageController.php';
+foreach (['AuthController', 'JwtAuthController', 'UserController', 'MFAController', 'OAuthController', 'UsageController'] as $class) {
+    require_once $controllerDir . DIRECTORY_SEPARATOR . $class . '.php';
+}
 
 // 🛣️ Create router instance
 $router = new Router();
