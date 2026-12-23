@@ -1259,7 +1259,7 @@ class UsageTracker
             $sql = "SELECT nextBillingDate, billingCycle
                     FROM tblSubscriptions
                     WHERE userID = ?
-                      AND paymentStatus IN ('active', 'trial', 'past_due')";
+                      AND subscriptionStatus IN ('active', 'trial', 'past_due')";
 
             $params = [$userID];
             $types = 'i';

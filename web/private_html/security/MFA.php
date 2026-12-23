@@ -112,7 +112,7 @@ class MFA
 
             // 📧 Get user email for provisioning URI
             $user = Database::fetchOne(
-                "SELECT email, username FROM tblUsers WHERE userID = ?",
+                "SELECT email, username, displayName FROM tblUsers WHERE userID = ?",
                 [$userID],
                 'i'
             );
@@ -124,22 +124,22 @@ class MFA
             // 🔒 Encrypt secret before storing
             $encryptedSecret = SecurityUtils::encrypt($secret);
 
-            // 💾 Store in database (initially unverified)
-            $query = "
-                INSERT INTO tblUserMFA
-                (userID, mfaType, mfaEnabled, mfaSecret, isVerified, createdAt)
-                VALUES (?, 'totp', 0, ?, 0, NOW())
-                ON DUPLICATE KEY UPDATE
-                mfaSecret = ?,
-                mfaEnabled = 0,
-                isVerified = 0,
-                updatedAt = NOW()
-            ";
+            // 💾 Keep the new secret beside the active one, switched off until a
+            //    code from it is confirmed. Only an earlier unfinished
+            //    enrolment is thrown away: the working authenticator must stay,
+            //    or starting (and abandoning) a setup would turn MFA off.
+            Database::query(
+                "DELETE FROM tblUserMFA WHERE userID = ? AND mfaType = 'totp'
+                 AND NOT (mfaEnabled = 1 AND isVerified = 1)",
+                [$userID],
+                'i'
+            );
 
             Database::query(
-                $query,
-                [$userID, $encryptedSecret, $encryptedSecret],
-                'iss'
+                "INSERT INTO tblUserMFA (userID, mfaType, mfaEnabled, mfaSecret, isVerified, createdAt)
+                 VALUES (?, 'totp', 0, ?, 0, NOW())",
+                [$userID, $encryptedSecret],
+                'is'
             );
 
             // 📱 Generate provisioning URI for QR code
@@ -192,7 +192,9 @@ class MFA
         try {
             // 🔍 Get encrypted secret from database
             $mfaData = Database::fetchOne(
-                "SELECT mfaSecret FROM tblUserMFA WHERE userID = ? AND mfaType = 'totp'",
+                "SELECT mfaID, mfaSecret FROM tblUserMFA
+                 WHERE userID = ? AND mfaType = 'totp' AND mfaEnabled = 0 AND isVerified = 0
+                 ORDER BY mfaID DESC LIMIT 1",
                 [$userID],
                 'i'
             );
@@ -204,8 +206,9 @@ class MFA
             // 🔓 Decrypt secret
             $secret = SecurityUtils::decrypt($mfaData['mfaSecret']);
 
-            // ✅ Verify TOTP code
-            if (!TOTP::verifyCode($secret, $code)) {
+            // ✅ Verify TOTP code, remembering which time step it belongs to
+            $step = TOTP::matchTimeStep($secret, $code);
+            if ($step === null) {
                 // 📊 Log failed verification
                 // 🔧 B-043: corrected arg order — category 'security',
                 //    severity 'warning' (a failed verification attempt).
@@ -214,14 +217,22 @@ class MFA
                 return ['success' => false, 'message' => 'Invalid verification code'];
             }
 
-            // 🎲 Generate backup codes
-            $backupCodes = self::generateBackupCodes($userID);
+            // 🎲 A new set of backup codes replaces any old set
+            $backupCodes = self::generateBackupCodes($userID, true);
 
-            // ✅ Activate TOTP
+            // ✅ Switch the new authenticator on, then drop the one it replaces
             Database::query(
-                "UPDATE tblUserMFA SET mfaEnabled = 1, isVerified = 1, updatedAt = NOW() WHERE userID = ? AND mfaType = 'totp'",
-                [$userID],
-                'i'
+                // lastTotpStep: the confirming code is used up, so it cannot be
+                // entered again at sign-in
+                "UPDATE tblUserMFA SET mfaEnabled = 1, isVerified = 1, lastTotpStep = ?, updatedAt = NOW()
+                 WHERE mfaID = ?",
+                [$step, $mfaData['mfaID']],
+                'ii'
+            );
+            Database::query(
+                "DELETE FROM tblUserMFA WHERE userID = ? AND mfaType = 'totp' AND mfaID <> ?",
+                [$userID, $mfaData['mfaID']],
+                'ii'
             );
 
             // 📊 Log successful activation
@@ -254,7 +265,8 @@ class MFA
         try {
             // 🔍 Get encrypted secret
             $mfaData = Database::fetchOne(
-                "SELECT mfaSecret FROM tblUserMFA WHERE userID = ? AND mfaType = 'totp' AND mfaEnabled = 1",
+                "SELECT mfaSecret FROM tblUserMFA
+                 WHERE userID = ? AND mfaType = 'totp' AND mfaEnabled = 1",
                 [$userID],
                 'i'
             );
@@ -266,8 +278,9 @@ class MFA
             // 🔓 Decrypt secret
             $secret = SecurityUtils::decrypt($mfaData['mfaSecret']);
 
-            // ✅ Verify code
-            $isValid = TOTP::verifyCode($secret, $code);
+            // ✅ Verify code, and accept each one only once
+            $step = TOTP::matchTimeStep($secret, $code);
+            $isValid = $step !== null && self::consumeTotpStep($userID, $step);
 
             // 📊 Log verification attempt
             if ($isValid) {
@@ -284,6 +297,193 @@ class MFA
             error_log('TOTP verification error: ' . $e->getMessage());
             return false;
         }
+    }
+
+    // ========================================================================
+    // 🔢 ATTEMPT LIMIT AND SINGLE USE
+    // ========================================================================
+
+    /**
+     * 🔢 Count one code attempt and say whether it may be checked
+     *
+     * Counted per ACCOUNT, before the code is checked, so neither a new
+     * session nor many requests at once gets extra guesses. A successful
+     * sign-in clears the count.
+     *
+     * @return bool False when the account has used up its attempts
+     */
+    public static function registerCodeAttempt(int $userID): bool
+    {
+        $max = (int) getSetting('mfa.verify.max_attempts', 5);
+        $window = max(60, (int) getSetting('mfa.verify.window_seconds', 900));
+        if ($max <= 0) {
+            $max = 5; // a limit cannot be switched off by mistake
+        }
+
+        // attempts is assigned first, so it still sees the old windowStart.
+        Database::query(
+            "INSERT INTO tblMFAAttempts (userID, attempts, windowStart) VALUES (?, 1, NOW())
+             ON DUPLICATE KEY UPDATE
+                attempts = IF(windowStart < NOW() - INTERVAL ? SECOND, 1, attempts + 1),
+                windowStart = IF(attempts = 1, NOW(), windowStart)",
+            [$userID, $window],
+            'ii'
+        );
+
+        $row = Database::fetchOne("SELECT attempts FROM tblMFAAttempts WHERE userID = ?", [$userID], 'i');
+
+        return $row !== null && (int) $row['attempts'] <= $max;
+    }
+
+    /**
+     * 🔏 Fresh proof before MFA is changed or switched off
+     *
+     * A signed-in session is not enough (it may be borrowed or stolen), so
+     * every page and API route that changes MFA asks this first. Either the
+     * account password or a current code (authenticator or backup) will do;
+     * both kinds of guess are counted and limited. An account with no password
+     * and no MFA (social or passkey only) has nothing to ask for here; the
+     * step that switches MFA on asks confirmEnable() instead.
+     *
+     * @return array{success: bool, message: string}
+     */
+    public static function confirmChange(int $userID, string $password, string $code): array
+    {
+        $hasPassword = Auth::getPasswordHash($userID) !== '';
+        $mfaOn = self::isEnabled($userID);
+
+        if ($password !== '' && $hasPassword) {
+            return Auth::confirmPassword($userID, $password);
+        }
+
+        if ($code !== '' && $mfaOn) {
+            if (!self::registerCodeAttempt($userID)) {
+                return ['success' => false, 'message' => 'Too many wrong codes. Please wait and try again.'];
+            }
+            if (self::verifyTOTP($userID, $code) || self::verifyBackupCode($userID, $code)) {
+                self::clearCodeAttempts($userID);
+                return ['success' => true, 'message' => ''];
+            }
+            return ['success' => false, 'message' => 'That code is not correct.'];
+        }
+
+        if (!$hasPassword && !$mfaOn) {
+            return ['success' => true, 'message' => ''];
+        }
+
+        return ['success' => false,
+            'message' => 'Enter your password or a current authenticator code to make this change.'];
+    }
+
+    /**
+     * ✉️ Must this account be sent a code before MFA can be switched on?
+     * True when it has no password to ask for and no MFA yet.
+     */
+    public static function needsEmailedSetupCode(int $userID): bool
+    {
+        return Auth::getPasswordHash($userID) === '' && !self::isEnabled($userID);
+    }
+
+    /**
+     * 🔏 Fresh proof before a new authenticator is switched on
+     *
+     * With MFA already on this is confirmChange(). Turning it on for the
+     * first time needs the account password, or, for an account without one,
+     * the one-time code from sendSetupCode(). Otherwise anyone holding the
+     * session could add their own authenticator and lock the owner out.
+     *
+     * The emailed code is spent by useUpSetupCodes() once MFA is on, so a
+     * mistyped authenticator code does not cost the owner a new email.
+     *
+     * @return array{success: bool, message: string}
+     */
+    public static function confirmEnable(int $userID, string $password, string $code, string $emailCode): array
+    {
+        if (self::isEnabled($userID)) {
+            return self::confirmChange($userID, $password, $code);
+        }
+
+        if (Auth::getPasswordHash($userID) !== '') {
+            return $password !== ''
+                ? Auth::confirmPassword($userID, $password)
+                : ['success' => false, 'message' => 'Enter your password to turn this on.'];
+        }
+
+        $emailCode = str_replace([' ', '-'], '', $emailCode);
+        if ($emailCode === '') {
+            return ['success' => false, 'message' => 'Enter the code we emailed to you to turn this on.'];
+        }
+        if (!self::registerCodeAttempt($userID)) {
+            return ['success' => false, 'message' => 'Too many wrong codes. Please wait and try again.'];
+        }
+        $tokens = Database::fetchAll(
+            "SELECT token FROM tblVerificationTokens
+             WHERE userID = ? AND tokenType = 'mfa_setup' AND isUsed = 0 AND expiresAt > NOW()
+             ORDER BY createdAt DESC LIMIT 3",
+            [$userID],
+            'i'
+        );
+        foreach ($tokens as $token) {
+            if (SecurityUtils::verifyPassword($emailCode, $token['token'])) {
+                self::clearCodeAttempts($userID);
+                return ['success' => true, 'message' => ''];
+            }
+        }
+
+        return ['success' => false, 'message' => 'That emailed code is wrong or has expired.'];
+    }
+
+    /**
+     * 📧 Email the one-time code that confirmEnable() asks for
+     *
+     * @return array{success: bool, message: string}
+     */
+    public static function sendSetupCode(int $userID): array
+    {
+        if (!self::needsEmailedSetupCode($userID)) {
+            return ['success' => false, 'message' => 'No emailed code is needed for this account'];
+        }
+
+        return self::emailOneTimeCode($userID, 'mfa_setup');
+    }
+
+    /**
+     * 🗑️ An emailed set-up code works for one switch-on only
+     */
+    public static function useUpSetupCodes(int $userID): void
+    {
+        Database::query(
+            "UPDATE tblVerificationTokens SET isUsed = 1, usedAt = NOW()
+             WHERE userID = ? AND tokenType = 'mfa_setup' AND isUsed = 0",
+            [$userID],
+            'i'
+        );
+    }
+
+    /**
+     * 🧹 Forget the attempt count after a correct code
+     */
+    public static function clearCodeAttempts(int $userID): void
+    {
+        Database::query("DELETE FROM tblMFAAttempts WHERE userID = ?", [$userID], 'i');
+    }
+
+    /**
+     * 🎟️ Use up an authenticator time step
+     *
+     * @return bool False when this or a later code has already been used
+     */
+    public static function consumeTotpStep(int $userID, int $step): bool
+    {
+        Database::query(
+            "UPDATE tblUserMFA SET lastTotpStep = ?, lastUsedAt = NOW()
+             WHERE userID = ? AND mfaType = 'totp' AND mfaEnabled = 1
+               AND (lastTotpStep IS NULL OR lastTotpStep < ?)",
+            [$step, $userID, $step],
+            'iii'
+        );
+
+        return Database::getAffectedRows() > 0;
     }
 
     // ========================================================================
@@ -392,10 +592,13 @@ class MFA
                 if (SecurityUtils::verifyPassword($code, $row['mfaSecret'])) {
                     // ✅ Code is valid - mark as used (disable it)
                     Database::query(
-                        "UPDATE tblUserMFA SET mfaEnabled = 0, updatedAt = NOW() WHERE mfaID = ?",
+                        "UPDATE tblUserMFA SET mfaEnabled = 0, updatedAt = NOW() WHERE mfaID = ? AND mfaEnabled = 1",
                         [$row['mfaID']],
                         'i'
                     );
+                    if (Database::getAffectedRows() !== 1) {
+                        return false; // another request used it first
+                    }
 
                     // 📊 Log usage
                     // 🔧 B-043: corrected arg order — category 'security', severity 'info'.
@@ -461,6 +664,19 @@ class MFA
     // ========================================================================
 
     /**
+     * ❓ May this account use an emailed code as its second factor?
+     *
+     * Yes when email is one of its MFA methods. For other accounts (for
+     * example authenticator app only) it is a weaker way round their method,
+     * so it needs the global setting mfa.email_otp.as_fallback, off by default.
+     */
+    public static function mayUseEmailCode(int $userID): bool
+    {
+        return in_array('email', self::getEnabledMethods($userID), true)
+            || filter_var(getSetting('mfa.email_otp.as_fallback', false), FILTER_VALIDATE_BOOLEAN);
+    }
+
+    /**
      * 📧 Send Email OTP
      *
      * Generates and sends OTP code via email.
@@ -470,16 +686,41 @@ class MFA
      */
     public static function sendEmailOTP(int $userID): array
     {
+        if (!self::mayUseEmailCode($userID)) {
+            return ['success' => false, 'message' => 'Email codes are not available for this account'];
+        }
+
+        return self::emailOneTimeCode($userID, 'email_otp');
+    }
+
+    /**
+     * 📨 Make, store and email a one-time code of one kind
+     *
+     * @return array{success: bool, message: string}
+     */
+    private static function emailOneTimeCode(int $userID, string $tokenType): array
+    {
         try {
             // 📧 Get user email
             $user = Database::fetchOne(
-                "SELECT email, username FROM tblUsers WHERE userID = ?",
+                "SELECT email, username, displayName FROM tblUsers WHERE userID = ?",
                 [$userID],
                 'i'
             );
 
             if (!$user) {
                 return ['success' => false, 'message' => 'User not found'];
+            }
+
+            // 🚦 Stop the button being used to flood the mailbox
+            $recent = Database::fetchOne(
+                "SELECT COUNT(*) AS count FROM tblVerificationTokens
+                 WHERE userID = ? AND tokenType = ? AND createdAt > NOW() - INTERVAL 15 MINUTE",
+                [$userID, $tokenType],
+                'is'
+            );
+            if ((int) ($recent['count'] ?? 0) >= 3) {
+                return ['success' => false, 'message' => 'Too many codes requested. Please wait 15 minutes.'];
             }
 
             // 🔢 Generate numeric OTP
@@ -495,25 +736,26 @@ class MFA
             $query = "
                 INSERT INTO tblVerificationTokens
                 (userID, tokenType, token, expiresAt, createdAt)
-                VALUES (?, 'email_otp', ?, ?, NOW())
+                VALUES (?, ?, ?, ?, NOW())
             ";
 
             Database::query(
                 $query,
-                [$userID, $hashedOTP, $expiresAt->format('Y-m-d H:i:s')],
-                'iss'
+                [$userID, $tokenType, $hashedOTP, $expiresAt->format('Y-m-d H:i:s')],
+                'isss'
             );
 
-            // 📨 Send email
-            $emailSent = EmailService::send(
+            // 📨 Send email (template "mfa_code")
+            $emailSent = EmailService::sendTemplateEmail(
                 $user['email'],
-                'Your SIGNula Verification Code',
-                'email_otp',
+                'mfa_code',
                 [
-                    'username' => $user['username'],
-                    'otp_code' => $otp,
-                    'validity_minutes' => self::EMAIL_OTP_VALIDITY / 60
-                ]
+                    'displayName' => $user['displayName'] ?: $user['username'],
+                    'mfaCode' => $otp,
+                    'expiryMinutes' => intdiv(self::EMAIL_OTP_VALIDITY, 60)
+                ],
+                $userID,
+                1
             );
 
             if (!$emailSent) {
@@ -575,10 +817,13 @@ class MFA
                 if (SecurityUtils::verifyPassword($code, $token['token'])) {
                     // ✅ Valid - mark as used
                     Database::query(
-                        "UPDATE tblVerificationTokens SET isUsed = 1, usedAt = NOW() WHERE tokenID = ?",
+                        "UPDATE tblVerificationTokens SET isUsed = 1, usedAt = NOW() WHERE tokenID = ? AND isUsed = 0",
                         [$token['tokenID']],
                         'i'
                     );
+                    if (Database::getAffectedRows() !== 1) {
+                        return false; // another request used it first
+                    }
 
                     // 🗑️ Invalidate other OTP tokens for this user
                     Database::query(

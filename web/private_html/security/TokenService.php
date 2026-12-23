@@ -91,6 +91,9 @@ class TokenService
     /** @var string Admin / "log out everywhere" mass revocation. */
     public const REASON_ADMIN = 'admin_revoke';
 
+    /** The account's password was changed or reset. */
+    public const REASON_PASSWORD_CHANGE = 'password_change';
+
     // ========================================================================
     // 🎁 ISSUANCE
     // ========================================================================

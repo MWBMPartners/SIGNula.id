@@ -46,59 +46,67 @@ class MFAController extends BaseController
     public function enable(array $params): void
     {
         $user = $this->requireAuth();
-
-        // ✅ Validate input
-        $data = $this->validate([
-            'password' => 'required',
-        ]);
+        $code = trim((string) $this->input('code', ''));
+        $userID = (int) $user['userID'];
 
         try {
-            // Already enabled
-            if ($user['mfaEnabled']) {
+            if (MFA::isEnabled($userID)) {
                 $this->error('MFA is already enabled', Response::HTTP_BAD_REQUEST);
                 return;
             }
 
-            // 🔍 Verify password
-            if (!password_verify($data['password'], $user['passwordHash'])) {
-                $this->error('Password is incorrect', Response::HTTP_UNAUTHORIZED);
+            $password = (string) $this->input('password', '');
+            $needsEmailCode = MFA::needsEmailedSetupCode($userID);
+
+            // Step 1 (no code): make a secret. It stays off until step 2
+            // proves the authenticator app has it. An account without a
+            // password is emailed the code that step 2 asks for.
+            if ($code === '') {
+                $proof = MFA::confirmChange($userID, $password, '');
+                if (!$proof['success']) {
+                    $this->error($proof['message'], Response::HTTP_UNAUTHORIZED);
+                    return;
+                }
+                $setup = MFA::enableTOTP($userID);
+                $sent = $needsEmailCode ? MFA::sendSetupCode($userID) : null;
+                $this->success([
+                    'mfa_enabled' => false,
+                    'secret' => $setup['secret'],
+                    'qr_code_data' => $setup['qr_uri'],
+                    'email_code_required' => $needsEmailCode,
+                    'email_code_message' => $sent['message'] ?? null,
+                    'message' => 'Scan the QR code, then call this again with the 6-digit code',
+                ], 'MFA setup started');
                 return;
             }
 
-            // 🔑 Generate MFA secret
-            $secret = $this->generateMFASecret();
+            // Switching it on needs the password, or the emailed code
+            $proof = MFA::confirmEnable($userID, $password, '',
+                trim((string) $this->input('email_code', '')));
+            if (!$proof['success']) {
+                $this->error($proof['message'], Response::HTTP_UNAUTHORIZED);
+                return;
+            }
 
-            // 💾 Store MFA secret
-            $query = "
-                INSERT INTO tblUserMFA (
-                    userID, mfaSecret, mfaMethod, createdAt
-                ) VALUES (?, ?, 'totp', NOW())
-            ";
-
-            Database::query($query, [$user['userID'], $secret], 'is');
-
-            // ✅ Enable MFA for user
-            Database::query(
-                "UPDATE tblUsers SET mfaEnabled = 1 WHERE userID = ?",
-                [$user['userID']],
-                'i'
-            );
-
-            // 📊 Log activity
-            ActivityLogger::log($user['userID'], 'mfa_enabled', 'success', 'MFA enabled via API');
-
-            // 🎫 Generate backup codes
-            $backupCodes = $this->generateBackupCodes($user['userID']);
-
-            // 📱 Generate QR code data
-            $qrCodeData = $this->generateQRCodeData($user['email'], $secret);
+            // Step 2: check the code and switch it on
+            if (!MFA::registerCodeAttempt($userID)) {
+                $this->error('Too many failed MFA attempts. Please wait and try again.',
+                    Response::HTTP_TOO_MANY_REQUESTS);
+                return;
+            }
+            $result = MFA::verifyAndActivateTOTP($userID, $code);
+            if (!$result['success']) {
+                $this->error($result['message'], Response::HTTP_BAD_REQUEST);
+                return;
+            }
+            MFA::clearCodeAttempts($userID);
+            MFA::useUpSetupCodes($userID);
+            Database::query("UPDATE tblUsers SET mfaEnabled = 1 WHERE userID = ?", [$userID], 'i');
 
             $this->success([
                 'mfa_enabled' => true,
-                'secret' => $secret,
-                'qr_code_data' => $qrCodeData,
-                'backup_codes' => $backupCodes,
-                'message' => 'Scan the QR code with your authenticator app',
+                'backup_codes' => $result['backup_codes'],
+                'message' => 'Save these backup codes. They cannot be shown again.',
             ], 'MFA enabled successfully');
 
         } catch (Exception $e) {
@@ -118,48 +126,26 @@ class MFAController extends BaseController
     public function disable(array $params): void
     {
         $user = $this->requireAuth();
-
-        // ✅ Validate input
-        $data = $this->validate([
-            'password' => 'required',
-        ]);
+        $userID = (int) $user['userID'];
 
         try {
-            // Not enabled
-            if (!$user['mfaEnabled']) {
+            if (!MFA::isEnabled($userID)) {
                 $this->error('MFA is not enabled', Response::HTTP_BAD_REQUEST);
                 return;
             }
 
-            // 🔍 Verify password
-            if (!password_verify($data['password'], $user['passwordHash'])) {
-                $this->error('Password is incorrect', Response::HTTP_UNAUTHORIZED);
+            $proof = MFA::confirmChange($userID,
+                (string) $this->input('password', ''), trim((string) $this->input('mfa_code', '')));
+            if (!$proof['success']) {
+                $this->error($proof['message'], Response::HTTP_UNAUTHORIZED);
                 return;
             }
 
-            // 🗑️ Delete MFA data
-            Database::query(
-                "DELETE FROM tblUserMFA WHERE userID = ?",
-                [$user['userID']],
-                'i'
-            );
+            // Authenticator and backup codes are both rows in tblUserMFA
+            Database::query("DELETE FROM tblUserMFA WHERE userID = ?", [$userID], 'i');
+            Database::query("UPDATE tblUsers SET mfaEnabled = 0 WHERE userID = ?", [$userID], 'i');
 
-            // 🗑️ Delete backup codes
-            Database::query(
-                "DELETE FROM tblMFABackupCodes WHERE userID = ?",
-                [$user['userID']],
-                'i'
-            );
-
-            // ❌ Disable MFA for user
-            Database::query(
-                "UPDATE tblUsers SET mfaEnabled = 0 WHERE userID = ?",
-                [$user['userID']],
-                'i'
-            );
-
-            // 📊 Log activity
-            ActivityLogger::log($user['userID'], 'mfa_disabled', 'success', 'MFA disabled via API');
+            ActivityLogger::log($userID, 'mfa_disabled', 'security', 'warning', 'MFA disabled via API');
 
             $this->success([
                 'mfa_enabled' => false,
@@ -230,7 +216,8 @@ class MFAController extends BaseController
                 ActivityLogger::log(
                     $userId,
                     'mfa_locked',
-                    'failed',
+                    'security',
+                    'warning',
                     'MFA verification locked after too many failed attempts on one challenge'
                 );
 
@@ -241,23 +228,20 @@ class MFAController extends BaseController
                 return;
             }
 
-            // 🔍 Get MFA secret
-            $query = "SELECT mfaSecret FROM tblUserMFA WHERE userID = ?";
-            $result = Database::query($query, [$userId], 'i');
-            $mfaData = $result ? $result->fetch_assoc() : null;
-
-            if (!$mfaData) {
-                $this->error('MFA not configured', Response::HTTP_BAD_REQUEST);
+            // 🔢 The counter above is per challenge; this one is per account,
+            //    so signing in again does not give fresh guesses.
+            if (!MFA::registerCodeAttempt((int) $userId)) {
+                unset($_SESSION['mfa_pending']);
+                $this->error('Too many failed MFA attempts. Please wait and log in again.',
+                    Response::HTTP_TOO_MANY_REQUESTS);
                 return;
             }
 
-            // ✅ Verify TOTP code
-            $isValid = $this->verifyTOTP($mfaData['mfaSecret'], $data['code']);
-
-            if (!$isValid) {
-                // Try backup code
-                $isValid = $this->verifyBackupCode($userId, $data['code']);
-            }
+            // The authenticator secret is stored encrypted; the MFA class
+            // decrypts it and accepts each code only once
+            $isValid = MFA::verifyTOTP((int) $userId, $data['code'])
+                || MFA::verifyBackupCode((int) $userId, $data['code'])
+                || (MFA::mayUseEmailCode((int) $userId) && MFA::verifyEmailOTP((int) $userId, $data['code']));
 
             if (!$isValid) {
                 // 📈 Record this failure against the pending challenge BEFORE
@@ -269,28 +253,31 @@ class MFAController extends BaseController
                 ActivityLogger::log(
                     $userId,
                     'mfa_failed',
-                    'failed',
+                    'security',
+                    'warning',
                     'Invalid MFA code (attempt ' . $attemptsSoFar . ')'
                 );
                 $this->error('Invalid MFA code', Response::HTTP_UNAUTHORIZED);
                 return;
             }
 
-            // ✅ Complete login
-            $user = $this->getUserById($userId);
-            $sessionToken = $this->createUserSession($userId);
+            MFA::clearCodeAttempts((int) $userId);
 
-            // 🧹 Clear MFA pending
+            // Creates the session; refuses a suspended or locked account
+            if (!Auth::loginOAuth((int) $userId)) {
+                unset($_SESSION['mfa_pending']);
+                $this->error('Sign-in is not available for this account', Response::HTTP_FORBIDDEN);
+                return;
+            }
             unset($_SESSION['mfa_pending']);
 
-            // 📊 Log successful login
-            ActivityLogger::log($userId, 'login', 'success', 'Login with MFA via API');
+            $user = $this->getUserById((int) $userId);
 
             $this->success([
                 'user_id' => $user['userID'],
                 'email' => $user['email'],
                 'display_name' => $user['displayName'],
-                'session_token' => $sessionToken,
+                'session_token' => $_SESSION['session_token'],
             ], 'MFA verification successful');
 
         } catch (Exception $e) {
@@ -381,13 +368,12 @@ class MFAController extends BaseController
     public function getSetup(array $params): void
     {
         $user = $this->requireAuth();
+        $userID = (int) $user['userID'];
 
         try {
-            $query = "SELECT * FROM tblUserMFA WHERE userID = ?";
-            $result = Database::query($query, [$user['userID']], 'i');
-            $mfaData = $result ? $result->fetch_assoc() : null;
-
-            if (!$mfaData) {
+            // The secret is only shown by enable(), never read back here: a
+            // borrowed session must not be able to copy the authenticator
+            if (!MFA::isEnabled($userID)) {
                 $this->success([
                     'mfa_enabled' => false,
                     'setup_required' => true,
@@ -395,15 +381,10 @@ class MFAController extends BaseController
                 return;
             }
 
-            // 📱 Generate QR code data
-            $qrCodeData = $this->generateQRCodeData($user['email'], $mfaData['mfaSecret']);
-
             $this->success([
                 'mfa_enabled' => true,
-                'mfa_method' => $mfaData['mfaMethod'],
-                'secret' => $mfaData['mfaSecret'],
-                'qr_code_data' => $qrCodeData,
-                'backup_codes_count' => $this->getBackupCodesCount($user['userID']),
+                'mfa_methods' => MFA::getEnabledMethods($userID),
+                'backup_codes_count' => (int) MFA::getRemainingBackupCodes($userID),
             ], 'MFA setup information retrieved');
 
         } catch (Exception $e) {
@@ -425,7 +406,7 @@ class MFAController extends BaseController
         $user = $this->requireAuth();
 
         try {
-            $count = $this->getBackupCodesCount($user['userID']);
+            $count = (int) MFA::getRemainingBackupCodes((int) $user['userID']);
 
             $this->success([
                 'backup_codes_count' => $count,
@@ -450,36 +431,24 @@ class MFAController extends BaseController
     {
         $user = $this->requireAuth();
 
-        // ✅ Validate input
-        $data = $this->validate([
-            'password' => 'required',
-        ]);
-
         try {
-            // 🔍 Verify password
-            if (!password_verify($data['password'], $user['passwordHash'])) {
-                $this->error('Password is incorrect', Response::HTTP_UNAUTHORIZED);
+            $proof = MFA::confirmChange((int) $user['userID'],
+                (string) $this->input('password', ''), trim((string) $this->input('mfa_code', '')));
+            if (!$proof['success']) {
+                $this->error($proof['message'], Response::HTTP_UNAUTHORIZED);
                 return;
             }
 
             // MFA must be enabled
-            if (!$user['mfaEnabled']) {
+            if (!MFA::isEnabled((int) $user['userID'])) {
                 $this->error('MFA is not enabled', Response::HTTP_BAD_REQUEST);
                 return;
             }
 
-            // 🗑️ Delete old backup codes
-            Database::query(
-                "DELETE FROM tblMFABackupCodes WHERE userID = ?",
-                [$user['userID']],
-                'i'
-            );
+            // Replaces the old codes
+            $backupCodes = MFA::generateBackupCodes((int) $user['userID'], true);
 
-            // 🎫 Generate new backup codes
-            $backupCodes = $this->generateBackupCodes($user['userID']);
-
-            // 📊 Log activity
-            ActivityLogger::log($user['userID'], 'backup_codes_regenerated', 'success', 'Backup codes regenerated via API');
+            ActivityLogger::log($user['userID'], 'backup_codes_regenerated', 'security', 'info', 'Backup codes regenerated via API');
 
             $this->success([
                 'backup_codes' => $backupCodes,
@@ -490,176 +459,6 @@ class MFAController extends BaseController
             ErrorLogger::log($e);
             $this->error('Failed to regenerate backup codes', Response::HTTP_INTERNAL_ERROR);
         }
-    }
-
-    /**
-     * 🔑 Generate MFA secret (Base32)
-     *
-     * @return string MFA secret
-     */
-    private function generateMFASecret(): string
-    {
-        $secret = '';
-        $chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'; // Base32 alphabet
-
-        for ($i = 0; $i < 32; $i++) {
-            $secret .= $chars[random_int(0, 31)];
-        }
-
-        return $secret;
-    }
-
-    /**
-     * 📱 Generate QR code data (otpauth:// URI)
-     *
-     * @param string $email User email
-     * @param string $secret MFA secret
-     * @return string QR code data URI
-     */
-    private function generateQRCodeData(string $email, string $secret): string
-    {
-        $issuer = getSetting('app.name', 'SIGNula');
-        $label = urlencode($issuer . ':' . $email);
-
-        return "otpauth://totp/$label?secret=$secret&issuer=" . urlencode($issuer);
-    }
-
-    /**
-     * ✅ Verify TOTP code
-     *
-     * @param string $secret MFA secret
-     * @param string $code User-provided code
-     * @return bool True if valid
-     */
-    private function verifyTOTP(string $secret, string $code): bool
-    {
-        // Simple TOTP verification (30-second window, +/- 1 period tolerance)
-        $timeStep = 30;
-        $currentTime = time();
-
-        for ($i = -1; $i <= 1; $i++) {
-            $time = floor($currentTime / $timeStep) + $i;
-            $hash = hash_hmac('sha1', pack('N*', 0, $time), $this->base32Decode($secret), true);
-            $offset = ord($hash[19]) & 0xf;
-            $otp = (
-                ((ord($hash[$offset]) & 0x7f) << 24) |
-                ((ord($hash[$offset + 1]) & 0xff) << 16) |
-                ((ord($hash[$offset + 2]) & 0xff) << 8) |
-                (ord($hash[$offset + 3]) & 0xff)
-            ) % 1000000;
-
-            if (str_pad($otp, 6, '0', STR_PAD_LEFT) === $code) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * 🔓 Decode Base32
-     *
-     * @param string $secret Base32 encoded secret
-     * @return string Decoded binary
-     */
-    private function base32Decode(string $secret): string
-    {
-        $secret = strtoupper($secret);
-        $alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-        $binary = '';
-
-        foreach (str_split($secret) as $char) {
-            $val = strpos($alphabet, $char);
-            if ($val === false) continue;
-            $binary .= str_pad(decbin($val), 5, '0', STR_PAD_LEFT);
-        }
-
-        $decoded = '';
-        foreach (str_split($binary, 8) as $byte) {
-            if (strlen($byte) === 8) {
-                $decoded .= chr(bindec($byte));
-            }
-        }
-
-        return $decoded;
-    }
-
-    /**
-     * 🎫 Generate backup codes
-     *
-     * @param int $userId User ID
-     * @return array Backup codes (plaintext)
-     */
-    private function generateBackupCodes(int $userId): array
-    {
-        $codes = [];
-
-        for ($i = 0; $i < 10; $i++) {
-            $code = substr(str_replace(['+', '/', '='], '', base64_encode(random_bytes(6))), 0, 8);
-            $code = strtoupper($code);
-            $codes[] = $code;
-
-            // Hash and store
-            $codeHash = password_hash($code, PASSWORD_ARGON2ID);
-
-            Database::query(
-                "INSERT INTO tblMFABackupCodes (userID, codeHash, createdAt) VALUES (?, ?, NOW())",
-                [$userId, $codeHash],
-                'is'
-            );
-        }
-
-        return $codes;
-    }
-
-    /**
-     * ✅ Verify backup code
-     *
-     * @param int $userId User ID
-     * @param string $code Backup code
-     * @return bool True if valid
-     */
-    private function verifyBackupCode(int $userId, string $code): bool
-    {
-        $query = "SELECT * FROM tblMFABackupCodes WHERE userID = ? AND usedAt IS NULL";
-        $result = Database::query($query, [$userId], 'i');
-
-        if (!$result) {
-            return false;
-        }
-
-        while ($row = $result->fetch_assoc()) {
-            if (password_verify($code, $row['codeHash'])) {
-                // Mark code as used
-                Database::query(
-                    "UPDATE tblMFABackupCodes SET usedAt = NOW() WHERE backupCodeID = ?",
-                    [$row['backupCodeID']],
-                    'i'
-                );
-
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * 🔢 Get backup codes count
-     *
-     * @param int $userId User ID
-     * @return int Unused backup codes count
-     */
-    private function getBackupCodesCount(int $userId): int
-    {
-        $query = "SELECT COUNT(*) as count FROM tblMFABackupCodes WHERE userID = ? AND usedAt IS NULL";
-        $result = Database::query($query, [$userId], 'i');
-
-        if ($result && $row = $result->fetch_assoc()) {
-            return (int) $row['count'];
-        }
-
-        return 0;
     }
 
     /**
@@ -674,47 +473,4 @@ class MFAController extends BaseController
         $result = Database::query($query, [$userId], 'i');
         return $result ? $result->fetch_assoc() : null;
     }
-
-    /**
-     * 🎫 Create user session (helper)
-     *
-     * @param int $userId User ID
-     * @return string Session token
-     */
-    private function createUserSession(int $userId): string
-    {
-        $sessionToken = bin2hex(random_bytes(32));
-        $lifetime = (int) getSetting('security.session.lifetime', 3600);
-        $expiresAt = date('Y-m-d H:i:s', time() + $lifetime);
-
-        $query = "
-            INSERT INTO tblUserSessions (
-                userID, sessionToken, ipAddress, userAgent, expiresAt, createdAt
-            ) VALUES (?, ?, ?, ?, ?, NOW())
-        ";
-
-        Database::query(
-            $query,
-            [
-                $userId,
-                hash('sha256', $sessionToken),
-                $_SERVER['REMOTE_ADDR'] ?? 'unknown',
-                $_SERVER['HTTP_USER_AGENT'] ?? 'unknown',
-                $expiresAt
-            ],
-            'issss'
-        );
-
-        $_SESSION['user_id'] = $userId;
-        // 🐛 B-065: camelCase alias for the settings/*.php pages that read
-        // `$_SESSION['userID']` (see AuthController's establishSession() for the
-        // full rationale). Additive — `user_id` is left in place for every
-        // existing reader.
-        $_SESSION['userID'] = $userId;
-        $_SESSION['session_token'] = hash('sha256', $sessionToken);
-
-        return $sessionToken;
-    }
 }
-
-// ✅ MFAController loaded successfully

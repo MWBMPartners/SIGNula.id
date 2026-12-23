@@ -88,7 +88,7 @@ if (file_exists($paymentManagerPath)) {
  *
  * Settings are stored in tblSettings and retrieved via getSetting().
  * Sensitive values (verification tokens) are encrypted in the database
- * and decrypted at runtime via SecurityUtils::decrypt().
+ * and decrypted when the settings are loaded.
  *
  * @see https://ko-fi.com/manage/webhooks
  * @see https://help.ko-fi.com/hc/en-us/articles/15423608449425-Webhooks-FAQ
@@ -327,11 +327,11 @@ class KofiProvider
                 return false;
             }
 
-            // 🔑 Retrieve and decrypt the stored verification token from tblSettings
+            // 🔑 Retrieve the stored verification token from tblSettings
             // The token is stored encrypted (isSensitive=1) in tblSettings under
             // the key 'payment.kofi.verification_token'
-            $encryptedStoredToken = getSetting('payment.kofi.verification_token');
-            if (empty($encryptedStoredToken)) {
+            $configuredToken = getSetting('payment.kofi.verification_token');
+            if (empty($configuredToken)) {
                 // ❌ No stored token configured - cannot verify webhooks
                 ActivityLogger::log(
                     null,
@@ -344,17 +344,16 @@ class KofiProvider
                 return false;
             }
 
-            // 🔓 Decrypt the stored verification token
-            // @see SecurityUtils::decrypt() for AES-256-CBC decryption details
-            $storedToken = SecurityUtils::decrypt($encryptedStoredToken);
+            // getSetting() returns secrets already decrypted
+            $storedToken = (string) $configuredToken;
             if (empty($storedToken)) {
-                // ❌ Decryption failed or returned empty - token may be corrupted
+                // ❌ Empty token
                 ActivityLogger::log(
                     null,
                     'kofi_webhook_error',
                     'payment',
                     'error',
-                    'Failed to decrypt Ko-fi verification token from tblSettings',
+                    'Ko-fi verification token in tblSettings is empty',
                     []
                 );
                 return false;
@@ -980,20 +979,13 @@ class KofiProvider
             // ========================================================================
             // 🔑 Check 1: Verification token is configured
             // ========================================================================
-            $encryptedToken = getSetting('payment.kofi.verification_token');
-            if (empty($encryptedToken)) {
+            $configuredToken = getSetting('payment.kofi.verification_token');
+            if (empty($configuredToken)) {
                 $issues[] = 'Verification token (payment.kofi.verification_token) is not configured';
-            } else {
-                // 🔓 Check 2: Verification token can be decrypted
-                // @see SecurityUtils::decrypt() for AES-256-CBC decryption details
-                $decryptedToken = SecurityUtils::decrypt($encryptedToken);
-                if (empty($decryptedToken)) {
-                    $issues[] = 'Verification token could not be decrypted (may be corrupted or encryption key changed)';
-                }
             }
 
             // ========================================================================
-            // 🔗 Check 3: Ko-fi page URL is configured and valid
+            // 🔗 Check 2: Ko-fi page URL is configured and valid
             // ========================================================================
             $pageUrl = getSetting('payment.kofi.page_url');
             if (empty($pageUrl)) {

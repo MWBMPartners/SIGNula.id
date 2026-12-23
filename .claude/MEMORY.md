@@ -60,3 +60,7 @@
 - Decisions are asked as Claude Questions; a GitHub issue for all work; commit after each block.
 - Goal: make SIGNula.id ready to integrate with our own apps first (WebMS-Intra, Go2My.Link,
   CueRCode, iHymns, NetPLAYERapp), with a working, documented API.
+- The domain is **signula.id** (not signulo).
+- Social sign-in matching an existing email: an admin setting, default "ask them to sign in first".
+  Microsoft and Facebook never link automatically.
+- First-party apps skip consent; see standing rule 14. First integration: **iHymns**.

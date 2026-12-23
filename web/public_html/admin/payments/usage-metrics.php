@@ -114,7 +114,7 @@ $unprocessedRecords = (int)($unprocessedStmt->get_result()->fetch_assoc()['cnt']
  * 🧾 Pending billing summaries count
  */
 $pendingStmt = $db->prepare(
-    "SELECT COUNT(*) AS cnt FROM tblBillingSummaries WHERE status = 'pending'"
+    "SELECT COUNT(*) AS cnt FROM tblUsageBillingSummary WHERE status = 'pending'"
 );
 $pendingStmt->execute();
 $pendingSummaries = (int)($pendingStmt->get_result()->fetch_assoc()['cnt'] ?? 0);

@@ -828,9 +828,6 @@ components:
 
     MFAEnableRequest:
       type: object
-      required:
-        - method
-        - password
       properties:
         method:
           type: string
@@ -840,8 +837,22 @@ components:
         password:
           type: string
           format: password
-          description: Current account password for verification
+          description: >
+            Current account password. Required on both calls for an account
+            that has one.
           example: "CurrentPass123!"
+        email_code:
+          type: string
+          description: >
+            For an account without a password: the one-time code the first call
+            emailed, sent on the second call.
+        code:
+          type: string
+          description: >
+            Leave out on the first call to get a secret. Send the 6-digit code
+            from the authenticator app on the second call to switch MFA on;
+            backup codes are returned only then.
+          example: "123456"
 
     MFAEnableResponse:
       type: object
@@ -877,9 +888,10 @@ components:
 
     MFADisableRequest:
       type: object
-      required:
-        - password
-        - mfa_code
+      description: Send the account password or a current MFA code (one is enough).
+      anyOf:
+        - required: [password]
+        - required: [mfa_code]
       properties:
         password:
           type: string
@@ -954,14 +966,20 @@ components:
 
     RegenerateBackupCodesRequest:
       type: object
-      required:
-        - password
+      description: Send the account password or a current MFA code (one is enough).
+      anyOf:
+        - required: [password]
+        - required: [mfa_code]
       properties:
         password:
           type: string
           format: password
           description: Current password for verification
           example: "CurrentPass123!"
+        mfa_code:
+          type: string
+          description: A current authenticator or backup code, instead of the password
+          example: "123456"
 
     # -- OAuth schemas --------------------------------------------------------
 
@@ -2031,6 +2049,9 @@ paths:
         Create a new SIGNula user account. A verification email will be sent
         to the provided email address. The user must verify their email before
         logging in.
+
+        **Off by default.** Unless the `api.registration.enabled` setting is on,
+        this returns 403: send people to the SIGNula sign-up page (`/register`).
 
         **Rate limit:** 10 requests per minute (sensitive endpoint).
       requestBody:
@@ -3149,7 +3170,13 @@ paths:
       operationId: enableMFA
       summary: Enable MFA
       description: |
-        Enable multi-factor authentication for the authenticated user.
+        Enable multi-factor authentication for the authenticated user, in two
+        calls: first with the password only (returns the secret), then with the
+        password and a code from the authenticator app (switches it on).
+
+        An account with no password sends no password. The first call emails it
+        a one-time code (the response says `email_code_required: true`), and
+        the second call must send that code as `email_code`.
 
         For TOTP, the response includes a Base32 secret and QR code for
         authenticator apps (Google Authenticator, Microsoft Authenticator, etc.).
@@ -3183,7 +3210,7 @@ paths:
       summary: Disable MFA
       description: |
         Disable multi-factor authentication. Requires the current password
-        and a valid MFA code (or backup code) for verification.
+        or a current MFA code (or backup code). Wrong guesses are limited.
       security:
         - BearerAuth: []
       requestBody:
@@ -3433,15 +3460,11 @@ paths:
     post:
       tags: [OAuth Account Linking]
       operationId: linkOAuthAccount
-      summary: Link OAuth account
+      summary: Link OAuth account (not available through the API)
       description: |
-        Initiate the OAuth flow to link a third-party account. The response
-        contains an `authorization_url` that the client should redirect the
-        user to.
-
-        After the user authorizes, the provider redirects to your `redirect_uri`
-        with a code and state. Verify the state matches, then the account is
-        linked automatically.
+        Always answers 403. An API request cannot prove that the caller owns
+        the provider account. People link accounts on the website, under
+        Settings, Connected accounts.
       security:
         - BearerAuth: []
       requestBody:

@@ -350,7 +350,7 @@ class OAuthFlowHandler
             switch ($provider) {
                 case 'microsoft_graph':
                     $clientID = getSetting('email.microsoft.client_id', '');
-                    $clientSecret = SecurityUtils::decrypt(getSetting('email.microsoft.client_secret', ''));
+                    $clientSecret = getSetting('email.microsoft.client_secret', '');
                     $tenantID = getSetting('email.microsoft.tenant_id', '');
                     $redirectUri = getSetting('email.microsoft.delegated_redirect_uri', '');
                     $tokenEndpoint = str_replace('{tenant}', $tenantID, self::PROVIDERS[$provider]['token_endpoint']);
@@ -358,7 +358,7 @@ class OAuthFlowHandler
 
                 case 'google_workspace':
                     $clientID = getSetting('email.google.client_id', '');
-                    $clientSecret = SecurityUtils::decrypt(getSetting('email.google.client_secret', ''));
+                    $clientSecret = getSetting('email.google.client_secret', '');
                     $redirectUri = getSetting('email.google.redirect_uri', '');
                     $tokenEndpoint = self::PROVIDERS[$provider]['token_endpoint'];
                     break;

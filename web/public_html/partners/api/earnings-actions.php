@@ -734,7 +734,7 @@ function handleSavePayoutPreferences(
     ActivityLogger::log(
         $currentUserID,                           // 👤 User who made the change
         'payout_preferences_updated',             // 📋 Activity type
-        'partner',                                // 📁 Category
+        'billing',                                // 📁 Category
         'info',                                   // 📊 Severity (informational)
         'Payout preferences updated for partner #' . $partnerID,  // 📝 Description
         [

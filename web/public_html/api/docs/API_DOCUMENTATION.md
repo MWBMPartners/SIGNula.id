@@ -867,6 +867,8 @@ Content-Type: application/json
 
 Disable multi-factor authentication.
 
+Send `password` or `mfa_code` (a current authenticator or backup code); one is enough.
+
 **Request**:
 ```http
 POST /api/v1/mfa/disable HTTP/1.1
@@ -993,6 +995,8 @@ Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
 ### POST /mfa/backup-codes/regenerate
 
 Regenerate MFA backup codes.
+
+Send `password` or `mfa_code` (a current authenticator or backup code); one is enough.
 
 **Request**:
 ```http

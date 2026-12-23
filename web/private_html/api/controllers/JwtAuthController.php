@@ -309,6 +309,13 @@ class JwtAuthController extends BaseController
             return ['userID' => 0];
         }
 
+        // ⛔ Apps must send people to SIGNula's own sign-in page (/oauth/authorize)
+        //    rather than collect the password themselves. Off unless enabled.
+        if (!filter_var(getSetting('api.password_login.enabled', false), FILTER_VALIDATE_BOOLEAN)) {
+            $this->forbidden('Password sign-in through the API is turned off. Use the SIGNula sign-in page (/oauth/authorize).');
+            return ['userID' => 0];
+        }
+
         // 🔑 Verify the primary credential. Auth::login() does the DB lookup,
         //    password verify, lockout, account-status and MFA gating. The userID
         //    it returns is the row it matched — never any client field.

@@ -209,7 +209,8 @@ class EmailService
             'email' => $email,
             'verificationUrl' => $verificationURL,
             'verificationCode' => $code,
-            'expiryMinutes' => '24 hours'
+            // matches the lifetime Auth::register() gives the token
+            'expiryMinutes' => (int) getSetting('email_verification.token_lifetime_days', 7) . ' days'
         ];
 
         return self::sendTemplateEmail($email, 'email_verification', $variables);
@@ -239,7 +240,8 @@ class EmailService
             'email' => $email,
             'resetUrl' => $resetURL,
             'resetCode' => $code,
-            'expiryMinutes' => '30'
+            // same setting forgot-password.php uses for the token lifetime
+            'expiryMinutes' => (string) intdiv((int) getSetting('mfa.otp.lifetime', 900), 60)
         ];
 
         return self::sendTemplateEmail($email, 'password_reset', $variables);
@@ -262,7 +264,7 @@ class EmailService
     ): bool {
         $baseURL = getSetting('url.base', 'https://SIGNula.id');
         // 🔐 #27: URL-encode the token (see sendVerificationEmail()).
-        $loginURL = "{$baseURL}/passwordless-login?token=" . rawurlencode($token);
+        $loginURL = "{$baseURL}/auth/passwordless-login?token=" . rawurlencode($token);
 
         $variables = [
             'displayName' => $displayName,

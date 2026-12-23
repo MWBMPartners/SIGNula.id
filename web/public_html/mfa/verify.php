@@ -51,13 +51,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $trustDevice = isset($_POST['trust_device']);
                     $verified = false;
 
+                    // 🔢 Limited number of tries per account
+                    if (!MFA::registerCodeAttempt($userID)) {
+                        $error = 'Too many attempts. Please wait 15 minutes and sign in again.';
+                        ActivityLogger::log($userID, 'mfa_locked', 'security', 'warning',
+                            'Second-factor attempts exhausted');
+                        break;
+                    }
+
                     // Try TOTP first
                     if (MFA::verifyTOTP($userID, $code)) {
                         $verified = true;
                         ActivityLogger::log($userID, 'mfa_totp_verified', 'auth', 'info',
                             'User verified TOTP during login', ['method' => 'totp']);
                     }
-                    // Try backup code if TOTP fails
+                    // Then an emailed code, where the account may use one
+                    elseif (MFA::mayUseEmailCode($userID) && MFA::verifyEmailOTP($userID, $code)) {
+                        $verified = true;
+                        ActivityLogger::log($userID, 'mfa_email_code_verified', 'auth', 'info',
+                            'User verified emailed code during login', ['method' => 'email']);
+                    }
+                    // Try backup code last
                     elseif (MFA::verifyBackupCode($userID, $code)) {
                         $verified = true;
                         ActivityLogger::log($userID, 'mfa_backup_code_verified', 'auth', 'info',
@@ -71,6 +85,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
 
                     if ($verified) {
+                        MFA::clearCodeAttempts($userID);
+
                         // 🎉 MFA verification successful — retrieve remember-me preference
                         $rememberMe = $_SESSION['mfa_remember_me'] ?? false;
 
@@ -158,7 +174,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 // 📊 Get user's enabled MFA methods
 $mfaMethods = MFA::getEnabledMethods($userID);
 $hasTOTP = in_array('totp', $mfaMethods);
-$hasEmailOTP = in_array('email', $mfaMethods);
+$hasEmailOTP = MFA::mayUseEmailCode($userID);
 
 // 📄 Page title
 $pageTitle = 'Two-Factor Authentication';
@@ -337,7 +353,7 @@ $pageTitle = 'Two-Factor Authentication';
             </div>
 
             <!-- 📧 Email OTP Option -->
-            <?php if ($hasEmailOTP || true): // Allow email OTP as fallback ?>
+            <?php if ($hasEmailOTP): ?>
                 <form method="POST" class="mb-2">
                     <input type="hidden" name="csrf_token" value="<?php echo SecurityUtils::generateCSRFToken(); ?>">
                     <input type="hidden" name="action" value="send_email_otp">

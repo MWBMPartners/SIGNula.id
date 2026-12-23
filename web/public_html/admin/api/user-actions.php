@@ -627,7 +627,9 @@ function handleUnlockUser($input, $db, $accessControl, $sessionManager) {
         UPDATE tblUsers
         SET failedLoginAttempts = 0,
             accountStatus = 'active',
-            lastFailedLogin = NULL
+            lastFailedLogin = NULL,
+            lockedUntil = NULL,
+            lockoutCount = 0
         WHERE userID = ?
     ");
     $stmt->bind_param('i', $userID);

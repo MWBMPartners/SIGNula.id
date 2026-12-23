@@ -458,18 +458,20 @@ class RateLimiter {
             return;
         }
 
-        ActivityLogger::log([
-            'activityType' => 'rate_limit_block',
-            'activityResult' => 'blocked',
-            'activityDetails' => json_encode([
-                'identifier' => $identifierType === 'ip' ? $identifier : substr($identifier, 0, 16) . '...',
+        ActivityLogger::log(
+            null,
+            'rate_limit_block',
+            'security',
+            'warning',
+            'Rate limit block: ' . $endpoint,
+            [
+                'identifier'     => $identifierType === 'ip' ? $identifier : substr($identifier, 0, 16) . '...',
                 'identifierType' => $identifierType,
-                'endpoint' => $endpoint,
-                'duration' => $duration,
-                'reason' => $reason
-            ]),
-            'ipAddress' => $_SERVER['REMOTE_ADDR'] ?? null
-        ]);
+                'endpoint'       => $endpoint,
+                'duration'       => $duration,
+                'reason'         => $reason,
+            ]
+        );
     }
 
     /**
@@ -500,16 +502,18 @@ class RateLimiter {
         $stmt->close();
 
         if ($success && class_exists('ActivityLogger')) {
-            ActivityLogger::log([
-                'activityType' => 'rate_limit_unblock',
-                'activityResult' => 'success',
-                'activityDetails' => json_encode([
-                    'identifier' => $identifierType === 'ip' ? $identifier : substr($identifier, 0, 16) . '...',
+            ActivityLogger::log(
+                null,
+                'rate_limit_unblock',
+                'security',
+                'info',
+                'Rate limit unblocked: ' . $endpoint,
+                [
+                    'identifier'     => $identifierType === 'ip' ? $identifier : substr($identifier, 0, 16) . '...',
                     'identifierType' => $identifierType,
-                    'endpoint' => $endpoint
-                ]),
-                'ipAddress' => $_SERVER['REMOTE_ADDR'] ?? null
-            ]);
+                    'endpoint'       => $endpoint,
+                ]
+            );
         }
 
         return $success;

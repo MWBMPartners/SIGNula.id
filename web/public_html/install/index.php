@@ -32,6 +32,8 @@ error_reporting(E_ALL);
 ini_set('display_errors', '1');
 ini_set('display_startup_errors', '1');
 
+require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'SqlScript.php';
+
 // 🚀 Start session for multi-step wizard state persistence
 // @see https://www.php.net/manual/en/function.session-start.php
 if (session_status() === PHP_SESSION_NONE) {
@@ -1526,6 +1528,13 @@ function handleStep4(): ?string
         return 'Failed to prepare settings statement: ' . $err;
     }
 
+    // 🔐 Secrets are stored encrypted, with the key written to auth.php below
+    if (!defined('SIGNULA_INIT')) {
+        define('SIGNULA_INIT', true); // SecurityUtils refuses to load without it
+    }
+    require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html'
+        . DIRECTORY_SEPARATOR . 'security' . DIRECTORY_SEPARATOR . 'SecurityUtils.php';
+
     foreach ($settings as $setting) {
         $key         = $setting[0];
         $value       = $setting[1];
@@ -1533,6 +1542,9 @@ function handleStep4(): ?string
         $category    = $setting[3];
         $isSensitive = $setting[4] ? 1 : 0;
         $desc        = 'Configured during installation';
+        if ($isSensitive) {
+            $value = SecurityUtils::protectSetting((string) $value, $encryptionKey);
+        }
 
         $stmt->bind_param('ssssis', $key, $value, $type, $category, $isSensitive, $desc);
         if (!$stmt->execute()) {
@@ -2081,35 +2093,15 @@ function handleAjaxRunBaseInstall(): void
         return;
     }
 
-    // 🔄 Execute the SQL using multi_query for multi-statement scripts
-    // @see https://www.php.net/manual/en/mysqli.multi-query.php
-    $conn->begin_transaction();
-
+    // 🔄 Run the script one statement at a time (see SqlScript for why)
     try {
-        if ($conn->multi_query($sql)) {
-            // 📊 Process all result sets (required by multi_query)
-            do {
-                if ($result = $conn->store_result()) {
-                    $result->free();
-                }
-            } while ($conn->more_results() && $conn->next_result());
+        SqlScript::run($conn, $sql);
 
-            // ❌ Check for errors in the last query
-            if ($conn->errno) {
-                throw new RuntimeException('SQL Error: ' . $conn->error);
-            }
-
-            $conn->commit();
-
-            echo json_encode([
-                'success' => true,
-                'message' => 'Base schema installed successfully. All core tables and default settings have been created.',
-            ]);
-        } else {
-            throw new RuntimeException('Failed to execute SQL: ' . $conn->error);
-        }
+        echo json_encode([
+            'success' => true,
+            'message' => 'Base schema installed successfully. All core tables and default settings have been created.',
+        ]);
     } catch (RuntimeException $e) {
-        $conn->rollback();
         echo json_encode(['success' => false, 'message' => $e->getMessage()]);
     }
 
@@ -2193,40 +2185,26 @@ function handleAjaxRunMigration(): void
 
     // 🔄 Execute the migration SQL
     try {
-        if ($conn->multi_query($sql)) {
-            // 📊 Process all result sets
-            do {
-                if ($result = $conn->store_result()) {
-                    $result->free();
-                }
-            } while ($conn->more_results() && $conn->next_result());
+        SqlScript::run($conn, $sql);
 
-            // ❌ Check for errors
-            if ($conn->errno) {
-                throw new RuntimeException('SQL Error: ' . $conn->error);
-            }
+        // ✅ Record successful migration in tblMigrations
+        $recordStmt = $conn->prepare(
+            "INSERT INTO tblMigrations (migrationName, migrationDescription, appliedBy, status)
+             VALUES (?, ?, 'installer', 'completed')
+             ON DUPLICATE KEY UPDATE status = 'completed', appliedAt = CURRENT_TIMESTAMP"
+        );
 
-            // ✅ Record successful migration in tblMigrations
-            $recordStmt = $conn->prepare(
-                "INSERT INTO tblMigrations (migrationName, migrationDescription, appliedBy, status)
-                 VALUES (?, ?, 'installer', 'completed')
-                 ON DUPLICATE KEY UPDATE status = 'completed', appliedAt = CURRENT_TIMESTAMP"
-            );
-
-            if ($recordStmt) {
-                $description = 'Applied during installation';
-                $recordStmt->bind_param('ss', $migrationName, $description);
-                $recordStmt->execute();
-                $recordStmt->close();
-            }
-
-            echo json_encode([
-                'success' => true,
-                'message' => 'Migration applied successfully: ' . $migrationName,
-            ]);
-        } else {
-            throw new RuntimeException('Failed to execute migration: ' . $conn->error);
+        if ($recordStmt) {
+            $description = 'Applied during installation';
+            $recordStmt->bind_param('ss', $migrationName, $description);
+            $recordStmt->execute();
+            $recordStmt->close();
         }
+
+        echo json_encode([
+            'success' => true,
+            'message' => 'Migration applied successfully: ' . $migrationName,
+        ]);
     } catch (RuntimeException $e) {
         // ❌ Record failed migration
         $recordStmt = $conn->prepare(

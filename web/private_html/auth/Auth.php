@@ -289,6 +289,7 @@ class Auth
                 SELECT userID, userUUID, username, email, passwordHash,
                        displayName, accountStatus, accountTier,
                        failedLoginAttempts, lastFailedLogin,
+                       TIMESTAMPDIFF(SECOND, NOW(), lockedUntil) AS lockSecondsLeft,
                        emailVerified, requiresPasswordChange
                 FROM tblUsers
                 WHERE (email = ? OR username = ?)
@@ -332,6 +333,24 @@ class Auth
                 ];
             }
 
+            // ⏳ Temporary lock after repeated wrong passwords. The password is
+            //    not even checked while it lasts. It applies to passwords only,
+            //    so a stranger guessing cannot block passkey or social sign-in.
+            if ((int) ($user['lockSecondsLeft'] ?? 0) > 0) {
+                $minutes = (int) ceil($user['lockSecondsLeft'] / 60);
+
+                ActivityLogger::log($user['userID'], 'login_locked', 'security', 'warning',
+                    'Password sign-in attempt during a temporary lock');
+
+                return [
+                    'success' => false,
+                    'userID' => null,
+                    'message' => "Too many wrong passwords. Try again in {$minutes} minute" .
+                                 ($minutes === 1 ? '' : 's') . ', or reset your password.',
+                    'requiresMFA' => false
+                ];
+            }
+
             // Note: Email verification is now checked after login via requireAuth()
             // Users can login but cannot access features until verified
 
@@ -361,85 +380,9 @@ class Auth
                 );
             }
 
-            // 🔐 Check if MFA is enabled for this user
-            $mfaEnabled = MFA::isEnabled($user['userID']);
-
-            if ($mfaEnabled) {
-                // 🍪 Check if device is trusted (skip MFA for trusted devices)
-                $deviceTrusted = MFA::isDeviceTrusted($user['userID']);
-
-                if (!$deviceTrusted) {
-                    // 🔐 MFA verification required
-                    // Store user ID and metadata in session for MFA verification
-                    $_SESSION['mfa_user_id'] = $user['userID'];
-                    $_SESSION['mfa_required'] = true;
-                    $_SESSION['mfa_remember_me'] = $rememberMe;
-                    // 🔒 B-057: sanitize the caller-supplied ?redirect= BEFORE it is
-                    //    ever stored in the session — an unvalidated value here would
-                    //    let an attacker craft a login link that open-redirects the
-                    //    victim to an external site once MFA verification completes
-                    //    (see mfa/verify.php's consume-time defensive re-sanitize too).
-                    //    sanitizeRedirectUrl() (web/_config/config.php) only accepts a
-                    //    single leading '/' relative path; anything else (absolute,
-                    //    protocol-relative, non-HTTP scheme) is replaced by the fallback.
-                    //    🛡️ Guard against a crafted non-scalar `redirect[]=` query param —
-                    //    sanitizeRedirectUrl()'s `string $url` parameter would otherwise
-                    //    TypeError on an array (this file has no strict_types coercion
-                    //    fallback to lean on), turning a crafted URL into a 500.
-                    $requestedRedirect = isset($_GET['redirect']) && is_scalar($_GET['redirect'])
-                        ? (string) $_GET['redirect']
-                        : '/dashboard';
-                    $_SESSION['redirect_after_login'] = sanitizeRedirectUrl($requestedRedirect);
-
-                    // 📝 Log MFA challenge
-                    ActivityLogger::log($user['userID'], 'mfa_challenge_issued', 'auth', 'info',
-                        'MFA verification required for login');
-
-                    return [
-                        'success' => true,
-                        'userID' => $user['userID'],
-                        'message' => 'MFA verification required',
-                        'requiresMFA' => true
-                    ];
-                } else {
-                    // ✅ Device is trusted - skip MFA
-                    ActivityLogger::log($user['userID'], 'mfa_skipped_trusted_device', 'auth', 'info',
-                        'MFA skipped for trusted device');
-                }
-            }
-
-            // ✅ Complete login (no MFA required) — completeLogin() creates the
-            // tblUserSessions row + populates $_SESSION. If it fails (e.g. a DB
-            // error), NO session exists, so we must NOT report success back to
-            // the caller (B-055: this used to be ignored, producing a phantom
-            // "success" with no working session).
-            $sessionCreated = self::completeLogin($user['userID'], $rememberMe);
-
-            if ($sessionCreated !== true) {
-                // 📝 Log the failure for security/support auditing, matching the
-                // ActivityLogger convention used by the other failure branches
-                // in this method above.
-                ActivityLogger::log($user['userID'], 'login_failed', 'auth', 'error',
-                    'Login failed: completeLogin() could not establish a session');
-
-                ErrorLogger::logError('Warning',
-                    'completeLogin() returned false after successful credential check for userID ' . $user['userID'],
-                    __FILE__, __LINE__);
-
-                return [
-                    'success' => false,
-                    'userID' => null,
-                    'message' => 'Login failed. Please try again later.',
-                    'requiresMFA' => false
-                ];
-            }
-
-            return [
-                'success' => true,
-                'userID' => $user['userID'],
-                'message' => 'Login successful',
-                'requiresMFA' => false
-            ];
+            // 🔐 Password accepted. MFA, account status and session creation are
+            //    shared with every other way of signing in — see signIn().
+            return self::signIn((int) $user['userID'], $rememberMe, $_GET['redirect'] ?? '/dashboard');
 
         } catch (Exception $e) {
             ErrorLogger::logError('Exception', $e->getMessage(), $e->getFile(), $e->getLine());
@@ -451,6 +394,151 @@ class Auth
                 'requiresMFA' => false
             ];
         }
+    }
+
+    // ========================================================================
+    // 🚪 THE ONE SIGN-IN PATH
+    // ========================================================================
+
+    /**
+     * 🚪 Sign in a user whose first factor has already been checked
+     *
+     * Password, passkey, emailed link and social sign-in all end here, so that
+     * none of them can skip the account-status check or multi-factor
+     * authentication. The CALLER must already have proved who the user is.
+     *
+     * When MFA applies (and this device is not trusted) no session is created:
+     * the pending state is stored and the caller must send the browser to
+     * /mfa/verify.
+     *
+     * @param int   $userID     The proven user
+     * @param bool  $rememberMe Whether to set the persistent cookie
+     * @param mixed $redirect   Where to go after MFA (sanitised here)
+     *
+     * @return array{success: bool, userID: int|null, message: string, requiresMFA: bool}
+     */
+    public static function signIn(int $userID, bool $rememberMe = false, mixed $redirect = '/dashboard'): array
+    {
+        $failed = static fn (string $message): array => [
+            'success' => false,
+            'userID' => null,
+            'message' => $message,
+            'requiresMFA' => false
+        ];
+
+        $blocked = self::accountBlockReason($userID);
+        if ($blocked !== null) {
+            ActivityLogger::log($userID, 'login_blocked', 'security', 'warning',
+                'Sign-in refused: ' . $blocked);
+
+            return $failed($blocked);
+        }
+
+        if (MFA::isEnabled($userID)) {
+            // 🍪 Check if device is trusted (skip MFA for trusted devices)
+            if (!MFA::isDeviceTrusted($userID)) {
+                // A new session id for the pending state (session fixation).
+                if (session_status() === PHP_SESSION_ACTIVE && !headers_sent()) {
+                    session_regenerate_id(true);
+                }
+
+                $_SESSION['mfa_user_id'] = $userID;
+                $_SESSION['mfa_required'] = true;
+                $_SESSION['mfa_remember_me'] = $rememberMe;
+                // Sanitised BEFORE it is stored (mfa/verify.php sanitises again).
+                $_SESSION['redirect_after_login'] = sanitizeRedirectUrl($redirect);
+
+                ActivityLogger::log($userID, 'mfa_challenge_issued', 'auth', 'info',
+                    'MFA verification required for login');
+
+                return [
+                    'success' => true,
+                    'userID' => $userID,
+                    'message' => 'MFA verification required',
+                    'requiresMFA' => true
+                ];
+            }
+
+            ActivityLogger::log($userID, 'mfa_skipped_trusted_device', 'auth', 'info',
+                'MFA skipped for trusted device');
+        }
+
+        // completeLogin() creates the tblUserSessions row. If it fails there is
+        // no session, so success must not be reported.
+        if (self::completeLogin($userID, $rememberMe) !== true) {
+            ActivityLogger::log($userID, 'login_failed', 'auth', 'error',
+                'Login failed: completeLogin() could not establish a session');
+
+            ErrorLogger::logError('Warning',
+                'completeLogin() returned false after successful credential check for userID ' . $userID,
+                __FILE__, __LINE__);
+
+            return $failed('Login failed. Please try again later.');
+        }
+
+        return [
+            'success' => true,
+            'userID' => $userID,
+            'message' => 'Login successful',
+            'requiresMFA' => false
+        ];
+    }
+
+    /**
+     * 🔗 May a social sign-in be linked to this existing account unasked?
+     *
+     * By default no: the person signs in first and links from their settings.
+     * A global admin may turn on auth.social.auto_link_verified_email, which
+     * then applies to Google and Apple only, when the provider says the e-mail
+     * address is verified. Microsoft, Facebook and the rest never link this
+     * way, because their answer does not reliably prove who owns the address.
+     * An account that is blocked, or that uses MFA, is never linked unasked.
+     * Nor is one whose own e-mail address was never verified: anyone can
+     * register with somebody else's address and wait for them to arrive.
+     *
+     * @param string $provider      Provider key
+     * @param mixed  $emailVerified The provider's claim (bool, or "true"/"false")
+     * @param int    $userID        The account with the matching e-mail
+     */
+    public static function mayAutoLinkSocialAccount(string $provider, mixed $emailVerified, int $userID): bool
+    {
+        return filter_var(getSetting('auth.social.auto_link_verified_email', false), FILTER_VALIDATE_BOOLEAN)
+            && in_array($provider, ['google', 'apple'], true)
+            && filter_var($emailVerified, FILTER_VALIDATE_BOOLEAN)
+            && self::accountBlockReason($userID) === null
+            && (int) (Database::fetchOne("SELECT emailVerified FROM tblUsers WHERE userID = ?",
+                [$userID], 'i')['emailVerified'] ?? 0) === 1
+            && !MFA::isEnabled($userID);
+    }
+
+    /**
+     * ⛔ Why this account may not sign in, or null if it may
+     *
+     * 'pending' accounts may sign in; unverified e-mail is handled afterwards
+     * by requireAuth().
+     *
+     * @param int $userID User ID
+     * @return string|null Message to show, or null
+     */
+    private static function accountBlockReason(int $userID): ?string
+    {
+        $user = Database::fetchOne(
+            "SELECT accountStatus FROM tblUsers WHERE userID = ? AND deletedAt IS NULL",
+            [$userID],
+            'i'
+        );
+
+        if (!$user || $user['accountStatus'] === 'deleted') {
+            return 'This account is not available.';
+        }
+        if ($user['accountStatus'] === 'locked') {
+            return 'Account is locked. Please contact support.';
+        }
+        if ($user['accountStatus'] === 'suspended') {
+            return 'Account is suspended. Please contact support.';
+        }
+
+        return null;
     }
 
     /**
@@ -465,9 +553,16 @@ class Auth
     private static function completeLogin(int $userID, bool $rememberMe = false): bool
     {
         try {
+            // ⛔ Re-checked here because MFA completion arrives by this route:
+            //    the account may have been suspended since the first factor.
+            if (self::accountBlockReason($userID) !== null) {
+                return false;
+            }
+
             // 🔄 Reset failed login attempts
             Database::query(
-                "UPDATE tblUsers SET failedLoginAttempts = 0, lastFailedLogin = NULL WHERE userID = ?",
+                "UPDATE tblUsers SET failedLoginAttempts = 0, lastFailedLogin = NULL,
+                        lockedUntil = NULL, lockoutCount = 0 WHERE userID = ?",
                 [$userID],
                 'i'
             );
@@ -575,10 +670,11 @@ class Auth
     }
 
     /**
-     * 🔑 Complete OAuth Login
+     * 🔑 Create the session after a second factor
      *
-     * Public wrapper around completeLogin() for use by the OAuth callback handler.
-     * Creates a session for a user who has been authenticated via an OAuth provider.
+     * Public wrapper around completeLogin(), used by mfa/verify.php once the
+     * second factor has passed. A FIRST factor (including a social provider)
+     * must go through signIn() instead, which applies MFA.
      *
      * @param int  $userID     The authenticated user's ID
      * @param bool $rememberMe Whether to set a persistent remember-me cookie
@@ -609,27 +705,34 @@ class Auth
                 'i'
             );
 
-            // Check if account should be locked
-            $maxAttempts = getSetting('security.login.max_attempts', 5);
+            // Lock for a while once the limit is reached. Each further lock is
+            // twice as long (15, 30, 60 minutes...) up to the maximum. The
+            // status column is left alone: 'locked' there means an admin did it.
+            $maxAttempts = max(1, (int) getSetting('security.login.max_attempts', 5));
+            $baseMinutes = max(1, (int) getSetting('security.login.lockout_minutes', 15));
+            $maxMinutes = max($baseMinutes, (int) getSetting('security.login.lockout_max_minutes', 1440));
 
-            $user = Database::fetchOne(
-                "SELECT failedLoginAttempts FROM tblUsers WHERE userID = ?",
-                [$userID],
-                'i'
+            // One statement, so simultaneous failures start only one lock.
+            Database::query(
+                "UPDATE tblUsers
+                 SET lockoutCount = lockoutCount + 1,
+                     lockedUntil = NOW() + INTERVAL LEAST(?, ? * POW(2, LEAST(lockoutCount - 1, 20))) MINUTE,
+                     failedLoginAttempts = 0
+                 WHERE userID = ? AND failedLoginAttempts >= ?",
+                [$maxMinutes, $baseMinutes, $userID, $maxAttempts],
+                'iiii'
             );
 
-            if ($user && $user['failedLoginAttempts'] >= $maxAttempts) {
-                // Lock account
-                $lockoutMinutes = getSetting('security.login.lockout_duration_minutes', 30);
-
-                Database::query(
-                    "UPDATE tblUsers SET accountStatus = 'locked' WHERE userID = ?",
+            if (Database::getAffectedRows() === 1) {
+                $lock = Database::fetchOne(
+                    "SELECT lockedUntil, TIMESTAMPDIFF(MINUTE, NOW(), lockedUntil) AS minutes FROM tblUsers WHERE userID = ?",
                     [$userID],
                     'i'
                 );
+                $lockoutMinutes = (int) $lock['minutes'];
 
                 ActivityLogger::log($userID, 'account_locked', 'security', 'critical',
-                    'Account locked due to multiple failed login attempts');
+                    "Password sign-in locked for {$lockoutMinutes} minutes after repeated failures");
 
                 // 📧 Send lockout notification email
                 $userDetails = Database::fetchOne(
@@ -641,16 +744,16 @@ class Auth
                 if ($userDetails) {
                     $baseURL = getSetting('url.base', 'https://signula.id');
                     $displayName = trim($userDetails['firstName'] . ' ' . $userDetails['lastName']) ?: 'User';
-                    $lockedUntil = date('Y-m-d H:i:s', strtotime("+{$lockoutMinutes} minutes"));
+                    $lockedUntil = $lock['lockedUntil'] . ' UTC';
 
                     $emailVariables = [
                         'displayName' => $displayName,
                         'email' => $userDetails['email'],
-                        'failedAttempts' => $user['failedLoginAttempts'],
+                        'failedAttempts' => $maxAttempts,
                         'lockedUntil' => $lockedUntil,
                         'lockoutMinutes' => $lockoutMinutes,
                         'ipAddress' => $_SERVER['REMOTE_ADDR'] ?? 'Unknown',
-                        'resetPasswordUrl' => "{$baseURL}/reset-password"
+                        'resetPasswordUrl' => "{$baseURL}/forgot-password"
                     ];
 
                     EmailService::sendTemplateEmail(
@@ -786,6 +889,126 @@ class Auth
         }
 
         return null;
+    }
+
+    /**
+     * Send the normal "confirm your email address" message with a new token,
+     * for an account whose address nobody has checked yet.
+     */
+    public static function startEmailVerification(int $userID, string $email): void
+    {
+        $token = SecurityUtils::generateToken();
+        $code = SecurityUtils::generateNumericCode(6);
+        $days = (int) getSetting('email_verification.token_lifetime_days', 7);
+
+        Database::query(
+            "INSERT INTO tblVerificationTokens
+                (userID, token, tokenType, email, code, ipAddress, userAgent, expiresAt)
+             VALUES (?, ?, 'email_verification', ?, ?, ?, ?, DATE_ADD(NOW(), INTERVAL ? DAY))",
+            [$userID, $token, $email, $code, getClientIP(), getUserAgent(), $days],
+            'isssssi'
+        );
+
+        EmailService::sendVerificationEmail($email, $token, $code);
+    }
+
+    /**
+     * Cancel every link and code already emailed to this account. Called when
+     * the address changes: whoever reads the old inbox must not be able to
+     * confirm the new address, reset the password or sign in.
+     */
+    public static function voidEmailedTokens(int $userID): void
+    {
+        Database::query(
+            "UPDATE tblVerificationTokens SET isUsed = TRUE, usedAt = NOW()
+             WHERE userID = ? AND tokenType IN ('email_verification', 'password_reset', 'email_otp', 'mfa_setup')
+               AND isUsed = FALSE",
+            [$userID],
+            'i'
+        );
+        Database::query(
+            "UPDATE tblPasswordlessTokens SET isUsed = 1, used = 1 WHERE userID = ? AND isUsed = 0",
+            [$userID],
+            'i'
+        );
+    }
+
+    /**
+     * Would the account still have a way to sign in after unlinking a social
+     * account? A password, another linked social account or a passkey that is
+     * still active counts. Every unlink route must ask this first.
+     *
+     * @param int      $userID    The account
+     * @param string   $provider  Provider being unlinked
+     * @param int|null $accountID Only this one link is being removed; null
+     *                            means every link to that provider
+     */
+    public static function canUnlinkSocialAccount(int $userID, string $provider, ?int $accountID = null): bool
+    {
+        if (self::getPasswordHash($userID) !== '') {
+            return true;
+        }
+
+        [$others, $value, $type] = $accountID === null
+            ? ['provider <> ?', $provider, 's']
+            : ['oauthAccountID <> ?', $accountID, 'i'];
+
+        return Database::fetchOne(
+            "SELECT 1 AS other FROM tblOAuthAccounts WHERE userID = ? AND {$others}
+             UNION SELECT 1 FROM tblWebAuthnCredentials WHERE userID = ? AND isActive = 1 LIMIT 1",
+            [$userID, $value, $userID],
+            "i{$type}i"
+        ) !== null;
+    }
+
+    /**
+     * The stored password hash, or '' when the account has none.
+     * getCurrentUser() leaves it out on purpose, so pages that must check the
+     * current password ask for it here.
+     */
+    public static function getPasswordHash(int $userID): string
+    {
+        $row = Database::fetchOne("SELECT passwordHash FROM tblUsers WHERE userID = ?", [$userID], 'i');
+
+        return (string) ($row['passwordHash'] ?? '');
+    }
+
+    /**
+     * 🔐 Ask a signed-in person for their password again.
+     *
+     * Every "type your password to continue" step must use this rather than
+     * password_verify(): wrong answers count towards the same temporary
+     * lock-out as the sign-in page, so a borrowed session or app token cannot
+     * be used to guess the password without limit.
+     *
+     * @return array{success: bool, message: string}
+     */
+    public static function confirmPassword(int $userID, string $password): array
+    {
+        $user = Database::fetchOne(
+            "SELECT passwordHash, TIMESTAMPDIFF(SECOND, NOW(), lockedUntil) AS lockedSeconds
+             FROM tblUsers WHERE userID = ? AND deletedAt IS NULL",
+            [$userID],
+            'i'
+        );
+
+        if ($user && (int) $user['lockedSeconds'] > 0) {
+            $minutes = (int) ceil($user['lockedSeconds'] / 60);
+            return ['success' => false,
+                'message' => "Too many wrong passwords. Try again in {$minutes} minutes."];
+        }
+
+        if (!$user || empty($user['passwordHash'])
+            || !SecurityUtils::verifyPassword($password, $user['passwordHash'])) {
+            if ($user) {
+                self::handleFailedLogin($userID);
+            }
+            return ['success' => false, 'message' => 'Password is incorrect.'];
+        }
+
+        Database::query("UPDATE tblUsers SET failedLoginAttempts = 0 WHERE userID = ?", [$userID], 'i');
+
+        return ['success' => true, 'message' => ''];
     }
 
     /**
@@ -1048,18 +1271,20 @@ class Auth
                 return ['success' => false, 'message' => 'User not found.'];
             }
 
-            // ✅ Verify current password
-            if (!password_verify($currentPassword, $user['passwordHash'])) {
+            // ✅ Verify current password (counted and limited)
+            $check = self::confirmPassword($userID, $currentPassword);
+            if (!$check['success']) {
                 // 📝 Log failed attempt
                 if (class_exists('ActivityLogger')) {
                     ActivityLogger::log(
-                        userID: $userID,
-                        activityType: 'password_change_failed',
-                        activityResult: 'failure',
-                        activityDetails: 'Incorrect current password provided during password change'
+                        (int) $userID,
+                        'password_change_failed',
+                        'security',
+                        'warning',
+                        'Incorrect current password provided during password change'
                     );
                 }
-                return ['success' => false, 'message' => 'Current password is incorrect.'];
+                return ['success' => false, 'message' => $check['message'], 'code' => 'wrong_password'];
             }
 
             // 🔒 Validate new password strength
@@ -1093,16 +1318,29 @@ class Auth
                 'si'
             );
 
+            // 🔒 Apps signed in with the old password must sign in again
+            TokenService::revokeAllForUser((int) $userID, TokenService::REASON_PASSWORD_CHANGE);
+
+            // 🚪 Every other website session ends; the one making the change
+            //    stays (a call made with an app token has none, so all end)
+            $keep = (int) ($_SESSION['user_id'] ?? 0) === $userID ? (int) ($_SESSION['session_id'] ?? 0) : 0;
+            Database::query(
+                "UPDATE tblUserSessions SET isActive = FALSE WHERE userID = ? AND sessionID <> ?",
+                [$userID, $keep],
+                'ii'
+            );
+
             // ✅ Commit transaction
             Database::commit();
 
             // 📝 Log success
             if (class_exists('ActivityLogger')) {
                 ActivityLogger::log(
-                    userID: $userID,
-                    activityType: 'password_changed',
-                    activityResult: 'success',
-                    activityDetails: 'Password changed successfully via settings page'
+                    (int) $userID,
+                    'password_changed',
+                    'security',
+                    'info',
+                    'Password changed successfully via settings page'
                 );
             }
 

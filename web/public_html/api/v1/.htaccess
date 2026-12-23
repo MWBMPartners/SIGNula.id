@@ -1,0 +1,6 @@
+# Serve /api/v1/consent, /api/v1/export etc. without first redirecting to the
+# trailing-slash address (a redirect loses the body of a POST). The rewrite
+# rules in ../.htaccess pick the right index.php. Folder listing stays off.
+<IfModule mod_dir.c>
+    DirectorySlash Off
+</IfModule>

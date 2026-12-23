@@ -91,8 +91,9 @@ if (!empty($_GET['error'])) {
         ActivityLogger::log(
             userID: $userID,
             activityType: 'cloud_export_failed',
-            activityResult: 'failure',
-            activityDetails: 'Google Sheets OAuth denied or errored: ' . $errorCode
+            category: 'privacy',
+            severity: 'warning',
+            description: 'Google Sheets OAuth denied or errored: ' . $errorCode
         );
     }
 
@@ -136,9 +137,9 @@ if (!hash_equals($expectedState, $receivedState)) {
         ActivityLogger::log(
             userID: $userID,
             activityType: 'cloud_export_failed',
-            activityResult: 'failure',
-            activityDetails: 'OAuth state mismatch — possible CSRF attempt (Google Sheets)',
-            severity: 'high'
+            category: 'privacy',
+            severity: 'warning',
+            description: 'OAuth state mismatch — possible CSRF attempt (Google Sheets)'
         );
     }
 
@@ -171,8 +172,9 @@ if ((time() - $exportMeta['timestamp']) > $maxAge) {
         ActivityLogger::log(
             userID: $userID,
             activityType: 'cloud_export_failed',
-            activityResult: 'failure',
-            activityDetails: 'OAuth state token expired (>10 min) for Google Sheets export'
+            category: 'privacy',
+            severity: 'warning',
+            description: 'OAuth state token expired (>10 min) for Google Sheets export'
         );
     }
 
@@ -321,8 +323,9 @@ try {
         ActivityLogger::log(
             userID: $userID,
             activityType: 'cloud_export_completed',
-            activityResult: 'success',
-            activityDetails: 'Google Sheets export completed: "' . $title . '" → ' . $spreadsheetUrl
+            category: 'privacy',
+            severity: 'info',
+            description: 'Google Sheets export completed: "' . $title . '" → ' . $spreadsheetUrl
         );
     }
 
@@ -348,8 +351,9 @@ try {
         ActivityLogger::log(
             userID: $userID ?? null,
             activityType: 'cloud_export_failed',
-            activityResult: 'failure',
-            activityDetails: 'Google Sheets export failed: ' . $e->getMessage()
+            category: 'privacy',
+            severity: 'warning',
+            description: 'Google Sheets export failed: ' . $e->getMessage()
         );
     }
 

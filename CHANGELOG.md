@@ -9,6 +9,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security and sign-in fixes (migrations 051-060)
+
+- Public forms no longer fail with an error, and their rate limits now apply.
+- Session fingerprinting salt stays the same between requests.
+- Redirects after sign-in can only point to this site.
+- Passkey, emailed-link and social sign-in create a real session and apply the
+  same account-status and MFA checks as password sign-in.
+- A social sign-in matching an existing email asks the person to sign in first
+  (setting `auth.social.auto_link_verified_email`, off; Google and Apple only).
+- Second-factor attempts are limited; authenticator codes work once; emailed
+  codes are accepted (fallback for other methods: `mfa.email_otp.as_fallback`, off).
+- The OAuth token endpoint has its own limits (`oauth.rate_limit.*`).
+- Confirmation, password-reset and sign-in email templates added.
+- PHP runs in UTC, matching the database.
+- Changing or resetting a password signs apps out.
+- Wrong passwords lock password sign-in for 15 minutes, doubling on repeats,
+  instead of locking the account.
+- Apps can no longer send a password to the API (`api.password_login.enabled`, off).
+- Removed a public test page.
+- Changing or switching off MFA needs the password or a current code; setting up a
+  new authenticator leaves the old one working until the new code is confirmed.
+- Password re-checks count towards the temporary lock-out.
+- A confirmation link only confirms the address it was sent to; changing email
+  cancels links already sent; confirming never lifts a suspension or lock.
+- Account creation through the API is off (`api.registration.enabled`).
+- Every password change ends other website sessions and applies password history.
+- Social auto-link needs the existing account's email to be verified.
+- Social provider secrets are read correctly; unlinking cannot remove the only way in.
+- Settings marked as sensitive are stored encrypted when saved by the admin
+  settings pages, the payment provider page and the installer. One saved earlier
+  as plain text is still read, and stays plain in the database until it is saved
+  again. The billing and payout jobs read their token decrypted. Encrypted
+  values are now marked, so plain text that only looks encrypted is not read as
+  empty. One limit: a value encrypted without the mark, whose key has since
+  changed, is read as its stored encrypted text until it is saved again.
+- The admin OAuth page no longer receives stored secrets, even masked, and the
+  settings and payment pages' APIs never save a mask over a stored value.
+  Saving the OAuth page again used to replace the client ID with bullets.
+- Email sending, the payment providers, the OAuth token refresh and code exchange
+  and the global salt reader no longer decrypt a secret a second time.
+- Switching a new authenticator on needs fresh proof at the confirmation step, on
+  the MFA page and the API, so an abandoned set-up cannot be finished by someone
+  holding only the session. Turning MFA on needs the password, or for an account
+  without one a one-time code emailed to it; replacing a working authenticator
+  needs the password or a current code.
+- Migration 058 keeps administrator locks on MySQL 8 as well as MariaDB.
+- Migration 020 no longer fails on a database made from the install script.
+- The web installer and the admin migration page run SQL files one statement at
+  a time; the installer could not load the install script before.
+- Not yet done: the 13-and-over age rule is not enforced anywhere.
+
 ### Added
 
 - **SAML 2.0 Identity-Provider — dormant foundation (G-001 Phase B, #100).**

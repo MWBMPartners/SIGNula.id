@@ -109,6 +109,14 @@ and record the result and commit on it.
 ### 13. 💾 Commit each block of work
 Commit (and push) as soon as each block of work or task is done.
 
+### 14. 🏠 Which apps are "first-party" (our own)
+An app is first-party when it is one of the owner's own projects on GitHub: the owner's
+account, and the organisations **MeedyaSuite**, **MWBMPartners**, **Skriptey** and
+**SmartyTeky**. Class every integration as first-party or third-party as it is built.
+First-party apps **skip the consent screen** (still listed under the person's connected apps).
+In the software, an app is first-party only when a SIGNula administrator marks it so
+(`isFirstParty`); it is never worked out from anything the app says about itself.
+
 ---
 
 ## B. Standing tasks

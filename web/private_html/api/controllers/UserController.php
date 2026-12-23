@@ -87,6 +87,9 @@ class UserController extends BaseController
             }
 
             // 🔢 Get additional stats
+            // tblUsers.mfaEnabled is not set by every enrolment route, so ask MFA
+            $profile['mfaEnabled'] = (int) MFA::isEnabled((int) $user['userID']);
+
             $stats = $this->getUserStats($user['userID']);
 
             $this->success([
@@ -163,7 +166,7 @@ class UserController extends BaseController
             Database::query($query, $values, $types);
 
             // 📊 Log activity
-            ActivityLogger::log($user['userID'], 'profile_updated', 'success', 'Profile updated via API');
+            ActivityLogger::log($user['userID'], 'profile_updated', 'account', 'info', 'Profile updated via API');
 
             // ✅ Return updated profile
             $this->getProfile($params);
@@ -201,11 +204,12 @@ class UserController extends BaseController
                     END as is_current
                 FROM tblUserSessions
                 WHERE userID = ?
+                AND isActive = 1
                 AND expiresAt > NOW()
                 ORDER BY lastActivityAt DESC
             ";
 
-            $currentSessionToken = $_SESSION['session_token'] ?? '';
+            $currentSessionToken = hash('sha256', $_SESSION['session_token'] ?? '');
 
             $result = Database::query($query, [$currentSessionToken, $user['userID']], 'si');
             $sessions = [];
@@ -264,7 +268,7 @@ class UserController extends BaseController
             }
 
             // 📊 Log activity
-            ActivityLogger::log($user['userID'], 'session_terminated', 'success', "Session $sessionId terminated via API");
+            ActivityLogger::log($user['userID'], 'session_terminated', 'account', 'info', "Session $sessionId terminated via API");
 
             $this->success(null, 'Session terminated successfully');
 
@@ -307,19 +311,19 @@ class UserController extends BaseController
             }
 
             if ($result) {
-                $where[] = 'result = ?';
-                $params[] = $result;
-                $types .= 's';
+                $where[] = 'success = ?';
+                $params[] = $result === 'failure' ? 0 : 1;
+                $types .= 'i';
             }
 
             if ($fromDate) {
-                $where[] = 'loggedAt >= ?';
+                $where[] = 'createdAt >= ?';
                 $params[] = $fromDate;
                 $types .= 's';
             }
 
             if ($toDate) {
-                $where[] = 'loggedAt <= ?';
+                $where[] = 'createdAt <= ?';
                 $params[] = $toDate;
                 $types .= 's';
             }
@@ -328,16 +332,16 @@ class UserController extends BaseController
 
             $query = "
                 SELECT
-                    activityLogID,
+                    logID,
                     activityType,
-                    result,
-                    details,
+                    success,
+                    description,
                     ipAddress,
                     userAgent,
-                    DATE_FORMAT(loggedAt, '%Y-%m-%dT%H:%i:%sZ') as logged_at
+                    DATE_FORMAT(createdAt, '%Y-%m-%dT%H:%i:%sZ') as logged_at
                 FROM tblActivityLog
                 WHERE $whereClause
-                ORDER BY loggedAt DESC
+                ORDER BY createdAt DESC, logID DESC
             ";
 
             // Paginate results
@@ -370,13 +374,17 @@ class UserController extends BaseController
         $user = $this->requireAuth();
 
         try {
-            $query = "SELECT preferences FROM tblUserPreferences WHERE userID = ?";
-            $result = Database::query($query, [$user['userID']], 'i');
+            // One row per setting; values are stored as JSON or plain text
+            $rows = Database::fetchAll(
+                "SELECT preferenceKey, preferenceValue FROM tblUserPreferences WHERE userID = ?",
+                [$user['userID']],
+                'i'
+            );
 
             $preferences = [];
-
-            if ($result && $row = $result->fetch_assoc()) {
-                $preferences = json_decode($row['preferences'], true) ?? [];
+            foreach ($rows ?: [] as $row) {
+                $decoded = json_decode((string) $row['preferenceValue'], true);
+                $preferences[$row['preferenceKey']] = $decoded ?? $row['preferenceValue'];
             }
 
             $this->success([
@@ -408,21 +416,32 @@ class UserController extends BaseController
             return;
         }
 
+        // Privacy choices and the avatar order have their own checked forms
+        if (count($preferences) > 50) {
+            $this->error('Too many preferences in one request', Response::HTTP_BAD_REQUEST);
+            return;
+        }
+        foreach (array_keys($preferences) as $key) {
+            if (!preg_match('/^[a-z][a-z0-9_.-]{0,99}$/i', (string) $key)
+                || preg_match('/^(privacy|avatar)\./i', (string) $key)) {
+                $this->error('That preference name cannot be set here: ' . $key, Response::HTTP_BAD_REQUEST);
+                return;
+            }
+        }
+
         try {
-            $preferencesJson = json_encode($preferences);
-
-            $query = "
-                INSERT INTO tblUserPreferences (userID, preferences, updatedAt)
-                VALUES (?, ?, NOW())
-                ON DUPLICATE KEY UPDATE
-                    preferences = VALUES(preferences),
-                    updatedAt = NOW()
-            ";
-
-            Database::query($query, [$user['userID'], $preferencesJson], 'is');
+            foreach ($preferences as $key => $value) {
+                Database::query(
+                    "INSERT INTO tblUserPreferences (userID, preferenceKey, preferenceValue)
+                     VALUES (?, ?, ?)
+                     ON DUPLICATE KEY UPDATE preferenceValue = VALUES(preferenceValue)",
+                    [$user['userID'], (string) $key, json_encode($value)],
+                    'iss'
+                );
+            }
 
             // 📊 Log activity
-            ActivityLogger::log($user['userID'], 'preferences_updated', 'success', 'Preferences updated via API');
+            ActivityLogger::log($user['userID'], 'preferences_updated', 'account', 'info', 'Preferences updated via API');
 
             $this->success([
                 'preferences' => $preferences,
@@ -465,30 +484,15 @@ class UserController extends BaseController
         }
 
         try {
-            // 🔍 Verify current password
-            if (!password_verify($data['current_password'], $user['passwordHash'])) {
-                $this->error('Current password is incorrect', Response::HTTP_UNAUTHORIZED);
+            // One shared route with the website: limit, history, app tokens
+            // and the account's website sessions
+            $result = Auth::changePassword((int) $user['userID'],
+                (string) $data['current_password'], (string) $data['new_password']);
+            if (!$result['success']) {
+                $this->error($result['message'], ($result['code'] ?? '') === 'wrong_password'
+                    ? Response::HTTP_UNAUTHORIZED : Response::HTTP_BAD_REQUEST);
                 return;
             }
-
-            // ❌ Prevent using same password
-            if (password_verify($data['new_password'], $user['passwordHash'])) {
-                $this->error('New password must be different from current password', Response::HTTP_BAD_REQUEST);
-                return;
-            }
-
-            // 🔒 Hash new password
-            $newPasswordHash = password_hash($data['new_password'], PASSWORD_ARGON2ID);
-
-            // 💾 Update password
-            Database::query(
-                "UPDATE tblUsers SET passwordHash = ? WHERE userID = ?",
-                [$newPasswordHash, $user['userID']],
-                'si'
-            );
-
-            // 📊 Log activity
-            ActivityLogger::log($user['userID'], 'password_changed', 'success', 'Password changed via API');
 
             $this->success(null, 'Password changed successfully');
 
@@ -518,51 +522,45 @@ class UserController extends BaseController
 
         try {
             // 🔍 Verify password
-            if (!password_verify($data['password'], $user['passwordHash'])) {
-                $this->error('Password is incorrect', Response::HTTP_UNAUTHORIZED);
+            $check = Auth::confirmPassword((int) $user['userID'], (string) $data['password']);
+            if (!$check['success']) {
+                $this->error($check['message'], Response::HTTP_UNAUTHORIZED);
                 return;
             }
 
             // 💾 Update email and set as unverified
+            // Update email and mark as unverified
             Database::query(
                 "UPDATE tblUsers SET email = ?, emailVerified = 0 WHERE userID = ?",
                 [$data['new_email'], $user['userID']],
                 'si'
             );
 
-            // 🎫 Generate verification token
-            $token = bin2hex(random_bytes(32));
-            $tokenHash = hash('sha256', $token);
-            $expiresAt = date('Y-m-d H:i:s', strtotime('+24 hours'));
+            // Links already sent to the old address must stop working
+            Auth::voidEmailedTokens((int) $user['userID']);
 
-            $tokenQuery = "
-                INSERT INTO tblVerificationTokens (
-                    userID, tokenHash, tokenType, expiresAt, createdAt
-                ) VALUES (?, ?, 'email_verification', ?, NOW())
-            ";
+            // Same token and email as the website's profile page
+            $token = SecurityUtils::generateToken();
+            $code = SecurityUtils::generateNumericCode(6);
+            $expiryMinutes = (int) getSetting('security.email_verification_expiry_minutes', 1440);
 
-            Database::query($tokenQuery, [$user['userID'], $tokenHash, $expiresAt], 'iss');
-
-            // 📧 Send verification email
-            // 🔒 B-039: rawurlencode() the token in the query string. Current
-            //    tokens are hex (bin2hex → URL-safe, so a no-op today) but this
-            //    hardens the link against any future token format containing
-            //    URL-reserved characters. No double-encoding risk — hex passes
-            //    through rawurlencode() unchanged.
-            $verificationLink = getSetting('app.url', 'https://SIGNula.id')
-                . '/api/v1/auth/verify-email?token=' . rawurlencode($token);
-
-            EmailService::sendTemplate(
-                $data['new_email'],
-                'email_verification',
-                [
-                    'displayName' => $user['displayName'],
-                    'verificationLink' => $verificationLink,
-                ]
+            Database::query(
+                "INSERT INTO tblVerificationTokens (userID, token, tokenType, email, code, expiresAt)
+                 VALUES (?, ?, 'email_verification', ?, ?, DATE_ADD(NOW(), INTERVAL ? MINUTE))",
+                [$user['userID'], $token, $data['new_email'], $code, $expiryMinutes],
+                'isssi'
             );
 
-            // 📊 Log activity
-            ActivityLogger::log($user['userID'], 'email_changed', 'success', 'Email changed to ' . $data['new_email']);
+            EmailService::sendTemplateEmail($data['new_email'], 'email_change_verification', [
+                'displayName' => $user['displayName'] ?: 'User',
+                'oldEmail' => $user['email'],
+                'newEmail' => $data['new_email'],
+                'verificationUrl' => getSetting('url.base', 'https://signula.id') . '/verify-email?token=' . rawurlencode($token),
+                'verificationCode' => $code,
+                'expiryMinutes' => intdiv($expiryMinutes, 60) . ' hours',
+            ], (int) $user['userID'], 2);
+
+            ActivityLogger::log((int) $user['userID'], 'email_change', 'account', 'info', 'Email changed to ' . $data['new_email']);
 
             $this->success([
                 'new_email' => $data['new_email'],
@@ -744,7 +742,7 @@ class UserController extends BaseController
             $oauthAccounts = Database::fetchAll(
                 "SELECT oauthAccountID, provider, profilePicture, displayName, isPrimary
                  FROM tblOAuthAccounts
-                 WHERE userID = ? AND isActive = 1 AND profilePicture IS NOT NULL AND profilePicture != ''
+                 WHERE userID = ? AND profilePicture IS NOT NULL AND profilePicture != ''
                  ORDER BY isPrimary DESC, provider ASC",
                 [$user['userID']],
                 'i'

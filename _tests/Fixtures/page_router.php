@@ -1,0 +1,45 @@
+<?php
+/**
+ * Test-only router for `php -S`: serves a throwaway COPY of web/ (see
+ * PageTestCase) with the clean-URL rules of .htaccess, plus three helper
+ * addresses so a test can sign a browser in and read its session.
+ */
+
+$web = getenv('SIGNULA_TEST_WEB');
+$root = $web . '/public_html';
+$path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
+
+if (str_starts_with($path, '/__')) {
+    require $web . '/_config/config.php';
+    if ($path === '/__login') {
+        // The route used after a second factor, so MFA accounts work too
+        echo Auth::loginOAuth((int) $_GET['uid']) ? 'ok' : 'refused';
+    } elseif ($path === '/__csrf') {
+        echo SecurityUtils::generateCSRFToken();
+    } elseif ($path === '/__oauth_state') {
+        $_SESSION['oauth_state'] = ['token' => 'st', 'provider' => $_GET['p'], 'expires' => time() + 300];
+        echo 'ok';
+    } else {
+        header('Content-Type: application/json');
+        echo json_encode($_SESSION);
+    }
+    return true;
+}
+
+if (str_starts_with($path, '/api/') && !is_file($root . $path) && !is_file($root . $path . '.php')
+    && !is_file($root . rtrim($path, '/') . '/index.php')) {
+    $_SERVER['SCRIPT_NAME'] = '/api/v1/index.php';
+    require $root . '/api/v1/index.php';
+    return true;
+}
+
+$file = $root . $path;
+foreach ([rtrim($file, '/') . '/index.php', $file . '.php', $file] as $candidate) {
+    if (str_ends_with($candidate, '.php') && is_file($candidate)) {
+        chdir(dirname($candidate));
+        require $candidate;
+        return true;
+    }
+}
+
+return false;

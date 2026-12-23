@@ -103,6 +103,14 @@ require '{$configPath}';
 \$out['safe_relative']     = sanitizeRedirectUrl('/dashboard/settings');
 \$out['custom_fallback']   = sanitizeRedirectUrl('https://evil.com', '/safe-fallback');
 
+// Backslash, control-character and non-string inputs.
+\$out['backslash']     = sanitizeRedirectUrl('/\\\\evil.example');
+\$out['tab']           = sanitizeRedirectUrl("/\\t/evil.example");
+\$out['newline']       = sanitizeRedirectUrl("/\\n/evil.example");
+\$out['trailing_null'] = sanitizeRedirectUrl("/dashboard\\0");
+\$out['array_direct']  = sanitizeRedirectUrl(['x']);
+\$out['encoded_slash'] = sanitizeRedirectUrl('/%2F%2Fevil.example');
+
 // (b) Auth.php ~L377 SET-time wiring, reproduced verbatim:
 //     \$_SESSION['redirect_after_login'] = sanitizeRedirectUrl(\$requestedRedirect);
 //     where \$requestedRedirect guards a non-scalar \$_GET['redirect'].
@@ -247,5 +255,19 @@ PHP;
             $r['auth_set_time_array_param'] ?? null,
             'a crafted redirect[]= array param must be coerced to the fallback, never crash'
         );
+    }
+
+    /**
+     * Browsers treat backslashes as slashes and drop tabs/newlines, so none of
+     * these may be passed on. A percent-encoded slash stays a local path.
+     */
+    public function testRejectsBrowserNormalisedForms(): void
+    {
+        $result = $this->runSanitizeRedirectUrlInSubprocess();
+
+        foreach (['backslash', 'tab', 'newline', 'trailing_null', 'array_direct'] as $key) {
+            $this->assertSame('/dashboard', $result[$key], $key);
+        }
+        $this->assertSame('/%2F%2Fevil.example', $result['encoded_slash']);
     }
 }

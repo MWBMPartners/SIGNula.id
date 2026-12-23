@@ -19,6 +19,7 @@ require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_S
 requireLogin();
 
 $pageTitle = 'Security Settings';
+require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'security' . DIRECTORY_SEPARATOR . 'MFA.php';
 $user = getCurrentUser();
 $userID = $_SESSION['userID'];
 
@@ -78,7 +79,7 @@ $passkeyCount = Database::fetchOne(
 $securityStats['passkeys_count'] = $passkeyCount['count'] ?? 0;
 
 // MFA
-$securityStats['mfa_enabled'] = !empty($user['mfaEnabled']) && $user['mfaEnabled'] == 1;
+$securityStats['mfa_enabled'] = MFA::isEnabled((int) $_SESSION['userID']);
 
 // Passwordless
 $securityStats['passwordless_enabled'] = !empty($user['passwordlessEnabled']) && $user['passwordlessEnabled'] == 1;
@@ -99,7 +100,7 @@ $securityStats['recent_logins'] = count($recentLogins);
 
 // Calculate security score
 $securityScore = 0;
-if (!empty($user['passwordHash'])) $securityScore += 25;
+if (Auth::getPasswordHash((int) $user['userID']) !== '') $securityScore += 25;
 if ($securityStats['mfa_enabled']) $securityScore += 25;
 if ($securityStats['passkeys_count'] > 0) $securityScore += 25;
 if ($securityStats['passwordless_enabled']) $securityScore += 15;

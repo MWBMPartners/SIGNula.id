@@ -42,6 +42,9 @@ class SecurityUtils
      */
     private const CIPHER_METHOD = 'AES-256-CBC';
 
+    /** In front of every encrypted secret setting; not a base64 character */
+    private const SETTING_MARK = 'enc:';
+
     /**
      * @var int Token length for secure tokens
      */
@@ -125,6 +128,11 @@ class SecurityUtils
             // Get encryption key
             $key = $key ?? self::getEncryptionKey();
 
+            // Secret settings carry a mark in front (see protectSetting)
+            if (str_starts_with($encryptedData, self::SETTING_MARK)) {
+                $encryptedData = substr($encryptedData, strlen(self::SETTING_MARK));
+            }
+
             // Decode base64
             $data = base64_decode($encryptedData, true);
 
@@ -155,6 +163,74 @@ class SecurityUtils
         } catch (Exception $e) {
             error_log('Decryption error: ' . $e->getMessage());
             throw new RuntimeException('Failed to decrypt data');
+        }
+    }
+
+    // ========================================================================
+    // 🗝️ SECRET SETTINGS (tblSettings)
+    // ========================================================================
+
+    /**
+     * Is this a stand-in shown in place of a secret ("••••••••" or "••••1a2b")
+     * rather than a real value? Saving code must keep what is stored.
+     */
+    public static function isMaskedValue(string $value): bool
+    {
+        return str_starts_with($value, str_repeat("\u{2022}", 4));
+    }
+
+    /**
+     * The value to store for a secret setting. An empty value stays empty,
+     * which means "not configured". The mark in front says "this is
+     * encrypted", so reading never has to guess.
+     */
+    public static function protectSetting(string $value, ?string $key = null): string
+    {
+        return $value === '' ? '' : self::SETTING_MARK . self::encrypt($value, $key);
+    }
+
+    /**
+     * The plain value of a stored secret setting.
+     *
+     * A marked value is always decrypted; if that fails it is an error, and
+     * the stored text is never handed out in its place.
+     *
+     * Older versions stored secrets without the mark, some encrypted and some
+     * as plain text, and a plain secret can look exactly like our encrypted
+     * form (any base64 of 32 or more bytes in blocks of 16). So an unmarked
+     * value is decrypted if that gives readable text, and otherwise returned
+     * as it is. The price: an unmarked ENCRYPTED value whose key has since
+     * changed comes back as its stored, encrypted text instead of failing;
+     * whatever uses it rejects it, and saving the secret again fixes it.
+     *
+     * @throws RuntimeException If a marked value cannot be decrypted
+     */
+    public static function readSetting(string $stored, ?string $key = null): string
+    {
+        $marked = str_starts_with($stored, self::SETTING_MARK);
+
+        if (!$marked) {
+            // encrypt() gives base64 of a 16-byte IV plus whole 16-byte blocks
+            $raw = base64_decode($stored, true);
+            if ($raw === false || strlen($raw) < 32 || strlen($raw) % 16 !== 0
+                || strlen($stored) % 4 !== 0 || ctype_xdigit($stored)
+                || preg_match('/^[A-Za-z0-9+\/]+={0,2}$/D', $stored) !== 1) {
+                return $stored;
+            }
+        }
+
+        try {
+            $plain = self::decrypt($stored, $key);
+            // A wrong key can "succeed" and give random bytes
+            if (preg_match('//u', $plain) !== 1 || preg_match('/[\x00-\x08\x0E-\x1F]/', $plain) === 1) {
+                throw new RuntimeException('Failed to decrypt data');
+            }
+            return $plain;
+        } catch (RuntimeException $e) {
+            if ($marked) {
+                throw $e;
+            }
+            return $stored;
         }
     }
 
@@ -385,6 +461,14 @@ class SecurityUtils
     {
         if (session_status() === PHP_SESSION_NONE) {
             session_start();
+        }
+
+        // Keep a recent token. Replacing it on every call broke every page
+        // with more than one form: only the last form's token still matched.
+        $current = $_SESSION['csrf_token'] ?? '';
+        if (is_string($current) && $current !== ''
+            && time() - (int) ($_SESSION['csrf_token_time'] ?? 0) < 1800) {
+            return $current;
         }
 
         $token = bin2hex(random_bytes(self::CSRF_TOKEN_LENGTH));

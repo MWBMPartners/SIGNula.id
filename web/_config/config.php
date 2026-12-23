@@ -128,6 +128,13 @@ define('DEBUG_MODE', ENVIRONMENT === 'development');
  */
 define('DISPLAY_ERRORS', DEBUG_MODE && isset($_GET['debug']) && $_GET['debug'] === 'true');
 
+/**
+ * 🕐 PHP works in UTC, like the database session (_config/database.php).
+ * Times written with date() are compared with SQL NOW(), so a host time zone
+ * behind UTC would make a new session or link look already expired.
+ */
+date_default_timezone_set('UTC');
+
 // ============================================================================
 // ⚠️ ERROR HANDLING CONFIGURATION
 // ============================================================================
@@ -359,13 +366,13 @@ function loadSettings(): void
             // blank/invalid ciphertext) which propagated straight out of the
             // foreach loop, aborting the ENTIRE settings load. Every setting
             // after that row (often most of the table) silently disappeared.
-            if ($isSensitive && class_exists('SecurityUtils')) {
+            if (($isSensitive || $type === 'encrypted') && class_exists('SecurityUtils')) {
                 if ($value === null || $value === '') {
                     // 🈳 Unconfigured/blank sensitive setting — nothing to decrypt.
                     $value = '';
                 } else {
                     try {
-                        $value = SecurityUtils::decrypt($value);
+                        $value = SecurityUtils::readSetting($value);
                     } catch (\Throwable $decryptError) {
                         // 🚑 Do not let one undecryptable secret starve every
                         // other setting — log it and keep processing the rest.
@@ -487,6 +494,7 @@ spl_autoload_register(function($className) {
         ROOT_DIR . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'auth' . DIRECTORY_SEPARATOR . $className . '.php',
         ROOT_DIR . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'utils' . DIRECTORY_SEPARATOR . $className . '.php',
         ROOT_DIR . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'email' . DIRECTORY_SEPARATOR . $className . '.php',
+        ROOT_DIR . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . $className . '.php',
     ];
 
     foreach ($possiblePaths as $file) {
@@ -922,32 +930,31 @@ function redirect(string $url, int $statusCode = 302): void
  * Rejects absolute URLs, javascript: URIs, and data: URIs.
  * Returns the fallback URL if the input is unsafe.
  *
- * @param string $url The redirect URL to validate
+ * @param mixed $url The redirect URL to validate (non-strings get the fallback)
  * @param string $fallback Safe fallback URL (default: '/dashboard')
  * @return string A safe redirect URL
  * @see https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html
  */
-function sanitizeRedirectUrl(string $url, string $fallback = '/dashboard'): string
+function sanitizeRedirectUrl(mixed $url, string $fallback = '/dashboard'): string
 {
+    // ❌ Request values can be arrays (?redirect[]=x); only a string is usable.
+    if (!is_string($url)) {
+        return $fallback;
+    }
+
+    // ❌ Reject backslashes and control characters anywhere. Browsers read "\"
+    //    as "/" and silently drop tab and newline, so "/\host" or "/<tab>/host"
+    //    becomes "//host", which leaves this site. Checked before trim() so
+    //    that trimming cannot hide one.
+    if (preg_match('/[\x00-\x1F\x7F\\\\]/', $url) === 1) {
+        return $fallback;
+    }
+
     $url = trim($url);
 
-    // ❌ Reject empty URLs
-    if ($url === '') {
-        return $fallback;
-    }
-
-    // ❌ Reject protocol-relative URLs (//evil.com) and absolute URLs
-    if (preg_match('#^(https?://|//|[a-z]+:)#i', $url)) {
-        return $fallback;
-    }
-
-    // ✅ Must start with a single forward slash (relative path)
-    if ($url[0] !== '/') {
-        return $fallback;
-    }
-
-    // ❌ Reject double slashes after the first character (//evil.com disguised)
-    if (isset($url[1]) && $url[1] === '/') {
+    // ❌ Must be a path on this site: exactly one leading slash. This rejects
+    //    empty values, absolute URLs, every "scheme:" form and "//host".
+    if ($url === '' || $url[0] !== '/' || str_starts_with($url, '//')) {
         return $fallback;
     }
 

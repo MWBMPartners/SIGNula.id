@@ -179,8 +179,8 @@ class PasswordlessLoginHandler
         try {
             // 🔍 Get token from database
             $tokenData = Database::fetchOne(
-                "SELECT * FROM tblPasswordlessTokens WHERE token = ? AND isUsed = 0",
-                [$token],
+                "SELECT * FROM tblPasswordlessTokens WHERE tokenHash = ? AND isUsed = 0",
+                [$this->hashToken($token)],
                 's'
             );
 
@@ -239,18 +239,25 @@ class PasswordlessLoginHandler
             }
 
             // 📊 Mark token as used
-            $this->markTokenUsed($tokenData['tokenID']);
+            //    Claimed with "isUsed = 0" so two simultaneous clicks cannot
+            //    both sign in from the same link.
+            if (!$this->markTokenUsed($tokenData['tokenID'])) {
+                return [
+                    'success' => false,
+                    'error' => 'Invalid or expired login link'
+                ];
+            }
 
             // 📝 Log authentication
+            // (ActivityLogger takes positional arguments; the named ones used
+            //  here before did not exist and raised an Error.)
             ActivityLogger::log(
-                userID: $userID,
-                activityType: 'login',
-                activityResult: 'success',
-                activityDetails: 'Passwordless email login',
-                metadata: json_encode([
-                    'token_id' => $tokenData['tokenID'],
-                    'purpose' => $tokenData['purpose']
-                ])
+                (int) $userID,
+                'passwordless_link_used',
+                'auth',
+                'info',
+                'Emailed sign-in link used',
+                ['token_id' => $tokenData['tokenID'], 'purpose' => $tokenData['purpose']]
             );
 
             return [
@@ -342,7 +349,7 @@ class PasswordlessLoginHandler
         Database::insert($query, [
             $userID,
             $email,
-            $token,
+            $tokenHash, // the link's secret itself is never stored
             $tokenHash,
             $purpose,
             $_SERVER['REMOTE_ADDR'] ?? null,
@@ -359,13 +366,15 @@ class PasswordlessLoginHandler
      *
      * @param int $tokenID Token ID
      */
-    private function markTokenUsed(int $tokenID): void
+    private function markTokenUsed(int $tokenID): bool
     {
         Database::query(
-            "UPDATE tblPasswordlessTokens SET isUsed = 1, usedAt = NOW() WHERE tokenID = ?",
+            "UPDATE tblPasswordlessTokens SET isUsed = 1, usedAt = NOW() WHERE tokenID = ? AND isUsed = 0",
             [$tokenID],
             'i'
         );
+
+        return Database::getAffectedRows() === 1;
     }
 
     /**

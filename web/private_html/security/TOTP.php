@@ -212,6 +212,23 @@ class TOTP
         ?int $timestamp = null,
         int $window = self::TIME_WINDOW_TOLERANCE
     ): bool {
+        return self::matchTimeStep($secret, $code, $timestamp, $window) !== null;
+    }
+
+    /**
+     * 🕐 Which 30-second time step a code belongs to
+     *
+     * Callers store the step so the same code cannot be accepted twice
+     * (RFC 6238 section 5.2).
+     *
+     * @return int|null The matching step, or null when the code is wrong
+     */
+    public static function matchTimeStep(
+        string $secret,
+        string $code,
+        ?int $timestamp = null,
+        int $window = self::TIME_WINDOW_TOLERANCE
+    ): ?int {
         // 🕐 Use current time if not specified
         $timestamp = $timestamp ?? time();
 
@@ -220,7 +237,7 @@ class TOTP
 
         // ✅ Validate code format
         if (!preg_match('/^\d{6}$/', $code)) {
-            return false; // Code must be exactly 6 digits
+            return null; // Code must be exactly 6 digits
         }
 
         // 🔍 Check current time window and ±N windows for clock drift tolerance
@@ -232,11 +249,11 @@ class TOTP
 
             // ⏱️ Timing-safe comparison to prevent timing attacks
             if (hash_equals($expectedCode, $code)) {
-                return true;
+                return intdiv($testTimestamp, self::TIME_STEP);
             }
         }
 
-        return false; // Code did not match any time window
+        return null; // Code did not match any time window
     }
 
     // ========================================================================

@@ -32,6 +32,9 @@
  *      produces the IDENTICAL fingerprint — the property session
  *      fingerprinting depends on to avoid false-positive hijack detections.
  *
+ * Also covers the round trip: a sensitive row must hold encrypted text, or the
+ * next request cannot read the salt back.
+ *
  * @package    SIGNula\Tests\Integration\Security
  * @version    2.7.0-beta
  * @see        web/private_html/security/SessionGuard.php (getSalt())
@@ -52,6 +55,7 @@ use ReflectionClass;
 // 🗄️ Database singleton — SessionGuard::getSalt() writes through this,
 //    NOT through DatabaseTestCase's rolled-back transaction connection.
 requireSource('_config/database.php');
+requireSource('private_html/security/SecurityUtils.php');
 
 // 🛡️ SessionGuard — the class under test.
 requireSource('private_html/security/SessionGuard.php');
@@ -184,14 +188,12 @@ class SessionGuardSaltPersistenceTest extends DatabaseTestCase
         // ✅ ...and — the actual regression proof — it was PERSISTED to
         //    tblSettings. Before the fix, the INSERT threw and this row
         //    would never exist.
-        $this->assertDatabaseHas(
-            'tblSettings',
-            [
-                'settingKey'   => self::SALT_SETTING_KEY,
-                'settingValue' => $salt,
-            ],
-            'getSalt() must persist the generated salt to tblSettings — the pre-fix INSERT referenced a non-existent `createdAt` column and always threw'
-        );
+        //    The stored form must match the isSensitive flag, because
+        //    loadSettings() decrypts every sensitive row.
+        $stored = $this->getRecord('tblSettings', ['settingKey' => self::SALT_SETTING_KEY]);
+        $this->assertNotNull($stored, 'getSalt() must persist the generated salt to tblSettings');
+        $this->assertSame(1, (int) $stored['isSensitive']);
+        $this->assertSame($salt, \SecurityUtils::decrypt($stored['settingValue']), 'A sensitive row must decrypt back to the salt');
 
         // ✅ settingCategory is NOT NULL with no DB default — confirm it was
         //    supplied (would otherwise have failed the INSERT for a
@@ -224,7 +226,7 @@ class SessionGuardSaltPersistenceTest extends DatabaseTestCase
         // request (SELECT settingValue FROM tblSettings WHERE settingKey = ...).
         $persisted = $this->getRecord('tblSettings', ['settingKey' => self::SALT_SETTING_KEY]);
         $this->assertNotNull($persisted, 'A salt row must already exist after the first getSalt() call');
-        setTestSetting(self::SALT_SETTING_KEY, $persisted['settingValue']);
+        setTestSetting(self::SALT_SETTING_KEY, \SecurityUtils::decrypt($persisted['settingValue']));
 
         // 🚀 Act — "request #2"
         $saltFromSecondCall = $this->invokeGetSalt();
@@ -266,7 +268,7 @@ class SessionGuardSaltPersistenceTest extends DatabaseTestCase
         $this->resetCachedSalt();
         $persisted = $this->getRecord('tblSettings', ['settingKey' => self::SALT_SETTING_KEY]);
         $this->assertNotNull($persisted, 'A salt row must exist after the first createFingerprint() call');
-        setTestSetting(self::SALT_SETTING_KEY, $persisted['settingValue']);
+        setTestSetting(self::SALT_SETTING_KEY, \SecurityUtils::decrypt($persisted['settingValue']));
 
         // 🚀 Act — "request #2": same client, same salt should be re-read.
         \SessionGuard::createFingerprint();

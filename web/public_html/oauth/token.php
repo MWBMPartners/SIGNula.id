@@ -198,18 +198,14 @@ $clientAuth = resolveClientAuth();
 // ============================================================================
 // 🚦 RATE LIMITING (B-059) — BEFORE any DB-bound client/grant work
 // ============================================================================
-// Mirrors JwtAuthController::enforceIssueRateLimit()'s approach (per-IP AND,
-// when a client_id was presented, per-client) using the SAME
-// SecurityUtils::checkRateLimit() limiter — which fails OPEN (returns true)
-// if the limiter store itself is unavailable, exactly like the JWT endpoints.
-// Reuses the EXISTING jwt.rate_limit.* settings (G-003) rather than adding a
-// new migration/settings namespace — the token_per_ip / token_per_identifier
-// / window_seconds semantics apply equally well here; DISTINCT bucket names
-// ('oauth_token_ip' / 'oauth_token_client') keep this endpoint's counters
-// separate from /api/v1/auth/token's own ('jwt_token').
-$rlWindowSecs = (int) getSetting('jwt.rate_limit.window_seconds', 900);
-$rlMaxPerIp   = (int) getSetting('jwt.rate_limit.token_per_ip', 30);
-$rlMaxPerId   = (int) getSetting('jwt.rate_limit.token_per_identifier', 10);
+// Per IP AND, when a client_id was presented, per client, using
+// SecurityUtils::checkRateLimit() (fails open if the limiter store is down).
+// These limits are separate from jwt.rate_limit.*: that one guards password
+// sign-in and is deliberately tight, while an app's server sends EVERY user's
+// code exchange and refresh from one address under one client id.
+$rlWindowSecs = max(60, (int) getSetting('oauth.rate_limit.window_seconds', 900));
+$rlMaxPerIp   = (int) getSetting('oauth.rate_limit.token_per_ip', 600);
+$rlMaxPerId   = (int) getSetting('oauth.rate_limit.token_per_client', 600);
 
 if (!SecurityUtils::checkRateLimit(getClientIP(), 'oauth_token_ip', $rlMaxPerIp, $rlWindowSecs)) {
     emitTokenError(429, 'rate_limited', 'Too many requests. Please try again later.', ['Retry-After' => (string) $rlWindowSecs]);

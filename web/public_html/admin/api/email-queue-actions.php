@@ -142,8 +142,9 @@ try {
                     ActivityLogger::log(
                         userID: Auth::getCurrentUserID(),
                         activityType: 'email_queue_cancel',
-                        activityResult: 'success',
-                        activityDetails: "Admin cancelled queued email #{$queueID}"
+                        category: 'email',
+                        severity: 'info',
+                        description: "Admin cancelled queued email #{$queueID}"
                     );
                 }
                 jsonResponse(true, "Email #{$queueID} cancelled.");

@@ -171,7 +171,9 @@ class MicrosoftOAuth extends OAuth
         $normalized = [
             'provider_id' => $rawData['id'] ?? '',
             'email' => $email,
-            'email_verified' => !empty($email), // Microsoft accounts are considered verified
+            // Microsoft does not say the person owns this address (a work
+            // tenant's administrator can set any), so SIGNula checks it itself
+            'email_verified' => false,
             'name' => $rawData['displayName'] ?? '',
             'first_name' => $rawData['givenName'] ?? '',
             'last_name' => $rawData['surname'] ?? '',

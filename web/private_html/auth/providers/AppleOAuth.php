@@ -104,11 +104,8 @@ class AppleOAuth extends OAuth
             $this->teamId = getSetting('oauth.apple.team_id', '');
             $this->keyId = getSetting('oauth.apple.key_id', '');
 
-            // 🔐 Get encrypted private key
-            $encryptedKey = getSetting('oauth.apple.private_key', '');
-            if (!empty($encryptedKey)) {
-                $this->privateKey = SecurityUtils::decrypt($encryptedKey);
-            }
+            // 🔐 Private key (stored encrypted; getSetting() returns it decrypted)
+            $this->privateKey = getSetting('oauth.apple.private_key', '');
 
             // ✅ Validate Apple configuration
             if (empty($this->teamId) || empty($this->keyId) || empty($this->privateKey)) {

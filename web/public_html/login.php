@@ -26,7 +26,7 @@ $error = null;
 $success = null;
 
 // 🔍 Check for OAuth error from callback redirect
-if (!empty($_GET['oauth_error'])) {
+if (!empty($_GET['oauth_error']) && is_string($_GET['oauth_error'])) {
     $error = $_GET['oauth_error'];
 }
 
@@ -172,7 +172,7 @@ $pageTitle = 'Sign In - SIGNula';
             <?php endif; ?>
 
             <!-- 📝 Login Form -->
-            <form method="POST" action="/login<?php echo isset($_GET['redirect']) ? '?redirect=' . urlencode($_GET['redirect']) : ''; ?>" id="loginForm">
+            <form method="POST" action="/login<?php echo is_string($_GET['redirect'] ?? null) ? '?redirect=' . urlencode($_GET['redirect']) : ''; ?>" id="loginForm">
                 <!-- 🛡️ CSRF Token -->
                 <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken); ?>">
 
@@ -389,7 +389,7 @@ $pageTitle = 'Sign In - SIGNula';
         <!-- 📝 Sign Up Link -->
         <div class="text-center" style="color: white;">
             Don't have an account?
-            <a href="/register<?php echo isset($_GET['redirect']) ? '?redirect=' . urlencode($_GET['redirect']) : ''; ?>" style="color: white; font-weight: 600;">
+            <a href="/register<?php echo is_string($_GET['redirect'] ?? null) ? '?redirect=' . urlencode($_GET['redirect']) : ''; ?>" style="color: white; font-weight: 600;">
                 Sign up now <i class="fas fa-arrow-right"></i>
             </a>
         </div>

@@ -86,7 +86,7 @@ if (file_exists($paymentManagerPath)) {
  *
  * Settings are stored in tblSettings and retrieved via getSetting().
  * Sensitive values (access tokens, webhook secrets) are encrypted in the
- * database and decrypted at runtime via SecurityUtils::decrypt().
+ * database and decrypted when the settings are loaded.
  *
  * @see https://docs.patreon.com/#apiv2-resources
  */
@@ -194,8 +194,8 @@ class PatreonProvider
                 $accessToken = $credentials['access_token'];
             } else {
                 // 🌐 Using SIGNula's global Patreon creator access token
-                $encryptedToken = getSetting('payment.patreon.creator_access_token');
-                if (empty($encryptedToken)) {
+                $configuredToken = getSetting('payment.patreon.creator_access_token');
+                if (empty($configuredToken)) {
                     // ❌ No access token configured
                     ActivityLogger::log(
                         null,
@@ -208,9 +208,8 @@ class PatreonProvider
                     return ['error' => 'Patreon creator access token is not configured'];
                 }
 
-                // 🔓 Decrypt the access token using SecurityUtils
-                // @see SecurityUtils::decrypt() for AES-256-CBC decryption details
-                $accessToken = SecurityUtils::decrypt($encryptedToken);
+                // getSetting() returns secrets already decrypted
+                $accessToken = (string) $configuredToken;
             }
 
             if (empty($accessToken)) {
@@ -220,7 +219,7 @@ class PatreonProvider
                     'patreon_api_error',
                     'payment',
                     'error',
-                    'Patreon creator access token is empty — decryption may have failed',
+                    'Patreon creator access token is empty',
                     ['endpoint' => $endpoint, 'method' => $method]
                 );
                 return ['error' => 'Patreon creator access token is not available'];
@@ -487,10 +486,10 @@ class PatreonProvider
                 return false;
             }
 
-            // 🔑 Retrieve and decrypt the webhook shared secret
+            // 🔑 Retrieve the webhook shared secret
             // The secret is stored encrypted (isSensitive=1) in tblSettings
-            $encryptedSecret = getSetting('payment.patreon.webhook_secret');
-            if (empty($encryptedSecret)) {
+            $configuredSecret = getSetting('payment.patreon.webhook_secret');
+            if (empty($configuredSecret)) {
                 ActivityLogger::log(
                     null,
                     'patreon_webhook_error',
@@ -502,16 +501,15 @@ class PatreonProvider
                 return false;
             }
 
-            // 🔓 Decrypt the webhook secret
-            // @see SecurityUtils::decrypt() for AES-256-CBC decryption details
-            $secret = SecurityUtils::decrypt($encryptedSecret);
+            // getSetting() returns secrets already decrypted
+            $secret = (string) $configuredSecret;
             if (empty($secret)) {
                 ActivityLogger::log(
                     null,
                     'patreon_webhook_error',
                     'payment',
                     'error',
-                    'Failed to decrypt Patreon webhook secret',
+                    'Patreon webhook secret is empty',
                     []
                 );
                 return false;

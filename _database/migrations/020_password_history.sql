@@ -116,7 +116,9 @@ VALUES
         'Password Changed\n\nHello {{displayName}},\n\nYour SIGNula account password was changed on {{changedAt}}.\n\nDetails:\n- Method: {{changeMethod}}\n- IP Address: {{ipAddress}}\n- Device: {{userAgent}}\n\nIf you did not make this change, please reset your password immediately at: {{resetUrl}}',
         '["displayName", "changedAt", "changeMethod", "ipAddress", "userAgent", "resetUrl"]',
         1
-    );
+    )
+-- The install script already has this template; keep the existing one.
+ON DUPLICATE KEY UPDATE `templateKey` = `templateKey`;
 
 -- ============================================================================
 -- ✅ MIGRATION COMPLETE

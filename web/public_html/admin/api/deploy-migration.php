@@ -181,41 +181,12 @@ function executeMigration($migrationFile) {
         return ['success' => false, 'error' => 'Failed to read migration file'];
     }
 
-    // Split into individual statements
-    $statements = array_filter(
-        array_map('trim', explode(';', $sql)),
-        function($stmt) {
-            return !empty($stmt) &&
-                   !preg_match('/^--/', $stmt) &&
-                   !preg_match('/^\/\*/', $stmt);
-        }
-    );
-
-    $executedCount = 0;
-    $errors = [];
-
-    // Execute each statement
-    foreach ($statements as $statement) {
-        if (empty($statement)) continue;
-
-        try {
-            if (!$db->query($statement)) {
-                $errors[] = 'Error: ' . $db->error . ' in statement: ' . substr($statement, 0, 100);
-            } else {
-                $executedCount++;
-            }
-        } catch (Exception $e) {
-            $errors[] = 'Exception: ' . $e->getMessage();
-        }
-    }
-
-    if (!empty($errors)) {
-        return [
-            'success' => false,
-            'error' => 'Migration partially completed with errors',
-            'executed' => $executedCount,
-            'errors' => $errors
-        ];
+    // Run one statement at a time, stopping at the first failure
+    require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'SqlScript.php';
+    try {
+        $executedCount = SqlScript::run(Database::getConnection(), $sql);
+    } catch (RuntimeException $e) {
+        return ['success' => false, 'error' => $e->getMessage()];
     }
 
     return [

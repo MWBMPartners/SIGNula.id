@@ -53,16 +53,8 @@ if ($_SERVER['REQUEST_METHOD'] !== 'GET' && $_SERVER['REQUEST_METHOD'] !== 'POST
 
 $db = Database::getInstance();
 
-// 📖 Get the cron secret token
-$tokenStmt = $db->prepare("
-    SELECT settingValue
-    FROM tblSettings
-    WHERE settingKey = 'payment.cron.secret_token'
-    LIMIT 1
-");
-$tokenStmt->execute();
-$tokenResult = $tokenStmt->get_result()->fetch_assoc();
-$expectedToken = $tokenResult['settingValue'] ?? '';
+// 📖 The cron secret token (getSetting() returns it decrypted)
+$expectedToken = (string) getSetting('payment.cron.secret_token', '');
 
 if (empty($expectedToken)) {
     http_response_code(503);
@@ -195,8 +187,8 @@ try {
     ]);
 
     // 📝 Log execution
-    if (function_exists('logActivity') && $processed > 0) {
-        logActivity(null, 'cron_remittance_executed', 'system', 'info',
+    if (class_exists('ActivityLogger') && $processed > 0) {
+        ActivityLogger::log(null, 'cron_remittance_executed', 'system', 'info',
             "Remittance cron processed {$processed} payouts ({$succeeded} succeeded, {$failed} failed, {$skipped} below threshold)",
             ['processed' => $processed, 'succeeded' => $succeeded, 'failed' => $failed, 'skipped' => $skipped]
         );
@@ -210,8 +202,8 @@ try {
         'timestamp' => date('Y-m-d H:i:s'),
     ]);
 
-    if (function_exists('logActivity')) {
-        logActivity(null, 'cron_remittance_error', 'system', 'error',
+    if (class_exists('ActivityLogger')) {
+        ActivityLogger::log(null, 'cron_remittance_error', 'system', 'error',
             'Remittance cron failed: ' . $e->getMessage(),
             ['exception' => $e->getMessage()]
         );

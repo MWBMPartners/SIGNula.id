@@ -85,40 +85,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             // 🔄 ACTION: regenerate_keys — Generate new recovery keys
             // ================================================================
             case 'regenerate_keys':
-                // 🔐 Sanitize and validate password input
-                // @see web/private_html/security/SecurityUtils.php — sanitizeString()
-                $password = $_POST['password'] ?? '';
-
-                if (empty($password)) {
-                    $message = 'Password is required to generate new recovery keys.';
-                    $messageType = 'danger';
-                    break;
-                }
-
-                // 🔒 Verify current password against stored Argon2id hash
-                // @see https://www.php.net/manual/en/function.password-verify.php
-                if (!password_verify($password, $user['passwordHash'])) {
-                    // 📊 Log failed password verification attempt for security auditing
+                // 🔏 Password or current code, counted and limited
+                $proof = MFA::confirmChange((int) $user['userID'],
+                    (string) ($_POST['password'] ?? ''), (string) ($_POST['mfa_code'] ?? ''));
+                if (!$proof['success']) {
+                    // 📊 Log failed verification attempt for security auditing
                     ActivityLogger::log(
                         $userID,
                         'recovery_keys_password_failed',
-                        'Failed password verification when attempting to regenerate recovery keys',
+                        'security',
+                        'warning',
+                        'Failed verification when attempting to regenerate recovery keys',
                         [
                             'ipAddress' => getClientIP(),
                             'userAgent' => getUserAgent()
                         ]
                     );
 
-                    $message = 'Incorrect password. Please try again.';
+                    $message = $proof['message'];
                     $messageType = 'danger';
                     break;
                 }
 
-                // ✅ Check that MFA is enabled before generating recovery keys
-                // Recovery keys are meaningless without an active 2FA method
-                $mfaEnabled = !empty($user['mfaEnabled']) && $user['mfaEnabled'] == 1;
-
-                if (!$mfaEnabled) {
+                // ✅ Recovery keys are meaningless without an active 2FA method.
+                // (getCurrentUser() does not carry mfaEnabled, so ask MFA.)
+                if (!MFA::isEnabled((int) $user['userID'])) {
                     $message = 'Two-factor authentication must be enabled before generating recovery keys.';
                     $messageType = 'warning';
                     break;
@@ -140,6 +131,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     ActivityLogger::log(
                         $userID,
                         'recovery_keys_regenerated',
+                        'security',
+                        'info',
                         'Recovery keys regenerated successfully. Previous keys invalidated.',
                         [
                             'ipAddress' => getClientIP(),
@@ -216,7 +209,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $csrfToken = SecurityUtils::generateCSRFToken();
 
 // 📱 Check if MFA (2FA) is currently enabled for this user
-$mfaEnabled = !empty($user['mfaEnabled']) && $user['mfaEnabled'] == 1;
+$mfaEnabled = MFA::isEnabled((int) $_SESSION['userID']);
 
 // 🔢 Get count of remaining unused recovery codes
 // @see web/private_html/security/MFA.php — MFA::getRemainingBackupCodes()
@@ -689,13 +682,15 @@ include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATO
                                 class="form-control"
                                 id="modalPassword"
                                 name="password"
-                                required
                                 autocomplete="current-password"
                                 placeholder="Enter your current password"
                                 aria-describedby="passwordHelpText"
                             >
+                            <label for="modalCode" class="form-label mt-2">or a current authenticator or backup code</label>
+                            <input type="text" class="form-control" id="modalCode" name="mfa_code"
+                                   autocomplete="one-time-code">
                             <div id="passwordHelpText" class="form-text">
-                                Your password is required to verify your identity.
+                                One of the two is needed to verify it is you.
                             </div>
                         </div>
                     </div>

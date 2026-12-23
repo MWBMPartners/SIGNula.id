@@ -40,6 +40,7 @@ if (!file_exists($configPath)) {
 }
 
 require_once $configPath;
+require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'SqlScript.php';
 
 // 🚫 Verify SIGNULA_INIT is defined (confirms config.php loaded correctly)
 if (!defined('SIGNULA_INIT')) {
@@ -841,36 +842,23 @@ function handleUpgradeRunMigration(): void
 
     // 🔄 Execute the migration
     try {
-        if ($conn->multi_query($sql)) {
-            // 📊 Process all result sets
-            do {
-                if ($result = $conn->store_result()) {
-                    $result->free();
-                }
-            } while ($conn->more_results() && $conn->next_result());
+        SqlScript::run($conn, $sql);
 
-            if ($conn->errno) {
-                throw new RuntimeException('SQL Error: ' . $conn->error);
-            }
+        // ✅ Record successful migration
+        $recordStmt = $conn->prepare(
+            "INSERT INTO tblMigrations (migrationName, migrationDescription, appliedBy, status)
+             VALUES (?, ?, 'upgrade_wizard', 'completed')
+             ON DUPLICATE KEY UPDATE status = 'completed', appliedAt = CURRENT_TIMESTAMP"
+        );
 
-            // ✅ Record successful migration
-            $recordStmt = $conn->prepare(
-                "INSERT INTO tblMigrations (migrationName, migrationDescription, appliedBy, status)
-                 VALUES (?, ?, 'upgrade_wizard', 'completed')
-                 ON DUPLICATE KEY UPDATE status = 'completed', appliedAt = CURRENT_TIMESTAMP"
-            );
-
-            if ($recordStmt) {
-                $description = 'Applied during upgrade';
-                $recordStmt->bind_param('ss', $migrationName, $description);
-                $recordStmt->execute();
-                $recordStmt->close();
-            }
-
-            echo json_encode(['success' => true, 'message' => 'Migration applied successfully.']);
-        } else {
-            throw new RuntimeException('Failed to execute migration: ' . $conn->error);
+        if ($recordStmt) {
+            $description = 'Applied during upgrade';
+            $recordStmt->bind_param('ss', $migrationName, $description);
+            $recordStmt->execute();
+            $recordStmt->close();
         }
+
+        echo json_encode(['success' => true, 'message' => 'Migration applied successfully.']);
     } catch (RuntimeException $e) {
         // ❌ Record failed migration
         $recordStmt = $conn->prepare(

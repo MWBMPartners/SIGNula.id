@@ -61,8 +61,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                     if (!$newEmail) {
                         $error = 'Please enter a valid email address.';
-                    } elseif (!SecurityUtils::verifyPassword($password, $user['passwordHash'] ?? '')) {
-                        $error = 'Current password is incorrect.';
+                    } else if (!($check = Auth::confirmPassword((int) $user['userID'], $password))['success']) {
+                        $error = $check['message'];
                     } else {
                         // Check if email already exists
                         $existingEmail = Database::fetchOne(
@@ -87,12 +87,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             $verificationCode = strtoupper(substr(bin2hex(random_bytes(3)), 0, 6));
                             $expiryMinutes = getSetting('security.email_verification_expiry_minutes', 1440); // 24 hours
 
-                            // Store verification token
+                            // Store the token with the address it is for
+                            Auth::voidEmailedTokens((int) $user['userID']);
                             Database::query(
-                                "INSERT INTO tblVerificationTokens (userID, token, tokenType, code, expiresAt)
-                                 VALUES (?, ?, 'email_verification', ?, DATE_ADD(NOW(), INTERVAL ? MINUTE))",
-                                [$user['userID'], $verificationToken, $verificationCode, $expiryMinutes],
-                                'issi'
+                                "INSERT INTO tblVerificationTokens (userID, token, tokenType, email, code, expiresAt)
+                                 VALUES (?, ?, 'email_verification', ?, ?, DATE_ADD(NOW(), INTERVAL ? MINUTE))",
+                                [$user['userID'], $verificationToken, $newEmail, $verificationCode, $expiryMinutes],
+                                'isssi'
                             );
 
                             $baseURL = getSetting('url.base', 'https://signula.id');
@@ -128,37 +129,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     // 🔑 Change password
                     $currentPassword = $_POST['current_password'] ?? '';
                     $newPassword = $_POST['new_password'] ?? '';
-                    $confirmPassword = $_POST['confirm_password'] ?? '';
 
-                    if (!SecurityUtils::verifyPassword($currentPassword, $user['passwordHash'] ?? '')) {
-                        $error = 'Current password is incorrect.';
-                    } elseif ($newPassword !== $confirmPassword) {
+                    if ($newPassword !== ($_POST['confirm_password'] ?? '')) {
                         $error = 'New passwords do not match.';
                     } else {
-                        $validation = SecurityUtils::validatePassword($newPassword);
-                        if (!$validation['valid']) {
-                            $error = implode(' ', $validation['errors']);
-                        } else {
-                            $passwordHash = SecurityUtils::hashPassword($newPassword);
-
-                            Database::query(
-                                "UPDATE tblUsers SET passwordHash = ? WHERE userID = ?",
-                                [$passwordHash, $user['userID']],
-                                'si'
-                            );
-
-                            // Invalidate all other sessions (keep current session)
-                            $currentSessionID = $_SESSION['session_id'] ?? null;
-                            if ($currentSessionID) {
-                                Database::query(
-                                    "UPDATE tblUserSessions SET isActive = FALSE WHERE userID = ? AND sessionID != ?",
-                                    [$user['userID'], $currentSessionID],
-                                    'ii'
-                                );
-                            }
-
-                            ActivityLogger::log($user['userID'], 'password_changed', 'security', 'info', 'Password changed');
+                        // One shared route: limit, policy, history, app tokens
+                        // and the account's other sessions
+                        $result = Auth::changePassword((int) $user['userID'], $currentPassword, $newPassword);
+                        if ($result['success']) {
                             $success = 'Password changed successfully! All other sessions have been logged out.';
+                        } else {
+                            $error = $result['message'];
                         }
                     }
                     break;
@@ -169,10 +150,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                     if (empty($provider)) {
                         $error = 'Provider not specified.';
+                    } elseif (!Auth::canUnlinkSocialAccount((int) $user['userID'], $provider)) {
+                        // Do not remove the only way into the account
+                        $error = 'Set a password or add another sign-in method before unlinking this account.';
                     } else {
                         // Delete linked account
                         $deleted = Database::query(
-                            "DELETE FROM tblUserLinkedAccounts WHERE userID = ? AND provider = ?",
+                            "DELETE FROM tblOAuthAccounts WHERE userID = ? AND provider = ?",
                             [$user['userID'], $provider],
                             'is'
                         );
@@ -195,10 +179,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     if (empty($avatarProvider) || !class_exists('AvatarService')) {
                         $error = 'Unable to set profile picture.';
                     } else {
-                        // 🔍 Look up the provider's profile picture from tblUserLinkedAccounts
+                        // 🔍 Look up the provider's profile picture from tblOAuthAccounts
                         $linkedAccount = Database::fetchOne(
                             "SELECT profilePicture, displayName
-                             FROM tblUserLinkedAccounts
+                             FROM tblOAuthAccounts
                              WHERE userID = ? AND provider = ? AND profilePicture IS NOT NULL AND profilePicture != ''",
                             [$user['userID'], $avatarProvider],
                             'is'
@@ -275,10 +259,10 @@ $csrfToken = SecurityUtils::generateCSRFToken();
 $linkedAccounts = [];
 try {
     $linkedAccounts = Database::fetchAll(
-        "SELECT provider, email, displayName, profilePicture, createdAt, updatedAt
-         FROM tblUserLinkedAccounts
+        "SELECT provider, email, displayName, profilePicture, linkedAt AS createdAt, updatedAt
+         FROM tblOAuthAccounts
          WHERE userID = ?
-         ORDER BY createdAt DESC",
+         ORDER BY linkedAt DESC",
         [$user['userID']],
         'i'
     );

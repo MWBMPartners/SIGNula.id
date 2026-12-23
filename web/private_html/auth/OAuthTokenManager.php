@@ -267,7 +267,7 @@ class OAuthTokenManager
         try {
             // 🔍 Get Microsoft OAuth configuration
             $clientID = getSetting('email.microsoft.client_id', '');
-            $clientSecret = SecurityUtils::decrypt(getSetting('email.microsoft.client_secret', ''));
+            $clientSecret = getSetting('email.microsoft.client_secret', '');
             $tenantID = getSetting('email.microsoft.tenant_id', '');
 
             if (empty($clientID) || empty($clientSecret) || empty($tenantID)) {

@@ -87,6 +87,8 @@ CREATE TABLE IF NOT EXISTS `tblUsers` (
     `requiresPasswordChange` BOOLEAN NOT NULL DEFAULT FALSE COMMENT 'Force password change on next login',
     `failedLoginAttempts` SMALLINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'Consecutive failed login attempts',
     `lastFailedLogin` DATETIME NULL COMMENT 'Timestamp of last failed login',
+    `lockedUntil` DATETIME NULL COMMENT 'Password sign-in refused until this time (UTC)',
+    `lockoutCount` SMALLINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'Locks since the last successful sign-in',
     `lastLoginAt` DATETIME NULL COMMENT 'Timestamp of last successful login',
     `lastLoginIP` VARCHAR(45) NULL COMMENT 'IP address of last login (IPv4 or IPv6)',
     `lastLoginUserAgent` TEXT NULL COMMENT 'User agent string of last login',
@@ -215,7 +217,7 @@ CREATE TABLE IF NOT EXISTS `tblVerificationTokens` (
     `tokenID` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY COMMENT 'Unique token identifier',
     `userID` BIGINT UNSIGNED NULL COMMENT 'Reference to tblUsers (NULL for registration)',
     `token` VARCHAR(128) NOT NULL UNIQUE COMMENT 'Secure verification token',
-    `tokenType` ENUM('email_verification', 'password_reset', 'passwordless_login', 'email_change', 'phone_verification', 'mfa_setup') NOT NULL COMMENT 'Token purpose',
+    `tokenType` ENUM('email_verification', 'password_reset', 'passwordless_login', 'email_change', 'phone_verification', 'mfa_setup', 'email_otp') NOT NULL COMMENT 'Token purpose',
     `email` VARCHAR(255) NULL COMMENT 'Email address for this token',
     `code` VARCHAR(10) NULL COMMENT 'Short numeric/alphanumeric code for OTP',
     `metadata` TEXT NULL COMMENT 'Additional token metadata (JSON)',
@@ -251,6 +253,7 @@ CREATE TABLE IF NOT EXISTS `tblUserMFA` (
     `backupCodes` TEXT NULL COMMENT 'Encrypted JSON array of backup recovery codes',
     `usedBackupCodes` TEXT NULL COMMENT 'JSON array of used backup codes',
     `pushToken` VARCHAR(255) NULL COMMENT 'Encrypted push notification token',
+    `lastTotpStep` BIGINT UNSIGNED NULL COMMENT 'Time step of the last authenticator code used',
     `lastUsedAt` DATETIME NULL COMMENT 'Last time this MFA method was used',
     `createdAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'MFA method creation timestamp',
     `updatedAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT 'Last update timestamp',
@@ -361,11 +364,18 @@ CREATE TABLE IF NOT EXISTS `tblWebAuthnChallenges` (
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `tblPasswordlessTokens` (
     `tokenID` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY COMMENT 'Token identifier',
-    `userID` BIGINT UNSIGNED NOT NULL COMMENT 'Reference to tblUsers',
+    `userID` BIGINT UNSIGNED NULL COMMENT 'Reference to tblUsers (NULL before registration)',
+    `email` VARCHAR(255) NOT NULL DEFAULT '' COMMENT 'Email address the link was sent to',
     `token` VARCHAR(64) NOT NULL COMMENT 'SHA-256 hashed token',
-    `selector` VARCHAR(32) NOT NULL COMMENT 'Token selector for lookup',
+    `tokenHash` VARCHAR(255) NOT NULL DEFAULT '' COMMENT 'Hashed token used for lookup',
+    `selector` VARCHAR(32) NULL COMMENT 'Unused; kept for older installations',
+    `purpose` ENUM('login', 'register', 'verify') NOT NULL DEFAULT 'login' COMMENT 'Token purpose',
     `expiresAt` DATETIME NOT NULL COMMENT 'Token expiration (typically 15-30 minutes)',
-    `used` BOOLEAN NOT NULL DEFAULT FALSE COMMENT 'Whether token has been used',
+    `validityMinutes` INT UNSIGNED NOT NULL DEFAULT 15 COMMENT 'Validity period in minutes',
+    `used` BOOLEAN NOT NULL DEFAULT FALSE COMMENT 'Unused; kept for older installations',
+    `isUsed` TINYINT(1) NOT NULL DEFAULT 0 COMMENT 'Token has been used',
+    `usedAt` DATETIME NULL COMMENT 'When token was used',
+    `attemptCount` INT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'Number of verification attempts',
     `ipAddress` VARCHAR(45) NULL COMMENT 'IP address of request',
     `userAgent` TEXT NULL COMMENT 'User agent of request',
     `createdAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'Token creation timestamp',
@@ -373,9 +383,11 @@ CREATE TABLE IF NOT EXISTS `tblPasswordlessTokens` (
     FOREIGN KEY (`userID`) REFERENCES `tblUsers`(`userID`) ON DELETE CASCADE ON UPDATE CASCADE,
     UNIQUE KEY `uq_selector` (`selector`),
     INDEX `idx_token` (`token`),
+    INDEX `idx_tokenHash` (`tokenHash`),
+    INDEX `idx_email` (`email`),
     INDEX `idx_userID` (`userID`),
     INDEX `idx_expiresAt` (`expiresAt`),
-    INDEX `idx_used` (`used`)
+    INDEX `idx_isUsed` (`isUsed`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Passwordless magic link tokens';
 
 -- ----------------------------------------------------------------------------
@@ -4813,6 +4825,155 @@ VALUES
 -- ============================================================================
 -- END OF MIGRATION 013
 -- ============================================================================
+
+-- ============================================================================
+-- 🔑 Session fingerprinting salt (see also migration 051)
+--    Starts blank; SessionGuard generates and encrypts it on first use.
+--    INSERT IGNORE so re-running never replaces a salt already in use.
+-- ============================================================================
+INSERT IGNORE INTO `tblSettings` (`settingKey`, `settingValue`, `settingType`, `settingCategory`, `isSensitive`, `description`)
+VALUES
+    ('security.session_fingerprinting.salt', '', 'encrypted', 'security', TRUE,
+        'Server-side salt for fingerprint hashing. Auto-generated on first use if empty. Changing this invalidates all existing sessions.');
+
+
+-- 🔗 Social sign-in matching an existing account (also migration 053)
+INSERT IGNORE INTO `tblSettings`
+    (`settingKey`, `settingValue`, `settingType`, `settingCategory`, `isSensitive`, `description`)
+VALUES
+    ('auth.social.auto_link_verified_email', '0', 'boolean', 'authentication', FALSE,
+     'Off (default): a social sign-in whose email matches an existing account must sign in to that account first, then link. On: Google and Apple link automatically when they say the email is verified (never for accounts using MFA). Microsoft and Facebook never link automatically.');
+
+-- 🔢 Second-factor attempt limit (also migration 054)
+CREATE TABLE IF NOT EXISTS `tblMFAAttempts` (
+    `userID` BIGINT UNSIGNED NOT NULL PRIMARY KEY COMMENT 'Account being guessed against',
+    `attempts` INT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'Code attempts in the current window',
+    `windowStart` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'When the window began'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Second-factor code attempts per account';
+INSERT IGNORE INTO `tblSettings`
+    (`settingKey`, `settingValue`, `settingType`, `settingCategory`, `isSensitive`, `description`)
+VALUES
+    ('mfa.verify.max_attempts', '5', 'integer', 'authentication', FALSE, 'Second-factor code attempts allowed per account in one window'),
+    ('mfa.verify.window_seconds', '900', 'integer', 'authentication', FALSE, 'Length of the second-factor attempt window, in seconds');
+
+-- 📧 Emailed second-factor codes (also migration 055)
+INSERT IGNORE INTO `tblSettings`
+    (`settingKey`, `settingValue`, `settingType`, `settingCategory`, `isSensitive`, `description`)
+VALUES
+    ('mfa.email_otp.as_fallback', '0', 'boolean', 'authentication', FALSE,
+     'Off (default): an emailed code is accepted only for accounts that use email as an MFA method. On: any account with MFA may use one instead.');
+
+-- 🚦 OAuth token endpoint limits (also migration 056)
+INSERT IGNORE INTO `tblSettings`
+    (`settingKey`, `settingValue`, `settingType`, `settingCategory`, `isSensitive`, `description`)
+VALUES
+    ('oauth.rate_limit.window_seconds', '900', 'integer', 'oauth', FALSE, 'Rate-limit window (seconds) for /oauth/token'),
+    ('oauth.rate_limit.token_per_ip', '600', 'integer', 'oauth', FALSE, 'Max /oauth/token requests per IP address per window'),
+    ('oauth.rate_limit.token_per_client', '600', 'integer', 'oauth', FALSE, 'Max /oauth/token requests per client ID per window');
+
+-- 📧 Account email templates (also migration 057)
+INSERT IGNORE INTO `tblEmailTemplates`
+    (`templateKey`, `templateName`, `subject`, `bodyHTML`, `bodyText`, `variables`, `description`, `locale`)
+VALUES
+('email_verification', 'Email Verification', 'Confirm your email address - SIGNula', '<!DOCTYPE html>
+<html>
+<body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
+    <h2>Confirm your email address</h2>
+    <p>Hi {{displayName}},</p>
+    <p>Please confirm this email address for your SIGNula account.</p>
+    <p><a href="{{verificationUrl}}" style="background: #2563eb; color: #fff; text-decoration: none; padding: 12px 24px; border-radius: 5px; display: inline-block;">Confirm email address</a></p>
+    <p>Or copy this address into your browser:<br>{{verificationUrl}}</p>
+    <p>Verification code: <strong>{{verificationCode}}</strong></p>
+    <p>This link expires in {{expiryMinutes}}.</p>
+    <p style="color: #666; font-size: 14px;">If you did not create a SIGNula account, you can ignore this email.</p>
+</body>
+</html>', 'Hi {{displayName}},
+
+Please confirm this email address for your SIGNula account.
+
+{{verificationUrl}}
+
+This link expires in {{expiryMinutes}}.
+
+If you did not create a SIGNula account, you can ignore this email.
+', '["displayName","email","verificationUrl","verificationCode","expiryMinutes"]', 'Sent to confirm an email address', 'en_US'),
+('password_reset', 'Password Reset', 'Reset your SIGNula password', '<!DOCTYPE html>
+<html>
+<body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
+    <h2>Reset your password</h2>
+    <p>Hi {{displayName}},</p>
+    <p>We received a request to reset the password for your SIGNula account.</p>
+    <p><a href="{{resetUrl}}" style="background: #2563eb; color: #fff; text-decoration: none; padding: 12px 24px; border-radius: 5px; display: inline-block;">Reset password</a></p>
+    <p>Or copy this address into your browser:<br>{{resetUrl}}</p>
+    <p>This link expires in {{expiryMinutes}} minutes.</p>
+    <p style="color: #666; font-size: 14px;">If you did not ask for this, ignore this email; your password has not changed.</p>
+</body>
+</html>', 'Hi {{displayName}},
+
+We received a request to reset the password for your SIGNula account.
+
+{{resetUrl}}
+
+This link expires in {{expiryMinutes}} minutes.
+
+If you did not ask for this, ignore this email; your password has not changed.
+', '["displayName","email","resetUrl","resetCode","expiryMinutes"]', 'Sent when a password reset is requested', 'en_US'),
+('passwordless_login', 'Sign-in Link', 'Your SIGNula sign-in link', '<!DOCTYPE html>
+<html>
+<body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
+    <h2>Sign in to SIGNula</h2>
+    <p>Hi {{displayName}},</p>
+    <p>Use the button below to sign in without a password.</p>
+    <p><a href="{{loginUrl}}" style="background: #2563eb; color: #fff; text-decoration: none; padding: 12px 24px; border-radius: 5px; display: inline-block;">Sign in</a></p>
+    <p>Or copy this address into your browser:<br>{{loginUrl}}</p>
+    <p>This link expires in {{expiryMinutes}} minutes and works once.</p>
+    <p style="color: #666; font-size: 14px;">If you did not ask for this, you can ignore this email.</p>
+</body>
+</html>', 'Hi {{displayName}},
+
+Use the button below to sign in without a password.
+
+{{loginUrl}}
+
+This link expires in {{expiryMinutes}} minutes and works once.
+
+If you did not ask for this, you can ignore this email.
+', '["displayName","email","loginUrl","loginCode","expiryMinutes"]', 'Sent with an emailed sign-in link', 'en_US');
+
+-- ⏳ Temporary lock-out settings (also migration 058)
+INSERT IGNORE INTO `tblSettings`
+    (`settingKey`, `settingValue`, `settingType`, `settingCategory`, `isSensitive`, `description`)
+VALUES
+    ('security.login.max_attempts', '5', 'integer', 'security', FALSE, 'Wrong passwords before password sign-in is locked for a while'),
+    ('security.login.lockout_minutes', '15', 'integer', 'security', FALSE, 'First lock length in minutes; each further lock doubles it'),
+    ('security.login.lockout_max_minutes', '1440', 'integer', 'security', FALSE, 'Longest lock in minutes');
+
+-- ⛔ Password sign-in through the API is off (also migration 059)
+INSERT IGNORE INTO `tblSettings`
+    (`settingKey`, `settingValue`, `settingType`, `settingCategory`, `isSensitive`, `description`)
+VALUES
+    ('api.password_login.enabled', '0', 'boolean', 'security', FALSE,
+     'Off (default): apps cannot send a user''s SIGNula password to the API (/api/v1/auth/login and the password grant of /api/v1/auth/token). Apps use /oauth/authorize instead.');
+
+INSERT IGNORE INTO `tblSettings`
+    (`settingKey`, `settingValue`, `settingType`, `settingCategory`, `isSensitive`, `description`)
+VALUES
+    ('api.registration.enabled', '0', 'boolean', 'security', FALSE,
+     'Off (default): apps cannot create accounts through the API (/api/v1/auth/register). People register on SIGNula''s own page.');
+
+-- 📧 Sent when an email address or password changes (upgrades get these from
+-- migrations 045 and 020)
+INSERT IGNORE INTO `tblEmailTemplates`
+    (`templateKey`, `templateName`, `subject`, `bodyHTML`, `bodyText`, `variables`, `description`, `locale`)
+VALUES
+('email_change_verification', 'Email Address Change Verification', 'Verify your new email address for SIGNula',
+'<p>Hi {{displayName}},</p><p>Your SIGNula email address was changed from {{oldEmail}} to {{newEmail}}.</p><p><a href="{{verificationUrl}}">Verify your new email address</a></p><p>Or copy this address into your browser:<br>{{verificationUrl}}</p><p>Verification code: <strong>{{verificationCode}}</strong></p><p>This link expires in {{expiryMinutes}}.</p><p>If you did not change your email address, contact support.</p>',
+'Hi {{displayName}},\n\nYour SIGNula email address was changed from {{oldEmail}} to {{newEmail}}.\n\nVerify your new email address: {{verificationUrl}}\n\nVerification code: {{verificationCode}}\n\nThis link expires in {{expiryMinutes}}.\n\nIf you did not change your email address, contact support.',
+'["displayName","oldEmail","newEmail","verificationUrl","verificationCode","expiryMinutes"]', 'Sent to confirm a changed email address', 'en_US'),
+('password_changed_notification', 'Password Changed Security Alert', 'Security Alert: Your SIGNula password was changed',
+'<p>Hello {{displayName}},</p><p>Your SIGNula password was changed on <strong>{{changedAt}}</strong> ({{changeMethod}}).</p><p>IP address: {{ipAddress}}<br>Device: {{userAgent}}</p><p>If you did not make this change, <a href="{{resetUrl}}">reset your password now</a> and contact support.</p>',
+'Hello {{displayName}},\n\nYour SIGNula password was changed on {{changedAt}} ({{changeMethod}}).\n\nIP address: {{ipAddress}}\nDevice: {{userAgent}}\n\nIf you did not make this change, reset your password now: {{resetUrl}}',
+'["displayName","changedAt","changeMethod","ipAddress","userAgent","resetUrl"]', 'Sent after a password change', 'en_US');
 
 -- ============================================================================
 -- ✅ INSTALLATION COMPLETE (v2.5.0-beta)

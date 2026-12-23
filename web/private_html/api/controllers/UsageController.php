@@ -106,7 +106,8 @@ class UsageController extends BaseController
             ActivityLogger::log(
                 $userID,
                 'usage_record_denied',
-                'failed',
+                'api',
+                'warning',
                 'Partner #' . $partnerID . ' attempted to record usage for user #' . $userID
                     . ' without an entitlement relationship'
             );
@@ -152,7 +153,8 @@ class UsageController extends BaseController
             ActivityLogger::log(
                 (int) $data['user_id'],
                 'usage_recorded',
-                'success',
+                'api',
+                'info',
                 'Usage recorded via API: ' . $data['metric_code'] . ' (' . $data['quantity'] . ')'
             );
 
@@ -227,7 +229,8 @@ class UsageController extends BaseController
             ActivityLogger::log(
                 $userID,
                 'usage_batch_record_denied',
-                'failed',
+                'api',
+                'warning',
                 'Partner #' . $partnerID . ' attempted to record batch usage for user #' . $userID
                     . ' without an entitlement relationship'
             );
@@ -313,7 +316,8 @@ class UsageController extends BaseController
             ActivityLogger::log(
                 $userID,
                 'usage_batch_recorded',
-                'success',
+                'api',
+                'info',
                 'Batch usage recorded via API: ' . count($validatedItems) . ' items'
             );
 
@@ -362,7 +366,8 @@ class UsageController extends BaseController
             ActivityLogger::log(
                 $userID,
                 'usage_viewed',
-                'success',
+                'api',
+                'info',
                 'Current usage data retrieved via API'
             );
 
@@ -419,7 +424,8 @@ class UsageController extends BaseController
             ActivityLogger::log(
                 $userID,
                 'usage_history_viewed',
-                'success',
+                'api',
+                'info',
                 'Usage history retrieved via API (limit: ' . $limit . ', offset: ' . $offset . ')'
             );
 
@@ -483,7 +489,8 @@ class UsageController extends BaseController
             ActivityLogger::log(
                 $userID,
                 'projected_cost_viewed',
-                'success',
+                'api',
+                'info',
                 'Projected cost retrieved via API for subscription #' . $subscription['subscriptionID']
             );
 
@@ -544,7 +551,8 @@ class UsageController extends BaseController
             ActivityLogger::log(
                 $userID,
                 'billing_summaries_viewed',
-                'success',
+                'api',
+                'info',
                 'Billing summaries retrieved via API (limit: ' . $limit . ', offset: ' . $offset . ')'
             );
 
@@ -654,7 +662,8 @@ class UsageController extends BaseController
                 ActivityLogger::log(
                     $userID,
                     'billing_mode_change_denied',
-                    'failed',
+                    'api',
+                    'warning',
                     'Attempted to change billing mode for subscription #' . $subscriptionID
                         . ' owned by user #' . $subscription['userID']
                 );
@@ -673,7 +682,8 @@ class UsageController extends BaseController
             ActivityLogger::log(
                 $userID,
                 'billing_mode_changed',
-                'success',
+                'api',
+                'info',
                 'Billing mode changed to "' . $newMode . '" for subscription #' . $subscriptionID
             );
 
@@ -749,9 +759,11 @@ class UsageController extends BaseController
 
             if ($keyData === null) {
                 // 📊 Log the failed authentication attempt
-                ActivityLogger::logGuest(
+                ActivityLogger::log(
+                    null,
                     'api_key_auth_failed',
-                    'failed',
+                    'api',
+                    'warning',
                     'Invalid or expired API key used on usage endpoint'
                 );
 
@@ -831,7 +843,7 @@ class UsageController extends BaseController
                 SELECT *
                 FROM tblSubscriptions
                 WHERE userID = ?
-                  AND status = 'active'
+                  AND subscriptionStatus = 'active'
                 ORDER BY createdAt DESC
                 LIMIT 1
             ";
