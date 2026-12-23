@@ -1252,7 +1252,7 @@ class Auth
                         'Incorrect current password provided during password change'
                     );
                 }
-                return ['success' => false, 'message' => $check['message']];
+                return ['success' => false, 'message' => $check['message'], 'code' => 'wrong_password'];
             }
 
             // 🔒 Validate new password strength
@@ -1288,6 +1288,15 @@ class Auth
 
             // 🔒 Apps signed in with the old password must sign in again
             TokenService::revokeAllForUser((int) $userID, TokenService::REASON_PASSWORD_CHANGE);
+
+            // 🚪 Every other website session ends; the one making the change
+            //    stays (a call made with an app token has none, so all end)
+            $keep = (int) ($_SESSION['user_id'] ?? 0) === $userID ? (int) ($_SESSION['session_id'] ?? 0) : 0;
+            Database::query(
+                "UPDATE tblUserSessions SET isActive = FALSE WHERE userID = ? AND sessionID <> ?",
+                [$userID, $keep],
+                'ii'
+            );
 
             // ✅ Commit transaction
             Database::commit();

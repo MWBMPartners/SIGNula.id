@@ -484,34 +484,15 @@ class UserController extends BaseController
         }
 
         try {
-            // 🔍 Verify current password
-            $check = Auth::confirmPassword((int) $user['userID'], (string) $data['current_password']);
-            if (!$check['success']) {
-                $this->error($check['message'], Response::HTTP_UNAUTHORIZED);
+            // One shared route with the website: limit, history, app tokens
+            // and the account's website sessions
+            $result = Auth::changePassword((int) $user['userID'],
+                (string) $data['current_password'], (string) $data['new_password']);
+            if (!$result['success']) {
+                $this->error($result['message'], ($result['code'] ?? '') === 'wrong_password'
+                    ? Response::HTTP_UNAUTHORIZED : Response::HTTP_BAD_REQUEST);
                 return;
             }
-
-            // ❌ Prevent using same password
-            if (password_verify($data['new_password'], (string) $user['passwordHash'])) {
-                $this->error('New password must be different from current password', Response::HTTP_BAD_REQUEST);
-                return;
-            }
-
-            // 🔒 Hash new password
-            $newPasswordHash = password_hash($data['new_password'], PASSWORD_ARGON2ID);
-
-            // 💾 Update password
-            Database::query(
-                "UPDATE tblUsers SET passwordHash = ? WHERE userID = ?",
-                [$newPasswordHash, $user['userID']],
-                'si'
-            );
-
-            // 🔒 Apps signed in with the old password must sign in again
-            TokenService::revokeAllForUser((int) $user['userID'], TokenService::REASON_PASSWORD_CHANGE);
-
-            // 📊 Log activity
-            ActivityLogger::log($user['userID'], 'password_changed', 'account', 'info', 'Password changed via API');
 
             $this->success(null, 'Password changed successfully');
 

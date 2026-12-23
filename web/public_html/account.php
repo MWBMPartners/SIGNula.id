@@ -129,41 +129,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     // 🔑 Change password
                     $currentPassword = $_POST['current_password'] ?? '';
                     $newPassword = $_POST['new_password'] ?? '';
-                    $confirmPassword = $_POST['confirm_password'] ?? '';
 
-                    $check = Auth::confirmPassword((int) $user['userID'], $currentPassword);
-                    if (!$check['success']) {
-                        $error = $check['message'];
-                    } elseif ($newPassword !== $confirmPassword) {
+                    if ($newPassword !== ($_POST['confirm_password'] ?? '')) {
                         $error = 'New passwords do not match.';
                     } else {
-                        $validation = SecurityUtils::validatePassword($newPassword);
-                        if (!$validation['valid']) {
-                            $error = implode(' ', $validation['errors']);
-                        } else {
-                            $passwordHash = SecurityUtils::hashPassword($newPassword);
-
-                            Database::query(
-                                "UPDATE tblUsers SET passwordHash = ? WHERE userID = ?",
-                                [$passwordHash, $user['userID']],
-                                'si'
-                            );
-
-                            // 🔒 Apps signed in with the old password must sign in again
-                            TokenService::revokeAllForUser((int) $user['userID'], TokenService::REASON_PASSWORD_CHANGE);
-
-                            // Invalidate all other sessions (keep current session)
-                            $currentSessionID = $_SESSION['session_id'] ?? null;
-                            if ($currentSessionID) {
-                                Database::query(
-                                    "UPDATE tblUserSessions SET isActive = FALSE WHERE userID = ? AND sessionID != ?",
-                                    [$user['userID'], $currentSessionID],
-                                    'ii'
-                                );
-                            }
-
-                            ActivityLogger::log($user['userID'], 'password_changed', 'security', 'info', 'Password changed');
+                        // One shared route: limit, policy, history, app tokens
+                        // and the account's other sessions
+                        $result = Auth::changePassword((int) $user['userID'], $currentPassword, $newPassword);
+                        if ($result['success']) {
                             $success = 'Password changed successfully! All other sessions have been logged out.';
+                        } else {
+                            $error = $result['message'];
                         }
                     }
                     break;
