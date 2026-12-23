@@ -19,7 +19,7 @@ consent (rule 14) · first integration: iHymns · lock-out 15 minutes, growing �
 passwords · minimum age 13 · different user ID per app.
 
 ## ⏱️ Jobs in flight
-None.
+Sonnet agent: second batch (#94 installer, #166 first-party consent, #167 API description). Check: commits on `claude/alpha-wip`, then an Opus review.
 
 ## Next steps (tracked in #162)
 | # | Task |
