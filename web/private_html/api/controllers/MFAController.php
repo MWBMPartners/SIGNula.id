@@ -426,7 +426,7 @@ class MFAController extends BaseController
 
         try {
             // 🔍 Verify password
-            if (!password_verify($data['password'], $user['passwordHash'])) {
+            if (!password_verify($data['password'], (string) $user['passwordHash'])) {
                 $this->error('Password is incorrect', Response::HTTP_UNAUTHORIZED);
                 return;
             }

@@ -843,7 +843,7 @@ class UsageController extends BaseController
                 SELECT *
                 FROM tblSubscriptions
                 WHERE userID = ?
-                  AND status = 'active'
+                  AND subscriptionStatus = 'active'
                 ORDER BY createdAt DESC
                 LIMIT 1
             ";

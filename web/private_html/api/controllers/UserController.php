@@ -311,19 +311,19 @@ class UserController extends BaseController
             }
 
             if ($result) {
-                $where[] = 'result = ?';
-                $params[] = $result;
-                $types .= 's';
+                $where[] = 'success = ?';
+                $params[] = $result === 'failure' ? 0 : 1;
+                $types .= 'i';
             }
 
             if ($fromDate) {
-                $where[] = 'loggedAt >= ?';
+                $where[] = 'createdAt >= ?';
                 $params[] = $fromDate;
                 $types .= 's';
             }
 
             if ($toDate) {
-                $where[] = 'loggedAt <= ?';
+                $where[] = 'createdAt <= ?';
                 $params[] = $toDate;
                 $types .= 's';
             }
@@ -332,16 +332,16 @@ class UserController extends BaseController
 
             $query = "
                 SELECT
-                    activityLogID,
+                    logID,
                     activityType,
-                    result,
-                    details,
+                    success,
+                    description,
                     ipAddress,
                     userAgent,
-                    DATE_FORMAT(loggedAt, '%Y-%m-%dT%H:%i:%sZ') as logged_at
+                    DATE_FORMAT(createdAt, '%Y-%m-%dT%H:%i:%sZ') as logged_at
                 FROM tblActivityLog
                 WHERE $whereClause
-                ORDER BY loggedAt DESC
+                ORDER BY createdAt DESC, logID DESC
             ";
 
             // Paginate results
@@ -374,13 +374,17 @@ class UserController extends BaseController
         $user = $this->requireAuth();
 
         try {
-            $query = "SELECT preferences FROM tblUserPreferences WHERE userID = ?";
-            $result = Database::query($query, [$user['userID']], 'i');
+            // One row per setting; values are stored as JSON or plain text
+            $rows = Database::fetchAll(
+                "SELECT preferenceKey, preferenceValue FROM tblUserPreferences WHERE userID = ?",
+                [$user['userID']],
+                'i'
+            );
 
             $preferences = [];
-
-            if ($result && $row = $result->fetch_assoc()) {
-                $preferences = json_decode($row['preferences'], true) ?? [];
+            foreach ($rows ?: [] as $row) {
+                $decoded = json_decode((string) $row['preferenceValue'], true);
+                $preferences[$row['preferenceKey']] = $decoded ?? $row['preferenceValue'];
             }
 
             $this->success([
@@ -412,18 +416,29 @@ class UserController extends BaseController
             return;
         }
 
+        // Privacy choices and the avatar order have their own checked forms
+        if (count($preferences) > 50) {
+            $this->error('Too many preferences in one request', Response::HTTP_BAD_REQUEST);
+            return;
+        }
+        foreach (array_keys($preferences) as $key) {
+            if (!preg_match('/^[a-z][a-z0-9_.-]{0,99}$/i', (string) $key)
+                || preg_match('/^(privacy|avatar)\./i', (string) $key)) {
+                $this->error('That preference name cannot be set here: ' . $key, Response::HTTP_BAD_REQUEST);
+                return;
+            }
+        }
+
         try {
-            $preferencesJson = json_encode($preferences);
-
-            $query = "
-                INSERT INTO tblUserPreferences (userID, preferences, updatedAt)
-                VALUES (?, ?, NOW())
-                ON DUPLICATE KEY UPDATE
-                    preferences = VALUES(preferences),
-                    updatedAt = NOW()
-            ";
-
-            Database::query($query, [$user['userID'], $preferencesJson], 'is');
+            foreach ($preferences as $key => $value) {
+                Database::query(
+                    "INSERT INTO tblUserPreferences (userID, preferenceKey, preferenceValue)
+                     VALUES (?, ?, ?)
+                     ON DUPLICATE KEY UPDATE preferenceValue = VALUES(preferenceValue)",
+                    [$user['userID'], (string) $key, json_encode($value)],
+                    'iss'
+                );
+            }
 
             // 📊 Log activity
             ActivityLogger::log($user['userID'], 'preferences_updated', 'account', 'info', 'Preferences updated via API');
@@ -470,13 +485,13 @@ class UserController extends BaseController
 
         try {
             // 🔍 Verify current password
-            if (!password_verify($data['current_password'], $user['passwordHash'])) {
+            if (!password_verify($data['current_password'], (string) $user['passwordHash'])) {
                 $this->error('Current password is incorrect', Response::HTTP_UNAUTHORIZED);
                 return;
             }
 
             // ❌ Prevent using same password
-            if (password_verify($data['new_password'], $user['passwordHash'])) {
+            if (password_verify($data['new_password'], (string) $user['passwordHash'])) {
                 $this->error('New password must be different from current password', Response::HTTP_BAD_REQUEST);
                 return;
             }
@@ -525,7 +540,7 @@ class UserController extends BaseController
 
         try {
             // 🔍 Verify password
-            if (!password_verify($data['password'], $user['passwordHash'])) {
+            if (!password_verify($data['password'], (string) $user['passwordHash'])) {
                 $this->error('Password is incorrect', Response::HTTP_UNAUTHORIZED);
                 return;
             }
@@ -749,7 +764,7 @@ class UserController extends BaseController
             $oauthAccounts = Database::fetchAll(
                 "SELECT oauthAccountID, provider, profilePicture, displayName, isPrimary
                  FROM tblOAuthAccounts
-                 WHERE userID = ? AND isActive = 1 AND profilePicture IS NOT NULL AND profilePicture != ''
+                 WHERE userID = ? AND profilePicture IS NOT NULL AND profilePicture != ''
                  ORDER BY isPrimary DESC, provider ASC",
                 [$user['userID']],
                 'i'

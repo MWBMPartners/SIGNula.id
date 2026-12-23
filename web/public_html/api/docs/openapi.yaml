@@ -3441,15 +3441,11 @@ paths:
     post:
       tags: [OAuth Account Linking]
       operationId: linkOAuthAccount
-      summary: Link OAuth account
+      summary: Link OAuth account (not available through the API)
       description: |
-        Initiate the OAuth flow to link a third-party account. The response
-        contains an `authorization_url` that the client should redirect the
-        user to.
-
-        After the user authorizes, the provider redirects to your `redirect_uri`
-        with a code and state. Verify the state matches, then the account is
-        linked automatically.
+        Always answers 403. An API request cannot prove that the caller owns
+        the provider account. People link accounts on the website, under
+        Settings, Connected accounts.
       security:
         - BearerAuth: []
       requestBody:
