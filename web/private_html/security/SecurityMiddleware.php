@@ -239,9 +239,13 @@ class SecurityMiddleware
             $endpoint = '/' . ltrim($formName, '/');
 
             try {
-                $rateLimitResult = RateLimiter::checkLimit($ip, 'ip', $endpoint);
+                // checkLimit() is an instance method, so build a limiter on the
+                // shared mysqli connection. Its result says `allowed`, not
+                // `blocked`; testing the wrong key would let every request through.
+                $rateLimiter     = new RateLimiter(Database::getConnection());
+                $rateLimitResult = $rateLimiter->checkLimit($ip, 'ip', $endpoint);
 
-                if (isset($rateLimitResult['blocked']) && $rateLimitResult['blocked']) {
+                if (($rateLimitResult['allowed'] ?? true) === false) {
                     // 📋 Log rate limit hit
                     if (class_exists('ActivityLogger')) {
                         ActivityLogger::log(
@@ -276,8 +280,10 @@ class SecurityMiddleware
                         'captcha_required' => false,
                     ];
                 }
-            } catch (\Exception $e) {
-                // ⚠️ Rate limiter failure should not block the form
+            } catch (\Throwable $e) {
+                // ⚠️ Rate limiter failure should not block the form.
+                // \Throwable, not \Exception: PHP raises \Error for faults such as
+                // a bad method call, which would otherwise crash the whole form.
                 if (class_exists('ErrorLogger')) {
                     ErrorLogger::logError(
                         'rate_limit_check_failed',
