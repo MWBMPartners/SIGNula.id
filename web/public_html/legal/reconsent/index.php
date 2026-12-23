@@ -156,7 +156,7 @@ $pageTitle = 'Updated Terms & Privacy Policy - SIGNula';
                 <?php endif; ?>
             </ul>
 
-            <form method="POST" action="/legal/reconsent<?php echo isset($_GET['redirect']) ? '?redirect=' . urlencode($_GET['redirect']) : ''; ?>">
+            <form method="POST" action="/legal/reconsent<?php echo is_string($_GET['redirect'] ?? null) ? '?redirect=' . urlencode($_GET['redirect']) : ''; ?>">
                 <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8'); ?>">
                 <button type="submit" class="btn btn-primary btn-block btn-lg">
                     <i class="fas fa-check-circle"></i> I Accept &mdash; Continue

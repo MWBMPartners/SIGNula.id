@@ -253,30 +253,15 @@ if (!function_exists('redirect')) {
  * @see web/_config/config.php for production implementation
  */
 if (!function_exists('sanitizeRedirectUrl')) {
-    function sanitizeRedirectUrl(string $url, string $fallback = '/dashboard'): string
+    function sanitizeRedirectUrl(mixed $url, string $fallback = '/dashboard'): string
     {
+        if (!is_string($url) || preg_match('/[\x00-\x1F\x7F\\\\]/', $url) === 1) {
+            return $fallback;
+        }
         $url = trim($url);
-
-        // ❌ Reject empty URLs
-        if ($url === '') {
+        if ($url === '' || $url[0] !== '/' || str_starts_with($url, '//')) {
             return $fallback;
         }
-
-        // ❌ Reject protocol-relative URLs (//evil.com) and absolute URLs
-        if (preg_match('#^(https?://|//|[a-z]+:)#i', $url)) {
-            return $fallback;
-        }
-
-        // ✅ Must start with a single forward slash (relative path)
-        if ($url[0] !== '/') {
-            return $fallback;
-        }
-
-        // ❌ Reject double slashes after the first character (//evil.com disguised)
-        if (isset($url[1]) && $url[1] === '/') {
-            return $fallback;
-        }
-
         return $url;
     }
 }
