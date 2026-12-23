@@ -12,6 +12,12 @@ _Last updated: 2026-12-23 · working branch `claude/alpha-wip`_
 - Three secret-scanning alerts were placeholder values, now replaced. The owner still has to
   close the alerts on GitHub ("used in tests"); they stay in git history.
 
+- API fix batch on `claude/alpha-wip` (commits `6a044a3` to `c86d68a`): the REST API loads,
+  its account, MFA and preference routes work, and account linking through the API refuses.
+  Not yet reviewed by Codex.
+- Still to fix: a real social provider's stored client secret is decrypted twice, so configured
+  social sign-in fails; the organisation dashboard always redirects.
+
 ## Goal now
 Make SIGNula.id ready to integrate with our own apps first (WebMS-Intra, Go2My.Link, CueRCode,
 iHymns, NetPLAYERapp), with a working, documented API, to current security and privacy standards.
