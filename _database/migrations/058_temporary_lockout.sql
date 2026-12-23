@@ -40,6 +40,8 @@ UPDATE tblUsers u SET u.accountStatus = 'active', u.failedLoginAttempts = 0
               AND a.description = 'Account locked due to multiple failed login attempts')
       AND NOT EXISTS (SELECT 1 FROM tblAdminAuditLog l
             WHERE l.targetType = 'user' AND l.targetID = u.userID AND l.action = 'update_user_status'
-              AND l.changes LIKE '%"newStatus":"locked"%');
+              -- Read the value out of the JSON: MySQL stores JSON reformatted, so
+              -- matching the raw text does not work there.
+              AND JSON_UNQUOTE(JSON_EXTRACT(l.changes, '$.newStatus')) = 'locked');
 
 SELECT '✅ Migration 058_temporary_lockout.sql completed successfully' AS Result;

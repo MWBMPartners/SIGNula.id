@@ -17,7 +17,7 @@ class TemporaryLockoutMigrationTest extends DatabaseTestCase
 
     private const MARK = 'Account locked due to multiple failed login attempts';
 
-    private function locked(int $failures, bool $automatic = true, bool $byAdmin = false): int
+    private function locked(int $failures, bool $automatic = true, bool $byAdmin = false, bool $spaced = false): int
     {
         $userID = $this->createTestUser([
             'accountStatus' => 'locked', 'failedLoginAttempts' => $failures,
@@ -28,10 +28,15 @@ class TemporaryLockoutMigrationTest extends DatabaseTestCase
             ]);
         }
         if ($byAdmin) {
+            $changes = json_encode(['previousStatus' => 'active', 'newStatus' => 'locked']);
+            if ($spaced) {
+                // MySQL hands JSON back with a space after each colon
+                $changes = '{"newStatus": "locked", "previousStatus": "active"}';
+            }
             $this->insertRecord('tblAdminAuditLog', [
                 'userID' => 1, 'adminLevel' => 'super-admin', 'action' => 'update_user_status',
                 'targetType' => 'user', 'targetID' => $userID,
-                'changes' => json_encode(['previousStatus' => 'active', 'newStatus' => 'locked']),
+                'changes' => $changes,
             ]);
         }
         return $userID;
@@ -57,6 +62,7 @@ class TemporaryLockoutMigrationTest extends DatabaseTestCase
             $automatic = $this->locked(8);
             $adminLocked = $this->locked(9, false, true);
             $adminLockedAfterwards = $this->locked(8, true, true);
+            $spacedRecord = $this->locked(8, true, true, true);
             $noRecord = $this->locked(8, false);
             $belowTheConfiguredLimit = $this->locked(6);
 
@@ -67,6 +73,7 @@ class TemporaryLockoutMigrationTest extends DatabaseTestCase
             $this->assertSame('active', $status($automatic));
             $this->assertSame('locked', $status($adminLocked));
             $this->assertSame('locked', $status($adminLockedAfterwards));
+            $this->assertSame('locked', $status($spacedRecord));
             $this->assertSame('locked', $status($noRecord));
             $this->assertSame('locked', $status($belowTheConfiguredLimit));
         } finally {
