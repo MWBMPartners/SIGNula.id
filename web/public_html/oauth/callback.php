@@ -28,6 +28,24 @@ require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_S
 $error = null;
 $success = null;
 
+/**
+ * 🚪 Sign in somebody the provider has identified
+ *
+ * Returns only when a session exists. MFA due: goes to /mfa/verify. Account
+ * locked or suspended: goes to the sign-in page saying so.
+ */
+function signInFromProvider(int $userID): void
+{
+    $result = Auth::signIn($userID, false, '/dashboard');
+
+    if (!$result['success']) {
+        redirect('/login?oauth_error=' . urlencode($result['message']));
+    }
+    if ($result['requiresMFA']) {
+        redirect('/mfa/verify');
+    }
+}
+
 try {
     // 🔍 Determine request method (Apple uses POST, others use GET)
     $requestData = $_SERVER['REQUEST_METHOD'] === 'POST' ? $_POST : $_GET;
@@ -242,16 +260,9 @@ try {
             // 🔄 Update OAuth tokens
             $oauth->linkAccount($existingUserID, $userData, $tokenData);
 
-            // 🔐 Complete login — B-055: loginOAuth() can fail to create a
-            // session (e.g. a DB error); if it does, we must NOT proceed to
-            // redirect to /dashboard as if the user were logged in. Throwing
-            // here routes through this file's existing catch (Exception $e)
-            // block below, which logs the failure and redirects to /login
-            // with a generic error — consistent with the other
-            // RuntimeException throws already used in this file.
-            if (!Auth::loginOAuth($existingUserID, false)) {
-                throw new RuntimeException('Failed to complete login session for user account.');
-            }
+            // 🔐 Account status, MFA and the session all come from the shared
+            //    sign-in path (a failure redirects or throws, never reports success).
+            signInFromProvider((int) $existingUserID);
 
             // 📝 Log activity
             ActivityLogger::log($existingUserID, 'oauth_login', 'auth', 'info',
@@ -281,12 +292,7 @@ try {
                     // 🔗 Link OAuth account
                     $oauth->linkAccount($userID, $userData, $tokenData);
 
-                    // 🔐 Complete login — B-055: see the matching guard above;
-                    // don't fall through to a "success" redirect without a
-                    // real session.
-                    if (!Auth::loginOAuth($userID, false)) {
-                        throw new RuntimeException('Failed to complete login session for user account.');
-                    }
+                    signInFromProvider((int) $userID);
 
                     // 📝 Log activity
                     ActivityLogger::log($userID, 'oauth_auto_linked', 'auth', 'info',
@@ -367,12 +373,7 @@ try {
                 ActivityLogger::log($userID, 'oauth_registration', 'auth', 'info',
                     "New account created via {$provider}", ['provider' => $provider]);
 
-                // 🔐 Complete login — B-055: see the matching guard above; the
-                // account row now exists, but we must not tell the browser it's
-                // logged in unless a real session was actually created.
-                if (!Auth::loginOAuth($userID, false)) {
-                    throw new RuntimeException('Failed to complete login session for user account.');
-                }
+                signInFromProvider((int) $userID);
 
                 // ✅ Redirect to dashboard with welcome message
                 $_SESSION['success'] = 'Welcome to SIGNula! Your account has been created successfully.';
