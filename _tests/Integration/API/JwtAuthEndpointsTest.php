@@ -148,6 +148,8 @@ class JwtAuthEndpointsTest extends DatabaseTestCase
             ['jwt.leeway_seconds', '60'],
             ['jwt.key_bits', '2048'],
             ['jwt.enabled', '1'],
+            // The password grant is off by default; these tests exercise it.
+            ['api.password_login.enabled', '1'],
             // Generous default limits so ordinary tests never trip; the
             // rate-limit test tightens the per-identifier limit itself.
             ['jwt.rate_limit.window_seconds', '900'],
@@ -248,6 +250,7 @@ class JwtAuthEndpointsTest extends DatabaseTestCase
                     'DB_USER' => $dbUser,
                     'DB_PASS' => $dbPass,
                     'DB_NAME' => $dbName,
+                    'DB_PORT' => getenv('DB_PORT') ?: '',
                     'PATH'    => getenv('PATH') ?: '/usr/bin:/bin:/usr/local/bin',
                 ];
 
@@ -365,7 +368,7 @@ function getSetting(string \$key, \$default = null) {
         try {
             \$res = Database::fetchAll("SELECT settingKey, settingValue FROM tblSettings");
             foreach (\$res as \$r) { \$GLOBALS['__settings_cache'][\$r['settingKey']] = \$r['settingValue']; }
-        } catch (\\Throwable \$e) { /* fall through to defaults */ }
+        } catch (\Throwable \$e) { /* fall through to defaults */ }
     }
     return array_key_exists(\$key, \$GLOBALS['__settings_cache'])
         ? \$GLOBALS['__settings_cache'][\$key]
@@ -718,6 +721,27 @@ PHP;
     // ========================================================================
     // ❌ WRONG PASSWORD → 401, then rate-limited (429)
     // ========================================================================
+
+    /**
+     * With the default setting, the API takes no passwords.
+     */
+    public function testPasswordGrantIsRefusedWhenTurnedOff(): void
+    {
+        $user = $this->createCommittedUser('off');
+        $this->db->query('DELETE FROM tblRateLimits');
+        $this->setSettingCommitted('api.password_login.enabled', '0');
+
+        // (this harness only registers the /token routes; /login shares the check)
+        foreach (['/api/v1/auth/token'] as $path) {
+            $response = $this->decode($this->httpRequest('POST', $path, [
+                'email'    => $user['email'],
+                'password' => 'anything',
+            ]));
+            $this->assertSame(403, $response['status'], $path);
+        }
+
+        $this->setSettingCommitted('api.password_login.enabled', '1');
+    }
 
     /**
      * Wrong password → 401 (credential rejected). And when the per-identifier

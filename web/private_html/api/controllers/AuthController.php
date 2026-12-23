@@ -157,6 +157,13 @@ class AuthController extends BaseController
      */
     public function login(array $params): void
     {
+        // ⛔ Apps must send people to SIGNula's own sign-in page (/oauth/authorize)
+        //    rather than collect the password themselves. Off unless enabled.
+        if (!filter_var(getSetting('api.password_login.enabled', false), FILTER_VALIDATE_BOOLEAN)) {
+            $this->forbidden('Password sign-in through the API is turned off. Use the SIGNula sign-in page (/oauth/authorize).');
+            return;
+        }
+
         // ✅ Validate input
         $data = $this->validate([
             'email' => 'required|email',

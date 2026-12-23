@@ -29,13 +29,8 @@ Fill in your details and verify your email</code></pre>
                 </ol>
                 
                 <h2 class="h3 mt-5 mb-3">3. Make Your First API Call</h2>
-                <pre class="bg-dark text-white p-3 rounded"><code>curl -X POST https://signula.id/api/v1/auth/login \
-  -H "Content-Type: application/json" \
-  -H "X-API-Key: your_api_key_here" \
-  -d '{
-    "email": "user@example.com",
-    "password": "password"
-  }'</code></pre>
+                <p>Send people to SIGNula to sign in; your app never handles their password.
+                   See <a href="/docs/signin-with-signula">Sign in with SIGNula</a>.</p>
                 
                 <h2 class="h3 mt-5 mb-3">Next Steps</h2>
                 <ul>

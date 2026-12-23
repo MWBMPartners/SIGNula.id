@@ -4948,6 +4948,13 @@ VALUES
     ('security.login.lockout_minutes', '15', 'integer', 'security', FALSE, 'First lock length in minutes; each further lock doubles it'),
     ('security.login.lockout_max_minutes', '1440', 'integer', 'security', FALSE, 'Longest lock in minutes');
 
+-- ⛔ Password sign-in through the API is off (also migration 059)
+INSERT IGNORE INTO `tblSettings`
+    (`settingKey`, `settingValue`, `settingType`, `settingCategory`, `isSensitive`, `description`)
+VALUES
+    ('api.password_login.enabled', '0', 'boolean', 'security', FALSE,
+     'Off (default): apps cannot send a user''s SIGNula password to the API (/api/v1/auth/login and the password grant of /api/v1/auth/token). Apps use /oauth/authorize instead.');
+
 -- ============================================================================
 -- ✅ INSTALLATION COMPLETE (v2.5.0-beta)
 -- ============================================================================
