@@ -108,7 +108,7 @@ $hasSigningKey = static function (): bool {
     try {
         KeyManager::getActiveKey();
         return true;
-    } catch (\Throwable $e) {
+    } catch (\Throwable $ex) {
         return false;
     }
 };
@@ -130,8 +130,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 try {
                     KeyManager::generateKey(true);
                     $message = ['success', 'Signing key created.'];
-                } catch (\Throwable $e) {
-                    error_log('Signing key could not be created: ' . $e->getMessage());
+                } catch (\Throwable $ex) { // not $e: that is the page's escaping function
+                    error_log('Signing key could not be created: ' . $ex->getMessage());
                     $message = ['danger', 'The signing key could not be created. See the server error log.'];
                 }
             }
