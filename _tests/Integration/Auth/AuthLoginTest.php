@@ -204,13 +204,12 @@ class AuthLoginTest extends DatabaseTestCase
 
         $this->assertFalse($result['success']);
 
-        // Verify account status changed in database
+        // The lock is temporary: it is recorded in lockedUntil, the count
+        // starts again, and the status column is left for admin locks
         $record = $this->getRecord('tblUsers', ['userID' => $user['userID']]);
-        $this->assertGreaterThanOrEqual(
-            $maxAttempts,
-            (int)$record['failedLoginAttempts'],
-            'Failed attempts should reach the maximum'
-        );
+        $this->assertNotEmpty($record['lockedUntil'], 'A temporary lock should be set');
+        $this->assertSame(1, (int)$record['lockoutCount']);
+        $this->assertSame('active', $record['accountStatus']);
     }
 
     /**
