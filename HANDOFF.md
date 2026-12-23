@@ -15,8 +15,12 @@ _Last updated: 2026-12-23 · working branch `claude/alpha-wip`_
 - API fix batch on `claude/alpha-wip` (commits `6a044a3` to `c86d68a`): the REST API loads,
   its account, MFA and preference routes work, and account linking through the API refuses.
   Not yet reviewed by Codex.
-- Still to fix: a real social provider's stored client secret is decrypted twice, so configured
-  social sign-in fails; the organisation dashboard always redirects.
+- Fixes for the independent check of this branch (all High and Medium findings, plus social
+  secrets, `/mfa/setup`, code replay and unlinking), one commit per fault from `9843913`.
+  New page tests in `_tests/Integration/Pages/` drive the real pages. Migration 060 added.
+- Still to fix: the organisation dashboard always redirects; the admin settings page appears to
+  save secret values unencrypted (they are then read as empty); email and payment code decrypts
+  some settings a second time.
 
 ## Goal now
 Make SIGNula.id ready to integrate with our own apps first (WebMS-Intra, Go2My.Link, CueRCode,

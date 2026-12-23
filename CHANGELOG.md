@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Security and sign-in fixes (migrations 051-059)
+### Security and sign-in fixes (migrations 051-060)
 
 - Public forms no longer fail with an error, and their rate limits now apply.
 - Session fingerprinting salt stays the same between requests.
@@ -28,6 +28,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of locking the account.
 - Apps can no longer send a password to the API (`api.password_login.enabled`, off).
 - Removed a public test page.
+- Changing or switching off MFA needs the password or a current code; setting up a
+  new authenticator leaves the old one working until the new code is confirmed.
+- Password re-checks count towards the temporary lock-out.
+- A confirmation link only confirms the address it was sent to; changing email
+  cancels links already sent; confirming never lifts a suspension or lock.
+- Account creation through the API is off (`api.registration.enabled`).
+- Every password change ends other website sessions and applies password history.
+- Social auto-link needs the existing account's email to be verified.
+- Social provider secrets are read correctly; unlinking cannot remove the only way in.
 
 ### Added
 
