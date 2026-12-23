@@ -1,0 +1,92 @@
+<?php
+/**
+ * ============================================================================
+ * ⏰ SIGNula - Regular tidy-up, for hosts without scheduled events
+ * ============================================================================
+ *
+ * The database normally does these jobs itself with scheduled events. Many
+ * shared hosts do not let the database user create them (and on others the
+ * event scheduler is switched off), so this does the same work from cron:
+ *
+ *     0 * * * * php /path/to/web/public_html/cron/maintenance.php
+ *
+ * Command line only, so there is no web address to protect and no token.
+ * Running it as well as the events does no harm, and neither does running it
+ * more often than hourly.
+ *
+ * Keep the list in step with the CREATE EVENT statements in _database/.
+ *
+ * Copyright © 2025-2026 MWBM Partners Ltd (t/a MWservices). All rights reserved.
+ *
+ * @package    SIGNula
+ * @subpackage Cron
+ * ============================================================================
+ */
+
+if (PHP_SAPI !== 'cli') {
+    http_response_code(404);
+    exit;
+}
+
+require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_SEPARATOR . 'config.php';
+
+// One job per event, under the event's own name
+$jobs = [
+    'cleanup_rate_limits' =>
+        "DELETE FROM tblRateLimits WHERE windowEnd < DATE_SUB(NOW(), INTERVAL 24 HOUR) AND isBlocked = 0",
+    'cleanup_api_key_usage' =>
+        "DELETE FROM tblAPIKeyUsage WHERE requestedAt < DATE_SUB(NOW(), INTERVAL (
+             SELECT settingValue FROM tblSettings WHERE settingKey = 'api_keys.usage_log_retention_days') DAY)",
+    'expire_api_keys' =>
+        "UPDATE tblAPIKeys SET isActive = 0, revokedAt = NOW(), revokedReason = 'Automatically expired'
+         WHERE expiresAt IS NOT NULL AND expiresAt < NOW() AND isActive = 1",
+    'evt_cleanup_webhook_deliveries' =>
+        "DELETE FROM tblWebhookDeliveries
+         WHERE createdAt < DATE_SUB(NOW(), INTERVAL 30 DAY) AND status IN ('delivered', 'failed')",
+    'evt_cleanup_inbound_webhooks' =>
+        "DELETE FROM tblInboundWebhooks
+         WHERE createdAt < DATE_SUB(NOW(), INTERVAL 90 DAY) AND status IN ('processed', 'ignored', 'duplicate')",
+    'evt_mark_subscriptions_past_due' =>
+        "UPDATE tblSubscriptions SET subscriptionStatus = 'past_due', updatedAt = NOW()
+         WHERE subscriptionStatus = 'active' AND nextBillingDate IS NOT NULL
+           AND nextBillingDate < CURDATE() AND autoRenew = 1",
+    'evt_expire_trial_subscriptions' =>
+        "UPDATE tblSubscriptions SET subscriptionStatus = 'expired', updatedAt = NOW()
+         WHERE subscriptionStatus = 'trial' AND trialEndsAt IS NOT NULL AND trialEndsAt < NOW()",
+    'evt_mark_invoices_overdue' =>
+        "UPDATE tblInvoices SET status = 'overdue', updatedAt = NOW()
+         WHERE status IN ('issued', 'sent') AND dueDate IS NOT NULL AND dueDate < CURDATE()",
+    'evt_cleanup_billing_schedule' =>
+        "DELETE FROM tblBillingSchedule
+         WHERE createdAt < DATE_SUB(NOW(), INTERVAL 90 DAY) AND status IN ('completed', 'skipped')",
+    'evt_archive_old_usage_records' =>
+        "DELETE FROM tblUsageRecords WHERE isProcessed = 1 AND recordedAt < DATE_SUB(NOW(), INTERVAL COALESCE((
+             SELECT CAST(settingValue AS UNSIGNED) FROM tblSettings
+             WHERE settingKey = 'billing.usage.retention_days' LIMIT 1), 365) DAY)",
+    'cleanup_ip_reputation_cache' =>
+        "DELETE FROM tblIPReputationCache WHERE expiresAt < NOW()",
+    'cleanup_expired_ip_blocks' =>
+        "UPDATE tblBlockedIPs SET isActive = FALSE
+         WHERE blockType IN ('temporary', 'auto') AND expiresAt IS NOT NULL AND expiresAt < NOW() AND isActive = TRUE",
+    'cleanup_session_fingerprints' =>
+        "DELETE FROM tblSessionFingerprints WHERE lastValidatedAt < DATE_SUB(NOW(), INTERVAL 7 DAY)",
+    'reset_circuit_breakers' =>
+        "UPDATE tblCircuitBreaker SET circuitState = 'half_open', failureCount = 0, stateChangedAt = NOW()
+         WHERE circuitState = 'open' AND lastFailureAt < DATE_SUB(NOW(), INTERVAL 5 MINUTE)",
+    'cleanup_jwt_tokens' =>
+        "DELETE FROM tblRevokedTokens WHERE expiresAt < NOW()",
+];
+
+$failed = 0;
+foreach ($jobs as $name => $sql) {
+    try {
+        Database::query($sql);
+    } catch (\Throwable $e) {
+        // One job failing (say, a table not added yet) must not stop the rest
+        $failed++;
+        fwrite(STDERR, $name . ': ' . $e->getMessage() . PHP_EOL);
+    }
+}
+
+echo (count($jobs) - $failed) . ' of ' . count($jobs) . ' jobs done' . PHP_EOL;
+exit($failed === 0 ? 0 : 1);

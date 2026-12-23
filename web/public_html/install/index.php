@@ -1261,6 +1261,19 @@ function renderStep6_Complete(): void
         </div>
     </div>
 
+    <?php
+    // 📌 Repeat what was left out, so it is not lost with the step 3 messages
+    $conn = getInstallerDbConnection();
+    $leftOut = $conn === null ? [] : SqlScript::recordedSkipped($conn);
+    $conn?->close();
+    if ($leftOut !== []): ?>
+        <div class="alert alert-warning">
+            <h5 class="alert-heading">Some database extras were left out</h5>
+            <p><code><?php echo htmlspecialchars(implode(', ', $leftOut)); ?></code></p>
+            <p class="mb-0"><?php echo htmlspecialchars(skippedAdvice()); ?></p>
+        </div>
+    <?php endif; ?>
+
     <!-- ⚠️ Security Reminders -->
     <div class="alert alert-warning">
         <h5 class="alert-heading"><i class="bi bi-shield-exclamation"></i> Important Security Steps</h5>
@@ -2145,6 +2158,7 @@ function handleAjaxRunBaseInstall(): void
     // 🔄 Run the script one statement at a time (see SqlScript for why)
     try {
         SqlScript::run($conn, $sql, $skipped);
+        SqlScript::recordSkipped($conn, $skipped);
 
         echo json_encode([
             'success' => true,
@@ -2167,7 +2181,16 @@ function handleAjaxRunBaseInstall(): void
 function skippedNote(array $skipped): string
 {
     return $skipped === [] ? '' : ' Note: this database user may not create triggers or scheduled events, '
-        . 'so these were left out (the application works without them): ' . implode(', ', $skipped) . '.';
+        . 'so these were left out: ' . implode(', ', $skipped) . '. ' . skippedAdvice();
+}
+
+/** What to do about triggers and events that were left out */
+function skippedAdvice(): string
+{
+    return 'The scheduled events are regular tidy-up jobs (clearing old records, expiring API keys, trials '
+        . 'and overdue invoices). They will not run by themselves: add an hourly cron job that runs '
+        . '"php ' . dirname(__DIR__) . DIRECTORY_SEPARATOR . 'cron' . DIRECTORY_SEPARATOR . 'maintenance.php". '
+        . 'The triggers were a second check inside the database; the application\'s own pages do not rely on them.';
 }
 
 /**
@@ -2250,6 +2273,8 @@ function handleAjaxRunMigration(): void
         SqlScript::run($conn, $sql, $skipped);
 
         // ✅ Record successful migration in tblMigrations
+        SqlScript::recordSkipped($conn, $skipped ?? []);
+
         $recordStmt = $conn->prepare(
             "INSERT INTO tblMigrations (migrationName, migrationDescription, appliedBy, status)
              VALUES (?, ?, 'installer', 'completed')
