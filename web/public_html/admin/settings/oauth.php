@@ -162,7 +162,9 @@ foreach ($oauthSettings as $setting) {
         $provider = $parts[1];
         $field = $parts[2];
         $configMap[$provider][$field] = [
-            'value' => $setting['isSensitive'] ? '••••••••' : $setting['settingValue'],
+            // A secret is never sent to the page, not even as a mask that
+            // saving could write back over it
+            'value' => $setting['isSensitive'] ? '' : $setting['settingValue'],
             'isSensitive' => (bool)$setting['isSensitive'],
             'hasValue' => !empty($setting['settingValue'])
         ];
@@ -502,8 +504,9 @@ foreach ($providers as $key => $provider) {
 
             // 📝 Render each field
             provider.fields.forEach(field => {
-                const sensitive = isSensitiveField(field);
                 const currentValue = config[field] || {};
+                // The stored row also says so (client IDs are marked sensitive)
+                const sensitive = isSensitiveField(field) || currentValue.isSensitive === true;
                 const hasValue = currentValue.hasValue || false;
                 const displayValue = sensitive ? '' : (currentValue.value || '');
                 const isTextarea = field === 'private_key' || field === 'scopes';
@@ -556,7 +559,8 @@ foreach ($providers as $key => $provider) {
             for (const field of provider.fields) {
                 const input = document.getElementById(`field-${field}`);
                 const value = input.value.trim();
-                const sensitive = isSensitiveField(field);
+                const sensitive = isSensitiveField(field)
+                    || configMap[currentProvider]?.[field]?.isSensitive === true;
 
                 // ⏭️ Skip empty sensitive fields (keep current value)
                 if (sensitive && value === '') continue;

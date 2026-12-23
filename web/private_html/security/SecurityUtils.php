@@ -163,6 +163,15 @@ class SecurityUtils
     // ========================================================================
 
     /**
+     * Is this a stand-in shown in place of a secret ("••••••••" or "••••1a2b")
+     * rather than a real value? Saving code must keep what is stored.
+     */
+    public static function isMaskedValue(string $value): bool
+    {
+        return str_starts_with($value, str_repeat("\u{2022}", 4));
+    }
+
+    /**
      * The value to store for a secret setting. An empty value stays empty,
      * which means "not configured".
      */

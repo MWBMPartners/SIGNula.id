@@ -41,6 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   settings pages, the payment provider page and the installer. One saved earlier
   as plain text is still read, and stays plain in the database until it is saved
   again. The billing and payout jobs read their token decrypted.
+- The admin OAuth page no longer receives stored secrets, even masked, and the
+  settings and payment pages' APIs never save a mask over a stored value.
+  Saving the OAuth page again used to replace the client ID with bullets.
 - Email sending, the payment providers, the OAuth token refresh and code exchange
   and the global salt reader no longer decrypt a secret a second time.
 - A new authenticator cannot replace a working one without the password or a

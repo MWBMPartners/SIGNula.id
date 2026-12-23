@@ -322,7 +322,7 @@ function handleUpdateProvider(?array $input): void
 
         // ⏭️ Skip masked values — admin didn't change this field
         // Masked values look like "••••••••" or "••••abcd" (last 4 chars)
-        if ($value === '••••••••' || str_starts_with((string) $value, '••••')) {
+        if (SecurityUtils::isMaskedValue((string) $value)) {
             continue;
         }
 

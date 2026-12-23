@@ -57,6 +57,37 @@ class SettingsSecretTest extends PageTestCase
         $this->assertStringContainsString('client_id=test-client-id', $response['location']);
     }
 
+    public function testSavingTheMaskBackKeepsTheStoredValue(): void
+    {
+        $this->save('oauth.google.client_id', 'real-client-id');
+        $this->save('payment.stripe.publishable_key', 'pk_test_example_9876');
+
+        $this->save('oauth.google.client_id', '••••••••');
+        $this->save('oauth.google.client_id', '••••t-id');
+        $result = $this->admin('provider-actions.php', ['action' => 'update_provider',
+            'provider' => 'stripe', 'settings' => ['publishable_key' => '••••9876']]);
+        $this->assertTrue($result['success'] ?? false, json_encode($result));
+        $created = $this->admin('settings-actions.php', ['action' => 'create_setting',
+            'key' => self::NEW_KEY, 'value' => '••••••••', 'type' => 'encrypted', 'category' => 'test']);
+
+        $this->assertStoredEncrypted('real-client-id', 'oauth.google.client_id');
+        $this->assertStoredEncrypted('pk_test_example_9876', 'payment.stripe.publishable_key');
+        $this->assertFalse($created['success'] ?? true, json_encode($created));
+        $this->assertNull($this->value("SELECT settingID FROM tblSettings WHERE settingKey = ?", [self::NEW_KEY]));
+    }
+
+    public function testTheOAuthPageIsNeverGivenAMaskToSaveBack(): void
+    {
+        $this->save('oauth.google.client_id', 'real-client-id');
+
+        $page = $this->http('GET', '/admin/settings/oauth.php')['body'];
+
+        $this->assertStringContainsString('</html>', $page);
+        preg_match('/const configMap = (\{.*\});/', $page, $m);
+        $row = json_decode($m[1] ?? '', true)['google']['client_id'] ?? null;
+        $this->assertSame(['value' => '', 'isSensitive' => true, 'hasValue' => true], $row);
+    }
+
     public function testCreatingASecretStoresItEncrypted(): void
     {
         $result = $this->admin('settings-actions.php', [
