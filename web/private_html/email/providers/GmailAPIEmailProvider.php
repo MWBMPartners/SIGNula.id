@@ -111,11 +111,14 @@ class GmailAPIEmailProvider extends EmailProvider
             $this->config['send_from_email'] = getSetting('email.gmail.from_email', '');
             $this->config['send_from_name'] = getSetting('email.gmail.from_name', 'SIGNula');
 
-            // 🔐 Get encrypted service account JSON
-            $encryptedServiceAccount = getSetting('email.gmail.service_account_json', '');
-            if (!empty($encryptedServiceAccount)) {
-                $decrypted = SecurityUtils::decrypt($encryptedServiceAccount);
-                $this->serviceAccountCredentials = json_decode($decrypted, true);
+            // getSetting() returns secrets already decrypted. A setting
+            // of type "json" arrives already decoded.
+            $serviceAccount = getSetting('email.gmail.service_account_json', '');
+            if (is_string($serviceAccount) && $serviceAccount !== '') {
+                $serviceAccount = json_decode($serviceAccount, true);
+            }
+            if (is_array($serviceAccount)) {
+                $this->serviceAccountCredentials = $serviceAccount;
             }
 
             // ✅ Validate configuration

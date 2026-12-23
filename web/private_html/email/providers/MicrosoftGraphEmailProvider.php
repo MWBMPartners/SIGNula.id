@@ -104,10 +104,8 @@ class MicrosoftGraphEmailProvider extends EmailProvider
             $this->config['tenant_id'] = getSetting('email.microsoft.tenant_id', '');
             $this->config['client_id'] = getSetting('email.microsoft.client_id', '');
 
-            $encryptedSecret = getSetting('email.microsoft.client_secret', '');
-            if (!empty($encryptedSecret)) {
-                $this->config['client_secret'] = SecurityUtils::decrypt($encryptedSecret);
-            }
+            // getSetting() returns secrets already decrypted
+            $this->config['client_secret'] = (string) getSetting('email.microsoft.client_secret', '');
 
             $this->config['send_from_email'] = getSetting('email.microsoft.from_email', '');
             $this->config['send_from_name'] = getSetting('email.microsoft.from_name', 'SIGNula');

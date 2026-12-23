@@ -92,10 +92,8 @@ class SMTPEmailProvider extends EmailProvider
             $this->config['smtp_encryption'] = getSetting('email.smtp.encryption', 'tls'); // tls, ssl, or none
             $this->config['smtp_username'] = getSetting('email.smtp.username', '');
 
-            $encryptedPassword = getSetting('email.smtp.password', '');
-            if (!empty($encryptedPassword)) {
-                $this->config['smtp_password'] = SecurityUtils::decrypt($encryptedPassword);
-            }
+            // getSetting() returns secrets already decrypted
+            $this->config['smtp_password'] = (string) getSetting('email.smtp.password', '');
 
             $this->config['send_from_email'] = getSetting('email.smtp.from_email', '');
             $this->config['send_from_name'] = getSetting('email.smtp.from_name', 'SIGNula');

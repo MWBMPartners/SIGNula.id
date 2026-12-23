@@ -220,11 +220,9 @@ class PayPalProvider
             return self::$cachedAccessToken;
         }
 
-        // 🔐 Retrieve and decrypt PayPal API credentials from database settings
-        // These are stored as isSensitive=1 in tblSettings and encrypted at rest
-        // @see SecurityUtils::decrypt() for the decryption implementation
-        $clientID = SecurityUtils::decrypt(getSetting('payment.paypal.client_id', ''));
-        $clientSecret = SecurityUtils::decrypt(getSetting('payment.paypal.client_secret', ''));
+        // 🔐 PayPal API credentials. getSetting() returns them decrypted.
+        $clientID = (string) getSetting('payment.paypal.client_id', '');
+        $clientSecret = (string) getSetting('payment.paypal.client_secret', '');
 
         // ✅ Validate that credentials are present
         if (empty($clientID) || empty($clientSecret)) {
@@ -1438,8 +1436,8 @@ class PayPalProvider
                 return false;
             }
 
-            // 🔐 Retrieve the webhook ID from database settings (encrypted)
-            $webhookID = SecurityUtils::decrypt(getSetting('payment.paypal.webhook_id', ''));
+            // 🔐 Retrieve the webhook ID from database settings
+            $webhookID = (string) getSetting('payment.paypal.webhook_id', '');
             if (empty($webhookID)) {
                 ActivityLogger::log(
                     null,

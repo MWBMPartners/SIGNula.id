@@ -859,39 +859,15 @@ class CredentialResetService
     /**
      * 🔄 Get Current Global Salt
      *
-     * Retrieves and decrypts the current global application salt.
+     * Retrieves the current global application salt.
      *
      * @return string Current global salt (empty string if not set)
      */
     public static function getCurrentGlobalSalt(): string
     {
-        $encryptedSalt = getSetting('security.global_salt', '');
-
-        if (empty($encryptedSalt)) {
-            return '';
-        }
-
-        try {
-            $decrypted = SecurityUtils::decrypt($encryptedSalt);
-
-            // 🔐 Verify decryption produced valid output — never return corrupted data
-            if ($decrypted === false || $decrypted === '') {
-                throw new \RuntimeException(
-                    'Failed to decrypt global salt. Encryption key may have changed or data is corrupted.'
-                );
-            }
-
-            return $decrypted;
-        } catch (\RuntimeException $e) {
-            // 🚨 Re-throw RuntimeException (our own validation failures)
-            throw $e;
-        } catch (Exception $e) {
-            // 🚨 Decryption failure is critical — do NOT silently return corrupted data
-            // @see https://cwe.mitre.org/data/definitions/311.html
-            throw new \RuntimeException(
-                'Failed to decrypt global salt: ' . $e->getMessage()
-            );
-        }
+        // getSetting() returns secrets already decrypted; one that
+        // cannot be decrypted loads as ''.
+        return (string) getSetting('security.global_salt', '');
     }
 
     /**

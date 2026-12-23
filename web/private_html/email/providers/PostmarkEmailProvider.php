@@ -70,11 +70,8 @@ class PostmarkEmailProvider extends EmailProvider
     protected function loadConfiguration(): void
     {
         try {
-            // 🔍 Get configuration from database
-            $encryptedApiToken = getSetting('email.postmark.api_token', '');
-            if (!empty($encryptedApiToken)) {
-                $this->config['api_token'] = SecurityUtils::decrypt($encryptedApiToken);
-            }
+            // getSetting() returns secrets already decrypted
+            $this->config['api_token'] = (string) getSetting('email.postmark.api_token', '');
 
             $this->config['send_from_email'] = getSetting('email.postmark.from_email', '');
             $this->config['send_from_name'] = getSetting('email.postmark.from_name', 'SIGNula');

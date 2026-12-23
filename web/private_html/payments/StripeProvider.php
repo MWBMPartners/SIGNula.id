@@ -199,29 +199,14 @@ class StripeProvider
             return false;
         }
 
-        // 🔑 Verify that a secret key is configured (it's encrypted in DB)
-        $encryptedKey = getSetting('payment.stripe.secret_key');
+        // 🔑 Verify that a secret key is configured. getSetting() returns it decrypted.
+        $configuredKey = getSetting('payment.stripe.secret_key');
 
-        if (empty($encryptedKey)) {
+        if (empty($configuredKey)) {
             return false;
         }
 
-        // 🔓 Attempt to decrypt the key to ensure it's valid
-        try {
-            $decryptedKey = SecurityUtils::decrypt((string)$encryptedKey);
-            return !empty(trim($decryptedKey));
-        } catch (\Exception $e) {
-            // ⚠️ Decryption failed — key is misconfigured
-            ActivityLogger::log(
-                null,
-                'stripe_config_error',
-                'payment',
-                'error',
-                'Stripe secret key decryption failed — provider disabled',
-                ['error' => $e->getMessage()]
-            );
-            return false;
-        }
+        return !empty(trim((string)$configuredKey));
     }
 
     // ========================================================================
@@ -844,10 +829,10 @@ class StripeProvider
     public static function verifyWebhookSignature(string $payload, string $signatureHeader): bool
     {
         try {
-            // 🔑 Get the webhook signing secret from settings (encrypted in DB)
-            $encryptedSecret = getSetting('payment.stripe.webhook_secret');
+            // 🔑 Get the webhook signing secret from settings
+            $configuredSecret = getSetting('payment.stripe.webhook_secret');
 
-            if (empty($encryptedSecret)) {
+            if (empty($configuredSecret)) {
                 ActivityLogger::log(
                     null,
                     'stripe_webhook_no_secret',
@@ -859,8 +844,8 @@ class StripeProvider
                 return false;
             }
 
-            // 🔓 Decrypt the webhook secret
-            $secret = SecurityUtils::decrypt((string)$encryptedSecret);
+            // getSetting() returns secrets already decrypted
+            $secret = (string)$configuredSecret;
 
             if (empty($secret)) {
                 ActivityLogger::log(
@@ -868,7 +853,7 @@ class StripeProvider
                     'stripe_webhook_secret_empty',
                     'payment',
                     'error',
-                    'Stripe webhook secret decrypted to empty string',
+                    'Stripe webhook secret is empty',
                     []
                 );
                 return false;
@@ -1525,9 +1510,9 @@ class StripeProvider
             $secretKey = $credentials['secret_key'];
         } else {
             // 🌐 Using SIGNula's global Stripe API key (Level 1 or Level 2 Option 2b: signula_keys)
-            $encryptedKey = getSetting('payment.stripe.secret_key');
+            $configuredKey = getSetting('payment.stripe.secret_key');
 
-            if (empty($encryptedKey)) {
+            if (empty($configuredKey)) {
                 ActivityLogger::log(
                     null,
                     'stripe_api_no_key',
@@ -1543,30 +1528,14 @@ class StripeProvider
                 ];
             }
 
-            // 🔓 Decrypt the secret key
-            try {
-                $secretKey = SecurityUtils::decrypt((string)$encryptedKey);
-            } catch (\Exception $e) {
-                ActivityLogger::log(
-                    null,
-                    'stripe_api_key_decrypt_failed',
-                    'payment',
-                    'error',
-                    'Failed to decrypt Stripe secret key: ' . $e->getMessage(),
-                    ['endpoint' => $endpoint]
-                );
-
-                return [
-                    'success' => false,
-                    'error'   => 'Failed to decrypt Stripe API credentials',
-                ];
-            }
+            // getSetting() returns secrets already decrypted
+            $secretKey = (string)$configuredKey;
         }
 
         if (empty(trim($secretKey))) {
             return [
                 'success' => false,
-                'error'   => 'Stripe API key is empty after decryption',
+                'error'   => 'Stripe API key is empty',
             ];
         }
 

@@ -77,10 +77,8 @@ class MailgunEmailProvider extends EmailProvider
             $this->config['domain'] = getSetting('email.mailgun.domain', '');
             $this->config['region'] = getSetting('email.mailgun.region', 'us'); // us or eu
 
-            $encryptedApiKey = getSetting('email.mailgun.api_key', '');
-            if (!empty($encryptedApiKey)) {
-                $this->config['api_key'] = SecurityUtils::decrypt($encryptedApiKey);
-            }
+            // getSetting() returns secrets already decrypted
+            $this->config['api_key'] = (string) getSetting('email.mailgun.api_key', '');
 
             $this->config['send_from_email'] = getSetting('email.mailgun.from_email', '');
             $this->config['send_from_name'] = getSetting('email.mailgun.from_name', 'SIGNula');

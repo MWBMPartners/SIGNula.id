@@ -83,10 +83,8 @@ class AmazonSESEmailProvider extends EmailProvider
             $this->config['region'] = getSetting('email.ses.region', 'us-east-1');
             $this->config['access_key'] = getSetting('email.ses.access_key', '');
 
-            $encryptedSecretKey = getSetting('email.ses.secret_key', '');
-            if (!empty($encryptedSecretKey)) {
-                $this->config['secret_key'] = SecurityUtils::decrypt($encryptedSecretKey);
-            }
+            // getSetting() returns secrets already decrypted
+            $this->config['secret_key'] = (string) getSetting('email.ses.secret_key', '');
 
             $this->config['send_from_email'] = getSetting('email.ses.from_email', '');
             $this->config['send_from_name'] = getSetting('email.ses.from_name', 'SIGNula');

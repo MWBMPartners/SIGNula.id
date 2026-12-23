@@ -94,7 +94,7 @@ if (file_exists($billingModePath)) {
  *
  * Settings are stored in tblSettings and retrieved via getSetting().
  * Sensitive values (API keys, webhook secrets) are encrypted in the
- * database and decrypted at runtime via SecurityUtils::decrypt().
+ * database and decrypted when the settings are loaded.
  *
  * @see https://docs.cdp.coinbase.com/commerce-onchain/docs/welcome
  */
@@ -184,8 +184,8 @@ class CoinbaseProvider
                 $apiKey = $credentials['api_key'];
             } else {
                 // 🌐 Using SIGNula's global Coinbase Commerce API key
-                $encryptedApiKey = getSetting('payment.crypto.api_key');
-                if (empty($encryptedApiKey)) {
+                $configuredKey = getSetting('payment.crypto.api_key');
+                if (empty($configuredKey)) {
                     // ❌ No API key configured - cannot make API requests
                     ActivityLogger::log(
                         null,
@@ -198,9 +198,8 @@ class CoinbaseProvider
                     return ['error' => 'Coinbase Commerce API key is not configured'];
                 }
 
-                // 🔓 Decrypt the API key using SecurityUtils
-                // @see SecurityUtils::decrypt() for AES-256-CBC decryption details
-                $apiKey = SecurityUtils::decrypt($encryptedApiKey);
+                // getSetting() returns secrets already decrypted
+                $apiKey = (string) $configuredKey;
             }
 
             if (empty($apiKey)) {
@@ -210,7 +209,7 @@ class CoinbaseProvider
                     'crypto_api_error',
                     'payment',
                     'error',
-                    'Coinbase Commerce API key is empty — decryption may have failed',
+                    'Coinbase Commerce API key is empty',
                     ['endpoint' => $endpoint, 'method' => $method]
                 );
                 return ['error' => 'Coinbase Commerce API key is not available'];
@@ -970,10 +969,10 @@ class CoinbaseProvider
                 return false;
             }
 
-            // :key: Retrieve and decrypt the webhook shared secret
+            // :key: Retrieve the webhook shared secret
             // The secret is stored encrypted (isSensitive=1) in tblSettings
-            $encryptedSecret = getSetting('payment.crypto.webhook_secret');
-            if (empty($encryptedSecret)) {
+            $configuredSecret = getSetting('payment.crypto.webhook_secret');
+            if (empty($configuredSecret)) {
                 ActivityLogger::log(
                     null,
                     'crypto_webhook_error',
@@ -985,8 +984,8 @@ class CoinbaseProvider
                 return false;
             }
 
-            // :unlock: Decrypt the webhook secret
-            $secret = SecurityUtils::decrypt($encryptedSecret);
+            // getSetting() returns secrets already decrypted
+            $secret = (string) $configuredSecret;
             if (empty($secret)) {
                 ActivityLogger::log(
                     null,

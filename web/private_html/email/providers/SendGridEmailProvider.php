@@ -73,10 +73,8 @@ class SendGridEmailProvider extends EmailProvider
             $this->config['send_from_email'] = getSetting('email.sendgrid.from_email', '');
             $this->config['send_from_name'] = getSetting('email.sendgrid.from_name', 'SIGNula');
 
-            $encryptedApiKey = getSetting('email.sendgrid.api_key', '');
-            if (!empty($encryptedApiKey)) {
-                $this->config['api_key'] = SecurityUtils::decrypt($encryptedApiKey);
-            }
+            // getSetting() returns secrets already decrypted
+            $this->config['api_key'] = (string) getSetting('email.sendgrid.api_key', '');
 
             // ✅ Validate configuration
             $this->isConfigured = !empty($this->config['api_key']) &&
