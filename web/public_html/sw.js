@@ -93,6 +93,11 @@ function isCDN(url) {
 
 // Handle messages
 self.addEventListener('message', event => {
+    // 🛡️ Only act on messages from this site's own pages; ignore any other
+    //    origin (CodeQL: missing origin verification in postMessage handler).
+    if (event.origin !== self.location.origin) {
+        return;
+    }
     if (event.data === 'skipWaiting') {
         self.skipWaiting();
     }
