@@ -42,7 +42,8 @@ class MfaPagesTest extends PageTestCase
         $new = $this->session()['totp_secret'];
 
         $code = \TOTP::generateCode($new);
-        $this->post('/mfa/setup', ['action' => 'verify_totp', 'code' => $code]);
+        $this->post('/mfa/setup', ['action' => 'verify_totp', 'code' => $code,
+            'password' => self::PASSWORD]);
 
         $this->assertSame($new, $this->activeTotpSecret($user['userID']));
         $this->assertNotSame($old, $new);
@@ -55,5 +56,30 @@ class MfaPagesTest extends PageTestCase
         $this->assertGreaterThanOrEqual(intdiv(time(), 30) - 1, $step);
         $this->assertNotNull(\TOTP::matchTimeStep($new, $code));
         $this->assertLessThanOrEqual($step, \TOTP::matchTimeStep($new, $code));
+    }
+
+    public function testAnAbandonedEnrolmentCannotBeFinishedWithTheSessionAlone(): void
+    {
+        $user = $this->user();
+        $old = $this->enrolTotp($user['userID']);
+        $this->login($user['userID']);
+        $this->post('/mfa/setup', ['action' => 'setup_totp', 'password' => self::PASSWORD]);
+
+        // Later, someone holding the session reads the pending secret
+        $page = $this->http('GET', '/mfa/setup?step=verify');
+        $new = $this->session()['totp_secret'];
+        $this->assertStringContainsString($new, $page['body']);
+
+        $this->post('/mfa/setup?step=verify',
+            ['action' => 'verify_totp', 'code' => \TOTP::generateCode($new)]);
+        $this->post('/mfa/setup?step=verify', ['action' => 'verify_totp',
+            'code' => \TOTP::generateCode($new), 'password' => 'not-the-password']);
+        $this->assertSame($old, $this->activeTotpSecret($user['userID']));
+        $this->assertStringContainsString('name="password"', $page['body']);
+
+        // The owner can still finish with a code from the old authenticator
+        $this->post('/mfa/setup?step=verify', ['action' => 'verify_totp',
+            'code' => \TOTP::generateCode($new), 'mfa_code' => \TOTP::generateCode($old)]);
+        $this->assertSame($new, $this->activeTotpSecret($user['userID']));
     }
 }

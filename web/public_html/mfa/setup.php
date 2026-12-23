@@ -46,8 +46,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $action = $_POST['action'] ?? '';
 
         try {
-            // 🔏 Starting a new authenticator or new codes needs fresh proof
-            if (in_array($action, ['setup_totp', 'regenerate_backup_codes'], true)) {
+            // 🔏 Starting a new authenticator or new codes needs fresh proof.
+            // So does switching a new authenticator on when MFA is already on:
+            // a setup the owner abandoned stays in their session, and whoever
+            // holds that session later must not be able to finish it.
+            if (in_array($action, ['setup_totp', 'regenerate_backup_codes'], true)
+                || ($action === 'verify_totp' && $mfaAlreadyEnabled)) {
                 $proof = MFA::confirmChange((int) $user['userID'],
                     (string) ($_POST['password'] ?? ''), (string) ($_POST['mfa_code'] ?? ''));
                 if (!$proof['success']) {
@@ -415,6 +419,9 @@ $pageTitle = 'Set Up Multi-Factor Authentication';
                     <form method="POST" class="needs-validation" novalidate>
                         <input type="hidden" name="csrf_token" value="<?php echo SecurityUtils::generateCSRFToken(); ?>">
                         <input type="hidden" name="action" value="verify_totp">
+                        <?php if ($mfaAlreadyEnabled): ?>
+                            <?php $confirmId = 'verify'; include SIGNULA_ROOT . '/private_html/layout/mfa-confirm-fields.php'; ?>
+                        <?php endif; ?>
 
                         <div class="mb-3">
                             <label for="code" class="form-label">Enter the 6-digit code from your app:</label>
