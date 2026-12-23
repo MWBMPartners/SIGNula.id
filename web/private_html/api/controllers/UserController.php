@@ -527,45 +527,43 @@ class UserController extends BaseController
             }
 
             // 💾 Update email and set as unverified
+            // Update email and mark as unverified
             Database::query(
                 "UPDATE tblUsers SET email = ?, emailVerified = 0 WHERE userID = ?",
                 [$data['new_email'], $user['userID']],
                 'si'
             );
 
-            // 🎫 Generate verification token
-            $token = bin2hex(random_bytes(32));
-            $tokenHash = hash('sha256', $token);
-            $expiresAt = date('Y-m-d H:i:s', strtotime('+24 hours'));
-
-            $tokenQuery = "
-                INSERT INTO tblVerificationTokens (
-                    userID, tokenHash, tokenType, expiresAt, createdAt
-                ) VALUES (?, ?, 'email_verification', ?, NOW())
-            ";
-
-            Database::query($tokenQuery, [$user['userID'], $tokenHash, $expiresAt], 'iss');
-
-            // 📧 Send verification email
-            // 🔒 B-039: rawurlencode() the token in the query string. Current
-            //    tokens are hex (bin2hex → URL-safe, so a no-op today) but this
-            //    hardens the link against any future token format containing
-            //    URL-reserved characters. No double-encoding risk — hex passes
-            //    through rawurlencode() unchanged.
-            $verificationLink = getSetting('app.url', 'https://SIGNula.id')
-                . '/api/v1/auth/verify-email?token=' . rawurlencode($token);
-
-            EmailService::sendTemplate(
-                $data['new_email'],
-                'email_verification',
-                [
-                    'displayName' => $user['displayName'],
-                    'verificationLink' => $verificationLink,
-                ]
+            // A link already sent to the old address must not verify the new one
+            Database::query(
+                "UPDATE tblVerificationTokens SET isUsed = TRUE, usedAt = NOW()
+                 WHERE userID = ? AND tokenType = 'email_verification' AND isUsed = FALSE",
+                [$user['userID']],
+                'i'
             );
 
-            // 📊 Log activity
-            ActivityLogger::log($user['userID'], 'email_changed', 'success', 'Email changed to ' . $data['new_email']);
+            // Same token and email as the website's profile page
+            $token = SecurityUtils::generateToken();
+            $code = SecurityUtils::generateNumericCode(6);
+            $expiryMinutes = (int) getSetting('security.email_verification_expiry_minutes', 1440);
+
+            Database::query(
+                "INSERT INTO tblVerificationTokens (userID, token, tokenType, email, code, expiresAt)
+                 VALUES (?, ?, 'email_verification', ?, ?, DATE_ADD(NOW(), INTERVAL ? MINUTE))",
+                [$user['userID'], $token, $data['new_email'], $code, $expiryMinutes],
+                'isssi'
+            );
+
+            EmailService::sendTemplateEmail($data['new_email'], 'email_change_verification', [
+                'displayName' => $user['displayName'] ?: 'User',
+                'oldEmail' => $user['email'],
+                'newEmail' => $data['new_email'],
+                'verificationUrl' => getSetting('url.base', 'https://signula.id') . '/verify-email?token=' . rawurlencode($token),
+                'verificationCode' => $code,
+                'expiryMinutes' => intdiv($expiryMinutes, 60) . ' hours',
+            ], (int) $user['userID'], 2);
+
+            ActivityLogger::log((int) $user['userID'], 'email_change', 'account', 'info', 'Email changed to ' . $data['new_email']);
 
             $this->success([
                 'new_email' => $data['new_email'],

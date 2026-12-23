@@ -4955,6 +4955,20 @@ VALUES
     ('api.password_login.enabled', '0', 'boolean', 'security', FALSE,
      'Off (default): apps cannot send a user''s SIGNula password to the API (/api/v1/auth/login and the password grant of /api/v1/auth/token). Apps use /oauth/authorize instead.');
 
+-- 📧 Sent when an email address or password changes (upgrades get these from
+-- migrations 045 and 020)
+INSERT IGNORE INTO `tblEmailTemplates`
+    (`templateKey`, `templateName`, `subject`, `bodyHTML`, `bodyText`, `variables`, `description`, `locale`)
+VALUES
+('email_change_verification', 'Email Address Change Verification', 'Verify your new email address for SIGNula',
+'<p>Hi {{displayName}},</p><p>Your SIGNula email address was changed from {{oldEmail}} to {{newEmail}}.</p><p><a href="{{verificationUrl}}">Verify your new email address</a></p><p>Or copy this address into your browser:<br>{{verificationUrl}}</p><p>Verification code: <strong>{{verificationCode}}</strong></p><p>This link expires in {{expiryMinutes}}.</p><p>If you did not change your email address, contact support.</p>',
+'Hi {{displayName}},\n\nYour SIGNula email address was changed from {{oldEmail}} to {{newEmail}}.\n\nVerify your new email address: {{verificationUrl}}\n\nVerification code: {{verificationCode}}\n\nThis link expires in {{expiryMinutes}}.\n\nIf you did not change your email address, contact support.',
+'["displayName","oldEmail","newEmail","verificationUrl","verificationCode","expiryMinutes"]', 'Sent to confirm a changed email address', 'en_US'),
+('password_changed_notification', 'Password Changed Security Alert', 'Security Alert: Your SIGNula password was changed',
+'<p>Hello {{displayName}},</p><p>Your SIGNula password was changed on <strong>{{changedAt}}</strong> ({{changeMethod}}).</p><p>IP address: {{ipAddress}}<br>Device: {{userAgent}}</p><p>If you did not make this change, <a href="{{resetUrl}}">reset your password now</a> and contact support.</p>',
+'Hello {{displayName}},\n\nYour SIGNula password was changed on {{changedAt}} ({{changeMethod}}).\n\nIP address: {{ipAddress}}\nDevice: {{userAgent}}\n\nIf you did not make this change, reset your password now: {{resetUrl}}',
+'["displayName","changedAt","changeMethod","ipAddress","userAgent","resetUrl"]', 'Sent after a password change', 'en_US');
+
 -- ============================================================================
 -- ✅ INSTALLATION COMPLETE (v2.5.0-beta)
 -- ============================================================================

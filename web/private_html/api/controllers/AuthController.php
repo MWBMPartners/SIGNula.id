@@ -54,7 +54,7 @@ class AuthController extends BaseController
             'email' => 'required|email|unique:tblUsers,email',
             'password' => 'required|min:8|max:100',
             'displayName' => 'required|min:2|max:100',
-            'username' => 'string|min:3|max:50|unique:tblUsers,username',
+            'username' => 'string|min:3|max:30|unique:tblUsers,username',
         ]);
 
         // 🔒 Enforce the SAME password policy gate the web registration flow
@@ -70,73 +70,28 @@ class AuthController extends BaseController
         }
 
         try {
-            // 🔒 Hash password
-            $passwordHash = password_hash($data['password'], PASSWORD_ARGON2ID);
-
-            // 🆔 Generate username if not provided
-            if (empty($data['username'])) {
-                $data['username'] = $this->generateUsername($data['email']);
+            // Generate username if not provided
+            $username = $data['username'] ?? '';
+            if ($username === '') {
+                $username = $this->generateUsername($data['email']);
             }
 
-            // 💾 Create user account
-            $query = "
-                INSERT INTO tblUsers (
-                    email, passwordHash, displayName, username,
-                    emailVerified, accountStatus, createdAt, lastLoginAt
-                ) VALUES (?, ?, ?, ?, 0, 'active', NOW(), NULL)
-            ";
+            // Same account creation as the website: it sets the ID and status
+            // columns, stores the verification token and sends the email.
+            $result = Auth::register($data['email'], $username, $data['password'], [
+                'displayName' => $data['displayName'],
+            ]);
 
-            Database::query(
-                $query,
-                [
-                    $data['email'],
-                    $passwordHash,
-                    $data['displayName'],
-                    $data['username']
-                ],
-                'ssss'
-            );
+            if (!$result['success']) {
+                $this->error($result['message'], Response::HTTP_BAD_REQUEST);
+                return;
+            }
 
-            $userId = Database::getLastInsertId();
-
-            // 🎫 Generate email verification token
-            $token = bin2hex(random_bytes(32));
-            $tokenHash = hash('sha256', $token);
-            $expiresAt = date('Y-m-d H:i:s', strtotime('+24 hours'));
-
-            $tokenQuery = "
-                INSERT INTO tblVerificationTokens (
-                    userID, tokenHash, tokenType, expiresAt, createdAt
-                ) VALUES (?, ?, 'email_verification', ?, NOW())
-            ";
-
-            Database::query($tokenQuery, [$userId, $tokenHash, $expiresAt], 'iss');
-
-            // 📧 Send verification email
-            // 🔒 B-039: rawurlencode() the token in the query string (hardening;
-            //    a no-op for the current hex tokens, safe against future formats,
-            //    no double-encoding since hex is unchanged by rawurlencode()).
-            $verificationLink = getSetting('app.url', 'https://SIGNula.id')
-                . '/api/v1/auth/verify-email?token=' . rawurlencode($token);
-
-            EmailService::sendTemplate(
-                $data['email'],
-                'email_verification',
-                [
-                    'displayName' => $data['displayName'],
-                    'verificationLink' => $verificationLink,
-                ]
-            );
-
-            // 📊 Log activity
-            ActivityLogger::log($userId, 'registration', 'success', 'User registered via API');
-
-            // ✅ Return success response
             $this->created([
-                'user_id' => $userId,
+                'user_id' => $result['userID'],
                 'email' => $data['email'],
                 'display_name' => $data['displayName'],
-                'username' => $data['username'],
+                'username' => $username,
                 'email_verified' => false,
                 'message' => 'Verification email sent',
             ], 'Registration successful');
@@ -330,49 +285,44 @@ class AuthController extends BaseController
      */
     public function verifyEmail(array $params): void
     {
-        // ✅ Validate input
-        $data = $this->validate([
-            'token' => 'required|string',
-        ]);
+        // A link in an email arrives as GET with the token in the address
+        $token = $this->query('token');
+        if ($token === null) {
+            $token = $this->validate(['token' => 'required|string'])['token'];
+        }
 
         try {
-            $tokenHash = hash('sha256', $data['token']);
-
-            // 🔍 Find valid token
-            $query = "
-                SELECT * FROM tblVerificationTokens
-                WHERE tokenHash = ?
-                AND tokenType = 'email_verification'
-                AND usedAt IS NULL
-                AND expiresAt > NOW()
-            ";
-
-            $result = Database::query($query, [$tokenHash], 's');
-            $tokenRecord = $result ? $result->fetch_assoc() : null;
+            // Tokens are stored the same way the website stores them
+            $tokenRecord = Database::fetchOne(
+                "SELECT tokenID, userID FROM tblVerificationTokens
+                 WHERE token = ? AND tokenType = 'email_verification'
+                   AND isUsed = FALSE AND expiresAt > NOW()",
+                [(string) $token],
+                's'
+            );
 
             if (!$tokenRecord) {
                 $this->error('Invalid or expired verification token', Response::HTTP_BAD_REQUEST);
                 return;
             }
 
-            // ✅ Mark email as verified
+            // Only a waiting account becomes active; a suspended one stays so
             Database::query(
-                "UPDATE tblUsers SET emailVerified = 1 WHERE userID = ?",
+                "UPDATE tblUsers SET emailVerified = 1, emailVerifiedAt = NOW(),
+                        accountStatus = IF(accountStatus = 'pending', 'active', accountStatus)
+                 WHERE userID = ?",
                 [$tokenRecord['userID']],
                 'i'
             );
 
-            // 🗑️ Mark token as used
             Database::query(
-                "UPDATE tblVerificationTokens SET usedAt = NOW() WHERE tokenID = ?",
+                "UPDATE tblVerificationTokens SET isUsed = TRUE, usedAt = NOW() WHERE tokenID = ?",
                 [$tokenRecord['tokenID']],
                 'i'
             );
 
-            // 📊 Log verification
-            ActivityLogger::log($tokenRecord['userID'], 'email_verified', 'success', 'Email verified via API');
+            ActivityLogger::log((int) $tokenRecord['userID'], 'email_verified', 'auth', 'info', 'Email verified via API');
 
-            // ✅ Return success
             $this->success([
                 'email_verified' => true,
             ], 'Email verified successfully');
@@ -406,10 +356,11 @@ class AuthController extends BaseController
         $this->enforceForgotPasswordRateLimit($data['email']);
 
         try {
-            // 🔍 Find user by email
-            $query = "SELECT * FROM tblUsers WHERE email = ?";
-            $result = Database::query($query, [$data['email']], 's');
-            $user = $result ? $result->fetch_assoc() : null;
+            $user = Database::fetchOne(
+                "SELECT userID, email, displayName FROM tblUsers WHERE email = ? AND deletedAt IS NULL",
+                [$data['email']],
+                's'
+            );
 
             // Always return success to prevent email enumeration
             if (!$user) {
@@ -418,40 +369,23 @@ class AuthController extends BaseController
                 return;
             }
 
-            // 🎫 Generate reset token
-            $token = bin2hex(random_bytes(32));
-            $tokenHash = hash('sha256', $token);
-            $expiresAt = date('Y-m-d H:i:s', strtotime('+1 hour'));
+            // Same token and email as the website's forgot-password page
+            $token = SecurityUtils::generateToken();
+            $code = SecurityUtils::generateNumericCode(6);
+            $expiryMinutes = intdiv((int) getSetting('mfa.otp.lifetime', 900), 60);
 
-            // 💾 Store reset token
-            $tokenQuery = "
-                INSERT INTO tblVerificationTokens (
-                    userID, tokenHash, tokenType, expiresAt, createdAt
-                ) VALUES (?, ?, 'password_reset', ?, NOW())
-            ";
-
-            Database::query($tokenQuery, [$user['userID'], $tokenHash, $expiresAt], 'iss');
-
-            // 📧 Send reset email
-            // 🔒 B-039: rawurlencode() the token in the query string (hardening;
-            //    no-op for current hex tokens, safe against future formats, no
-            //    double-encoding since hex is unchanged by rawurlencode()).
-            $resetLink = getSetting('app.url', 'https://SIGNula.id')
-                . '/auth/reset-password?token=' . rawurlencode($token);
-
-            EmailService::sendTemplate(
-                $user['email'],
-                'password_reset',
-                [
-                    'displayName' => $user['displayName'],
-                    'resetLink' => $resetLink,
-                ]
+            Database::query(
+                "INSERT INTO tblVerificationTokens
+                    (userID, token, tokenType, email, code, ipAddress, userAgent, expiresAt)
+                 VALUES (?, ?, 'password_reset', ?, ?, ?, ?, DATE_ADD(NOW(), INTERVAL ? MINUTE))",
+                [$user['userID'], $token, $user['email'], $code, getClientIP(), getUserAgent(), $expiryMinutes],
+                'isssssi'
             );
 
-            // 📊 Log activity
-            ActivityLogger::log($user['userID'], 'password_reset_requested', 'success', 'Password reset requested via API');
+            EmailService::sendPasswordResetEmail($user['email'], $user['displayName'] ?? 'User', $token, $code);
 
-            // ✅ Return success
+            ActivityLogger::log((int) $user['userID'], 'password_reset_requested', 'auth', 'info', 'Password reset requested via API');
+
             $this->success(null, 'If the email exists, a password reset link has been sent');
 
         } catch (Exception $e) {
@@ -489,78 +423,81 @@ class AuthController extends BaseController
         }
 
         try {
-            $tokenHash = hash('sha256', $data['token']);
-
-            // 🔍 Find valid token
-            $query = "
-                SELECT * FROM tblVerificationTokens
-                WHERE tokenHash = ?
-                AND tokenType = 'password_reset'
-                AND usedAt IS NULL
-                AND expiresAt > NOW()
-            ";
-
-            $result = Database::query($query, [$tokenHash], 's');
-            $tokenRecord = $result ? $result->fetch_assoc() : null;
+            $tokenRecord = Database::fetchOne(
+                "SELECT vt.tokenID, vt.userID, u.email, u.displayName, u.passwordHash
+                 FROM tblVerificationTokens vt
+                 JOIN tblUsers u ON vt.userID = u.userID
+                 WHERE vt.token = ? AND vt.tokenType = 'password_reset'
+                   AND vt.isUsed = FALSE AND vt.expiresAt > NOW()
+                   AND vt.attempts < vt.maxAttempts AND u.deletedAt IS NULL",
+                [$data['token']],
+                's'
+            );
 
             if (!$tokenRecord) {
                 $this->error('Invalid or expired reset token', Response::HTTP_BAD_REQUEST);
                 return;
             }
 
-            // 🔒 Hash new password
-            $passwordHash = password_hash($data['password'], PASSWORD_ARGON2ID);
+            $userID = (int) $tokenRecord['userID'];
 
-            // ✅ Update password
+            // Same password-reuse rules as the website's reset page
+            $history = Auth::checkPasswordHistory($userID, $data['password']);
+            if (!$history['allowed']) {
+                $this->error($history['message'], Response::HTTP_BAD_REQUEST);
+                return;
+            }
+            $oldHash = (string) $tokenRecord['passwordHash'];
+            if ($oldHash !== '' && password_verify($data['password'], $oldHash)) {
+                $this->error('New password must be different from your current password', Response::HTTP_BAD_REQUEST);
+                return;
+            }
+
+            Database::beginTransaction();
+
+            if ($oldHash !== '') {
+                Auth::recordPasswordHistory($userID, $oldHash, 'user', 'reset');
+            }
+
+            // A reset also lifts any wrong-password lock
             Database::query(
-                "UPDATE tblUsers SET passwordHash = ?, failedLoginAttempts = 0,
-                    lockedUntil = NULL, lockoutCount = 0 WHERE userID = ?",
-                [$passwordHash, $tokenRecord['userID']],
+                "UPDATE tblUsers SET passwordHash = ?, failedLoginAttempts = 0, lastFailedLogin = NULL,
+                        lockedUntil = NULL, lockoutCount = 0 WHERE userID = ?",
+                [SecurityUtils::hashPassword($data['password']), $userID],
                 'si'
             );
 
-            // 🔒 Apps signed in with the old password must sign in again
-            TokenService::revokeAllForUser((int) $tokenRecord['userID'], TokenService::REASON_PASSWORD_CHANGE);
-
-            // 🗑️ Mark token as used
             Database::query(
-                "UPDATE tblVerificationTokens SET usedAt = NOW() WHERE tokenID = ?",
+                "UPDATE tblVerificationTokens SET isUsed = TRUE, usedAt = NOW() WHERE tokenID = ?",
                 [$tokenRecord['tokenID']],
                 'i'
             );
 
-            // 🗑️ Invalidate all user sessions for security
-            Database::query(
-                "DELETE FROM tblUserSessions WHERE userID = ?",
-                [$tokenRecord['userID']],
-                'i'
+            // End every session and app token the old password opened
+            Database::query("UPDATE tblUserSessions SET isActive = FALSE WHERE userID = ?", [$userID], 'i');
+            TokenService::revokeAllForUser($userID, TokenService::REASON_PASSWORD_CHANGE);
+
+            ActivityLogger::log($userID, 'password_reset_completed', 'auth', 'info', 'Password reset via API');
+
+            Database::commit();
+
+            Auth::sendPasswordChangedNotification(
+                $userID,
+                $tokenRecord['email'],
+                $tokenRecord['displayName'] ?? '',
+                'Password reset link'
             );
 
-            // 📊 Log password change
-            ActivityLogger::log($tokenRecord['userID'], 'password_changed', 'success', 'Password reset via API');
-
-            // ✅ Return success
             $this->success([
                 'password_reset' => true,
             ], 'Password reset successfully');
 
         } catch (Exception $e) {
+            Database::rollback();
             ErrorLogger::log($e);
             $this->error('Password reset failed', Response::HTTP_INTERNAL_ERROR);
         }
     }
-
-    // ========================================================================
-    // 🚦 RATE LIMITING (Finding MED-4)
-    // ========================================================================
-    // /api/v1/auth/login and /api/v1/auth/forgot-password previously relied
-    // solely on the coarse, IP/endpoint-tier RateLimitMiddleware applied
-    // globally in v1/index.php — no per-account lockout escalation, unlike
-    // JwtAuthController (per-IP AND per-identifier) or the web Auth::login()
-    // flow (account lockout). These two helpers close that gap using the
-    // SAME SecurityUtils::checkRateLimit() gate JwtAuthController uses, so
-    // the layers compound rather than conflict.
-    // @see web/private_html/api/controllers/JwtAuthController.php::enforceIssueRateLimit()
 
     /**
      * 🚦 Rate-limit /api/v1/auth/login by IP and by the supplied email.
@@ -644,7 +581,10 @@ class AuthController extends BaseController
     private function generateUsername(string $email): string
     {
         $base = explode('@', $email)[0];
-        $base = preg_replace('/[^a-z0-9_]/', '', strtolower($base));
+        $base = substr(preg_replace('/[^a-z0-9_]/', '', strtolower($base)), 0, 24);
+        if (strlen($base) < 3) {
+            $base = 'user' . $base;
+        }
         $username = $base;
         $counter = 1;
 
