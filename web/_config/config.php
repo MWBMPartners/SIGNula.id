@@ -128,6 +128,13 @@ define('DEBUG_MODE', ENVIRONMENT === 'development');
  */
 define('DISPLAY_ERRORS', DEBUG_MODE && isset($_GET['debug']) && $_GET['debug'] === 'true');
 
+/**
+ * 🕐 PHP works in UTC, like the database session (_config/database.php).
+ * Times written with date() are compared with SQL NOW(), so a host time zone
+ * behind UTC would make a new session or link look already expired.
+ */
+date_default_timezone_set('UTC');
+
 // ============================================================================
 // ⚠️ ERROR HANDLING CONFIGURATION
 // ============================================================================
