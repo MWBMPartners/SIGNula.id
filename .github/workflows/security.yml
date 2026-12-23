@@ -78,18 +78,27 @@ jobs:
       matrix:
         branch: [main, release-candidate, beta, alpha]
     steps:
-      - name: Checkout ${{ matrix.branch }}
+      - name: Checkout
         uses: actions/checkout@v7
         with:
-          # 🌿 Explicitly pin the branch so the scheduled run (which starts on
-          #    the default branch) still audits alpha and beta. Missing branches
-          #    (e.g. before alpha/beta are first cut) simply no-op the step.
-          ref: ${{ matrix.branch }}
           fetch-depth: 1
+
+      - name: Switch to ${{ matrix.branch }}
+        # 🌿 Audit each long-lived branch, not just the one the run started on
+        #    (a scheduled run starts on the default branch). The branch name is
+        #    passed through `env`, never interpolated into the script or into
+        #    the checkout's `ref:` input (CodeQL: untrusted checkout). A missing
+        #    branch (e.g. before alpha/beta are first cut) leaves this step
+        #    failing, which is tolerated.
+        env:
+          BRANCH: ${{ matrix.branch }}
         continue-on-error: true
+        run: |
+          git fetch --depth=1 origin "refs/heads/${BRANCH}" \
+            && git checkout --detach FETCH_HEAD
 
       - name: Setup PHP 8.4
-        uses: shivammathur/setup-php@v2
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
         with:
           php-version: '8.4'
           coverage: none
