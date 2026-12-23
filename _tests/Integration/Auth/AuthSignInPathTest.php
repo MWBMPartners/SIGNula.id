@@ -102,6 +102,29 @@ class AuthSignInPathTest extends DatabaseTestCase
         $this->assertSame('/dashboard', $_SESSION['redirect_after_login']);
     }
 
+    public function testSocialAutoLinkIsOffByDefaultAndGoogleAppleOnlyWhenOn(): void
+    {
+        $userID = $this->user();
+        $may = static fn (string $p, mixed $v = true): bool => \Auth::mayAutoLinkSocialAccount($p, $v, $userID);
+
+        setTestSetting('auth.social.auto_link_verified_email', false);
+        $this->assertFalse($may('google'));
+
+        setTestSetting('auth.social.auto_link_verified_email', true);
+        $this->assertTrue($may('google'));
+        $this->assertTrue($may('apple', 'true'));
+        $this->assertFalse($may('apple', 'false'));
+        $this->assertFalse($may('microsoft'));
+        $this->assertFalse($may('facebook'));
+
+        $this->insertRecord('tblUserMFA', [
+            'userID' => $userID, 'mfaType' => 'totp', 'mfaEnabled' => 1,
+            'mfaSecret' => 'x', 'isVerified' => 1,
+        ]);
+        $this->assertFalse($may('google'), 'never for an account that uses MFA');
+        setTestSetting('auth.social.auto_link_verified_email', false);
+    }
+
     public function testEmailedLinkWorksExactlyOnce(): void
     {
         $userID = $this->user();

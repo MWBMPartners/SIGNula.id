@@ -4834,6 +4834,13 @@ VALUES
         'Server-side salt for fingerprint hashing. Auto-generated on first use if empty. Changing this invalidates all existing sessions.');
 
 
+-- 🔗 Social sign-in matching an existing account (also migration 053)
+INSERT IGNORE INTO `tblSettings`
+    (`settingKey`, `settingValue`, `settingType`, `settingCategory`, `isSensitive`, `description`)
+VALUES
+    ('auth.social.auto_link_verified_email', '0', 'boolean', 'authentication', FALSE,
+     'Off (default): a social sign-in whose email matches an existing account must sign in to that account first, then link. On: Google and Apple link automatically when they say the email is verified (never for accounts using MFA). Microsoft and Facebook never link automatically.');
+
 -- ============================================================================
 -- ✅ INSTALLATION COMPLETE (v2.5.0-beta)
 -- ============================================================================

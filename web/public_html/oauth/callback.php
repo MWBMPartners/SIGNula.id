@@ -281,14 +281,11 @@ try {
             );
 
             if ($existingEmailUser) {
-                // 📧 Email exists with password account
-                // Option 1: Auto-link if email is verified by provider
-                // Option 2: Require user to log in first then link
+                // 📧 An account already has this e-mail address. Whether it is
+                //    linked without asking is Auth's decision (off by default).
+                $userID = $existingEmailUser['userID'];
 
-                if ($userData['email_verified']) {
-                    // ✅ Email verified by provider - auto-link and sign in
-                    $userID = $existingEmailUser['userID'];
-
+                if (Auth::mayAutoLinkSocialAccount($provider, $userData['email_verified'] ?? false, (int) $userID)) {
                     // 🔗 Link OAuth account
                     $oauth->linkAccount($userID, $userData, $tokenData);
 
@@ -303,12 +300,12 @@ try {
                     redirect('/dashboard');
 
                 } else {
-                    // ⚠️ Email not verified - require manual linking
+                    // ✋ Sign in first, then link from Settings → Connected accounts.
                     // Store email in session (not URL) to avoid exposing PII in browser history/logs
-                    $_SESSION['info'] = 'An account with this email already exists. Please log in with your password and link your ' .
-                                       $oauth->getDisplayName() . ' account from account settings.';
+                    $_SESSION['info'] = 'An account with this email address already exists. Sign in to it first, then link your ' .
+                                       $oauth->getDisplayName() . ' account under Settings, Connected accounts.';
                     $_SESSION['prefill_email'] = $userData['email'];
-                    redirect('/login');
+                    redirect('/login?redirect=%2Fsettings%2Fconnected-accounts');
                 }
 
             } else {
@@ -352,7 +349,8 @@ try {
                     VALUES (?, ?, ?, ?, NULL, ?, 'active', NOW())
                 ";
 
-                $emailVerified = $userData['email_verified'] ? 1 : 0;
+                // Some providers send the text "false", which PHP treats as true.
+                $emailVerified = filter_var($userData['email_verified'] ?? false, FILTER_VALIDATE_BOOLEAN) ? 1 : 0;
 
                 Database::query(
                     $insertQuery,

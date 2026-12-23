@@ -466,6 +466,29 @@ class Auth
     }
 
     /**
+     * 🔗 May a social sign-in be linked to this existing account unasked?
+     *
+     * By default no: the person signs in first and links from their settings.
+     * A global admin may turn on auth.social.auto_link_verified_email, which
+     * then applies to Google and Apple only, when the provider says the e-mail
+     * address is verified. Microsoft, Facebook and the rest never link this
+     * way, because their answer does not reliably prove who owns the address.
+     * An account that is blocked, or that uses MFA, is never linked unasked.
+     *
+     * @param string $provider      Provider key
+     * @param mixed  $emailVerified The provider's claim (bool, or "true"/"false")
+     * @param int    $userID        The account with the matching e-mail
+     */
+    public static function mayAutoLinkSocialAccount(string $provider, mixed $emailVerified, int $userID): bool
+    {
+        return filter_var(getSetting('auth.social.auto_link_verified_email', false), FILTER_VALIDATE_BOOLEAN)
+            && in_array($provider, ['google', 'apple'], true)
+            && filter_var($emailVerified, FILTER_VALIDATE_BOOLEAN)
+            && self::accountBlockReason($userID) === null
+            && !MFA::isEnabled($userID);
+    }
+
+    /**
      * ⛔ Why this account may not sign in, or null if it may
      *
      * 'pending' accounts may sign in; unverified e-mail is handled afterwards
