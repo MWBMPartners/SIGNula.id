@@ -425,9 +425,11 @@ if ($isPost) {
 
     // decision === 'approve' — fall through to code issuance below.
 } else {
-    // 📋 GET — auto-skip the consent screen if a covering, non-revoked
-    //    consent already exists AND the RP did not force `prompt=consent`.
-    $hasConsent   = OAuthAuthorizeService::hasCoveringConsent($userID, $clientID, (string) $validated['scope']);
+    // 📋 GET — skip the consent screen when a covering, non-revoked consent
+    //    already exists, or for one of SIGNula's own apps, unless the app
+    //    forced `prompt=consent`.
+    $hasConsent   = OAuthAuthorizeService::hasCoveringConsent($userID, $clientID, (string) $validated['scope'])
+        || OAuthAuthorizeService::skipsConsent($userID, $client);
     $forceConsent = $prompt === 'consent';
 
     if (!$hasConsent || $forceConsent) {
@@ -436,8 +438,8 @@ if ($isPost) {
         renderOAuthConsentScreen($client, $validated, $currentUser, $csrfToken);
     }
 
-    // ✅ Covering consent found and not force-refreshed — fall through to
-    //    code issuance below without ever showing the screen.
+    // ✅ No screen needed — fall through to code issuance below, which also
+    //    records the consent so the app is listed under Connected Apps.
 }
 
 // ============================================================================
@@ -451,7 +453,7 @@ ActivityLogger::log(
     'auth',
     'info',
     "Authorization code issued to client \"{$client['clientName']}\"",
-    ['clientID' => $clientID, 'scope' => $validated['scope']]
+    ['clientID' => $clientID, 'scope' => $validated['scope'], 'firstParty' => !empty($client['isFirstParty'])]
 );
 
 redirect(OAuthAuthorizeService::buildRedirectUrl((string) $validated['redirectUri'], [

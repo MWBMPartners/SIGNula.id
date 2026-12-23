@@ -191,7 +191,7 @@ class OAuthClientTest extends DatabaseTestCase
     public function testRegisterPersistsMultipleRedirectUrisExactly(): void
     {
         $partnerID = $this->createPartner();
-        $uris = ['https://app.example.com/callback', 'ihymns://auth/callback'];
+        $uris = ['https://app.example.com/callback', 'app.ihymns.signin:/callback'];
 
         $result = \OAuthClientManager::registerClient(
             $partnerID, 'Multi-URI App', 'confidential', $uris, ['openid']
@@ -551,5 +551,65 @@ class OAuthClientTest extends DatabaseTestCase
         $subB = \OAuthClientManager::computeSubject(777, $clientB);
 
         $this->assertNotSame($subA, $subB);
+    }
+
+    // ========================================================================
+    // 🏠 OUR OWN APPS
+    // ========================================================================
+
+    /**
+     * One unacceptable address refuses the whole registration.
+     */
+    public function testOneBadRedirectAddressRefusesTheWholeRegistration(): void
+    {
+        $this->assertFalse(\OAuthClientManager::registerClient(
+            null,
+            'Mixed',
+            'public',
+            ['https://app.example.com/cb', 'javascript://x'],
+            ['openid']
+        ));
+    }
+
+    /**
+     * Only the stored first-party flag skips the consent screen, and a person
+     * who has revoked the app is asked again.
+     */
+    public function testOnlyFirstPartyAppsSkipConsentAndNotAfterRevocation(): void
+    {
+        requireSource('private_html/auth/OAuthAuthorizeService.php');
+        $userID = $this->createUser();
+        $made = \OAuthClientManager::registerClient(null, 'Own', 'public', ['https://app.example.com/cb'], ['openid'], ['sectorIdentifier' => '']);
+        $clientID = (int) $made['clientID'];
+        $client = \OAuthClientManager::getClientByID($clientID);
+
+        $this->assertFalse(\OAuthAuthorizeService::skipsConsent($userID, $client));
+
+        \OAuthClientManager::setFirstParty($clientID, true);
+        $client = \OAuthClientManager::getClientByID($clientID);
+        $this->assertTrue(\OAuthAuthorizeService::skipsConsent($userID, $client));
+
+        \Database::query(
+            "INSERT INTO tblOAuthConsents (userID, clientID, scope, grantedAt, revokedAt) VALUES (?, ?, 'openid', NOW(), NOW())",
+            [$userID, $clientID],
+            'ii'
+        );
+        $this->assertFalse(\OAuthAuthorizeService::skipsConsent($userID, $client));
+    }
+
+    /**
+     * A change that includes a bad address changes nothing.
+     */
+    public function testUpdateKeepsTheOldListWhenAnAddressIsRefused(): void
+    {
+        $made = \OAuthClientManager::registerClient(null, 'Own', 'public', ['https://app.example.com/cb'], ['openid']);
+        $clientID = (int) $made['clientID'];
+
+        $this->assertFalse(\OAuthClientManager::updateClient($clientID, 'New', ['http://app.example.com/cb'], ['openid']));
+        $this->assertTrue(\OAuthClientManager::validateRedirectUri($clientID, 'https://app.example.com/cb'));
+
+        $this->assertTrue(\OAuthClientManager::updateClient($clientID, 'New', ['https://new.example.com/cb'], ['openid', 'email']));
+        $this->assertFalse(\OAuthClientManager::validateRedirectUri($clientID, 'https://app.example.com/cb'));
+        $this->assertTrue(\OAuthClientManager::validateRedirectUri($clientID, 'https://new.example.com/cb'));
     }
 }

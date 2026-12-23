@@ -341,4 +341,28 @@ class OAuthClientManagerTest extends TestCase
         // And, critically, it must NOT behave like 'public' (raw userID).
         $this->assertNotSame('3', \OAuthClientManager::computeSubject(3, $clientNoType, $salt));
     }
+
+    /**
+     * 🔗 Which addresses may be registered at all.
+     */
+    public function testWhichRedirectAddressesMayBeRegistered(): void
+    {
+        $allowed = [
+            'https://app.example.com/cb', 'http://127.0.0.1:5000/cb', 'http://[::1]/cb',
+            'http://localhost/cb', 'com.example.app:/cb', 'com.example.app://oauth/callback',
+        ];
+        $refused = [
+            'http://app.example.com/cb', 'http://127.0.0.1.example.com/', 'javascript:alert(1)',
+            'javascript://%0aalert(1)', 'data:text/html,x', 'file:///etc/passwd', 'myapp://cb',
+            'https://user@example.com/', 'https://example.com/#x', 'https://example.com\\x',
+            "https://example.com/\r\n", '//example.com/cb', '/cb', '',
+        ];
+
+        foreach ($allowed as $uri) {
+            $this->assertTrue(\OAuthClientManager::isAllowedRedirectUri($uri), "should be allowed: {$uri}");
+        }
+        foreach ($refused as $uri) {
+            $this->assertFalse(\OAuthClientManager::isAllowedRedirectUri($uri), "should be refused: {$uri}");
+        }
+    }
 }

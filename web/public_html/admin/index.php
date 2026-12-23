@@ -167,6 +167,17 @@ $stats = [
                 </a>
             </div>
             <div class="col-md-4 mb-3">
+                <a href="/admin/oauth-clients" class="text-decoration-none">
+                    <div class="feature-card">
+                        <div class="feature-icon bg-primary text-white">
+                            <i class="fas fa-id-badge"></i>
+                        </div>
+                        <h5>Our own apps</h5>
+                        <p class="text-muted">Register and manage the apps that sign in with SIGNula.id.</p>
+                    </div>
+                </a>
+            </div>
+            <div class="col-md-4 mb-3">
                 <a href="security/rate-limits.php" class="text-decoration-none">
                     <div class="feature-card">
                         <div class="feature-icon bg-danger text-white">

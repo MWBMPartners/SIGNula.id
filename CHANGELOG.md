@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Our own apps (#166, migration 061)
+- Apps marked first-party by a SIGNula global administrator no longer show the
+  consent screen (consent is still recorded and listed under Connected Apps).
+  Someone who has revoked an app is asked again, as is anyone when the app sends
+  `prompt=consent`. Only registered scopes are ever granted.
+- New admin page `/admin/oauth-clients`: register and manage our own apps (name,
+  redirect addresses per release channel, public or confidential, scopes, secret
+  shown once), and create the first token signing key.
+- Redirect addresses can now be registered only as https, http on this machine
+  (127.0.0.1, ::1, localhost), or a reverse-domain app scheme such as
+  `com.example.app:/callback`. One unacceptable address refuses the whole
+  registration. Addresses already stored keep working.
+
 ### Installer (#94)
 
 - The install script and migrations no longer create or select a database; they
