@@ -304,10 +304,9 @@ SIGNula.id/
 │   │   │   └── rate-limits.php  # Rate limit dashboard
 │   │   ├── system/         # System management
 │   │   │   ├── health.php  # System health dashboard
-│   │   │   ├── migrations.php  # Migration deployment
+│   │   │   ├── migrations.php  # Redirects to database-updates
 │   │   │   └── admin-migration.php  # Admin migration tool
 │   │   └── api/            # Admin APIs
-│   │       ├── deploy-migration.php
 │   │       ├── feature-actions.php
 │   │       ├── user-actions.php      # User management API
 │   │       ├── settings-actions.php  # Settings management API
@@ -360,63 +359,35 @@ git clone https://github.com/MWBMPartners/SIGNula.id.git
 cd SIGNula.id
 ```
 
-### Step 2: Database Setup
+### Step 2: Put the files on the server
 
-**Option A: Complete Installation (Recommended for new installations) ⭐**
+Upload the `web/` and `_database/` folders, keeping them next to each other, and
+point your domain's web folder at `web/public_html/`. Everything above that
+folder must not be reachable from the web. PHP needs to be able to write to
+`web/_private/`. Keep the `.htaccess` files that come with the code (on Nginx
+you have to write the equivalent rules yourself).
 
-Use the comprehensive installation script that includes everything through v2.2.3-beta:
+Create an empty database and a user for it in your host's control panel.
 
-The easiest way is the web installer (`/install/`), which also runs the migrations.
-By hand, load the script into a database that already exists (it does not create
-or select one), then run the upgrade wizard (`/install/upgrade.php`):
+### Step 3: Run the installer
 
-```bash
-mysql -u your_username -p your_database < _database/signula_complete_install_v2.5.0.sql
-```
+Open `https://yourdomain.com/install/` and follow the six steps. It checks the
+server, creates the tables, writes `web/_private/auth.php` and makes the first
+administrator. **Finish it straight away:** until the last step is done, anyone
+who finds the address can use it. Loading the SQL files by hand is not enough,
+because nothing else creates the administrator account.
 
-The script provides:
-- ✅ Core authentication system & MFA
-- ✅ OAuth integration (Google, Microsoft, Apple, etc.)
-- ✅ Email system with templates, tracking, campaigns
-- ✅ WebAuthn/PassKeys & passwordless login
-- ✅ Blog/news system & support tickets
-- ✅ Rate limiting & API key management
-- ✅ Multi-tier admin system (RBAC, feature toggles, triggers)
-- ✅ All default settings and configurations
+### Step 4: Scheduled tidy-up
 
-**Option B: Manual Migration (For upgrading existing installations)**
-
-If you already have a SIGNula installation and need to apply new migrations:
+Some hosts do not let the database user create scheduled events. The installer
+tells you if yours is one. Then add this hourly cron job (running it anyway does
+no harm):
 
 ```bash
-# Apply individual migrations as needed (in order)
-mysql -u your_username -p signula < _database/migrations/007_rate_limiting.sql
-mysql -u your_username -p signula < _database/migrations/008_partner_api_keys.sql
-mysql -u your_username -p signula < _database/migrations/009_multi_tier_admin.sql
-mysql -u your_username -p signula < _database/migrations/010_webhooks_and_payments.sql
-mysql -u your_username -p signula < _database/migrations/011_payment_providers.sql
-mysql -u your_username -p signula < _database/migrations/012_payment_expansion.sql
+php /path/to/web/public_html/cron/maintenance.php
 ```
 
-**Option C: Deploy via Admin UI (Recommended for existing installations)**
-
-If your SIGNula instance is running, deploy migrations via the admin dashboard:
-1. Log in as an admin user
-2. Navigate to `/admin/system/migrations.php`
-3. Click "Deploy Migration" for each pending migration
-4. Verify success via real-time progress tracking
-
-See [_docs/DEPLOYMENT_GUIDE.md](_docs/DEPLOYMENT_GUIDE.md) for comprehensive deployment and testing guide.
-
-**Documentation:** All database files are in [_database/](_database/) with migrations in [_database/migrations/](_database/migrations/).
-
-3. Verify setup:
-
-```bash
-php _tests/verify-phase1-setup.php
-```
-
-### Step 3: WebAuthn/PassKey Configuration
+### Step 5: WebAuthn/PassKey Configuration
 
 Configure WebAuthn settings in `tblSettings`:
 
@@ -434,78 +405,23 @@ UPDATE tblSettings SET settingValue = '1' WHERE settingKey = 'auth.webauthn.enab
 UPDATE tblSettings SET settingValue = '1' WHERE settingKey = 'auth.passwordless.enabled';
 ```
 
-### Step 4: Configuration
+### Upgrading an existing installation
 
-1. Copy the authentication template:
+1. Back up the database.
+2. Upload the new `web/` and `_database/` folders over the old ones. Keep your
+   own `web/_private/`, and do not remove `web/public_html/install/.installed`
+   (without it the installer opens again).
+3. Sign in as a global administrator and open
+   `https://yourdomain.com/admin/database-updates`, then press **Run the waiting
+   updates**.
 
-```bash
-cp _private/auth.php.example _private/auth.php
-```
+If you loaded database files by hand in the past, mark those as already applied
+on that page first. If your installation is so old that sign-in fails after the
+upload, open the same address: it asks you to create
+`web/_private/database-update-code.txt` with a random code of at least 32
+characters (this shows the server is yours). Delete the file when you are done.
 
-2. Edit `_private/auth.php` with your database credentials:
-
-```php
-define('DB_HOST', 'localhost');
-define('DB_USER', 'your_database_username');
-define('DB_PASS', 'your_secure_password');
-define('DB_NAME', 'signula_db');
-```
-
-3. Generate encryption keys:
-
-```bash
-# Generate encryption key
-openssl rand -base64 32
-
-# Generate salt
-openssl rand -hex 16
-```
-
-4. Update `ENCRYPTION_KEY` and `ENCRYPTION_SALT` in `_private/auth.php`
-
-### Step 5: File Permissions
-
-```bash
-chmod 600 _private/auth.php
-chmod 755 _private/logs
-chmod 755 _private/backups
-chmod 755 public_html
-```
-
-### Step 6: Web Server Configuration
-
-#### Apache (.htaccess)
-
-Create `.htaccess` in `public_html/`:
-
-```apache
-RewriteEngine On
-RewriteCond %{REQUEST_FILENAME} !-f
-RewriteCond %{REQUEST_FILENAME} !-d
-RewriteRule ^(.*)$ index.php?route=$1 [QSA,L]
-
-# Security headers
-Header set X-Frame-Options "SAMEORIGIN"
-Header set X-Content-Type-Options "nosniff"
-Header set X-XSS-Protection "1; mode=block"
-```
-
-#### Nginx
-
-```nginx
-location / {
-    try_files $uri $uri/ /index.php?$query_string;
-}
-
-location ~ \.php$ {
-    fastcgi_pass unix:/var/run/php/php8.3-fpm.sock;
-    fastcgi_index index.php;
-    include fastcgi_params;
-    fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
-}
-```
-
-### Step 7: Initial Settings
+### Step 6: Initial Settings
 
 Update settings in the database `tblSettings` table or via the admin interface (once created):
 

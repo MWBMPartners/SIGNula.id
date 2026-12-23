@@ -28,12 +28,12 @@ Before deploying the multi-tier admin system, ensure:
 
 **How to Execute:**
 
-1. Log in to your SIGNula admin account (must have `isAdmin = 1`)
-2. Navigate to: `https://your-domain.com/admin/system/migrations.php`
-3. Find migration `009_multi_tier_admin.sql` in the list
-4. Click **"Deploy Migration"** button
-5. Wait for real-time progress bar to reach 100%
-6. Verify success message appears
+1. Sign in as a global administrator
+2. Open `https://your-domain.com/admin/database-updates`
+3. Press **Run the waiting updates**
+4. Check that it reports the database is up to date
+
+(A new installation made with `/install/` already has this.)
 
 **What This Does:**
 
@@ -260,7 +260,7 @@ SELECT COUNT(*) FROM tblAdminAuditLog;
 2. Navigate to `/admin/index.php` - Should see admin dashboard
 3. Navigate to `/admin/features/global.php` - Should see feature toggles
 4. Navigate to `/admin/partners/list.php` - Should see all partners
-5. Navigate to `/admin/system/migrations.php` - Should see migration list
+5. Navigate to `/admin/database-updates` - Should say the database is up to date
 
 **Expected Results:**
 - ✅ All pages load without 403 errors
