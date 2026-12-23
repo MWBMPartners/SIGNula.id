@@ -147,6 +147,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 'si'
                             );
 
+                            // 🔒 Apps signed in with the old password must sign in again
+                            TokenService::revokeAllForUser((int) $user['userID'], TokenService::REASON_PASSWORD_CHANGE);
+
                             // Invalidate all other sessions (keep current session)
                             $currentSessionID = $_SESSION['session_id'] ?? null;
                             if ($currentSessionID) {

@@ -1125,10 +1125,11 @@ class Auth
                 // 📝 Log failed attempt
                 if (class_exists('ActivityLogger')) {
                     ActivityLogger::log(
-                        userID: $userID,
-                        activityType: 'password_change_failed',
-                        activityResult: 'failure',
-                        activityDetails: 'Incorrect current password provided during password change'
+                        (int) $userID,
+                        'password_change_failed',
+                        'security',
+                        'warning',
+                        'Incorrect current password provided during password change'
                     );
                 }
                 return ['success' => false, 'message' => 'Current password is incorrect.'];
@@ -1165,16 +1166,20 @@ class Auth
                 'si'
             );
 
+            // 🔒 Apps signed in with the old password must sign in again
+            TokenService::revokeAllForUser((int) $userID, TokenService::REASON_PASSWORD_CHANGE);
+
             // ✅ Commit transaction
             Database::commit();
 
             // 📝 Log success
             if (class_exists('ActivityLogger')) {
                 ActivityLogger::log(
-                    userID: $userID,
-                    activityType: 'password_changed',
-                    activityResult: 'success',
-                    activityDetails: 'Password changed successfully via settings page'
+                    (int) $userID,
+                    'password_changed',
+                    'security',
+                    'info',
+                    'Password changed successfully via settings page'
                 );
             }
 

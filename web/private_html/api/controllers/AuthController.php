@@ -511,6 +511,9 @@ class AuthController extends BaseController
                 'si'
             );
 
+            // 🔒 Apps signed in with the old password must sign in again
+            TokenService::revokeAllForUser((int) $tokenRecord['userID'], TokenService::REASON_PASSWORD_CHANGE);
+
             // 🗑️ Mark token as used
             Database::query(
                 "UPDATE tblVerificationTokens SET usedAt = NOW() WHERE tokenID = ?",

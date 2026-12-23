@@ -487,6 +487,9 @@ class UserController extends BaseController
                 'si'
             );
 
+            // 🔒 Apps signed in with the old password must sign in again
+            TokenService::revokeAllForUser((int) $user['userID'], TokenService::REASON_PASSWORD_CHANGE);
+
             // 📊 Log activity
             ActivityLogger::log($user['userID'], 'password_changed', 'success', 'Password changed via API');
 

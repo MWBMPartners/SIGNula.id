@@ -160,6 +160,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tokenValid) {
                             'i'
                         );
 
+                        // 🔒 Apps signed in with the old password must sign in again
+                        TokenService::revokeAllForUser((int) $tokenData['userID'], TokenService::REASON_PASSWORD_CHANGE);
+
                         // 📝 Log activity
                         ActivityLogger::log(
                             $tokenData['userID'],
