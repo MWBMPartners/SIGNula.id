@@ -54,3 +54,9 @@
   Codex reviews run from the owner's Mac.
 - The live handoff is `HANDOFF.md` at the **top of the project** (owner decision 2026-09-23) so any
   AI tool can find it. Old versions go in `.claude/archive/`.
+
+## Owner decisions, 2026-12-23
+- One working branch: `claude/alpha-wip` (answers handoff Q1). Deep planning: Opus, high effort.
+- Decisions are asked as Claude Questions; a GitHub issue for all work; commit after each block.
+- Goal: make SIGNula.id ready to integrate with our own apps first (WebMS-Intra, Go2My.Link,
+  CueRCode, iHymns, NetPLAYERapp), with a working, documented API.

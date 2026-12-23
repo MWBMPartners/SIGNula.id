@@ -2,7 +2,7 @@
 
 > **Read this first in every new session** (then `HANDOFF.md` at the top of the project).
 > These rules apply to every AI helper working on this repo (Claude Code, Codex, or any other).
-> Last revised: **2026-09-24** (owner instruction — added rule 11 "Watchdog"). Older rules
+> Last revised: **2026-12-23** (owner instruction — planning effort, shared handoff, questions, issues, commits, working branch). Older rules
 > that the owner has not replaced are kept in section C below.
 
 ---
@@ -15,14 +15,17 @@ simple, everyday English, even for technical readers. If a technical term can't 
 avoided, explain it in a few plain words straight away.
 
 ### 2. 🤝 Keep the handoff up to date — all the time
-Update `HANDOFF.md` (kept at the top of the project so any AI tool can find it) **as you go** (not just at the end), so work can be picked up
-at any moment if a session stops, runs out of credit, or is restarted. This matters even
-more because of rule 9 (switching between AI tools).
+There is **one handoff**, `HANDOFF.md` at the top of the project, visible to **every** AI
+system (Claude Code, Codex, Ollama, OpenCode, Qwen, Grok, Gemini, Kimi, DeepSeek and any
+other). Update it **as you go**, not just at the end. Tools that load a file of their own
+(`AGENTS.md`, `GEMINI.md`, `QWEN.md`, `.github/copilot-instructions.md`, `.claude/CLAUDE.md`)
+only **point** to it and never keep a copy. A tool that loads nothing automatically (for
+example a plain Ollama session) must be given `HANDOFF.md` and this file at the start.
 
 ### 3. 🧠 Thinking, planning and model choice
 - Think hard about the work before starting ("ultrathink"), and use **workflows** to plan
   and carry out the work.
-- **Deep analysis and deep planning → Opus agents, one after another (not in parallel).**
+- **Deep analysis and deep planning → Opus at HIGH effort, one agent after another (not in parallel).**
   Reason: the newest Opus (Opus 5.5) is cheaper and at least as good as the newest Fable
   (as at 2026-09-23). *This replaces the old "Fable for planning" rule.*
 - **Building the code → Sonnet or Haiku**, whichever fits. Use **Opus** for building only
@@ -42,17 +45,16 @@ If Codex isn't available (see rule 9), use the best other reviewer available (fo
 Claude's own `/code-review`), note that in the handoff, and run a full Codex review once
 it is back.
 
-### 6. 🚫 No PR stacking — one working branch, one PR later
-Don't open lots of pull requests (they can trip over each other when merged). Commit
-everything to **one working branch that will later go into `alpha`** through a single PR,
-which is opened later (only when the owner asks). → See open question Q1 in the handoff
-about which branch name to use.
+### 6. 🌿 One working branch
+Keep a **single work-in-progress branch: `claude/alpha-wip`** (built on `alpha`). Work lands
+on `alpha` from it through **one** pull request at a time; no stacked PRs.
 
 ### 7. 🤖 Work on your own
-Do everything without stopping, unless an **explicit decision or approval from the owner**
-is needed. If so: say clearly and simply what is needed and why. **Ask all questions
-up front**, not one at a time as they come up. While waiting, carry on with everything
-else in the queue, and continue the whole queue once answered.
+Run autonomously, pausing only for a clarification or decision from the owner. **Ask those
+as Claude Questions** (the question tool), not as lines buried in a summary, with what each
+option means in plain words. Ask early and together. **While waiting, carry on in the
+background** with everything that does not depend on the answer. Tools without a question
+feature list the questions at the top of the reply and under "Open questions" in the handoff.
 
 ### 8. 📊 Progress updates
 Give frequent updates showing the queue of tasks **as a table**, with the status of each.
@@ -67,7 +69,7 @@ it makes an up-to-the-minute handoff essential (rule 2). No specific tools are r
 use whatever is suitable and available.
 
 ### 10. ⚙️ Be efficient
-Re-order or bundle the tasks in section B however makes the work most efficient.
+Group and/or re-order tasks as they best fit; work smartly. Re-order or bundle the tasks in section B however makes the work most efficient.
 
 ### 11. 🐕 Watchdog — never lose track of a job that is still running *(added 2026-09-24)*
 Whenever work is handed to something that runs **in the background** — a helper agent,
@@ -99,6 +101,13 @@ How to do it:
   other tools run the same script by hand: `bash .claude/hooks/session-watchdog.sh`.
 - **Record surprises:** anything found that the handoff didn't mention (e.g. merges done
   outside the session) is written into the handoff straight away.
+
+### 12. 🎫 A GitHub issue for all work
+Log an issue for every piece of work (or update the existing one) before or as it starts,
+and record the result and commit on it.
+
+### 13. 💾 Commit each block of work
+Commit (and push) as soon as each block of work or task is done.
 
 ---
 

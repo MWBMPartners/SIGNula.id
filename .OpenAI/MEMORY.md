@@ -16,3 +16,9 @@ and the other should be updated).
   self-hosted Swagger UI backup files → PHPUnit PRs #131–#134 → #94, #101.
 - Switched off by default: SAML, age-gate, retention purge, entitlement enforcement;
   billing is test-mode only.
+
+## Owner decisions, 2026-12-23
+- One working branch: `claude/alpha-wip` (answers handoff Q1). Deep planning: Opus, high effort.
+- Decisions are asked as Claude Questions; a GitHub issue for all work; commit after each block.
+- Goal: make SIGNula.id ready to integrate with our own apps first (WebMS-Intra, Go2My.Link,
+  CueRCode, iHymns, NetPLAYERapp), with a working, documented API.
