@@ -136,7 +136,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tokenValid) {
                         // 💾 Update user password
                         Database::query(
                             "UPDATE tblUsers
-                             SET passwordHash = ?, failedLoginAttempts = 0, lastFailedLogin = NULL
+                             SET passwordHash = ?, failedLoginAttempts = 0, lastFailedLogin = NULL,
+                                 lockedUntil = NULL, lockoutCount = 0
                              WHERE userID = ?",
                             [$passwordHash, $tokenData['userID']],
                             'si'

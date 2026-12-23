@@ -289,6 +289,7 @@ class Auth
                 SELECT userID, userUUID, username, email, passwordHash,
                        displayName, accountStatus, accountTier,
                        failedLoginAttempts, lastFailedLogin,
+                       TIMESTAMPDIFF(SECOND, NOW(), lockedUntil) AS lockSecondsLeft,
                        emailVerified, requiresPasswordChange
                 FROM tblUsers
                 WHERE (email = ? OR username = ?)
@@ -328,6 +329,24 @@ class Auth
                     'success' => false,
                     'userID' => null,
                     'message' => 'Account is suspended. Please contact support.',
+                    'requiresMFA' => false
+                ];
+            }
+
+            // ⏳ Temporary lock after repeated wrong passwords. The password is
+            //    not even checked while it lasts. It applies to passwords only,
+            //    so a stranger guessing cannot block passkey or social sign-in.
+            if ((int) ($user['lockSecondsLeft'] ?? 0) > 0) {
+                $minutes = (int) ceil($user['lockSecondsLeft'] / 60);
+
+                ActivityLogger::log($user['userID'], 'login_locked', 'security', 'warning',
+                    'Password sign-in attempt during a temporary lock');
+
+                return [
+                    'success' => false,
+                    'userID' => null,
+                    'message' => "Too many wrong passwords. Try again in {$minutes} minute" .
+                                 ($minutes === 1 ? '' : 's') . ', or reset your password.',
                     'requiresMFA' => false
                 ];
             }
@@ -538,7 +557,8 @@ class Auth
 
             // 🔄 Reset failed login attempts
             Database::query(
-                "UPDATE tblUsers SET failedLoginAttempts = 0, lastFailedLogin = NULL WHERE userID = ?",
+                "UPDATE tblUsers SET failedLoginAttempts = 0, lastFailedLogin = NULL,
+                        lockedUntil = NULL, lockoutCount = 0 WHERE userID = ?",
                 [$userID],
                 'i'
             );
@@ -681,27 +701,34 @@ class Auth
                 'i'
             );
 
-            // Check if account should be locked
-            $maxAttempts = getSetting('security.login.max_attempts', 5);
+            // Lock for a while once the limit is reached. Each further lock is
+            // twice as long (15, 30, 60 minutes...) up to the maximum. The
+            // status column is left alone: 'locked' there means an admin did it.
+            $maxAttempts = max(1, (int) getSetting('security.login.max_attempts', 5));
+            $baseMinutes = max(1, (int) getSetting('security.login.lockout_minutes', 15));
+            $maxMinutes = max($baseMinutes, (int) getSetting('security.login.lockout_max_minutes', 1440));
 
-            $user = Database::fetchOne(
-                "SELECT failedLoginAttempts FROM tblUsers WHERE userID = ?",
-                [$userID],
-                'i'
+            // One statement, so simultaneous failures start only one lock.
+            Database::query(
+                "UPDATE tblUsers
+                 SET lockoutCount = lockoutCount + 1,
+                     lockedUntil = NOW() + INTERVAL LEAST(?, ? * POW(2, LEAST(lockoutCount - 1, 20))) MINUTE,
+                     failedLoginAttempts = 0
+                 WHERE userID = ? AND failedLoginAttempts >= ?",
+                [$maxMinutes, $baseMinutes, $userID, $maxAttempts],
+                'iiii'
             );
 
-            if ($user && $user['failedLoginAttempts'] >= $maxAttempts) {
-                // Lock account
-                $lockoutMinutes = getSetting('security.login.lockout_duration_minutes', 30);
-
-                Database::query(
-                    "UPDATE tblUsers SET accountStatus = 'locked' WHERE userID = ?",
+            if (Database::getAffectedRows() === 1) {
+                $lock = Database::fetchOne(
+                    "SELECT lockedUntil, TIMESTAMPDIFF(MINUTE, NOW(), lockedUntil) AS minutes FROM tblUsers WHERE userID = ?",
                     [$userID],
                     'i'
                 );
+                $lockoutMinutes = (int) $lock['minutes'];
 
                 ActivityLogger::log($userID, 'account_locked', 'security', 'critical',
-                    'Account locked due to multiple failed login attempts');
+                    "Password sign-in locked for {$lockoutMinutes} minutes after repeated failures");
 
                 // 📧 Send lockout notification email
                 $userDetails = Database::fetchOne(
@@ -713,16 +740,16 @@ class Auth
                 if ($userDetails) {
                     $baseURL = getSetting('url.base', 'https://signula.id');
                     $displayName = trim($userDetails['firstName'] . ' ' . $userDetails['lastName']) ?: 'User';
-                    $lockedUntil = date('Y-m-d H:i:s', strtotime("+{$lockoutMinutes} minutes"));
+                    $lockedUntil = $lock['lockedUntil'] . ' UTC';
 
                     $emailVariables = [
                         'displayName' => $displayName,
                         'email' => $userDetails['email'],
-                        'failedAttempts' => $user['failedLoginAttempts'],
+                        'failedAttempts' => $maxAttempts,
                         'lockedUntil' => $lockedUntil,
                         'lockoutMinutes' => $lockoutMinutes,
                         'ipAddress' => $_SERVER['REMOTE_ADDR'] ?? 'Unknown',
-                        'resetPasswordUrl' => "{$baseURL}/reset-password"
+                        'resetPasswordUrl' => "{$baseURL}/forgot-password"
                     ];
 
                     EmailService::sendTemplateEmail(

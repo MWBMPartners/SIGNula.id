@@ -506,7 +506,8 @@ class AuthController extends BaseController
 
             // ✅ Update password
             Database::query(
-                "UPDATE tblUsers SET passwordHash = ? WHERE userID = ?",
+                "UPDATE tblUsers SET passwordHash = ?, failedLoginAttempts = 0,
+                    lockedUntil = NULL, lockoutCount = 0 WHERE userID = ?",
                 [$passwordHash, $tokenRecord['userID']],
                 'si'
             );

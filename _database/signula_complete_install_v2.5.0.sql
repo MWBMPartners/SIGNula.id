@@ -87,6 +87,8 @@ CREATE TABLE IF NOT EXISTS `tblUsers` (
     `requiresPasswordChange` BOOLEAN NOT NULL DEFAULT FALSE COMMENT 'Force password change on next login',
     `failedLoginAttempts` SMALLINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'Consecutive failed login attempts',
     `lastFailedLogin` DATETIME NULL COMMENT 'Timestamp of last failed login',
+    `lockedUntil` DATETIME NULL COMMENT 'Password sign-in refused until this time (UTC)',
+    `lockoutCount` SMALLINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'Locks since the last successful sign-in',
     `lastLoginAt` DATETIME NULL COMMENT 'Timestamp of last successful login',
     `lastLoginIP` VARCHAR(45) NULL COMMENT 'IP address of last login (IPv4 or IPv6)',
     `lastLoginUserAgent` TEXT NULL COMMENT 'User agent string of last login',
@@ -4937,6 +4939,14 @@ This link expires in {{expiryMinutes}} minutes and works once.
 
 If you did not ask for this, you can ignore this email.
 ', '["displayName","email","loginUrl","loginCode","expiryMinutes"]', 'Sent with an emailed sign-in link', 'en_US');
+
+-- ⏳ Temporary lock-out settings (also migration 058)
+INSERT IGNORE INTO `tblSettings`
+    (`settingKey`, `settingValue`, `settingType`, `settingCategory`, `isSensitive`, `description`)
+VALUES
+    ('security.login.max_attempts', '5', 'integer', 'security', FALSE, 'Wrong passwords before password sign-in is locked for a while'),
+    ('security.login.lockout_minutes', '15', 'integer', 'security', FALSE, 'First lock length in minutes; each further lock doubles it'),
+    ('security.login.lockout_max_minutes', '1440', 'integer', 'security', FALSE, 'Longest lock in minutes');
 
 -- ============================================================================
 -- ✅ INSTALLATION COMPLETE (v2.5.0-beta)
