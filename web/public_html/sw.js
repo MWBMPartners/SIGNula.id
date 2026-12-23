@@ -93,8 +93,10 @@ function isCDN(url) {
 
 // Handle messages
 self.addEventListener('message', event => {
-    // 🛡️ Only act on messages from this site's own pages; ignore any other
-    //    origin (CodeQL: missing origin verification in postMessage handler).
+    // 🛡️ Only act on messages from this site's own pages. A service worker
+    //    can only be messaged by clients it controls, but checking the origin
+    //    explicitly means a message from anywhere else is ignored rather than
+    //    trusted (CodeQL: missing origin verification in postMessage handler).
     if (event.origin !== self.location.origin) {
         return;
     }
