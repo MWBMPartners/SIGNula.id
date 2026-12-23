@@ -921,7 +921,7 @@ class Auth
     {
         Database::query(
             "UPDATE tblVerificationTokens SET isUsed = TRUE, usedAt = NOW()
-             WHERE userID = ? AND tokenType IN ('email_verification', 'password_reset', 'email_otp')
+             WHERE userID = ? AND tokenType IN ('email_verification', 'password_reset', 'email_otp', 'mfa_setup')
                AND isUsed = FALSE",
             [$userID],
             'i'

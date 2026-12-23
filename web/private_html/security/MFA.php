@@ -342,8 +342,8 @@ class MFA
      * every page and API route that changes MFA asks this first. Either the
      * account password or a current code (authenticator or backup) will do;
      * both kinds of guess are counted and limited. An account with no password
-     * and no MFA (social or passkey only) has nothing to ask for, so it may
-     * add its first authenticator.
+     * and no MFA (social or passkey only) has nothing to ask for here; the
+     * step that switches MFA on asks confirmEnable() instead.
      *
      * @return array{success: bool, message: string}
      */
@@ -373,6 +373,91 @@ class MFA
 
         return ['success' => false,
             'message' => 'Enter your password or a current authenticator code to make this change.'];
+    }
+
+    /**
+     * ✉️ Must this account be sent a code before MFA can be switched on?
+     * True when it has no password to ask for and no MFA yet.
+     */
+    public static function needsEmailedSetupCode(int $userID): bool
+    {
+        return Auth::getPasswordHash($userID) === '' && !self::isEnabled($userID);
+    }
+
+    /**
+     * 🔏 Fresh proof before a new authenticator is switched on
+     *
+     * With MFA already on this is confirmChange(). Turning it on for the
+     * first time needs the account password, or, for an account without one,
+     * the one-time code from sendSetupCode(). Otherwise anyone holding the
+     * session could add their own authenticator and lock the owner out.
+     *
+     * The emailed code is spent by useUpSetupCodes() once MFA is on, so a
+     * mistyped authenticator code does not cost the owner a new email.
+     *
+     * @return array{success: bool, message: string}
+     */
+    public static function confirmEnable(int $userID, string $password, string $code, string $emailCode): array
+    {
+        if (self::isEnabled($userID)) {
+            return self::confirmChange($userID, $password, $code);
+        }
+
+        if (Auth::getPasswordHash($userID) !== '') {
+            return $password !== ''
+                ? Auth::confirmPassword($userID, $password)
+                : ['success' => false, 'message' => 'Enter your password to turn this on.'];
+        }
+
+        $emailCode = str_replace([' ', '-'], '', $emailCode);
+        if ($emailCode === '') {
+            return ['success' => false, 'message' => 'Enter the code we emailed to you to turn this on.'];
+        }
+        if (!self::registerCodeAttempt($userID)) {
+            return ['success' => false, 'message' => 'Too many wrong codes. Please wait and try again.'];
+        }
+        $tokens = Database::fetchAll(
+            "SELECT token FROM tblVerificationTokens
+             WHERE userID = ? AND tokenType = 'mfa_setup' AND isUsed = 0 AND expiresAt > NOW()
+             ORDER BY createdAt DESC LIMIT 3",
+            [$userID],
+            'i'
+        );
+        foreach ($tokens as $token) {
+            if (SecurityUtils::verifyPassword($emailCode, $token['token'])) {
+                self::clearCodeAttempts($userID);
+                return ['success' => true, 'message' => ''];
+            }
+        }
+
+        return ['success' => false, 'message' => 'That emailed code is wrong or has expired.'];
+    }
+
+    /**
+     * 📧 Email the one-time code that confirmEnable() asks for
+     *
+     * @return array{success: bool, message: string}
+     */
+    public static function sendSetupCode(int $userID): array
+    {
+        if (!self::needsEmailedSetupCode($userID)) {
+            return ['success' => false, 'message' => 'No emailed code is needed for this account'];
+        }
+
+        return self::emailOneTimeCode($userID, 'mfa_setup');
+    }
+
+    /**
+     * 🗑️ An emailed set-up code works for one switch-on only
+     */
+    public static function useUpSetupCodes(int $userID): void
+    {
+        Database::query(
+            "UPDATE tblVerificationTokens SET isUsed = 1, usedAt = NOW()
+             WHERE userID = ? AND tokenType = 'mfa_setup' AND isUsed = 0",
+            [$userID],
+            'i'
+        );
     }
 
     /**
@@ -601,6 +686,20 @@ class MFA
      */
     public static function sendEmailOTP(int $userID): array
     {
+        if (!self::mayUseEmailCode($userID)) {
+            return ['success' => false, 'message' => 'Email codes are not available for this account'];
+        }
+
+        return self::emailOneTimeCode($userID, 'email_otp');
+    }
+
+    /**
+     * 📨 Make, store and email a one-time code of one kind
+     *
+     * @return array{success: bool, message: string}
+     */
+    private static function emailOneTimeCode(int $userID, string $tokenType): array
+    {
         try {
             // 📧 Get user email
             $user = Database::fetchOne(
@@ -613,16 +712,12 @@ class MFA
                 return ['success' => false, 'message' => 'User not found'];
             }
 
-            if (!self::mayUseEmailCode($userID)) {
-                return ['success' => false, 'message' => 'Email codes are not available for this account'];
-            }
-
             // 🚦 Stop the button being used to flood the mailbox
             $recent = Database::fetchOne(
                 "SELECT COUNT(*) AS count FROM tblVerificationTokens
-                 WHERE userID = ? AND tokenType = 'email_otp' AND createdAt > NOW() - INTERVAL 15 MINUTE",
-                [$userID],
-                'i'
+                 WHERE userID = ? AND tokenType = ? AND createdAt > NOW() - INTERVAL 15 MINUTE",
+                [$userID, $tokenType],
+                'is'
             );
             if ((int) ($recent['count'] ?? 0) >= 3) {
                 return ['success' => false, 'message' => 'Too many codes requested. Please wait 15 minutes.'];
@@ -641,13 +736,13 @@ class MFA
             $query = "
                 INSERT INTO tblVerificationTokens
                 (userID, tokenType, token, expiresAt, createdAt)
-                VALUES (?, 'email_otp', ?, ?, NOW())
+                VALUES (?, ?, ?, ?, NOW())
             ";
 
             Database::query(
                 $query,
-                [$userID, $hashedOTP, $expiresAt->format('Y-m-d H:i:s')],
-                'iss'
+                [$userID, $tokenType, $hashedOTP, $expiresAt->format('Y-m-d H:i:s')],
+                'isss'
             );
 
             // 📨 Send email (template "mfa_code")

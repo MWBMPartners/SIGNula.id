@@ -828,8 +828,6 @@ components:
 
     MFAEnableRequest:
       type: object
-      required:
-        - password
       properties:
         method:
           type: string
@@ -839,8 +837,15 @@ components:
         password:
           type: string
           format: password
-          description: Current account password for verification
+          description: >
+            Current account password. Required on both calls for an account
+            that has one.
           example: "CurrentPass123!"
+        email_code:
+          type: string
+          description: >
+            For an account without a password: the one-time code the first call
+            emailed, sent on the second call.
         code:
           type: string
           description: >
@@ -3168,6 +3173,10 @@ paths:
         Enable multi-factor authentication for the authenticated user, in two
         calls: first with the password only (returns the secret), then with the
         password and a code from the authenticator app (switches it on).
+
+        An account with no password sends no password. The first call emails it
+        a one-time code (the response says `email_code_required: true`), and
+        the second call must send that code as `email_code`.
 
         For TOTP, the response includes a Base32 secret and QR code for
         authenticator apps (Google Authenticator, Microsoft Authenticator, etc.).

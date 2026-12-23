@@ -55,23 +55,36 @@ class MFAController extends BaseController
                 return;
             }
 
-            $proof = MFA::confirmChange($userID,
-                (string) $this->input('password', ''), trim((string) $this->input('mfa_code', '')));
-            if (!$proof['success']) {
-                $this->error($proof['message'], Response::HTTP_UNAUTHORIZED);
-                return;
-            }
+            $password = (string) $this->input('password', '');
+            $needsEmailCode = MFA::needsEmailedSetupCode($userID);
 
             // Step 1 (no code): make a secret. It stays off until step 2
-            // proves the authenticator app has it.
+            // proves the authenticator app has it. An account without a
+            // password is emailed the code that step 2 asks for.
             if ($code === '') {
+                $proof = MFA::confirmChange($userID, $password, '');
+                if (!$proof['success']) {
+                    $this->error($proof['message'], Response::HTTP_UNAUTHORIZED);
+                    return;
+                }
                 $setup = MFA::enableTOTP($userID);
+                $sent = $needsEmailCode ? MFA::sendSetupCode($userID) : null;
                 $this->success([
                     'mfa_enabled' => false,
                     'secret' => $setup['secret'],
                     'qr_code_data' => $setup['qr_uri'],
+                    'email_code_required' => $needsEmailCode,
+                    'email_code_message' => $sent['message'] ?? null,
                     'message' => 'Scan the QR code, then call this again with the 6-digit code',
                 ], 'MFA setup started');
+                return;
+            }
+
+            // Switching it on needs the password, or the emailed code
+            $proof = MFA::confirmEnable($userID, $password, '',
+                trim((string) $this->input('email_code', '')));
+            if (!$proof['success']) {
+                $this->error($proof['message'], Response::HTTP_UNAUTHORIZED);
                 return;
             }
 
@@ -87,6 +100,7 @@ class MFAController extends BaseController
                 return;
             }
             MFA::clearCodeAttempts($userID);
+            MFA::useUpSetupCodes($userID);
             Database::query("UPDATE tblUsers SET mfaEnabled = 1 WHERE userID = ?", [$userID], 'i');
 
             $this->success([

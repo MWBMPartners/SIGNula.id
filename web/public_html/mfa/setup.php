@@ -37,6 +37,9 @@ $backupCodes = [];
 
 // ❓ Check if MFA is already enabled
 $mfaAlreadyEnabled = MFA::isEnabled($user['userID']);
+// An account with no password and no MFA proves itself with an emailed code
+$needsEmailCode = MFA::needsEmailedSetupCode((int) $user['userID']);
+$info = null;
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     // 🛡️ Verify CSRF token
@@ -46,18 +49,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $action = $_POST['action'] ?? '';
 
         try {
-            // 🔏 Starting a new authenticator or new codes needs fresh proof.
-            // So does switching a new authenticator on when MFA is already on:
-            // a setup the owner abandoned stays in their session, and whoever
-            // holds that session later must not be able to finish it.
-            if (in_array($action, ['setup_totp', 'regenerate_backup_codes'], true)
-                || ($action === 'verify_totp' && $mfaAlreadyEnabled)) {
+            // 🔏 Starting a new authenticator or new codes needs fresh proof,
+            // and so does switching one on: a setup the owner abandoned stays
+            // in their session, and whoever holds that session later must not
+            // be able to finish it.
+            $proof = null;
+            if (in_array($action, ['setup_totp', 'regenerate_backup_codes'], true)) {
                 $proof = MFA::confirmChange((int) $user['userID'],
                     (string) ($_POST['password'] ?? ''), (string) ($_POST['mfa_code'] ?? ''));
-                if (!$proof['success']) {
-                    $error = $proof['message'];
-                    $action = '';
-                }
+            } elseif ($action === 'verify_totp') {
+                $proof = MFA::confirmEnable((int) $user['userID'], (string) ($_POST['password'] ?? ''),
+                    (string) ($_POST['mfa_code'] ?? ''), (string) ($_POST['email_code'] ?? ''));
+            }
+            if ($proof !== null && !$proof['success']) {
+                $error = $proof['message'];
+                $action = '';
             }
 
             switch ($action) {
@@ -68,10 +74,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     if ($result['success']) {
                         $_SESSION['totp_secret'] = $result['secret'];
                         $_SESSION['totp_qr_uri'] = $result['qr_uri'];
+                        if ($needsEmailCode) {
+                            $sent = MFA::sendSetupCode((int) $user['userID']);
+                            $_SESSION['setup_code_error'] = $sent['success'] ? null : $sent['message'];
+                        }
                         header('Location: setup.php?step=verify');
                         exit;
                     } else {
                         $error = $result['message'];
+                    }
+                    break;
+
+                case 'send_setup_code':
+                    $sent = MFA::sendSetupCode((int) $user['userID']);
+                    if ($sent['success']) {
+                        $info = $sent['message'];
+                    } else {
+                        $error = $sent['message'];
                     }
                     break;
 
@@ -88,6 +107,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $result = MFA::verifyAndActivateTOTP($user['userID'], $code);
 
                     if ($result['success']) {
+                        MFA::useUpSetupCodes((int) $user['userID']);
                         $_SESSION['backup_codes'] = $result['backup_codes'];
                         unset($_SESSION['totp_secret'], $_SESSION['totp_qr_uri']);
                         header('Location: setup.php?step=backup');
@@ -125,6 +145,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 // 📊 Load session data for multi-step process
+if ($step === 'verify' && $error === null && !empty($_SESSION['setup_code_error'])) {
+    $error = $_SESSION['setup_code_error'];
+    unset($_SESSION['setup_code_error']);
+}
+
 if ($step === 'verify' && !empty($_SESSION['totp_secret'])) {
     $totpSecret = $_SESSION['totp_secret'];
     $qrUri = $_SESSION['totp_qr_uri'];
@@ -305,6 +330,10 @@ $pageTitle = 'Set Up Multi-Factor Authentication';
             </div>
         <?php endif; ?>
 
+        <?php if ($info): ?>
+            <div class="alert alert-success" role="status"><?php echo htmlspecialchars($info); ?></div>
+        <?php endif; ?>
+
         <!-- 📋 STEP 1: Choose MFA Method -->
         <?php if ($step === 'choose'): ?>
             <div class="card">
@@ -333,7 +362,11 @@ $pageTitle = 'Set Up Multi-Factor Authentication';
                                     <form method="POST" class="mt-3">
                                         <input type="hidden" name="csrf_token" value="<?php echo SecurityUtils::generateCSRFToken(); ?>">
                                         <input type="hidden" name="action" value="setup_totp">
-                                        <?php $confirmId = 'totp'; include SIGNULA_ROOT . '/private_html/layout/mfa-confirm-fields.php'; ?>
+                                        <?php if ($needsEmailCode): ?>
+                                            <p class="small text-muted">We will email you a code to confirm it is you.</p>
+                                        <?php else: ?>
+                                            <?php $confirmId = 'totp'; include SIGNULA_ROOT . '/private_html/layout/mfa-confirm-fields.php'; ?>
+                                        <?php endif; ?>
                                         <button type="submit" class="btn btn-primary w-100">
                                             <i class="fas fa-qrcode me-2"></i>Set Up Authenticator App
                                         </button>
@@ -421,6 +454,21 @@ $pageTitle = 'Set Up Multi-Factor Authentication';
                         <input type="hidden" name="action" value="verify_totp">
                         <?php if ($mfaAlreadyEnabled): ?>
                             <?php $confirmId = 'verify'; include SIGNULA_ROOT . '/private_html/layout/mfa-confirm-fields.php'; ?>
+                        <?php elseif ($needsEmailCode): ?>
+                            <div class="mb-3">
+                                <label for="email_code" class="form-label">Code we emailed to you:</label>
+                                <input type="text" class="form-control" id="email_code" name="email_code"
+                                       inputmode="numeric" autocomplete="one-time-code" required>
+                                <button type="submit" class="btn btn-link btn-sm p-0" form="send-setup-code">
+                                    Email me a new code
+                                </button>
+                            </div>
+                        <?php else: ?>
+                            <div class="mb-3">
+                                <label for="password" class="form-label">Your password:</label>
+                                <input type="password" class="form-control" id="password" name="password"
+                                       autocomplete="current-password" required>
+                            </div>
                         <?php endif; ?>
 
                         <div class="mb-3">
@@ -444,6 +492,12 @@ $pageTitle = 'Set Up Multi-Factor Authentication';
                             </a>
                         </div>
                     </form>
+                    <?php if ($needsEmailCode): ?>
+                        <form method="POST" id="send-setup-code">
+                            <input type="hidden" name="csrf_token" value="<?php echo SecurityUtils::generateCSRFToken(); ?>">
+                            <input type="hidden" name="action" value="send_setup_code">
+                        </form>
+                    <?php endif; ?>
                 </div>
             </div>
         <?php endif; ?>

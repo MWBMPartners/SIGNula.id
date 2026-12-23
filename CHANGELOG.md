@@ -49,9 +49,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Saving the OAuth page again used to replace the client ID with bullets.
 - Email sending, the payment providers, the OAuth token refresh and code exchange
   and the global salt reader no longer decrypt a secret a second time.
-- A new authenticator cannot replace a working one without the password or a
-  current code at the confirmation step, so an abandoned set-up cannot be
-  finished by someone holding only the session.
+- Switching a new authenticator on needs fresh proof at the confirmation step, on
+  the MFA page and the API, so an abandoned set-up cannot be finished by someone
+  holding only the session. Turning MFA on needs the password, or for an account
+  without one a one-time code emailed to it; replacing a working authenticator
+  needs the password or a current code.
 - Migration 058 keeps administrator locks on MySQL 8 as well as MariaDB.
 - Migration 020 no longer fails on a database made from the install script.
 - The web installer and the admin migration page run SQL files one statement at
