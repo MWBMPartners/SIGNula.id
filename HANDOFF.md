@@ -26,6 +26,7 @@ local Apache, not on DreamHost.
 Since then: fixes for installing on hosts that refuse database events, upgrading from the web
 (`/admin/database-updates`), the install guide and two admin page faults. **Also awaiting review.**
 Names of apps saved before this change may still show `&amp;`; saving the corrected name fixes it.
+Also tightened permission checks on admin pages (`AdminPageAccessTest`). **Also awaiting review.**
 
 ## Before the first app connects
 Turn on `oidc.enabled` (no working admin page for it, #172) and create the signing key on

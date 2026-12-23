@@ -22,9 +22,13 @@
 // 🚀 Bootstrap the application
 require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_SEPARATOR . 'config.php';
 
-// 🔐 Require admin authentication
-if (!Auth::isAuthenticated() || !Auth::isAdmin()) {
+// 🔐 Global admins only
+if (!Auth::isAuthenticated()) {
     redirect('/login');
+}
+if (empty(Auth::getCurrentUser()['isSuperAdmin'])) {
+    http_response_code(403);
+    die('Access denied.');
 }
 
 // 📚 Load email classes

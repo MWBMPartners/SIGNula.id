@@ -83,25 +83,11 @@ SHOW TRIGGERS WHERE `Table` = 'tblPartnerTeamMembers';
 
 ---
 
-### Step 2: Migrate Existing Admins to Super Admins
+### Step 2: Add other Super Admins
 
-**Action:** Convert SIGNula owners/developers to Super Admin status
-
-**How to Execute:**
-
-1. Navigate to: `https://your-domain.com/admin/system/admin-migration.php`
-2. Review list of users with `isAdmin = 1`
-3. **IMPORTANT:** Only select SIGNula owners and core developers
-4. Check the boxes for users who should be **Super Admins**
-5. Click **"Migrate Selected Users"** button
-6. Wait for success confirmation
-
-**What This Does:**
-
-- Sets `isSuperAdmin = 1` for selected users
-- Preserves original `isAdmin` flag (not removed for safety)
-- Grants full system control to migrated users
-- Logs all migrations in activity log
+The installer creates the first Super Admin. To add more, sign in as a Super
+Admin, open `https://your-domain.com/admin/users/` and choose **Grant Super
+Admin** for the person.
 
 **Who Should Be Super Admin:**
 
@@ -119,21 +105,10 @@ SHOW TRIGGERS WHERE `Table` = 'tblPartnerTeamMembers';
 
 ```sql
 -- View all super admins
-SELECT userID, username, email, isSuperAdmin, isAdmin
+SELECT userID, username, email
 FROM tblUsers
 WHERE isSuperAdmin = 1;
-
--- Check audit log
-SELECT * FROM tblActivityLog
-WHERE activityType = 'admin_migrated'
-ORDER BY loggedAt DESC;
 ```
-
-**Troubleshooting:**
-
-- **No users appear** - All eligible users already migrated, safe to skip
-- **Can't access migration tool** - Ensure you have `isAdmin = 1` or `isSuperAdmin = 1`
-- **Page refreshes after migration** - Expected behavior if you migrated yourself
 
 ---
 

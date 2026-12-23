@@ -20,8 +20,9 @@ if (!$sessionManager->isLoggedIn()) {
     exit;
 }
 
+// 🔒 Global admins only
 $userInfo = $sessionManager->getUserInfo();
-if (!isset($userInfo['isAdmin']) || $userInfo['isAdmin'] != 1) {
+if (empty($userInfo['isSuperAdmin'])) {
     http_response_code(403);
     die('Access denied.');
 }

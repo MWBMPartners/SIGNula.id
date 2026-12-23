@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Admin pages
+- Tightened permission checks on admin pages; the old admin migration page now
+  redirects to `/admin/users/`.
+
 ### Installing and upgrading
 - The installer finishes when the database user may not create triggers or
   events, records what was left out and says what to do; `cron/maintenance.php`

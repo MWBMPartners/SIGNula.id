@@ -304,8 +304,7 @@ SIGNula.id/
 │   │   │   └── rate-limits.php  # Rate limit dashboard
 │   │   ├── system/         # System management
 │   │   │   ├── health.php  # System health dashboard
-│   │   │   ├── migrations.php  # Redirects to database-updates
-│   │   │   └── admin-migration.php  # Admin migration tool
+│   │   │   └── migrations.php  # Redirects to database-updates
 │   │   └── api/            # Admin APIs
 │   │       ├── feature-actions.php
 │   │       ├── user-actions.php      # User management API
