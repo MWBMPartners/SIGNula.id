@@ -277,10 +277,10 @@ function handleRevealSensitive($settingID, $db, $accessControl) {
         'settingKey' => $setting['settingKey']
     ]);
 
-    // 🔓 Return the actual value (decryption handled by DB layer if encrypted)
+    // 🔓 Secrets are stored encrypted; reveal the plain value
     echo json_encode([
         'success' => true,
-        'value' => $setting['settingValue']
+        'value' => SecurityUtils::readSetting((string) $setting['settingValue'])
     ]);
 }
 
@@ -337,6 +337,12 @@ function handleUpdateSetting($input, $db, $accessControl, $sessionManager) {
             break;
     }
 
+    // 🔐 Secrets are never stored as plain text
+    $storedValue = (string) $newValue;
+    if ($setting['isSensitive'] || $setting['settingType'] === 'encrypted') {
+        $storedValue = SecurityUtils::protectSetting($storedValue);
+    }
+
     // 🔄 Update the setting
     $userID = $sessionManager->getUserID();
     $stmt = $db->prepare("
@@ -344,7 +350,7 @@ function handleUpdateSetting($input, $db, $accessControl, $sessionManager) {
         SET settingValue = ?, updatedBy = ?, updatedAt = NOW()
         WHERE settingID = ?
     ");
-    $stmt->bind_param('sii', $newValue, $userID, $settingID);
+    $stmt->bind_param('sii', $storedValue, $userID, $settingID);
 
     if (!$stmt->execute()) {
         throw new Exception('Failed to update setting');
@@ -404,6 +410,15 @@ function handleCreateSetting($input, $db, $accessControl, $sessionManager) {
     $stmt->execute();
     if ($stmt->get_result()->num_rows > 0) {
         throw new Exception('A setting with this key already exists');
+    }
+
+    // 🔐 The "encrypted" type and the sensitive flag go together, and either
+    // one means the value is stored encrypted
+    if ($type === 'encrypted') {
+        $isSensitive = true;
+    }
+    if ($isSensitive) {
+        $value = SecurityUtils::protectSetting((string) $value);
     }
 
     // ➕ Insert new setting

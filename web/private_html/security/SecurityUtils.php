@@ -158,6 +158,43 @@ class SecurityUtils
         }
     }
 
+    // ========================================================================
+    // 🗝️ SECRET SETTINGS (tblSettings)
+    // ========================================================================
+
+    /**
+     * The value to store for a secret setting. An empty value stays empty,
+     * which means "not configured".
+     */
+    public static function protectSetting(string $value, ?string $key = null): string
+    {
+        return $value === '' ? '' : self::encrypt($value, $key);
+    }
+
+    /**
+     * The plain value of a stored secret setting.
+     *
+     * Older versions saved some secrets as plain text, so a value that cannot
+     * be our encrypted format is returned as it is. It is encrypted the next
+     * time it is saved.
+     *
+     * @throws RuntimeException If an encrypted value cannot be decrypted
+     */
+    public static function readSetting(string $stored, ?string $key = null): string
+    {
+        // encrypt() gives base64 of a 16-byte IV plus whole 16-byte blocks.
+        // A long hex string can pass the same test, so it is ruled out first.
+        $raw = base64_decode($stored, true);
+        $looksEncrypted = $raw !== false
+            && strlen($stored) % 4 === 0
+            && preg_match('/^[A-Za-z0-9+\/]+={0,2}$/D', $stored) === 1
+            && !ctype_xdigit($stored)
+            && strlen($raw) >= 32
+            && strlen($raw) % 16 === 0;
+
+        return $looksEncrypted ? self::decrypt($stored, $key) : $stored;
+    }
+
     /**
      * 🔑 Get Encryption Key
      *

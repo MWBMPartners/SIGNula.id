@@ -70,19 +70,11 @@ if ($_SERVER['REQUEST_METHOD'] !== 'GET' && $_SERVER['REQUEST_METHOD'] !== 'POST
 // 🔐 AUTHENTICATION — Verify cron secret token
 // ============================================================================
 
-// 📖 Get the secret token from the database
-// Stored in tblSettings with key 'payment.cron.secret_token'
+// 📖 The secret token, stored in tblSettings as 'payment.cron.secret_token'.
+// getSetting() returns it decrypted.
 $db = Database::getInstance();
 
-$tokenStmt = $db->prepare("
-    SELECT settingValue
-    FROM tblSettings
-    WHERE settingKey = 'payment.cron.secret_token'
-    LIMIT 1
-");
-$tokenStmt->execute();
-$tokenResult = $tokenStmt->get_result()->fetch_assoc();
-$expectedToken = $tokenResult['settingValue'] ?? '';
+$expectedToken = (string) getSetting('payment.cron.secret_token', '');
 
 // 🚫 If no token configured, cron is disabled
 if (empty($expectedToken)) {

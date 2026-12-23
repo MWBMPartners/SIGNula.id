@@ -366,13 +366,13 @@ function loadSettings(): void
             // blank/invalid ciphertext) which propagated straight out of the
             // foreach loop, aborting the ENTIRE settings load. Every setting
             // after that row (often most of the table) silently disappeared.
-            if ($isSensitive && class_exists('SecurityUtils')) {
+            if (($isSensitive || $type === 'encrypted') && class_exists('SecurityUtils')) {
                 if ($value === null || $value === '') {
                     // 🈳 Unconfigured/blank sensitive setting — nothing to decrypt.
                     $value = '';
                 } else {
                     try {
-                        $value = SecurityUtils::decrypt($value);
+                        $value = SecurityUtils::readSetting($value);
                     } catch (\Throwable $decryptError) {
                         // 🚑 Do not let one undecryptable secret starve every
                         // other setting — log it and keep processing the rest.

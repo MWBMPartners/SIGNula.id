@@ -212,6 +212,15 @@ function handleGetProviders(): void
         $provider   = $parts[1]; // e.g., "stripe", "paypal", "crypto"
         $settingName = implode('_', array_slice($parts, 2)); // e.g., "secret_key", "link_enabled"
 
+        // 🔓 Secrets are stored encrypted: work on the plain value
+        if ($isSensitive) {
+            try {
+                $value = SecurityUtils::readSetting((string) $value);
+            } catch (\RuntimeException $e) {
+                $value = ''; // unreadable (e.g. the key changed): enter it again
+            }
+        }
+
         // 🔐 Mask sensitive values for safe display in admin UI
         // Public keys (publishable_key, client_id) are shown in full
         if ($isSensitive && !in_array($fullKey, $publicKeys, true)) {
@@ -301,23 +310,6 @@ function handleUpdateProvider(?array $input): void
         throw new Exception('No settings provided to update');
     }
 
-    // 🔑 Define which setting keys are sensitive (require encryption)
-    // These correspond to keys in tblSettings with isSensitive = 1
-    $sensitiveKeys = [
-        'payment.stripe.secret_key',
-        'payment.stripe.webhook_secret',
-        'payment.stripe.publishable_key', // Marked sensitive in DB but public in nature
-        'payment.paypal.client_secret',
-        'payment.crypto.api_key',
-        'payment.crypto.webhook_secret',
-        'payment.kofi.verification_token',
-        'payment.patreon.client_id',
-        'payment.patreon.client_secret',
-        'payment.patreon.webhook_secret',
-        'payment.patreon.creator_access_token',
-        'payment.patreon.creator_refresh_token',
-    ];
-
     // 📝 Track which keys were actually updated (for activity logging)
     $keysUpdated = [];
     $updateCount = 0;
@@ -337,7 +329,7 @@ function handleUpdateProvider(?array $input): void
         // 🔍 Verify the setting exists in the database before updating
         // This prevents creation of arbitrary settings via this endpoint
         $existing = Database::fetchOne(
-            "SELECT settingID FROM tblSettings WHERE settingKey = ?",
+            "SELECT isSensitive, settingType FROM tblSettings WHERE settingKey = ?",
             [$fullKey],
             's'
         );
@@ -347,10 +339,9 @@ function handleUpdateProvider(?array $input): void
             continue;
         }
 
-        // 🔐 Encrypt sensitive values before storing in the database
-        // @see SecurityUtils::encrypt() — uses AES-256-CBC with salt
-        if (in_array($fullKey, $sensitiveKeys, true)) {
-            $value = SecurityUtils::encrypt((string) $value);
+        // 🔐 The row says whether it is a secret, so no list can fall behind
+        if ($existing['isSensitive'] || $existing['settingType'] === 'encrypted') {
+            $value = SecurityUtils::protectSetting((string) $value);
         }
 
         // 🗄️ Update the setting in the database

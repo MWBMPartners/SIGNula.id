@@ -1528,6 +1528,13 @@ function handleStep4(): ?string
         return 'Failed to prepare settings statement: ' . $err;
     }
 
+    // 🔐 Secrets are stored encrypted, with the key written to auth.php below
+    if (!defined('SIGNULA_INIT')) {
+        define('SIGNULA_INIT', true); // SecurityUtils refuses to load without it
+    }
+    require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html'
+        . DIRECTORY_SEPARATOR . 'security' . DIRECTORY_SEPARATOR . 'SecurityUtils.php';
+
     foreach ($settings as $setting) {
         $key         = $setting[0];
         $value       = $setting[1];
@@ -1535,6 +1542,9 @@ function handleStep4(): ?string
         $category    = $setting[3];
         $isSensitive = $setting[4] ? 1 : 0;
         $desc        = 'Configured during installation';
+        if ($isSensitive) {
+            $value = SecurityUtils::protectSetting((string) $value, $encryptionKey);
+        }
 
         $stmt->bind_param('ssssis', $key, $value, $type, $category, $isSensitive, $desc);
         if (!$stmt->execute()) {
