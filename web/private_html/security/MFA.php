@@ -124,26 +124,22 @@ class MFA
             // 🔒 Encrypt secret before storing
             $encryptedSecret = SecurityUtils::encrypt($secret);
 
-            // 💾 Store in database (initially unverified)
-            // tblUserMFA has no unique key on (userID, mfaType), so remove the
-            // old row first; otherwise activation could read a stale secret
-            Database::query("DELETE FROM tblUserMFA WHERE userID = ? AND mfaType = 'totp'", [$userID], 'i');
-
-            $query = "
-                INSERT INTO tblUserMFA
-                (userID, mfaType, mfaEnabled, mfaSecret, isVerified, createdAt)
-                VALUES (?, 'totp', 0, ?, 0, NOW())
-                ON DUPLICATE KEY UPDATE
-                mfaSecret = ?,
-                mfaEnabled = 0,
-                isVerified = 0,
-                updatedAt = NOW()
-            ";
+            // 💾 Keep the new secret beside the active one, switched off until a
+            //    code from it is confirmed. Only an earlier unfinished
+            //    enrolment is thrown away: the working authenticator must stay,
+            //    or starting (and abandoning) a setup would turn MFA off.
+            Database::query(
+                "DELETE FROM tblUserMFA WHERE userID = ? AND mfaType = 'totp'
+                 AND NOT (mfaEnabled = 1 AND isVerified = 1)",
+                [$userID],
+                'i'
+            );
 
             Database::query(
-                $query,
-                [$userID, $encryptedSecret, $encryptedSecret],
-                'iss'
+                "INSERT INTO tblUserMFA (userID, mfaType, mfaEnabled, mfaSecret, isVerified, createdAt)
+                 VALUES (?, 'totp', 0, ?, 0, NOW())",
+                [$userID, $encryptedSecret],
+                'is'
             );
 
             // 📱 Generate provisioning URI for QR code
@@ -196,7 +192,9 @@ class MFA
         try {
             // 🔍 Get encrypted secret from database
             $mfaData = Database::fetchOne(
-                "SELECT mfaSecret FROM tblUserMFA WHERE userID = ? AND mfaType = 'totp'",
+                "SELECT mfaID, mfaSecret FROM tblUserMFA
+                 WHERE userID = ? AND mfaType = 'totp' AND mfaEnabled = 0 AND isVerified = 0
+                 ORDER BY mfaID DESC LIMIT 1",
                 [$userID],
                 'i'
             );
@@ -218,14 +216,19 @@ class MFA
                 return ['success' => false, 'message' => 'Invalid verification code'];
             }
 
-            // 🎲 Generate backup codes
-            $backupCodes = self::generateBackupCodes($userID);
+            // 🎲 A new set of backup codes replaces any old set
+            $backupCodes = self::generateBackupCodes($userID, true);
 
-            // ✅ Activate TOTP
+            // ✅ Switch the new authenticator on, then drop the one it replaces
             Database::query(
-                "UPDATE tblUserMFA SET mfaEnabled = 1, isVerified = 1, updatedAt = NOW() WHERE userID = ? AND mfaType = 'totp'",
-                [$userID],
+                "UPDATE tblUserMFA SET mfaEnabled = 1, isVerified = 1, updatedAt = NOW() WHERE mfaID = ?",
+                [$mfaData['mfaID']],
                 'i'
+            );
+            Database::query(
+                "DELETE FROM tblUserMFA WHERE userID = ? AND mfaType = 'totp' AND mfaID <> ?",
+                [$userID, $mfaData['mfaID']],
+                'ii'
             );
 
             // 📊 Log successful activation
@@ -258,7 +261,8 @@ class MFA
         try {
             // 🔍 Get encrypted secret
             $mfaData = Database::fetchOne(
-                "SELECT mfaSecret FROM tblUserMFA WHERE userID = ? AND mfaType = 'totp' AND mfaEnabled = 1",
+                "SELECT mfaSecret FROM tblUserMFA
+                 WHERE userID = ? AND mfaType = 'totp' AND mfaEnabled = 1 AND isVerified = 1",
                 [$userID],
                 'i'
             );
@@ -344,7 +348,8 @@ class MFA
     {
         Database::query(
             "UPDATE tblUserMFA SET lastTotpStep = ?, lastUsedAt = NOW()
-             WHERE userID = ? AND mfaType = 'totp' AND (lastTotpStep IS NULL OR lastTotpStep < ?)",
+             WHERE userID = ? AND mfaType = 'totp' AND mfaEnabled = 1
+               AND (lastTotpStep IS NULL OR lastTotpStep < ?)",
             [$step, $userID, $step],
             'iii'
         );

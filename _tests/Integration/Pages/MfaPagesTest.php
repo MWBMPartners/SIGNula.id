@@ -21,4 +21,15 @@ class MfaPagesTest extends PageTestCase
         $this->assertSame(200, $page['status'], substr($page['body'], 0, 300));
         $this->assertStringContainsString('</html>', $page['body']);
     }
+
+    public function testStartingEnrolmentLeavesTheActiveAuthenticatorWorking(): void
+    {
+        $user = $this->user();
+        $secret = $this->enrolTotp($user['userID']);
+        $this->login($user['userID']);
+
+        $this->post('/mfa/setup', ['action' => 'setup_totp', 'current_password' => self::PASSWORD]);
+
+        $this->assertSame($secret, $this->activeTotpSecret($user['userID']));
+    }
 }
