@@ -112,7 +112,7 @@ class MFA
 
             // 📧 Get user email for provisioning URI
             $user = Database::fetchOne(
-                "SELECT email, username FROM tblUsers WHERE userID = ?",
+                "SELECT email, username, displayName FROM tblUsers WHERE userID = ?",
                 [$userID],
                 'i'
             );
@@ -526,6 +526,19 @@ class MFA
     // ========================================================================
 
     /**
+     * ❓ May this account use an emailed code as its second factor?
+     *
+     * Yes when email is one of its MFA methods. For other accounts (for
+     * example authenticator app only) it is a weaker way round their method,
+     * so it needs the global setting mfa.email_otp.as_fallback, off by default.
+     */
+    public static function mayUseEmailCode(int $userID): bool
+    {
+        return in_array('email', self::getEnabledMethods($userID), true)
+            || filter_var(getSetting('mfa.email_otp.as_fallback', false), FILTER_VALIDATE_BOOLEAN);
+    }
+
+    /**
      * 📧 Send Email OTP
      *
      * Generates and sends OTP code via email.
@@ -538,13 +551,28 @@ class MFA
         try {
             // 📧 Get user email
             $user = Database::fetchOne(
-                "SELECT email, username FROM tblUsers WHERE userID = ?",
+                "SELECT email, username, displayName FROM tblUsers WHERE userID = ?",
                 [$userID],
                 'i'
             );
 
             if (!$user) {
                 return ['success' => false, 'message' => 'User not found'];
+            }
+
+            if (!self::mayUseEmailCode($userID)) {
+                return ['success' => false, 'message' => 'Email codes are not available for this account'];
+            }
+
+            // 🚦 Stop the button being used to flood the mailbox
+            $recent = Database::fetchOne(
+                "SELECT COUNT(*) AS count FROM tblVerificationTokens
+                 WHERE userID = ? AND tokenType = 'email_otp' AND createdAt > NOW() - INTERVAL 15 MINUTE",
+                [$userID],
+                'i'
+            );
+            if ((int) ($recent['count'] ?? 0) >= 3) {
+                return ['success' => false, 'message' => 'Too many codes requested. Please wait 15 minutes.'];
             }
 
             // 🔢 Generate numeric OTP
@@ -569,16 +597,17 @@ class MFA
                 'iss'
             );
 
-            // 📨 Send email
-            $emailSent = EmailService::send(
+            // 📨 Send email (template "mfa_code")
+            $emailSent = EmailService::sendTemplateEmail(
                 $user['email'],
-                'Your SIGNula Verification Code',
-                'email_otp',
+                'mfa_code',
                 [
-                    'username' => $user['username'],
-                    'otp_code' => $otp,
-                    'validity_minutes' => self::EMAIL_OTP_VALIDITY / 60
-                ]
+                    'displayName' => $user['displayName'] ?: $user['username'],
+                    'mfaCode' => $otp,
+                    'expiryMinutes' => intdiv(self::EMAIL_OTP_VALIDITY, 60)
+                ],
+                $userID,
+                1
             );
 
             if (!$emailSent) {
@@ -640,10 +669,13 @@ class MFA
                 if (SecurityUtils::verifyPassword($code, $token['token'])) {
                     // ✅ Valid - mark as used
                     Database::query(
-                        "UPDATE tblVerificationTokens SET isUsed = 1, usedAt = NOW() WHERE tokenID = ?",
+                        "UPDATE tblVerificationTokens SET isUsed = 1, usedAt = NOW() WHERE tokenID = ? AND isUsed = 0",
                         [$token['tokenID']],
                         'i'
                     );
+                    if (Database::getAffectedRows() !== 1) {
+                        return false; // another request used it first
+                    }
 
                     // 🗑️ Invalidate other OTP tokens for this user
                     Database::query(

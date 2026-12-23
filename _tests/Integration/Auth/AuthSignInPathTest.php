@@ -31,7 +31,7 @@ class AuthSignInPathTest extends DatabaseTestCase
 {
     protected array $truncateTables = [
         'tblUsers', 'tblActivityLog', 'tblUserSessions', 'tblUserMFA',
-        'tblPasswordlessTokens', 'tblMFAAttempts',
+        'tblPasswordlessTokens', 'tblMFAAttempts', 'tblVerificationTokens',
     ];
 
     protected function setUp(): void
@@ -152,6 +152,20 @@ class AuthSignInPathTest extends DatabaseTestCase
         $this->assertFalse(\MFA::verifyTOTP($userID, $code));
         $this->assertFalse(\MFA::verifyTOTP($userID, \TOTP::generateCode($secret, time() - 30)),
             'nor an older one');
+    }
+
+    public function testAnEmailedCodeIsAcceptedOnce(): void
+    {
+        $userID = $this->user();
+        $this->insertRecord('tblVerificationTokens', [
+            'userID' => $userID, 'tokenType' => 'email_otp',
+            'token' => \SecurityUtils::hashPassword('123456'),
+            'expiresAt' => date('Y-m-d H:i:s', time() + 900),
+        ]);
+
+        $this->assertFalse(\MFA::mayUseEmailCode($userID), 'off unless enabled');
+        $this->assertTrue(\MFA::verifyEmailOTP($userID, '123456'));
+        $this->assertFalse(\MFA::verifyEmailOTP($userID, '123456'));
     }
 
     public function testEmailedLinkWorksExactlyOnce(): void

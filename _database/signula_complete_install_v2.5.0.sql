@@ -215,7 +215,7 @@ CREATE TABLE IF NOT EXISTS `tblVerificationTokens` (
     `tokenID` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY COMMENT 'Unique token identifier',
     `userID` BIGINT UNSIGNED NULL COMMENT 'Reference to tblUsers (NULL for registration)',
     `token` VARCHAR(128) NOT NULL UNIQUE COMMENT 'Secure verification token',
-    `tokenType` ENUM('email_verification', 'password_reset', 'passwordless_login', 'email_change', 'phone_verification', 'mfa_setup') NOT NULL COMMENT 'Token purpose',
+    `tokenType` ENUM('email_verification', 'password_reset', 'passwordless_login', 'email_change', 'phone_verification', 'mfa_setup', 'email_otp') NOT NULL COMMENT 'Token purpose',
     `email` VARCHAR(255) NULL COMMENT 'Email address for this token',
     `code` VARCHAR(10) NULL COMMENT 'Short numeric/alphanumeric code for OTP',
     `metadata` TEXT NULL COMMENT 'Additional token metadata (JSON)',
@@ -4853,6 +4853,13 @@ INSERT IGNORE INTO `tblSettings`
 VALUES
     ('mfa.verify.max_attempts', '5', 'integer', 'authentication', FALSE, 'Second-factor code attempts allowed per account in one window'),
     ('mfa.verify.window_seconds', '900', 'integer', 'authentication', FALSE, 'Length of the second-factor attempt window, in seconds');
+
+-- 📧 Emailed second-factor codes (also migration 055)
+INSERT IGNORE INTO `tblSettings`
+    (`settingKey`, `settingValue`, `settingType`, `settingCategory`, `isSensitive`, `description`)
+VALUES
+    ('mfa.email_otp.as_fallback', '0', 'boolean', 'authentication', FALSE,
+     'Off (default): an emailed code is accepted only for accounts that use email as an MFA method. On: any account with MFA may use one instead.');
 
 -- ============================================================================
 -- ✅ INSTALLATION COMPLETE (v2.5.0-beta)
