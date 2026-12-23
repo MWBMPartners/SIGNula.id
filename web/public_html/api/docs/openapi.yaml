@@ -2045,6 +2045,9 @@ paths:
         to the provided email address. The user must verify their email before
         logging in.
 
+        **Off by default.** Unless the `api.registration.enabled` setting is on,
+        this returns 403: send people to the SIGNula sign-up page (`/register`).
+
         **Rate limit:** 10 requests per minute (sensitive endpoint).
       requestBody:
         required: true

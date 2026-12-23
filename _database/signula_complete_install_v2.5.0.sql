@@ -4955,6 +4955,12 @@ VALUES
     ('api.password_login.enabled', '0', 'boolean', 'security', FALSE,
      'Off (default): apps cannot send a user''s SIGNula password to the API (/api/v1/auth/login and the password grant of /api/v1/auth/token). Apps use /oauth/authorize instead.');
 
+INSERT IGNORE INTO `tblSettings`
+    (`settingKey`, `settingValue`, `settingType`, `settingCategory`, `isSensitive`, `description`)
+VALUES
+    ('api.registration.enabled', '0', 'boolean', 'security', FALSE,
+     'Off (default): apps cannot create accounts through the API (/api/v1/auth/register). People register on SIGNula''s own page.');
+
 -- 📧 Sent when an email address or password changes (upgrades get these from
 -- migrations 045 and 020)
 INSERT IGNORE INTO `tblEmailTemplates`

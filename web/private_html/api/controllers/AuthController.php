@@ -49,6 +49,13 @@ class AuthController extends BaseController
      */
     public function register(array $params): void
     {
+        // ⛔ Apps send people to SIGNula's own registration page, which has the
+        //    form protections this route lacks. Off unless enabled.
+        if (!filter_var(getSetting('api.registration.enabled', false), FILTER_VALIDATE_BOOLEAN)) {
+            $this->forbidden('Registration through the API is turned off. Send people to the SIGNula sign-up page (/register).');
+            return;
+        }
+
         // ✅ Validate input
         $data = $this->validate([
             'email' => 'required|email|unique:tblUsers,email',
