@@ -123,10 +123,8 @@ abstract class OAuth
                 getSetting('app.url', 'https://SIGNula.id') . '/oauth/callback'
             );
 
-            // 🔓 Decrypt sensitive credentials
-            if (!empty($this->clientSecret)) {
-                $this->clientSecret = SecurityUtils::decrypt($this->clientSecret);
-            }
+            // getSetting() already returns sensitive values decrypted (they are
+            // decrypted once, when settings are loaded)
 
             // ✅ Validate configuration
             if (empty($this->clientId) || empty($this->clientSecret)) {
