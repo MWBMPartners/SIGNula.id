@@ -18,9 +18,15 @@ _Last updated: 2026-12-23 · working branch `claude/alpha-wip`_
 - Fixes for the independent check of this branch (all High and Medium findings, plus social
   secrets, `/mfa/setup`, code replay and unlinking), one commit per fault from `9843913`.
   New page tests in `_tests/Integration/Pages/` drive the real pages. Migration 060 added.
-- Still to fix: the organisation dashboard always redirects; the admin settings page appears to
-  save secret values unencrypted (they are then read as empty); email and payment code decrypts
-  some settings a second time.
+- A second round, one commit per fault (`a2ccb85` to `8525408`): migration 058 on MySQL 8,
+  migration 020, the web installer, the abandoned authenticator set-up, secret settings stored
+  encrypted, and secrets no longer decrypted twice. Loaded and tested on MySQL 8 and MariaDB.
+  Not yet reviewed by Codex or checked independently.
+- **The 13-and-over age rule is NOT enforced anywhere** (`compliance.age_gate.enabled` is `0`,
+  migration 044). Next batch.
+- Still to fix: the organisation dashboard always redirects; the admin email configuration page
+  saves nothing (it only calls `setSetting()`, which lasts one request); the admin OAuth page saves
+  Facebook's keys as `app_id`/`app_secret`, but sign-in reads `client_id`/`client_secret`.
 
 ## Goal now
 Make SIGNula.id ready to integrate with our own apps first (WebMS-Intra, Go2My.Link, CueRCode,

@@ -37,6 +37,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Every password change ends other website sessions and applies password history.
 - Social auto-link needs the existing account's email to be verified.
 - Social provider secrets are read correctly; unlinking cannot remove the only way in.
+- Settings marked as sensitive are stored encrypted when saved by the admin
+  settings pages, the payment provider page and the installer. One saved earlier
+  as plain text is still read, and stays plain in the database until it is saved
+  again. The billing and payout jobs read their token decrypted.
+- Email sending, the payment providers, the OAuth token refresh and code exchange
+  and the global salt reader no longer decrypt a secret a second time.
+- A new authenticator cannot replace a working one without the password or a
+  current code at the confirmation step, so an abandoned set-up cannot be
+  finished by someone holding only the session.
+- Migration 058 keeps administrator locks on MySQL 8 as well as MariaDB.
+- Migration 020 no longer fails on a database made from the install script.
+- The web installer and the admin migration page run SQL files one statement at
+  a time; the installer could not load the install script before.
+- Not yet done: the 13-and-over age rule is not enforced anywhere.
 
 ### Added
 
