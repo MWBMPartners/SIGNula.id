@@ -21,7 +21,9 @@ _Last updated: 2026-12-23 · working branch `claude/alpha-wip`_
 - A second round, one commit per fault (`a2ccb85` to `8525408`): migration 058 on MySQL 8,
   migration 020, the web installer, the abandoned authenticator set-up, secret settings stored
   encrypted, and secrets no longer decrypted twice. Loaded and tested on MySQL 8 and MariaDB.
-  Not yet reviewed by Codex or checked independently.
+  A further independent check found three Low faults (mask saved over a stored value,
+  plain secrets read as empty, MFA switched on with only the session), each now fixed.
+  Not yet reviewed by Codex.
 - **The 13-and-over age rule is NOT enforced anywhere** (`compliance.age_gate.enabled` is `0`,
   migration 044). Next batch.
 - Still to fix: the organisation dashboard always redirects; the admin email configuration page
@@ -47,5 +49,4 @@ iHymns, NetPLAYERapp), with a working, documented API, to current security and p
 | 5 | Owner-only: #70 billing, #71 staging, #73 pen-test, #76 accessibility, #81 legal, #83–85 live credentials/cron, #102 Dependency graph, #135 hosting patch check | owner |
 
 ## Open questions
-- Which domain spelling is right, **SIGNula** or **SIGNulo** (#137)?
 - The 5 October request ended "Also find …" (#136): what should it have said?
