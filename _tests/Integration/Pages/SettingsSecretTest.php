@@ -129,6 +129,36 @@ class SettingsSecretTest extends PageTestCase
         $this->assertStringContainsString("client_id={$id}", $response['location']);
     }
 
+    public function testAPlainSecretThatLooksEncryptedIsStillRead(): void
+    {
+        // What `openssl rand -base64 48` gives: it has the shape of our
+        // encrypted form. One that fails to decrypt, and one that "decrypts"
+        // to random bytes.
+        $failing = $this->lookalike(static fn (?string $plain): bool => $plain === null);
+        $garbage = $this->lookalike(static fn (?string $plain): bool => $plain !== null);
+
+        foreach ([$failing, $garbage] as $token) {
+            $this->sql("UPDATE tblSettings SET settingValue = ? WHERE settingKey = 'payment.cron.secret_token'",
+                [$token]);
+            $this->assertSame($token, \SecurityUtils::readSetting($token));
+            $response = $this->http('GET', '/cron/billing.php?token=' . urlencode($token));
+            $this->assertNotContains($response['status'], [401, 403, 503], $response['body']);
+        }
+    }
+
+    public function testASecretEncryptedWithAnotherKeyIsNeverHandedOut(): void
+    {
+        $stored = \SecurityUtils::protectSetting('a-secret', str_repeat('k', 32));
+
+        $this->expectException(\RuntimeException::class);
+        \SecurityUtils::readSetting($stored);
+    }
+
+    public function testAnEncryptedSecretSavedWithoutTheMarkIsStillRead(): void
+    {
+        $this->assertSame('a-secret', \SecurityUtils::readSetting(\SecurityUtils::encrypt('a-secret')));
+    }
+
     public function testTheBillingJobAcceptsAnEncryptedToken(): void
     {
         $this->save('payment.cron.secret_token', 'cron-token-for-the-test');
@@ -142,6 +172,23 @@ class SettingsSecretTest extends PageTestCase
     }
 
     // ------------------------------------------------------------------ helpers
+
+    /** A repeatable random base64 value whose decryption gives what is asked */
+    private function lookalike(callable $wanted): string
+    {
+        for ($i = 0; $i < 5000; $i++) {
+            $value = base64_encode(hash('sha384', "lookalike {$i}", true));
+            try {
+                $plain = \SecurityUtils::decrypt($value);
+            } catch (\RuntimeException $e) {
+                $plain = null;
+            }
+            if ($wanted($plain)) {
+                return $value;
+            }
+        }
+        self::fail('No such value found');
+    }
 
     private function id(string $key): int
     {

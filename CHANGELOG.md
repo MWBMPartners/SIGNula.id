@@ -40,7 +40,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Settings marked as sensitive are stored encrypted when saved by the admin
   settings pages, the payment provider page and the installer. One saved earlier
   as plain text is still read, and stays plain in the database until it is saved
-  again. The billing and payout jobs read their token decrypted.
+  again. The billing and payout jobs read their token decrypted. Encrypted
+  values are now marked, so plain text that only looks encrypted is not read as
+  empty. One limit: a value encrypted without the mark, whose key has since
+  changed, is read as its stored encrypted text until it is saved again.
 - The admin OAuth page no longer receives stored secrets, even masked, and the
   settings and payment pages' APIs never save a mask over a stored value.
   Saving the OAuth page again used to replace the client ID with bullets.

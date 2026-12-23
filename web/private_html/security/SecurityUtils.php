@@ -42,6 +42,9 @@ class SecurityUtils
      */
     private const CIPHER_METHOD = 'AES-256-CBC';
 
+    /** In front of every encrypted secret setting; not a base64 character */
+    private const SETTING_MARK = 'enc:';
+
     /**
      * @var int Token length for secure tokens
      */
@@ -125,6 +128,11 @@ class SecurityUtils
             // Get encryption key
             $key = $key ?? self::getEncryptionKey();
 
+            // Secret settings carry a mark in front (see protectSetting)
+            if (str_starts_with($encryptedData, self::SETTING_MARK)) {
+                $encryptedData = substr($encryptedData, strlen(self::SETTING_MARK));
+            }
+
             // Decode base64
             $data = base64_decode($encryptedData, true);
 
@@ -173,35 +181,57 @@ class SecurityUtils
 
     /**
      * The value to store for a secret setting. An empty value stays empty,
-     * which means "not configured".
+     * which means "not configured". The mark in front says "this is
+     * encrypted", so reading never has to guess.
      */
     public static function protectSetting(string $value, ?string $key = null): string
     {
-        return $value === '' ? '' : self::encrypt($value, $key);
+        return $value === '' ? '' : self::SETTING_MARK . self::encrypt($value, $key);
     }
 
     /**
      * The plain value of a stored secret setting.
      *
-     * Older versions saved some secrets as plain text, so a value that cannot
-     * be our encrypted format is returned as it is. It is encrypted the next
-     * time it is saved.
+     * A marked value is always decrypted; if that fails it is an error, and
+     * the stored text is never handed out in its place.
      *
-     * @throws RuntimeException If an encrypted value cannot be decrypted
+     * Older versions stored secrets without the mark, some encrypted and some
+     * as plain text, and a plain secret can look exactly like our encrypted
+     * form (any base64 of 32 or more bytes in blocks of 16). So an unmarked
+     * value is decrypted if that gives readable text, and otherwise returned
+     * as it is. The price: an unmarked ENCRYPTED value whose key has since
+     * changed comes back as its stored, encrypted text instead of failing;
+     * whatever uses it rejects it, and saving the secret again fixes it.
+     *
+     * @throws RuntimeException If a marked value cannot be decrypted
      */
     public static function readSetting(string $stored, ?string $key = null): string
     {
-        // encrypt() gives base64 of a 16-byte IV plus whole 16-byte blocks.
-        // A long hex string can pass the same test, so it is ruled out first.
-        $raw = base64_decode($stored, true);
-        $looksEncrypted = $raw !== false
-            && strlen($stored) % 4 === 0
-            && preg_match('/^[A-Za-z0-9+\/]+={0,2}$/D', $stored) === 1
-            && !ctype_xdigit($stored)
-            && strlen($raw) >= 32
-            && strlen($raw) % 16 === 0;
+        $marked = str_starts_with($stored, self::SETTING_MARK);
 
-        return $looksEncrypted ? self::decrypt($stored, $key) : $stored;
+        if (!$marked) {
+            // encrypt() gives base64 of a 16-byte IV plus whole 16-byte blocks
+            $raw = base64_decode($stored, true);
+            if ($raw === false || strlen($raw) < 32 || strlen($raw) % 16 !== 0
+                || strlen($stored) % 4 !== 0 || ctype_xdigit($stored)
+                || preg_match('/^[A-Za-z0-9+\/]+={0,2}$/D', $stored) !== 1) {
+                return $stored;
+            }
+        }
+
+        try {
+            $plain = self::decrypt($stored, $key);
+            // A wrong key can "succeed" and give random bytes
+            if (preg_match('//u', $plain) !== 1 || preg_match('/[\x00-\x08\x0E-\x1F]/', $plain) === 1) {
+                throw new RuntimeException('Failed to decrypt data');
+            }
+            return $plain;
+        } catch (RuntimeException $e) {
+            if ($marked) {
+                throw $e;
+            }
+            return $stored;
+        }
     }
 
     /**
