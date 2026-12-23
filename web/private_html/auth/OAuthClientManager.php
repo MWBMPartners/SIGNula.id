@@ -150,8 +150,10 @@ class OAuthClientManager
             return false;
         }
 
-        // 🛡️ Validate + sanitise clientName.
-        $clientName = trim(SecurityUtils::sanitizeString($clientName));
+        // 🛡️ Validate + sanitise clientName. Stored as plain text and escaped by
+        //    each page that shows it: escaping here too turned "&" into "&amp;",
+        //    and again on every save.
+        $clientName = trim(strip_tags($clientName));
         if ($clientName === '' || strlen($clientName) > self::MAX_CLIENT_NAME_LENGTH) {
             error_log('OAuthClientManager::registerClient — invalid clientName');
             return false;
@@ -307,7 +309,7 @@ class OAuthClientManager
         array $channels = [],
         ?int $updatedBy = null
     ): bool {
-        $clientName = trim(SecurityUtils::sanitizeString($clientName));
+        $clientName = trim(strip_tags($clientName)); // plain text, as in registerClient()
         $redirectUris = self::normaliseRedirectUris($redirectUris);
         $scopeString = self::joinScopeList($allowedScopes);
 
