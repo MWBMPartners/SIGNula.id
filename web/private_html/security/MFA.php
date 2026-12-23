@@ -266,7 +266,7 @@ class MFA
             // 🔍 Get encrypted secret
             $mfaData = Database::fetchOne(
                 "SELECT mfaSecret FROM tblUserMFA
-                 WHERE userID = ? AND mfaType = 'totp' AND mfaEnabled = 1 AND isVerified = 1",
+                 WHERE userID = ? AND mfaType = 'totp' AND mfaEnabled = 1",
                 [$userID],
                 'i'
             );
