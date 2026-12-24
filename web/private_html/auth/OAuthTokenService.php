@@ -396,8 +396,6 @@ class OAuthTokenService
         $scopeArray       = $scopeStr !== '' ? preg_split('/\s+/', trim($scopeStr), -1, PREG_SPLIT_NO_EMPTY) : [];
         $scopeArray       = $scopeArray !== false ? $scopeArray : [];
 
-        // 🕵️ OIDC pairwise (or public) subject — never the raw userID for a
-        //    pairwise-subject client (the default for new registrations).
         // 🚪 The sign-in session the code came from; it must still be open
         $userSessionID = null;
         if (LogoutService::ready()) {
@@ -416,6 +414,8 @@ class OAuthTokenService
             }
         }
 
+        // 🕵️ OIDC pairwise (or public) subject — never the raw userID for a
+        //    pairwise-subject client (the default for new registrations).
         $sub = OAuthClientManager::computeSubject($userID, $client);
 
         $pair = TokenService::issueForClient($userID, $clientID, $clientIdentifier, $scopeArray, $userSessionID);

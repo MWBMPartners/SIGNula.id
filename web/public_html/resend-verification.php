@@ -245,7 +245,7 @@ $pageTitle = 'Resend Verification Email - SIGNula';
                     <a href="/verify-required" class="btn-link" style="margin-right: 1rem;">
                         <i class="fas fa-arrow-left"></i> Back
                     </a>
-                    <a href="/logout" class="btn-link">
+                    <a href="<?php echo htmlspecialchars(SecurityUtils::logoutUrl(), ENT_QUOTES, 'UTF-8'); ?>" class="btn-link">
                         <i class="fas fa-sign-out-alt"></i> Logout
                     </a>
                 </div>

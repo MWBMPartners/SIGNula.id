@@ -2,7 +2,7 @@
 // @see https://developer.mozilla.org/en-US/docs/Web/API/Service_Worker_API
 // @see https://web.dev/service-worker-lifecycle/
 
-const CACHE_VERSION = 'v1';
+const CACHE_VERSION = 'v2';
 const STATIC_CACHE = `signula-static-${CACHE_VERSION}`;
 const DYNAMIC_CACHE = `signula-dynamic-${CACHE_VERSION}`;
 
@@ -46,6 +46,10 @@ self.addEventListener('fetch', event => {
 
     // API: network only
     if (url.pathname.startsWith('/api/')) return;
+
+    // Sign-out: network only, never stored (the address can carry an ID token
+    // or the form token)
+    if (/^\/(oauth\/)?logout(\.php)?\/?$/.test(url.pathname)) return;
 
     // Navigation: network-first
     if (request.mode === 'navigate') {

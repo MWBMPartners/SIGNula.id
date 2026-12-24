@@ -110,6 +110,7 @@ class OidcDiscoveryService
         //    031's seed comment) — trailing slash stripped defensively so
         //    every endpoint URL below is built with exactly one '/' joiner.
         $issuer = rtrim((string) getSetting('oidc.issuer', 'https://signula.id'), '/');
+        $logoutReady = class_exists('LogoutService') && LogoutService::ready();
 
         return [
             'issuer'                                => $issuer,
@@ -120,8 +121,9 @@ class OidcDiscoveryService
             'revocation_endpoint'                     => $issuer . '/oauth/revoke',
             // 🚪 App logout (RP-Initiated and Back-Channel Logout 1.0)
             'end_session_endpoint'                    => $issuer . '/oauth/logout',
-            'backchannel_logout_supported'            => true,
-            'backchannel_logout_session_supported'    => true,
+            // Only once database update 063 is applied: until then nothing is sent and ID tokens have no sid
+            'backchannel_logout_supported'            => $logoutReady,
+            'backchannel_logout_session_supported'    => $logoutReady,
             'response_types_supported'                => ['code'],
             // ✅ refresh_token wired at /oauth/token (G-001 Stage A5) — see class doc.
             'grant_types_supported'                   => ['authorization_code', 'refresh_token'],
@@ -131,7 +133,7 @@ class OidcDiscoveryService
             'token_endpoint_auth_methods_supported'    => ['client_secret_basic', 'client_secret_post', 'none'],
             'code_challenge_methods_supported'         => ['S256'],
             'claims_supported'                         => [
-                'sub', 'iss', 'aud', 'exp', 'iat', 'auth_time', 'nonce', 'sid',
+                'sub', 'iss', 'aud', 'exp', 'iat', 'auth_time', 'nonce', ...($logoutReady ? ['sid'] : []),
                 'email', 'email_verified',
                 'name', 'given_name', 'family_name', 'preferred_username', 'picture',
             ],

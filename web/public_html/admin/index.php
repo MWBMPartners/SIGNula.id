@@ -72,7 +72,7 @@ $stats = [
                     <a href="/settings/" class="btn btn-outline-primary me-2">
                         <i class="fas fa-cog me-2"></i>Settings
                     </a>
-                    <a href="/auth/logout.php" class="btn btn-outline-danger">
+                    <a href="<?php echo htmlspecialchars(SecurityUtils::logoutUrl(), ENT_QUOTES, 'UTF-8'); ?>" class="btn btn-outline-danger">
                         <i class="fas fa-sign-out-alt me-2"></i>Logout
                     </a>
                 </div>

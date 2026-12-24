@@ -216,7 +216,7 @@ $pageTitle = $organization['name'] . ' - Organization Dashboard - SIGNula';
             <span>Security</span>
         </a>
 
-        <a href="/logout" class="sidebar-nav-item text-danger">
+        <a href="<?php echo htmlspecialchars(SecurityUtils::logoutUrl(), ENT_QUOTES, 'UTF-8'); ?>" class="sidebar-nav-item text-danger">
             <i class="fas fa-sign-out-alt"></i>
             <span>Logout</span>
         </a>

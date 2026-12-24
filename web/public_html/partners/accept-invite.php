@@ -268,7 +268,7 @@ $csrfToken = SecurityUtils::generateCSRFToken();
                         but you're logged in as <strong><?php echo htmlspecialchars($userInfo['email']); ?></strong>.
                     </div>
                     <div class="d-grid gap-2">
-                        <a href="/auth/logout.php?redirect=<?php echo urlencode($_SERVER['REQUEST_URI']); ?>" class="btn btn-primary">
+                        <a href="<?php echo htmlspecialchars(SecurityUtils::logoutUrl($_SERVER['REQUEST_URI']), ENT_QUOTES, 'UTF-8'); ?>" class="btn btn-primary">
                             <i class="fas fa-sign-out-alt me-2"></i>Log Out & Sign In With Correct Account
                         </a>
                     </div>

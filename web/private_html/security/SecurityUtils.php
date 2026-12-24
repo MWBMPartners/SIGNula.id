@@ -479,6 +479,23 @@ class SecurityUtils
     }
 
     /**
+     * 🚪 Address for the site's own sign-out links. It carries the form token,
+     * which is how /logout knows the click came from one of our pages; without
+     * it /logout asks first. The token dies with the session it signs out.
+     *
+     * @param string|null $redirect Path on this site to go to afterwards
+     */
+    public static function logoutUrl(?string $redirect = null): string
+    {
+        $query = ['csrf_token' => self::generateCSRFToken()];
+        if ($redirect !== null) {
+            $query['redirect'] = $redirect;
+        }
+
+        return '/logout?' . http_build_query($query);
+    }
+
+    /**
      * ✅ Verify CSRF Token
      *
      * Verifies CSRF token from request against session.

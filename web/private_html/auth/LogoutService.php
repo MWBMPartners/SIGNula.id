@@ -37,6 +37,9 @@ class LogoutService
 {
     public const EVENT = 'http://schemas.openid.net/event/backchannel-logout';
 
+    /** How post() starts its reason when the app did answer */
+    private const ANSWERED = 'The app answered HTTP ';
+
     /** Seconds to wait after the 1st, 2nd ... failed attempt; then give up */
     private const RETRY_DELAYS = [60, 300, 1800, 7200, 43200];
 
@@ -287,14 +290,17 @@ class LogoutService
         return self::deliver(array_map(static fn (array $r): int => (int) $r['deliveryID'], $rows), $budgetSeconds);
     }
 
-    /** Old finished rows and old session ids */
+    /** Old finished rows, rows never sent, and old session ids */
     public static function purge(): void
     {
         if (!self::ready()) {
             return;
         }
+        // A month-old message that was never sent (no cron job) is of no use either
         Database::query("DELETE FROM tblOAuthLogoutDeliveries
-                         WHERE COALESCE(deliveredAt, failedAt) < NOW() - INTERVAL 30 DAY");
+                         WHERE COALESCE(deliveredAt, failedAt) < NOW() - INTERVAL 30 DAY
+                            OR (deliveredAt IS NULL AND failedAt IS NULL AND createdAt < NOW() - INTERVAL 30 DAY)");
+        self::forgetDeleted();
         // An old row is kept while its sign-in is still open: the app holds that sid
         Database::query("DELETE o FROM tblOAuthSessions o
                          LEFT JOIN tblUserSessions s ON s.sessionID = o.userSessionID
@@ -303,19 +309,78 @@ class LogoutService
                             OR (s.sessionID IS NULL AND o.createdAt < NOW() - INTERVAL 30 DAY)");
     }
 
+    /** A deleted account's finished messages are not kept (they hold its user number and sub) */
+    private static function forgetDeleted(?int $deliveryID = null): void
+    {
+        Database::query(
+            "DELETE d FROM tblOAuthLogoutDeliveries d INNER JOIN tblUsers u ON u.userID = d.userID
+             WHERE u.accountStatus = 'deleted' AND (d.deliveredAt IS NOT NULL OR d.failedAt IS NOT NULL)"
+            . ($deliveryID === null ? '' : ' AND d.deliveryID = ?'),
+            $deliveryID === null ? [] : [$deliveryID],
+            $deliveryID === null ? '' : 'i'
+        );
+    }
+
+    /**
+     * An "end everything" message carries no sid, so an app would also end a
+     * session opened AFTER the event if it arrives late (the token cannot say
+     * when the event happened). If the person has since signed in to the app
+     * again, swap it for one message per session the event ended.
+     *
+     * @return int[]|null the messages that replace it (may be none), or null to send it as it is
+     */
+    private static function replaceIfOvertaken(array $row): ?array
+    {
+        $newer = Database::fetchOne(
+            "SELECT 1 AS x FROM tblOAuthSessions
+             WHERE userID = ? AND clientID = ? AND endedAt IS NULL AND createdAt >= ?",
+            [(int) $row['userID'], (int) $row['clientID'], $row['createdAt']],
+            'iis'
+        );
+        if ($newer === null) {
+            return null;
+        }
+        $ended = Database::fetchAll(
+            "SELECT sid FROM tblOAuthSessions
+             WHERE userID = ? AND clientID = ? AND createdAt <= ? AND endedAt >= ? - INTERVAL 1 MINUTE",
+            [(int) $row['userID'], (int) $row['clientID'], $row['createdAt'], $row['createdAt']],
+            'iiss'
+        );
+        $ids = [];
+        foreach ($ended as $session) {
+            $ids[] = (int) Database::insert(
+                "INSERT INTO tblOAuthLogoutDeliveries (clientID, userID, sub, sid, reason, nextAttemptAt, createdAt)
+                 VALUES (?, ?, ?, ?, ?, NOW(), ?)",
+                [(int) $row['clientID'], (int) $row['userID'], $row['sub'], $session['sid'], $row['reason'], $row['createdAt']],
+                'iissss'
+            );
+        }
+        Database::query(
+            "UPDATE tblOAuthLogoutDeliveries SET failedAt = NOW(), lastError = 'Not sent: the person has signed in to the app again'
+             WHERE deliveryID = ?",
+            [(int) $row['deliveryID']],
+            'i'
+        );
+
+        return $ids;
+    }
+
     /** @param int[] $ids */
     private static function deliver(array $ids, int $budgetSeconds): array
     {
         $done = ['delivered' => 0, 'failed' => 0];
         $stopAt = time() + $budgetSeconds;
 
-        foreach ($ids as $id) {
+        // Not foreach: a replaced message adds to the list as we go
+        for ($i = 0; $i < count($ids); $i++) {
             if (time() >= $stopAt) {
                 break;
             }
-            // Claim it, so cron and a web request cannot both send it
+            $id = $ids[$i];
+            // Claim it, so cron and a web request cannot both send it. The
+            // attempt is counted now, so one that kills the process still counts.
             Database::query(
-                "UPDATE tblOAuthLogoutDeliveries SET nextAttemptAt = NOW() + INTERVAL 2 MINUTE
+                "UPDATE tblOAuthLogoutDeliveries SET nextAttemptAt = NOW() + INTERVAL 2 MINUTE, attempts = attempts + 1
                  WHERE deliveryID = ? AND deliveredAt IS NULL AND failedAt IS NULL AND nextAttemptAt <= NOW()",
                 [$id],
                 'i'
@@ -331,6 +396,20 @@ class LogoutService
                 'i'
             );
 
+            $attempts = (int) $row['attempts'];
+            if ($attempts > count(self::RETRY_DELAYS) + 1) {
+                // Every attempt was used up without one ever reporting back
+                Database::query(
+                    "UPDATE tblOAuthLogoutDeliveries SET failedAt = NOW(), lastError = 'Gave up: sending never finished'
+                     WHERE deliveryID = ?",
+                    [$id],
+                    'i'
+                );
+                self::forgetDeleted($id);
+                $done['failed']++;
+                continue;
+            }
+
             $error = null;
             try {
                 if (empty($row['isActive']) || (string) $row['backchannelLogoutURI'] === '') {
@@ -340,7 +419,16 @@ class LogoutService
                         [$id],
                         'i'
                     );
+                    self::forgetDeleted($id);
                     continue;
+                }
+                if ($row['sid'] === null) {
+                    $replacements = self::replaceIfOvertaken($row);
+                    if ($replacements !== null) {
+                        array_push($ids, ...$replacements);
+                        self::forgetDeleted($id);
+                        continue;
+                    }
                 }
                 $token = self::logoutToken($row['clientIdentifier'], $row['sub'], $row['sid']);
                 $error = self::post($row['backchannelLogoutURI'], ['logout_token' => $token]);
@@ -348,13 +436,13 @@ class LogoutService
                 $error = $e->getMessage();
             }
 
-            $attempts = (int) $row['attempts'] + 1;
             if ($error === null) {
                 Database::query(
-                    "UPDATE tblOAuthLogoutDeliveries SET attempts = ?, deliveredAt = NOW(), lastError = NULL WHERE deliveryID = ?",
-                    [$attempts, $id],
-                    'ii'
+                    "UPDATE tblOAuthLogoutDeliveries SET deliveredAt = NOW(), lastError = NULL WHERE deliveryID = ?",
+                    [$id],
+                    'i'
                 );
+                self::forgetDeleted($id);
                 $done['delivered']++;
                 continue;
             }
@@ -362,11 +450,24 @@ class LogoutService
             $delay = self::RETRY_DELAYS[$attempts - 1] ?? null;
             Database::query(
                 "UPDATE tblOAuthLogoutDeliveries
-                 SET attempts = ?, lastError = ?, failedAt = IF(?, NOW(), NULL), nextAttemptAt = NOW() + INTERVAL ? SECOND
+                 SET lastError = ?, failedAt = IF(?, NOW(), NULL), nextAttemptAt = NOW() + INTERVAL ? SECOND
                  WHERE deliveryID = ?",
-                [$attempts, substr($error, 0, 255), $delay === null ? 1 : 0, (int) $delay, $id],
-                'isiii'
+                [substr($error, 0, 255), $delay === null ? 1 : 0, (int) $delay, $id],
+                'siii'
             );
+            if ($delay === null) {
+                self::forgetDeleted($id);
+            }
+            // No answer at all (dead or slow): do not let the app's other
+            // messages hold up everybody else's in this run
+            if (!str_starts_with($error, self::ANSWERED)) {
+                Database::query(
+                    "UPDATE tblOAuthLogoutDeliveries SET nextAttemptAt = NOW() + INTERVAL 5 MINUTE
+                     WHERE clientID = ? AND deliveredAt IS NULL AND failedAt IS NULL AND nextAttemptAt <= NOW()",
+                    [(int) $row['clientID']],
+                    'i'
+                );
+            }
             $done['failed']++;
         }
 
@@ -452,8 +553,11 @@ class LogoutService
         return true;
     }
 
-    /** @return string|null why it failed, or null when the app accepted it */
-    public static function post(string $uri, array $fields): ?string
+    /**
+     * @param callable|null $resolve name => addresses; only the tests pass one
+     * @return string|null why it failed, or null when the app accepted it
+     */
+    public static function post(string $uri, array $fields, ?callable $resolve = null): ?string
     {
         $invalid = self::uriError($uri);
         if ($invalid !== null) {
@@ -466,6 +570,8 @@ class LogoutService
 
         if (filter_var($bare, FILTER_VALIDATE_IP) !== false) {
             $addresses = [$bare];
+        } elseif ($resolve !== null) {
+            $addresses = $resolve($host);
         } else {
             $addresses = gethostbynamel($host) ?: [];
             foreach (@dns_get_record($host, DNS_AAAA) ?: [] as $record) {
@@ -517,6 +623,6 @@ class LogoutService
             return null;
         }
 
-        return $status > 0 ? 'The app answered HTTP ' . $status : ($ok === false ? $error : 'No answer');
+        return $status > 0 ? self::ANSWERED . $status : ($ok === false ? $error : 'No answer');
     }
 }

@@ -254,6 +254,9 @@ class SessionGuard
 
         // 🔀 Branch on configured action
         if ($action === 'invalidate') {
+            // 🚪 Close the sign-in and tell the apps, while we still know which it is
+            self::endSignIn();
+
             // 💣 Destroy the session completely and start a fresh one
             session_unset();
             session_destroy();
@@ -268,6 +271,32 @@ class SessionGuard
             // Session is kept alive intentionally
         } else {
             // 📋 Log-only mode: no further action required
+        }
+    }
+
+    /**
+     * End this one sign-in the way any single sign-out does: the session row is
+     * closed (so a "remember me" cookie cannot bring it back) and the apps used
+     * in it are told. Runs on page loads before database update 063 too, where
+     * LogoutService does nothing; a failure here must not stop the page.
+     */
+    private static function endSignIn(): void
+    {
+        $userID    = (int) ($_SESSION['user_id'] ?? 0);
+        $sessionID = (int) ($_SESSION['session_id'] ?? 0);
+        if ($userID === 0 || $sessionID === 0) {
+            return;
+        }
+
+        try {
+            Database::query(
+                "UPDATE tblUserSessions SET isActive = FALSE WHERE sessionID = ? AND userID = ?",
+                [$sessionID, $userID],
+                'ii'
+            );
+            LogoutService::sessionsEnded($userID, [$sessionID], 'session_ended');
+        } catch (\Throwable $e) {
+            error_log('SessionGuard: could not end the sign-in: ' . $e->getMessage());
         }
     }
 

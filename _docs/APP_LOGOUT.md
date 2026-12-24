@@ -27,16 +27,25 @@ sends it a `POST` with one form field, `logout_token`.
 - The ID token now has a `sid` claim. Store it with your session, together with `sub`.
 - A token with `sid` means: end that one session.
 - A token without `sid` means: end every session you have for that `sub`
-  (password reset, account closed, "sign out everywhere").
+  (password reset or change, account closed, "sign out everywhere"). If it
+  could not be delivered at once and the person has signed in to your app again
+  since, you get one token for each older `sid` instead, so the new session is
+  left alone.
 - Answer `200` or `204`. Anything else, or no answer within 5 seconds, is tried
-  again (after 1 minute, 5 minutes, 30 minutes, 2 hours and 12 hours).
+  again (after 1 minute, 5 minutes, 30 minutes, 2 hours and 12 hours). While
+  your address gives no answer at all, other messages for you wait too. A
+  message still unsent after 30 days is dropped.
 - Redirects are not followed, and the address must be on the public internet.
 
 Also stop using that person's access token. A SIGNula refresh token you hold may
-stop working: a password reset or account closure revokes all of them. Signing
-out of one session does not revoke refresh tokens granted `offline_access`.
+stop working: a password reset or change and account closure or suspension revoke
+all of them, and "sign out everywhere" revokes all except those of the session
+the person kept. Signing out of one session does not revoke refresh tokens
+granted `offline_access`.
 
-No notice is sent when a SIGNula session simply expires.
+One sign-in can also end without the person asking: if SIGNula sees the browser
+change in the middle of a session (it may have been stolen), it ends that session
+and tells you. No notice is sent when a SIGNula session simply expires.
 
 ### PHP example
 

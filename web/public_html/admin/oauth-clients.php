@@ -194,9 +194,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             } else {
                 if (OAuthClientManager::updateClient((int) $client['clientID'], $name, $uris, readScopes($_POST), $channels, $userID)) {
                     OAuthClientManager::setFirstParty((int) $client['clientID'], !empty($_POST['is_first_party']), $userID);
-                    $problem = LogoutService::ready()
-                        ? OAuthClientManager::setLogoutSettings((int) $client['clientID'], $backchannel, $logoutUris, $userID)
-                        : null;
+                    $problem = null;
+                    if (LogoutService::ready()) {
+                        $problem = OAuthClientManager::setLogoutSettings((int) $client['clientID'], $backchannel, $logoutUris, $userID);
+                    } elseif ($backchannel !== '' || $logoutUris !== []) {
+                        $problem = 'The other changes were saved, but the sign-out addresses were NOT. Run the waiting database update, then enter them again.';
+                    }
                     $message = $problem === null ? ['success', 'Changes saved.'] : ['danger', $problem];
                 } else {
                     $message = ['danger', 'The changes could not be saved. Check the name and scopes.'];

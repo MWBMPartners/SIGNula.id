@@ -164,7 +164,7 @@ $pageTitle = 'Updated Terms & Privacy Policy - SIGNula';
             </form>
 
             <div class="text-center mt-4">
-                <a href="/logout" class="btn-link">Sign out instead</a>
+                <a href="<?php echo htmlspecialchars(SecurityUtils::logoutUrl(), ENT_QUOTES, 'UTF-8'); ?>" class="btn-link">Sign out instead</a>
             </div>
         </div>
     </div>

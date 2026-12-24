@@ -436,7 +436,6 @@ class TokenService
             'isi'
         );
 
-        // 🧹 Strip the internal-only row id before returning to the caller.
         // 🚪 The new token stays tied to the same sign-in session
         if (LogoutService::ready()) {
             $bound = Database::fetchOne(
@@ -447,6 +446,7 @@ class TokenService
             self::bindToSession($pair['_new_token_id'], $bound['userSessionID'] ?? null);
         }
 
+        // 🧹 Strip the internal-only row id before returning to the caller.
         unset($pair['_new_token_id']);
 
         return $pair;
@@ -965,6 +965,18 @@ class TokenService
         ];
     }
 
+    /** Tie a refresh token to the sign-in session it came from (database update 063) */
+    private static function bindToSession(?int $tokenID, mixed $userSessionID): void
+    {
+        if ($tokenID !== null && $userSessionID !== null && LogoutService::ready()) {
+            Database::query(
+                "UPDATE tblRefreshTokens SET userSessionID = ? WHERE tokenID = ?",
+                [(int) $userSessionID, $tokenID],
+                'ii'
+            );
+        }
+    }
+
     /**
      * 🕵️ Resolve the OIDC subject (pairwise, or public per the client's
      * subjectType) for a userID+clientID, and UPSERT the
@@ -996,17 +1008,6 @@ class TokenService
      * @throws JwtException If OAuthClientManager is unavailable or the client
      *                       cannot be resolved.
      */
-    private static function bindToSession(?int $tokenID, mixed $userSessionID): void
-    {
-        if ($tokenID !== null && $userSessionID !== null && LogoutService::ready()) {
-            Database::query(
-                "UPDATE tblRefreshTokens SET userSessionID = ? WHERE tokenID = ?",
-                [(int) $userSessionID, $tokenID],
-                'ii'
-            );
-        }
-    }
-
     private static function resolveAndRecordSubject(int $userID, int $clientID, ?array $client = null): string
     {
         if (!class_exists('OAuthClientManager')) {

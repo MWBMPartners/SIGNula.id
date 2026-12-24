@@ -1579,7 +1579,10 @@ components:
             https back-channel address when a session ends. See `_docs/APP_LOGOUT.md`.
         backchannel_logout_session_supported:
           type: boolean
-          description: ID tokens and logout tokens carry `sid`.
+          description: >
+            ID tokens carry `sid`, and so does a logout token for one session. A logout
+            token that ends every session (password reset or account closure) has no `sid`.
+            Both fields are false until database update 063 is applied.
         issuer:
           type: string
           example: "https://signula.id"

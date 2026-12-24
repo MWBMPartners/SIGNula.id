@@ -10,10 +10,11 @@
  * Parameters: id_token_hint, client_id, post_logout_redirect_uri, state
  *
  * The person is signed out without being asked only when the hint is an ID
- * token we signed, for this app, for this person and this session. Anything
- * less (no hint, a bad or old one, somebody else's) asks first, so another
- * website cannot sign people out. The browser is sent on only to an address
- * registered for the app, compared exactly.
+ * token we signed, for this app and this person, and either naming this very
+ * session or (tokens with no "sid") not yet expired. Anything less (no hint, a
+ * bad or old one, somebody else's) asks first, so another website cannot sign
+ * people out; /logout asks in the same way. The browser is sent on only to an
+ * address registered for the app, compared exactly.
  *
  * Copyright © 2025-2026 MWBM Partners Ltd (t/a MWservices). All rights reserved.
  *
@@ -57,30 +58,7 @@ if ($method === 'POST' && empty($_COOKIE[session_name()]) && empty($_COOKIE['sig
     exit;
 }
 
-/** A small self-contained page */
-function logoutPage(string $title, string $body): never
-{
-    ?>
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="robots" content="noindex, nofollow">
-    <title><?php echo htmlspecialchars($title, ENT_QUOTES, 'UTF-8'); ?> - SIGNula</title>
-    <link rel="icon" type="image/svg+xml" href="/assets/images/favicon.svg">
-    <link rel="stylesheet" href="/assets/css/main.css">
-</head>
-<body>
-<div class="auth-layout"><div class="auth-container"><div class="auth-card">
-    <div class="auth-card-header"><h1><?php echo htmlspecialchars($title, ENT_QUOTES, 'UTF-8'); ?></h1></div>
-    <?php echo $body; ?>
-</div></div></div>
-</body>
-</html>
-    <?php
-    exit;
-}
+require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'layout' . DIRECTORY_SEPARATOR . 'signout-page.php';
 
 // ----------------------------------------------------------------------------
 // What the request can prove
