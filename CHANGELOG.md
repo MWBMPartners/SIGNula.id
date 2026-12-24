@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   RP-Initiated Logout) and are told when somebody signs out (Back-Channel
   Logout, with a `sid` in ID tokens). See `_docs/APP_LOGOUT.md`. Migration 063;
   new cron job `cron/logout-delivery.php`.
+- `/logout` now asks to confirm unless the request carries the site's form
+  token, so another website cannot sign people out. The site's own links carry it.
+- A session ended because the browser changed (fingerprint check) is now closed
+  properly and apps are told.
+- Fixed: two sign-out links (admin page, partner invitation) led to a page that
+  did not exist.
 - Suspending, locking or deleting an account from the admin pages now also ends
   its website sessions and app tokens.
 - Fixed: a forced password reset failed while ending sessions (it wrote to a

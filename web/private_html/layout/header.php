@@ -237,7 +237,7 @@ if (class_exists('Auth')) {
                             </li>
                             <li><hr class="dropdown-divider"></li>
                             <li>
-                                <a class="dropdown-item text-danger" href="<?php echo htmlspecialchars(SecurityUtils::logoutUrl(), ENT_QUOTES, 'UTF-8'); ?>">
+                                <a class="dropdown-item text-danger" href="<?php echo htmlspecialchars(class_exists('SecurityUtils') ? SecurityUtils::logoutUrl() : '/logout', ENT_QUOTES, 'UTF-8'); ?>">
                                     <i class="fas fa-sign-out-alt me-2"></i>Logout
                                 </a>
                             </li>

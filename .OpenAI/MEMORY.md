@@ -30,5 +30,6 @@ and the other should be updated).
 ## App logout (#165)
 - All session-ending paths go through `LogoutService` (`sessionsEnded`, `everythingEnded`,
   `accountClosed`). A new way of ending a session must call it.
+  Simple expiry sends nothing. Own sign-out links must use `SecurityUtils::logoutUrl()`.
 - One sign-out keeps `offline_access` refresh tokens (setting `oidc.logout.revoke_offline_access`).
 - Front-channel logout is not offered (third-party cookie blocking makes it unreliable).

@@ -3,7 +3,7 @@
 > **For every AI tool.** Read `.claude/STANDING_RULES.md`, then this file.
 > Older history: `.claude/archive/`.
 
-_Last updated: 2026-12-23 · working branch `claude/alpha-wip` (from `alpha`)_
+_Last updated: 2026-12-24 · working branch `claude/alpha-wip` (from `alpha`)_
 
 ## Where we are
 - `alpha` has the first batch of roll-out fixes (PR #169) on top of the old-branch work (#160).
@@ -20,8 +20,15 @@ passwords · minimum age 13 · different user ID per app.
 
 ## ⏱️ Jobs in flight
 App logout (#165) built on `claude/alpha-wip`, tested over real HTTP on PHP 8.3 + MySQL 8
-(`_tests/e2e/app_logout_e2e.py`, `_docs/APP_LOGOUT.md`, migration 063). Waiting for: an independent review;
-Apache/DreamHost; a real relying party. #165 not yet updated. Needs cron `logout-delivery.php` every 5 minutes.
+(`_tests/e2e/app_logout_e2e.py`, `_docs/APP_LOGOUT.md`, migration 063). An independent review found five
+problems; they are fixed (e2e 107 passed). Waiting for: a second review of those fixes; Apache/DreamHost;
+a real relying party. #165 not yet updated. Needs cron `logout-delivery.php` every 5 minutes.
+The e2e now needs a certificate naming both `rp.test.example` and `internal.test.example`.
+
+For the owner: one sign-out keeps `offline_access` refresh tokens (the standard), and apps only get refresh
+tokens with that scope, so by default a single sign-out revokes none
+(`oidc.logout.revoke_offline_access` changes it). Without PHP `fastcgi_finish_request`, a dead app can hold
+a sign-out page for some seconds: check DreamHost has it.
 
 Emergency recovery (#175) built and tested on PHP 8.3 + MySQL 8 (`/recover`, `_docs/BREAK_GLASS_RECOVERY.md`,
 migration 062). Waiting for: an independent review; a try on Apache/DreamHost. #175 not yet updated.
