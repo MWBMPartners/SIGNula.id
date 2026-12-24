@@ -18,7 +18,7 @@ writes web/_private/break-glass.txt. Never run it on a live copy.
 import base64, hashlib, json, os, re, secrets, ssl, subprocess, sys, threading, time, zlib
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 import requests
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
@@ -740,6 +740,32 @@ check('accepting the invitation joins the team',
       and int(sql('SELECT COUNT(*) AS n FROM tblPartnerTeamMembers WHERE partnerID=? AND userID=?', my_partner, uid)[0]['n']) == 1
       and sql('SELECT status FROM tblTeamInvitations WHERE invitationToken=?', invite)[0]['status'] == 'accepted', (r.status_code, r.text[-1500:]))
 
+def invitation(email, days):
+    token = secrets.token_hex(32)
+    sql("INSERT INTO tblTeamInvitations (partnerID, email, role, invitedBy, invitationToken, expiresAt) VALUES (?, ?, 'developer', ?, ?, NOW() + INTERVAL ? DAY)",
+        my_partner, email, admin_id, token, days)
+    return '/partners/accept-invite?token=' + token
+def members(uid):
+    return sql('SELECT status, role FROM tblPartnerTeamMembers WHERE partnerID=? AND userID=?', my_partner, uid)
+
+email, uid = new_user('late')
+s = login(email)
+form = Forms(s.get(B + invitation(email, 1)).text).find()  # a real form token
+path = invitation(email, -30)
+r = s.get(B + path)
+check('an expired invitation has no Accept button', 'has expired' in r.text and 'name="accept"' not in r.text, (r.status_code, r.text[-800:]))
+r = s.post(B + path, data=dict(form, accept=''))
+check('... and posting the accept step anyway does not add the person', not members(uid) and 'Welcome to' not in r.text, (members(uid), r.text[-800:]))
+sql('UPDATE tblPartners SET isActive=0 WHERE partnerID=?', my_partner)
+r = s.post(B + invitation(email, 1), data=dict(form, accept=''))
+check('an invitation to a switched-off partner is refused', 'not active' in r.text and not members(uid), (members(uid), r.text[-800:]))
+sql('UPDATE tblPartners SET isActive=1 WHERE partnerID=?', my_partner)
+sql('DELETE FROM tblPartnerTeamMembers WHERE partnerID=? AND userID=?', my_partner, uid)
+sql("INSERT INTO tblPartnerTeamMembers (partnerID, userID, role, status) VALUES (?, ?, 'admin', 'removed')", my_partner, uid)
+r = s.post(B + invitation(email, 1), data=dict(form, accept=''))
+check('a member removed earlier can be invited back, with the new role',
+      'Welcome to' in r.text and members(uid) == [{'status': 'active', 'role': 'developer'}], (members(uid), r.text[-800:]))
+
 # ------------------------------------------------------------------------ SAML
 SP, ACS, SLO = f'https://sp{RUN}.example.test/meta', f'https://sp{RUN}.example.test/acs', f'https://sp{RUN}.example.test/slo'
 keys = json.loads(php("""
@@ -848,6 +874,39 @@ check('agreeing signs out and answers the app', answered(r, 'Success') and not s
 s = login(email); t = tokens(s); sid = claims(t['id_token'])['sid']
 r = signed_slo(s, slo_path(session_id(sid)))
 check('a signed request naming this session signs out at once', answered(r, 'Success') and not signed_in(s), (r.status_code, r.headers.get('Location'), r.text[-500:]))
+
+# the signed value and the acted-on value must be the same one
+def signed_url(endpoint, message):
+    return php("echo SamlRedirectBinding::buildRedirectUrl($argv[1], 'SAMLRequest', $argv[2], 'rs', $argv[3]);", B + endpoint, message, SP_KEY).split('\n')[-1]
+def get(s, url):
+    sql('DELETE FROM tblRateLimits')
+    return s.get(url, allow_redirects=False)
+def refused(r):
+    return r.status_code == 400 and 'repeated or misspelled' in r.text
+
+email, uid, s, t, sid, sub_ = signed_in_user('dupe')
+mine = session_id(sid)
+url = signed_url('/saml/slo', slo_path(int(mine) + 1000))  # genuinely signed, for another session
+forged = quote(slo_path(mine), safe='')
+for name in ['SAMLRequest', 'SAML%52equest', '+SAMLRequest', 'SAMLRequest%00x']:
+    r = get(s, url + '&' + name + '=' + forged)
+    check('logout: a second, unsigned %s is refused and nobody is signed out' % name, refused(r) and signed_in(s), (r.status_code, r.headers.get('Location'), r.text[-500:]))
+for extra in ['SAMLRequest[]=x', 'RelayState=other', 'SigAlg=x', 'Signature=x', 'Signatur%65=x']:
+    r = get(s, url + '&' + extra)
+    check('logout: an extra %s is refused' % extra, refused(r) and signed_in(s), (r.status_code, r.headers.get('Location')))
+# sign-in, from an app that requires signed requests
+sql('UPDATE tblSAMLServiceProviders SET wantAuthnRequestsSigned=1 WHERE entityID=?', SP)
+url = signed_url('/saml/sso', deflated('AuthnRequest'))
+r = get(s, url)
+check('a signed sign-in request is accepted', '/saml/sso?resume=' in r.headers.get('Location', ''), (r.status_code, r.text[-500:]))
+for name in ['SAMLRequest', 'SAML%52equest']:
+    r = get(s, url + '&' + name + '=' + quote(deflated('AuthnRequest'), safe=''))
+    check('sign-in: a second, unsigned %s is refused' % name, refused(r), (r.status_code, r.headers.get('Location'), r.text[-500:]))
+r = get(s, url + '&RelayState=elsewhere')
+check('sign-in: a second RelayState is refused', refused(r), (r.status_code, r.headers.get('Location')))
+sql('DELETE FROM tblRateLimits')
+r = s.post(B + '/saml/sso', data={'resume': 'x', 'csrf_token[]': 'x'}, allow_redirects=False)
+check('an array for the form token is not a server error', r.status_code < 500, r.status_code)
 sql("UPDATE tblSettings SET settingValue='0' WHERE settingKey='saml.enabled'")
 
 # ------------------------------------------------ before database update 063

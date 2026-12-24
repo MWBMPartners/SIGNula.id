@@ -28,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   did not exist.
 - Fixed: the partner invitation page failed with an error, its sign-in and
   register buttons led nowhere, and accepting an invitation failed.
+- Fixed: an expired invitation, or one to a partner that is not active, can no
+  longer be accepted. A member removed earlier can be invited back.
+- SAML: a redirect request that repeats or disguises a parameter (for example
+  two `SAMLRequest` values) is refused, so what is signed is what is acted on.
 - Suspending, locking or deleting an account from the admin pages now also ends
   its website sessions and app tokens.
 - Fixed: a forced password reset failed while ending sessions (it wrote to a

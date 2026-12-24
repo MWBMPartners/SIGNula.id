@@ -114,6 +114,11 @@ $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 if ($method !== 'GET' && $method !== 'POST') {
     renderSamlSloErrorPage('method_not_allowed', 'Only the HTTP-Redirect binding (GET) is currently supported for logout.', 405);
 }
+// Refused outright: what is verified must be exactly what is acted on
+if (SamlRedirectBinding::hasAmbiguousParams((string) ($_SERVER['QUERY_STRING'] ?? ''))) {
+    renderSamlSloErrorPage('invalid_request', 'A SAML parameter is repeated or misspelled in the address.', 400);
+}
+
 $choice = '';
 if ($method === 'POST') {
     $choice = is_string($_POST['choice'] ?? null) ? $_POST['choice'] : '';

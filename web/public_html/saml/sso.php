@@ -309,6 +309,11 @@ if (class_exists('SecurityUtils') && !SecurityUtils::checkRateLimit(getClientIP(
 }
 
 $isPost = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
+
+// Refused outright: what is verified must be exactly what is acted on
+if (!$isPost && SamlRedirectBinding::hasAmbiguousParams((string) ($_SERVER['QUERY_STRING'] ?? ''))) {
+    renderSamlErrorPage('invalid_request', 'A SAML parameter is repeated or misspelled in the address.', 400);
+}
 $resumeHandle = $isPost
     ? (string) samlSsoParam($_POST, 'resume', '')
     : (string) samlSsoParam($_GET, 'resume', '');
@@ -326,7 +331,7 @@ if ($resumeHandle !== '') {
 
     $userID = Auth::getCurrentUserID();
 
-    if ($isPost && !SecurityUtils::verifyCSRFToken($_POST['csrf_token'] ?? '')) {
+    if ($isPost && !SecurityUtils::verifyCSRFToken((string) samlSsoParam($_POST, 'csrf_token', ''))) {
         renderSamlErrorPage('invalid_request', 'Invalid or expired security token — please try again.');
     }
 

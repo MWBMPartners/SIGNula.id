@@ -32,7 +32,9 @@ sends it a `POST` with one form field, `logout_token`.
   since, you get one token for each older `sid` instead, so the new session is
   left alone. If SIGNula has no older `sid` on record (a sign-in from before
   update 063), you still get the token without `sid`, which ends the new session
-  too.
+  too. The same can happen after an ordinary sign-out followed by a password
+  reset: if the late token arrives after the person has signed in to your app
+  again, it can end that newer session.
 - Answer `200` or `204`. Anything else, or no answer within 5 seconds, is tried
   again (after 1 minute, 5 minutes, 30 minutes, 2 hours and 12 hours). While
   your address gives no answer at all, other messages for you wait too. A

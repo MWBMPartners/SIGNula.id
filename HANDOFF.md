@@ -22,14 +22,16 @@ passwords · minimum age 13 · different user ID per app.
 App logout (#165) built on `claude/alpha-wip`, tested over real HTTP on PHP 8.3 + MySQL 8
 (`_tests/e2e/app_logout_e2e.py`, `_docs/APP_LOGOUT.md`, migration 063). An independent review found five
 problems; they were fixed. A second check then found two real and three minor problems, also fixed
-(e2e 156 passed). Waiting for: a third check of those fixes; Apache/DreamHost; a real relying party and SAML
-app. #165 not yet updated. Needs cron `logout-delivery.php` every 5 minutes.
+A third check then found two real problems (an expired partner invitation could still be accepted; a
+repeated parameter in a SAML redirect request got round the signature check) and minor ones; those are
+fixed (e2e 174 passed). Waiting for: a check of this round; Apache/DreamHost; a real relying party and SAML
+app. Still open from that check: sending and withdrawing partner invitations fail (missing columns),
+`/partners/dashboard` answers 500, and accepting does not require a verified e-mail address. #165 not yet updated. Needs cron `logout-delivery.php` every 5 minutes.
 The e2e now needs a certificate naming both `rp.test.example` and `internal.test.example`.
 
-For the owner to confirm: the fingerprint check counts a change of network, browser language, accepted
-encodings or User-Agent. With "remember me" the person now stays signed in (session left open, apps not
-told); without it the session is closed and apps are told. To close it in every case, make
-`SessionGuard::staysSignedIn()` return false.
+Confirmed by the owner ("remember me"): the fingerprint check counts a change of network, browser
+language, accepted encodings or User-Agent. With "remember me" the person stays signed in (session left
+open, apps not told); without it the session is closed and apps are told.
 
 For the owner: one sign-out keeps `offline_access` refresh tokens (the standard), and apps only get refresh
 tokens with that scope, so by default a single sign-out revokes none

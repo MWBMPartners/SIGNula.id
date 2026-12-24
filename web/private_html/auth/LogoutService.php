@@ -327,6 +327,10 @@ class LogoutService
      * when the event happened). If the person has since signed in to the app
      * again, swap it for one message per session the event ended.
      *
+     * It can still go too far: if the person signed out normally more than a
+     * minute before the event, and the app was down until they signed in
+     * again, the retry ends that newer app session too.
+     *
      * @return int[]|null the messages that replace it, or null to send it as it is
      */
     private static function replaceIfOvertaken(array $row): ?array

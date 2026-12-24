@@ -204,6 +204,35 @@ class SamlRedirectBinding
     // ========================================================================
 
     /**
+     * 🛡️ Could the bytes that get verified differ from the values that get
+     * acted on? The signature check reads the FIRST literal `Name=value` in
+     * the raw query string; `$_GET` keeps the LAST, and also reads encoded or
+     * mangled spellings of a name (`SAML%52equest`, `SAMLRequest[]`). So each
+     * of these parameters may appear once only, spelled exactly.
+     *
+     * @param string $rawQueryString The raw, as-received `$_SERVER['QUERY_STRING']`.
+     * @return bool True when the request must be refused.
+     */
+    public static function hasAmbiguousParams(string $rawQueryString): bool
+    {
+        $seen = [];
+        $separators = (string) ini_get('arg_separator.input') ?: '&';
+        foreach (preg_split('/[' . preg_quote($separators, '/') . ']/', $rawQueryString) as $pair) {
+            parse_str($pair, $parsed); // names exactly as $_GET would see them
+            $name = (string) array_key_first($parsed);
+            if (!in_array($name, ['SAMLRequest', 'SAMLResponse', 'RelayState', 'SigAlg', 'Signature'], true)) {
+                continue;
+            }
+            if (isset($seen[$name]) || explode('=', $pair, 2)[0] !== $name || !is_string($parsed[$name])) {
+                return true;
+            }
+            $seen[$name] = true;
+        }
+
+        return false;
+    }
+
+    /**
      * 🔍 Does the raw query string carry BOTH `Signature` and `SigAlg`
      * parameters? Lets a caller distinguish "no signature at all" (a
      * policy decision — see plan §6.3's "volunteered signature" rule: even
@@ -254,6 +283,10 @@ class SamlRedirectBinding
      */
     public static function verifyDetachedSignature(string $rawQueryString, string $messageParamName, string $pinnedCertPem): bool
     {
+        if (self::hasAmbiguousParams($rawQueryString)) {
+            return false;
+        }
+
         $rawMessage   = self::extractRawParam($rawQueryString, $messageParamName);
         $rawSigAlg    = self::extractRawParam($rawQueryString, 'SigAlg');
         $rawSignature = self::extractRawParam($rawQueryString, 'Signature');
