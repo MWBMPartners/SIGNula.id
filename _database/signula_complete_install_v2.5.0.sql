@@ -4973,6 +4973,14 @@ VALUES
 'Hello {{displayName}},\n\nYour SIGNula password was changed on {{changedAt}} ({{changeMethod}}).\n\nIP address: {{ipAddress}}\nDevice: {{userAgent}}\n\nIf you did not make this change, reset your password now: {{resetUrl}}',
 '["displayName","changedAt","changeMethod","ipAddress","userAgent","resetUrl"]', 'Sent after a password change', 'en_US');
 
+-- 🚨 Used emergency recovery codes (also migration 062)
+CREATE TABLE IF NOT EXISTS `tblBreakGlassUsed` (
+    `codeHash` CHAR(64) NOT NULL PRIMARY KEY COMMENT 'SHA-256 of the used code',
+    `userID` BIGINT UNSIGNED NOT NULL COMMENT 'Administrator who was recovered',
+    `usedAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `ipAddress` VARCHAR(45) NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Used emergency recovery codes';
+
 -- ============================================================================
 -- ✅ INSTALLATION COMPLETE (v2.5.0-beta)
 -- ============================================================================

@@ -625,3 +625,6 @@ ProjectBrief_Chat.gpt
 
 # 🌳 Claude Code agent worktrees (transient; created by isolated background agents)
 .claude/worktrees/
+
+# 🚨 Emergency recovery file: exists only on a server, for a few minutes
+web/_private/break-glass*

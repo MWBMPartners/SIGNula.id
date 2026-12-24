@@ -179,6 +179,17 @@ $stats = [
                 </a>
             </div>
             <div class="col-md-4 mb-3">
+                <a href="/admin/emergency-access" class="text-decoration-none">
+                    <div class="feature-card">
+                        <div class="feature-icon bg-danger text-white">
+                            <i class="fas fa-kit-medical"></i>
+                        </div>
+                        <h5>Emergency access</h5>
+                        <p class="text-muted">What to do if an administrator is locked out.</p>
+                    </div>
+                </a>
+            </div>
+            <div class="col-md-4 mb-3">
                 <a href="security/rate-limits.php" class="text-decoration-none">
                     <div class="feature-card">
                         <div class="feature-icon bg-danger text-white">
