@@ -184,3 +184,18 @@ Whilst i acknowledge that this is somewhat of a sophisticated project, i would l
 Please generate a README.md and a project roadmap tracking facility (perhaps via a PROJECT_PROGRESS.md) for the GitHub repo. Please also guide on setting up project tracking/management and release workflows within GitHub repo.
 
 Please generate the code to implement this project. Perhaps we should break it down into stages for development? Feel free to break down the code generation into smaller chunks/phases to meet response limits
+
+## Standing Rule: keep records, flag them, don't delete (owner directive, 2026-12-24)
+
+This applies to every session and every AI tool.
+
+**Unless legally required, database records are not removed.** Flag them instead (inactive, expired, revoked and so on, as fits), and log on the record:
+
+- when it was first created,
+- when it was last updated,
+- when it was deactivated,
+- when it expired.
+
+**Why:** it allows far more for troubleshooting, debugging and tracing.
+
+**Reading of "legally required" (Claude's, not the owner's words):** where data protection law requires personal data to go (an erasure request, or the end of a stated keeping time), empty the personal data and keep the flagged record with its dates.
