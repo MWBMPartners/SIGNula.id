@@ -17,7 +17,6 @@ require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_
 $db = Database::getInstance();
 $sessionManager = new SessionManager($db);
 $accessControl = new AccessControl($db, $sessionManager);
-$activityLogger = new ActivityLogger($db, $sessionManager);
 
 $token = $_GET['token'] ?? '';
 $message = '';
@@ -27,7 +26,7 @@ $invitation = null;
 // Validate token
 if ($token) {
     $stmt = $db->prepare("
-        SELECT i.*, p.companyName, p.tier
+        SELECT i.*, p.partnerName AS companyName, p.accountTier AS tier
         FROM tblTeamInvitations i
         JOIN tblPartners p ON i.partnerID = p.partnerID
         WHERE i.invitationToken = ? AND i.status = 'pending'
@@ -51,7 +50,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['accept']) && $invitat
     } else {
     // Must be logged in
     if (!$sessionManager->isLoggedIn()) {
-        header('Location: /auth/login.php?redirect=' . urlencode($_SERVER['REQUEST_URI']));
+        header('Location: /login?redirect=' . urlencode($_SERVER['REQUEST_URI']));
         exit;
     }
 
@@ -123,8 +122,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['accept']) && $invitat
                 'role' => $invitation['role']
             ]);
 
-            $activityLogger->logActivity(
+            ActivityLogger::log(
+                $userID,
                 'team_invitation_accepted',
+                'admin',
+                'info',
                 'User accepted team invitation',
                 ['partnerID' => $invitation['partnerID'], 'role' => $invitation['role']]
             );
@@ -280,12 +282,13 @@ $csrfToken = SecurityUtils::generateCSRFToken();
                         You need to sign in with a SIGNula account to accept this invitation.
                     </div>
                     <div class="d-grid gap-2">
-                        <a href="/auth/login.php?redirect=<?php echo urlencode($_SERVER['REQUEST_URI']); ?>" class="btn btn-primary btn-lg">
+                        <a href="/login?redirect=<?php echo urlencode($_SERVER['REQUEST_URI']); ?>" class="btn btn-primary btn-lg">
                             <i class="fas fa-sign-in-alt me-2"></i>Sign In to Accept
                         </a>
-                        <a href="/auth/register.php?email=<?php echo urlencode($invitation['email']); ?>&redirect=<?php echo urlencode($_SERVER['REQUEST_URI']); ?>" class="btn btn-outline-primary">
+                        <a href="/register" class="btn btn-outline-primary">
                             <i class="fas fa-user-plus me-2"></i>Create Account
                         </a>
+                        <small class="text-muted text-center">New here? Once your account is ready, open the invitation link again.</small>
                     </div>
                 <?php endif; ?>
             </div>

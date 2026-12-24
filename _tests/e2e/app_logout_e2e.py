@@ -693,6 +693,25 @@ for name, headers in [('same-origin', {'Sec-Fetch-Site': 'same-origin', 'Origin'
     r = posted(headers, '/login')
     check('a %s POST without a cookie still gets a session' % name, 'SIGNULA_SESSION' in r.headers.get('Set-Cookie', ''), r.headers.get('Set-Cookie'))
 
+# ------------------------------------------------------------ team invitation
+email, uid = new_user('invitee')
+invite = secrets.token_hex(32)
+sql("INSERT INTO tblTeamInvitations (partnerID, email, role, invitedBy, invitationToken, expiresAt) VALUES (?, ?, 'developer', ?, ?, NOW() + INTERVAL 1 DAY)",
+    my_partner, email, admin_id, invite)
+path = '/partners/accept-invite?token=' + invite
+r = session().get(B + path)
+links = [l.replace('&amp;', '&') for l in re.findall(r'href="(/(?:login|register|auth)[^"]*)"', r.text)]
+check('invitation page opens', r.status_code == 200 and "You're Invited" in r.text, (r.status_code, r.text[-800:]))
+check('... and its sign-in and register buttons lead to pages that exist',
+      len(links) >= 2 and all(session().get(B + l).status_code == 200 for l in links), links)
+s = login(email)
+form = Forms(s.get(B + path).text).find()
+r = s.post(B + path, data=dict(form, accept=''))
+check('accepting the invitation joins the team',
+      r.status_code == 200 and 'Welcome to' in r.text
+      and int(sql('SELECT COUNT(*) AS n FROM tblPartnerTeamMembers WHERE partnerID=? AND userID=?', my_partner, uid)[0]['n']) == 1
+      and sql('SELECT status FROM tblTeamInvitations WHERE invitationToken=?', invite)[0]['status'] == 'accepted', (r.status_code, r.text[-1500:]))
+
 # ------------------------------------------------------------------------ SAML
 SP, ACS, SLO = f'https://sp{RUN}.example.test/meta', f'https://sp{RUN}.example.test/acs', f'https://sp{RUN}.example.test/slo'
 keys = json.loads(php("""
