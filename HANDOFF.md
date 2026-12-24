@@ -14,16 +14,35 @@ _Last updated: 2026-12-24 · working branch `claude/alpha-wip` (from `alpha`)_
 - Standing test failures: #173.
 
 ## Decisions (#162)
-Domain signula.id · social linking: admin setting, default sign in first · first-party apps skip
-consent (rule 14) · first integration: iHymns · lock-out 15 minutes, growing · apps never collect
+Domain signula.id · social linking: admin setting, default sign in first · first-party **websites** skip
+consent; phone/desktop apps ask one tap (rule 14) · services keep their own local accounts (rule 15) · first integration: iHymns · lock-out 15 minutes, growing · apps never collect
 passwords · minimum age 13 · different user ID per app.
 
 ## ⏱️ Jobs in flight
 None.
 
-## Just landed: app logout (#165, PR #180)
+## Just landed: ready for the first app (on `claude/alpha-wip`, not merged, not independently checked)
+- "Same app as..." on Admin → Our own apps gives a web and a phone client one user ID. Set it when
+  registering the second one; it cannot be changed later.
+- Partner admins cannot choose a sector or the "public" ID type; new apps no longer share IDs by host.
+- Phone/desktop apps show "Continue to <app> as <name>?"; https websites still skip consent.
+- Social sign-in, sign-up + e-mail confirmation and MFA now return to the app. Passkey and e-mailed
+  sign-in links still go to the dashboard.
+- `Authorization` header passed to PHP (checked with local Apache 2.4 + FastCGI, not DreamHost).
+  `jwks.json` answers 503 on a fault. No new migration.
+- **Owner check at deployment:** apps registered earlier keep their user IDs. This read-only query
+  lists any that already share them across owners (expected: no rows):
+  `SELECT sectorIdentifier, COUNT(DISTINCT COALESCE(partnerID,0)) owners FROM tblOAuthClients
+  WHERE sectorIdentifier IS NOT NULL GROUP BY sectorIdentifier HAVING owners > 1;`
+- Tests on PHP 8.3 + MySQL 8: integration 721, 1 error and 6 failures, all in three older suites
+  (#173): `DsarAdminActionsCallSiteTest` has a broken test method; the JWT endpoint and OIDC gate
+  suites pick random ports 9000-9999 and need `DB_PORT` to reach a non-default database. Both pass
+  with free ports. Unit: the same 12 errors as before. Logout end-to-end: 173 of 174, the same
+  certificate-name check failing before and after in this sandbox.
+
+## Earlier: app logout (#165, PR #180)
 Checked by a separate agent in four rounds; the last found no real problem. Tested over real HTTP on
-PHP 8.3 + MySQL 8 (`_tests/e2e/app_logout_e2e.py`, 174 passed; needs a certificate naming both
+PHP 8.3 + MySQL 8 (`_tests/e2e/app_logout_e2e.py`, 174 checks; needs a certificate naming both
 `rp.test.example` and `internal.test.example`). Guide: `_docs/APP_LOGOUT.md`. **At deployment:** run
 migration 063 and add a 5-minute cron job for `cron/logout-delivery.php`. Not tried: Apache/DreamHost,
 PHP 8.4, a real app, a real SAML app.

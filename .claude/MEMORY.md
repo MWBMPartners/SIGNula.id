@@ -71,3 +71,8 @@
   Simple expiry sends nothing. Own sign-out links must use `SecurityUtils::logoutUrl()`.
 - One sign-out keeps `offline_access` refresh tokens (setting `oidc.logout.revoke_offline_access`).
 - Front-channel logout is not offered (third-party cookie blocking makes it unreliable).
+
+## Sign-in decisions (owner, 2026-12-24)
+- Services using SIGNula.id keep their own local accounts; SIGNula is an extra option (rule 15).
+- Phone/desktop apps never skip consent: one-tap "Continue" page. Https websites do (rule 14).
+- Apps share user IDs only through "Same app as..." (super admin, same owner, set at registration).
