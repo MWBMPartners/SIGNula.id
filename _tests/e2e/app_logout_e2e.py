@@ -127,6 +127,9 @@ def authorize(s, scope='openid profile email offline_access'):
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b'=').decode()
     r = s.get(B + '/oauth/authorize-idp', params=dict(response_type='code', client_id=CLIENT, redirect_uri=CB,
               scope=scope, state='x', nonce='n1', code_challenge=challenge, code_challenge_method='S256'), allow_redirects=False)
+    if 'Location' not in r.headers:  # an app on a loopback address needs one tap: press Continue
+        form = dict(re.findall(r'<input type="hidden" name="([a-z_]+)" value="([^"]*)">', r.text))
+        r = s.post(B + '/oauth/authorize-idp', data=dict(form, decision='approve'), allow_redirects=False)
     code = parse_qs(urlparse(r.headers.get('Location', '')).query).get('code')
     assert code, ('no code', r.status_code, r.text[-800:])
     return dict(grant_type='authorization_code', code=code[0], redirect_uri=CB, client_id=CLIENT,

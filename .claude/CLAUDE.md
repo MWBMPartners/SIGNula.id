@@ -28,6 +28,8 @@ The idea behind the system (named "SIGNula", with the account being called a "SI
 The idea is that this system is would be all-round system, but also extremely secure in todays online security focused era.
 
 This "account system" must then be able to be integrated with other web services/apps that we will be developing internally (first-part service), but can also be used by third-party services.
+
+SIGNula.id is an extra single sign-on option for those services, not a replacement: each keeps its own local accounts, and people who have one can carry on using it (owner decision, 2026-12-24).
 Some of these services that would integrate SIGNula will be offered for free, but COULD also allow for the abaility to offer paid services/tiers. As such, SIGNula would need to be able to support storage of customer/client/user settings cusstomisations, paid tiers and features available within those tiers, where the "universal" SIGNula system is used to link all this together and also allow the same user account and paid for services to be used across various platforms (browser-based, various app platforms etc).
 
 The idea is that the integration of SIGNula with these separate apps/services will be via a JSON-based API to exchange authentictaion/info.comments/calls etc (possible a RESTful API would be the standised method for this), but thaat this API must be FULLY SECURE, following current and future industry standards for good practices. There shoulod also be a web-based mechanism (as well as via the integrated app/service UIs, again maybe via API Calls) to manage their user accounts such as:

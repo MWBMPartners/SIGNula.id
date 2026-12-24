@@ -28,23 +28,34 @@ require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_S
 $error = null;
 $success = null;
 
+/** 🔙 The sign-in page with an error, still remembering where to go back to */
+function signInPageUrl(string $returnTo, string $error): string
+{
+    return '/login?oauth_error=' . urlencode($error)
+        . ($returnTo !== '' ? '&redirect=' . urlencode($returnTo) : '');
+}
+
 /**
  * 🚪 Sign in somebody the provider has identified
  *
  * Returns only when a session exists. MFA due: goes to /mfa/verify. Account
  * locked or suspended: goes to the sign-in page saying so.
  */
-function signInFromProvider(int $userID): void
+function signInFromProvider(int $userID, string $returnTo): void
 {
-    $result = Auth::signIn($userID, false, '/dashboard');
+    // MFA due: signIn() keeps the address for after it
+    $result = Auth::signIn($userID, false, $returnTo !== '' ? $returnTo : '/dashboard');
 
     if (!$result['success']) {
-        redirect('/login?oauth_error=' . urlencode($result['message']));
+        redirect(signInPageUrl($returnTo, $result['message']));
     }
     if ($result['requiresMFA']) {
         redirect('/mfa/verify');
     }
 }
+
+// 🔙 Where oauth/authorize was asked to return to; a path on this site or nothing
+$returnTo = sanitizeRedirectUrl($_SESSION['oauth_state']['returnTo'] ?? null, '');
 
 try {
     // 🔍 Determine request method (Apple uses POST, others use GET)
@@ -52,7 +63,8 @@ try {
 
     // 🎯 Check if this is email delegation callback (vs account sign-in)
     // Email delegation uses state parameter from OAuthFlowHandler
-    if (!empty($requestData['state']) && !empty($requestData['code'])) {
+    // Parameters can arrive as arrays (?state[]=x); only strings are used
+    if (!empty($requestData['state']) && is_string($requestData['state']) && !empty($requestData['code'])) {
         // 🔍 Load OAuth flow handler to check if this is email delegation
         require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'auth' . DIRECTORY_SEPARATOR . 'OAuthFlowHandler.php';
 
@@ -62,7 +74,9 @@ try {
         }
 
         // Check if state exists in our OAuth flow handler's session storage
-        if (isset($_SESSION['oauth_state'][$requestData['state']])) {
+        // An entry per state, each an array. A sign-in's own state is one flat
+        // array, so its key names (?state=returnTo) must not match here.
+        if (is_array($_SESSION['oauth_state'][$requestData['state']] ?? null)) {
             // ✅ This is an email delegation callback
             $provider = $_GET['provider'] ?? '';
             if (empty($provider)) {
@@ -121,11 +135,12 @@ try {
         $error = $errorMessages[$errorCode] ?? $errorDescription;
 
         // 🔙 Redirect to login with error
-        redirect('/login?oauth_error=' . urlencode($error));
+        redirect(signInPageUrl($returnTo, $error));
     }
 
     // ✅ Validate required parameters
-    if (empty($requestData['code']) || empty($requestData['state'])) {
+    if (empty($requestData['code']) || empty($requestData['state'])
+        || !is_string($requestData['code']) || !is_string($requestData['state'])) {
         throw new RuntimeException('Missing required OAuth parameters');
     }
 
@@ -262,14 +277,14 @@ try {
 
             // 🔐 Account status, MFA and the session all come from the shared
             //    sign-in path (a failure redirects or throws, never reports success).
-            signInFromProvider((int) $existingUserID);
+            signInFromProvider((int) $existingUserID, $returnTo);
 
             // 📝 Log activity
             ActivityLogger::log($existingUserID, 'oauth_login', 'auth', 'info',
                 "Logged in via {$provider}", ['provider' => $provider]);
 
-            // ✅ Redirect to dashboard
-            redirect('/dashboard');
+            // ✅ Back to where they were going
+            redirect($returnTo !== '' ? $returnTo : '/dashboard');
 
         } else {
             // 🆕 NEW USER - Check if email already exists with password-based account
@@ -289,7 +304,7 @@ try {
                     // 🔗 Link OAuth account
                     $oauth->linkAccount($userID, $userData, $tokenData);
 
-                    signInFromProvider((int) $userID);
+                    signInFromProvider((int) $userID, $returnTo);
 
                     // 📝 Log activity
                     ActivityLogger::log($userID, 'oauth_auto_linked', 'auth', 'info',
@@ -297,7 +312,7 @@ try {
 
                     // ✅ Redirect with message
                     $_SESSION['success'] = $oauth->getDisplayName() . ' account linked to your existing SIGNula account!';
-                    redirect('/dashboard');
+                    redirect($returnTo !== '' ? $returnTo : '/dashboard');
 
                 } else {
                     // ✋ Sign in first, then link from Settings → Connected accounts.
@@ -305,7 +320,7 @@ try {
                     $_SESSION['info'] = 'An account with this email address already exists. Sign in to it first, then link your ' .
                                        $oauth->getDisplayName() . ' account under Settings, Connected accounts.';
                     $_SESSION['prefill_email'] = $userData['email'];
-                    redirect('/login?redirect=%2Fsettings%2Fconnected-accounts');
+                    redirect('/login?redirect=' . urlencode($returnTo !== '' ? $returnTo : '/settings/connected-accounts'));
                 }
 
             } else {
@@ -376,12 +391,12 @@ try {
                     Auth::startEmailVerification((int) $userID, $userData['email']);
                 }
 
-                signInFromProvider((int) $userID);
+                signInFromProvider((int) $userID, $returnTo);
 
                 // ✅ Redirect to dashboard with welcome message
                 $_SESSION['success'] = 'Welcome to SIGNula! Your account has been created successfully.'
                     . ($emailVerified === 0 ? ' Check your email to confirm your address.' : '');
-                redirect('/dashboard');
+                redirect($returnTo !== '' ? $returnTo : '/dashboard');
             }
         }
     }
@@ -396,7 +411,7 @@ try {
     $error = 'Authentication failed. Please try again or use a different sign-in method.';
 
     // 🔙 Redirect to login with error
-    redirect('/login?oauth_error=' . urlencode($error));
+    redirect(signInPageUrl($returnTo, $error));
 }
 
 // 🔙 Fallback redirect (should not reach here)

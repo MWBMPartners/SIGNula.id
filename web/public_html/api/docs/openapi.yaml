@@ -4261,6 +4261,16 @@ paths:
                     kid: "202607-1a2b3c4d5e6f"
                     n: "0vx7agoebGcQSuuPiLJXZp..."
                     e: "AQAB"
+        "503":
+          description: The keys could not be read. Not cacheable; try again and keep any copy already held.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: temporarily_unavailable
         "405":
           description: Method not allowed (only GET and HEAD are accepted)
           content:
@@ -4293,8 +4303,10 @@ paths:
       description: |
         Validates an authorization request from a Relying Party (RP) and
         either auto-issues a code (a covering, non-revoked consent already
-        exists and `prompt=consent` was not forced), or renders an HTML
-        consent screen for the user to Allow/Deny.
+        exists or the app is first-party, `prompt=consent` was not forced, and
+        `redirect_uri` is an https website), or renders an HTML page: the
+        consent screen (Allow/Deny), or, for a custom-scheme or loopback
+        `redirect_uri` that needs no consent, a one-tap "Continue as ..." page.
 
         **Not a JSON endpoint** — this is a browser-navigated page. Success
         and redirectable errors both end in a `302` back to `redirect_uri`;
@@ -4314,7 +4326,9 @@ paths:
         then required. `scope` must include `openid`.
 
         **Unauthenticated caller:** redirected to `/login?redirect=...` and
-        returned here after sign-in (MFA included).
+        returned here after sign-in by password, social sign-in or a new
+        account (MFA and e-mail confirmation included). Passkey and e-mailed-link
+        sign-in go to the dashboard instead.
       security: []
       parameters:
         - name: client_id
@@ -4395,7 +4409,7 @@ paths:
                 type: string
                 format: uri
         "200":
-          description: HTML consent screen (Allow/Deny) rendered for the signed-in user.
+          description: HTML consent screen (Allow/Deny) or one-tap "Continue" page rendered for the signed-in user.
           content:
             text/html:
               schema:

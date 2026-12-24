@@ -21,9 +21,14 @@ Auth::requireAuth('', true);
 // Get current user
 $user = Auth::getCurrentUser();
 
+// 🔙 Where to go back to afterwards (an app's authorisation request, say):
+//    a path on this site or nothing
+$returnTo = sanitizeRedirectUrl($_GET['redirect'] ?? null, '');
+$returnQuery = $returnTo !== '' ? '?redirect=' . urlencode($returnTo) : '';
+
 // 🔄 Redirect if already verified
 if ($user && $user['emailVerified']) {
-    redirect('/dashboard');
+    redirect($returnTo !== '' ? $returnTo : '/dashboard');
 }
 
 // 📝 Handle form submission
@@ -94,7 +99,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 EmailService::sendVerificationEmail(
                     $user['email'],
                     $verificationToken,
-                    $verificationCode
+                    $verificationCode,
+                    $returnTo
                 );
 
                 $success = true;
@@ -193,18 +199,22 @@ $pageTitle = 'Resend Verification Email - SIGNula';
 
                 <!-- 🔘 Action Buttons -->
                 <div style="display: grid; gap: 0.75rem;">
-                    <a href="/verify-required" class="btn btn-primary btn-block btn-lg">
+                    <a href="/verify-required<?php echo htmlspecialchars($returnQuery, ENT_QUOTES, 'UTF-8'); ?>" class="btn btn-primary btn-block btn-lg">
                         <i class="fas fa-arrow-left"></i> Back to Verification Page
                     </a>
 
-                    <a href="/dashboard" class="btn btn-outline btn-block">
-                        <i class="fas fa-home"></i> Go to Dashboard
+                    <a href="<?php echo htmlspecialchars($returnTo !== '' ? $returnTo : '/dashboard', ENT_QUOTES, 'UTF-8'); ?>" class="btn btn-outline btn-block">
+                        <?php if ($returnTo !== ''): ?>
+                            <i class="fas fa-arrow-right"></i> Continue
+                        <?php else: ?>
+                            <i class="fas fa-home"></i> Go to Dashboard
+                        <?php endif; ?>
                     </a>
                 </div>
 
             <?php else: ?>
                 <!-- 📝 Resend Form -->
-                <form method="POST" action="/resend-verification" id="resendForm">
+                <form method="POST" action="/resend-verification<?php echo htmlspecialchars($returnQuery, ENT_QUOTES, 'UTF-8'); ?>" id="resendForm">
                     <!-- 🛡️ CSRF Token -->
                     <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken); ?>">
 
@@ -242,7 +252,7 @@ $pageTitle = 'Resend Verification Email - SIGNula';
 
                 <!-- 🔗 Additional Links -->
                 <div class="text-center">
-                    <a href="/verify-required" class="btn-link" style="margin-right: 1rem;">
+                    <a href="/verify-required<?php echo htmlspecialchars($returnQuery, ENT_QUOTES, 'UTF-8'); ?>" class="btn-link" style="margin-right: 1rem;">
                         <i class="fas fa-arrow-left"></i> Back
                     </a>
                     <a href="<?php echo htmlspecialchars(SecurityUtils::logoutUrl(), ENT_QUOTES, 'UTF-8'); ?>" class="btn-link">

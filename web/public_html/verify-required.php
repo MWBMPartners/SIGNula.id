@@ -21,9 +21,14 @@ Auth::requireAuth('', true);
 // Get current user
 $user = Auth::getCurrentUser();
 
+// 🔙 Where to go back to afterwards (an app's authorisation request, say):
+//    a path on this site or nothing
+$returnTo = sanitizeRedirectUrl($_GET['redirect'] ?? null, '');
+$returnQuery = $returnTo !== '' ? '?redirect=' . urlencode($returnTo) : '';
+
 // 🔄 Redirect if already verified
 if ($user && $user['emailVerified']) {
-    redirect('/dashboard');
+    redirect($returnTo !== '' ? $returnTo : '/dashboard');
 }
 
 // Check if user just logged in
@@ -153,7 +158,7 @@ $pageTitle = 'Email Verification Required - SIGNula';
 
             <!-- 🔘 Action Buttons -->
             <div style="display: grid; gap: 0.75rem;">
-                <a href="/resend-verification" class="btn btn-primary btn-block btn-lg">
+                <a href="/resend-verification<?php echo htmlspecialchars($returnQuery, ENT_QUOTES, 'UTF-8'); ?>" class="btn btn-primary btn-block btn-lg">
                     <i class="fas fa-paper-plane"></i> Resend Verification Email
                 </a>
 

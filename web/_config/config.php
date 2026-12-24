@@ -24,6 +24,12 @@
 // 🚀 Mark system as initialized (prevents direct file access)
 define('SIGNULA_INIT', true);
 
+// 🔑 The Authorization header arrives as REDIRECT_HTTP_AUTHORIZATION when the
+//    address was rewritten after .htaccess passed it to PHP
+if (($_SERVER['HTTP_AUTHORIZATION'] ?? '') === '' && !empty($_SERVER['REDIRECT_HTTP_AUTHORIZATION'])) {
+    $_SERVER['HTTP_AUTHORIZATION'] = $_SERVER['REDIRECT_HTTP_AUTHORIZATION'];
+}
+
 // ============================================================================
 // 📁 PATH CONSTANTS
 // ============================================================================

@@ -14,38 +14,60 @@ _Last updated: 2026-12-24 · working branch `claude/alpha-wip` (from `alpha`)_
 - Standing test failures: #173.
 
 ## Decisions (#162)
-Domain signula.id · social linking: admin setting, default sign in first · first-party apps skip
-consent (rule 14) · first integration: iHymns · lock-out 15 minutes, growing · apps never collect
+Domain signula.id · social linking: admin setting, default sign in first · first-party **websites** skip
+consent; phone/desktop apps ask one tap (rule 14) · services keep their own local accounts (rule 15) · first integration: iHymns · lock-out 15 minutes, growing · apps never collect
 passwords · minimum age 13 · different user ID per app.
 
 ## ⏱️ Jobs in flight
-App logout (#165) built on `claude/alpha-wip`, tested over real HTTP on PHP 8.3 + MySQL 8
-(`_tests/e2e/app_logout_e2e.py`, `_docs/APP_LOGOUT.md`, migration 063). An independent review found five
-problems; they were fixed. A second check then found two real and three minor problems, also fixed
-A third check then found two real problems (an expired partner invitation could still be accepted; a
-repeated parameter in a SAML redirect request got round the signature check) and minor ones; those are
-fixed (e2e 174 passed). Waiting for: a check of this round; Apache/DreamHost; a real relying party and SAML
-app. Still open from that check: sending and withdrawing partner invitations fail (missing columns),
-`/partners/dashboard` answers 500, and accepting does not require a verified e-mail address. #165 not yet updated. Needs cron `logout-delivery.php` every 5 minutes.
-The e2e now needs a certificate naming both `rp.test.example` and `internal.test.example`.
+None.
 
-Confirmed by the owner ("remember me"): the fingerprint check counts a change of network, browser
-language, accepted encodings or User-Agent. With "remember me" the person stays signed in (session left
-open, apps not told); without it the session is closed and apps are told.
+## Just landed: ready for the first app (on `claude/alpha-wip`, not merged, not independently checked)
+- "Same app as..." on Admin → Our own apps gives a web and a phone client one user ID. Set it when
+  registering the second one; it cannot be changed later.
+- Partner admins cannot choose a sector or the "public" ID type; new apps no longer share IDs by host.
+- Phone/desktop apps show "Continue to <app> as <name>?"; https websites still skip consent.
+- Social sign-in, sign-up + e-mail confirmation and MFA now return to the app. Passkey and e-mailed
+  sign-in links still go to the dashboard.
+- Where a confirmed e-mail is required, `/oauth/authorize-idp` sends an unconfirmed account to
+  `/verify-required` first. Passkey, e-mailed-link and social sign-in still do not apply that rule
+  themselves (only password sign-in and `Auth::requireAuth()` pages do).
+- Return addresses with an IP-style or single-word host are treated as phone apps (Continue page);
+  registration is unchanged, so no registered app stops working.
+- `Authorization` header passed to PHP (checked with local Apache 2.4 + FastCGI, not DreamHost).
+  `jwks.json` answers 503 on a fault. No new migration.
+- **Owner check at deployment:** apps registered earlier keep their user IDs. This read-only query
+  lists any that already share them across owners, counting an app with no stored sector by its own
+  `client:<id>` (expected: no rows):
+  `SELECT sector, COUNT(DISTINCT owner) owners FROM (SELECT CAST(COALESCE(NULLIF(sectorIdentifier,''),
+  CONCAT('client:', clientIdentifier)) AS BINARY) sector, COALESCE(partnerID,0) owner FROM
+  tblOAuthClients WHERE subjectType = 'pairwise') c GROUP BY sector HAVING owners > 1;`
+  Apps with `subjectType <> 'pairwise'` all receive the plain user number; list them separately.
+- Tests on PHP 8.3 + MySQL 8: integration 727, 1 error and 6 failures, all in three older suites
+  (#173): `DsarAdminActionsCallSiteTest` has a broken test method; the JWT endpoint and OIDC gate
+  suites pick random ports 9000-9999 and fail on and off here, with and without these changes.
+  Unit: the same 12 errors as before. Security suite 12 pass. Logout end-to-end: 174 of 174.
 
-For the owner: one sign-out keeps `offline_access` refresh tokens (the standard), and apps only get refresh
-tokens with that scope, so by default a single sign-out revokes none
-(`oidc.logout.revoke_offline_access` changes it). Without PHP `fastcgi_finish_request`, a dead app can hold
-a sign-out page for some seconds: check DreamHost has it.
+## Earlier: app logout (#165, PR #180)
+Checked by a separate agent in four rounds; the last found no real problem. Tested over real HTTP on
+PHP 8.3 + MySQL 8 (`_tests/e2e/app_logout_e2e.py`, 174 checks; needs a certificate naming both
+`rp.test.example` and `internal.test.example`). Guide: `_docs/APP_LOGOUT.md`. **At deployment:** run
+migration 063 and add a 5-minute cron job for `cron/logout-delivery.php`. Not tried: Apache/DreamHost,
+PHP 8.4, a real app, a real SAML app. SAML sign-in does not apply the e-mail confirmation rule yet (#181).
 
-Emergency recovery (#175) built and tested on PHP 8.3 + MySQL 8 (`/recover`, `_docs/BREAK_GLASS_RECOVERY.md`,
-migration 062). Waiting for: an independent review; a try on Apache/DreamHost. #175 not yet updated.
+"Remember me" (owner's choice): a change of network, browser language, accepted encodings or User-Agent
+ends a sign-in and tells the apps, unless a valid "remember me" cookie for that session is present.
+
+For the owner: by default a single sign-out revokes no `offline_access` refresh token (the standard);
+`oidc.logout.revoke_offline_access` changes that. Without PHP `fastcgi_finish_request`, a dead app can hold
+the sign-out page for some seconds: check DreamHost has it.
+
+Emergency recovery (#175, PR #177) is in `alpha` and checked; run migration 062. Not yet tried on DreamHost.
 
 ## Next steps (tracked in #162)
 | # | Task |
 |---|---|
-| 1 | Review the emergency recovery, global admins only (#175) |
-| 2 | Review app logout (#165), then the iHymns client library and guide |
+| 1 | iHymns client library and setup guide |
+| 2 | Partner invitations: send, withdraw, remove, dashboard (#179); Apple sign-in (#178) |
 | 3 | Age rule (#170), privacy work (#81, #101), secrets cleanup (#171) |
 | 4 | Admin page faults (#172), tests (#173), MariaDB decision (#174) |
 | 5 | #136 instruction-file audit, #137 polish audit |
@@ -59,6 +81,6 @@ database updates page (PR #176), emergency recovery (#175, PR #177; run migratio
 
 ## Open questions
 - Apple sign-in posts back from Apple's site, without our session cookie, so its state check cannot pass
-  (read from the code, not tried; older than app logout). Needs its own fix before Apple sign-in is enabled.
+  (read from the code, not tried against Apple): #178, needed before Apple sign-in is enabled.
 - The 5 October request ended "Also find …" (#136): what should it have said?
 - Data controller (with a lawyer). Support MariaDB (#174)?

@@ -33,3 +33,6 @@ and the other should be updated).
   Simple expiry sends nothing. Own sign-out links must use `SecurityUtils::logoutUrl()`.
 - One sign-out keeps `offline_access` refresh tokens (setting `oidc.logout.revoke_offline_access`).
 - Front-channel logout is not offered (third-party cookie blocking makes it unreliable).
+
+## Sign-in decisions (owner, 2026-12-24)
+See `.claude/STANDING_RULES.md` rules 14 and 15 (consent on phone apps; local accounts stay).

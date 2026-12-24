@@ -897,8 +897,10 @@ class TokenServiceTest extends DatabaseTestCase
     {
         $userID = $this->createUser();
 
-        $clientA = $this->createClient(['subjectType' => 'public']);
-        $clientB = $this->createClient(['subjectType' => 'public']);
+        $admin = $this->createUser();
+        \Database::query("UPDATE tblUsers SET isSuperAdmin = 1, accountStatus = 'active' WHERE userID = ?", [$admin], 'i');
+        $clientA = $this->createClient(['subjectType' => 'public', 'createdBy' => $admin]);
+        $clientB = $this->createClient(['subjectType' => 'public', 'createdBy' => $admin]);
 
         $pairA = \TokenService::issueForClient($userID, $clientA['clientID'], $clientA['clientIdentifier'], ['openid']);
         $pairB = \TokenService::issueForClient($userID, $clientB['clientID'], $clientB['clientIdentifier'], ['openid']);
@@ -936,23 +938,16 @@ class TokenServiceTest extends DatabaseTestCase
     /**
      * 🟢 Regression guard: the DEFAULT ('pairwise') subjectType is UNAFFECTED
      * by the B-062 composite-key change — two pairwise clients in DIFFERENT
-     * sectors already computed DIFFERENT subjectHash values (sector-scoped:
-     * sha256(sectorIdentifier|userID|salt)), so they get separate rows
-     * regardless of which UNIQUE key is in force. Explicit distinct
-     * `sectorIdentifier` opts are supplied here — createClient()'s default
-     * fixture redirect_uri host would otherwise be IDENTICAL for both
-     * clients, which (correctly, per OIDC pairwise semantics — same sector
-     * means same sub BY DESIGN) would make them share a sub too, defeating
-     * the point of this specific "must differ" assertion. This reasserts
-     * that migration 035 did not regress the (already-passing,
-     * already-covered-elsewhere) pairwise path.
+     * sectors already compute DIFFERENT subjectHash values (sector-scoped:
+     * sha256(sector|userID|salt)), so they get separate rows regardless of
+     * which UNIQUE key is in force. Each new client has its own sector.
      */
     public function testTwoPairwiseSubjectClientsForSameUserStillGetSeparateSubjectRowsAndDistinctSubs(): void
     {
         $userID = $this->createUser();
 
-        $clientA = $this->createClient(['sectorIdentifier' => 'sector-a.example.com']); // default subjectType = 'pairwise'
-        $clientB = $this->createClient(['sectorIdentifier' => 'sector-b.example.com']);
+        $clientA = $this->createClient(); // default subjectType = 'pairwise'
+        $clientB = $this->createClient();
 
         $pairA = \TokenService::issueForClient($userID, $clientA['clientID'], $clientA['clientIdentifier'], ['openid']);
         $pairB = \TokenService::issueForClient($userID, $clientB['clientID'], $clientB['clientIdentifier'], ['openid']);

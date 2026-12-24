@@ -9,6 +9,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Ready for the first app
+- Where a confirmed e-mail address is required to sign in, an unconfirmed
+  account can no longer get into an app over OpenID Connect; it is sent to confirm first. SAML (off by default) does not yet apply this rule (#181).
+- An app returning to an IP address, a single-word host or an odd spelling of
+  one is treated like a phone app: it shows the Continue page.
+- Odd values in the sign-in provider's return address no longer cause an error
+  page, and an empty display name is passed over.
+- "Same app as..." when a SIGNula administrator registers an app: a web client
+  and a phone client then give a person the same user ID. It cannot be changed
+  afterwards.
+- A partner administrator can no longer choose a sector or the "public" user
+  ID type, and no sector can be typed by anyone. A new app has user IDs of its
+  own; before, partner apps with the same redirect host shared them. Apps
+  already registered keep the user IDs they give.
+- Phone and desktop apps (those that come back through their own scheme or a
+  loopback address) no longer sign a person in without a tap, first-party or
+  not: SIGNula asks "Continue to (app) as (name)?", with a way to use another
+  account. Websites are unchanged.
+- Signing in part way through an app's request now goes back to the app after
+  social sign-in, a new account and its confirmation e-mail, and MFA. Passkey
+  and e-mailed sign-in links still go to the dashboard.
+- The `Authorization` header now reaches PHP on `/oauth/*` behind Apache and
+  FastCGI (as on DreamHost), so app secrets and access tokens sent there work.
+- `/.well-known/jwks.json` answers 503, not an empty list, when the keys cannot
+  be read.
+
 ### App logout (#165)
 - Apps can sign a person out of SIGNula (`/oauth/logout`, OpenID Connect
   RP-Initiated Logout) and are told when somebody signs out (Back-Channel

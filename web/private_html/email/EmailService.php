@@ -195,14 +195,16 @@ class EmailService
      * @param string $email Recipient email
      * @param string $token Verification token
      * @param string $code Verification code
+     * @param string $returnTo Same-site path to go on to after signing in, or ''
      * @return bool Success status
      */
-    public static function sendVerificationEmail(string $email, string $token, string $code): bool
+    public static function sendVerificationEmail(string $email, string $token, string $code, string $returnTo = ''): bool
     {
         $baseURL = getSetting('url.base', 'https://SIGNula.id');
         // 🔐 #27: URL-encode the token so reserved characters can't break the
         //    query string or be reinterpreted as extra parameters.
-        $verificationURL = "{$baseURL}/verify-email?token=" . rawurlencode($token);
+        $verificationURL = "{$baseURL}/verify-email?token=" . rawurlencode($token)
+            . ($returnTo !== '' ? '&redirect=' . rawurlencode($returnTo) : '');
 
         $variables = [
             'displayName' => 'User',

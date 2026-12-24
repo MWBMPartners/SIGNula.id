@@ -24,6 +24,8 @@
  *
  * Caching: JWKS changes only on key rotation, so it is safely cacheable
  * (`Cache-Control: public, max-age=3600`). Verifiers refetch on an unknown kid.
+ * An internal fault answers 503 and is never cached: an empty list would tell
+ * verifiers there are no keys.
  * No authentication — the whole point is public verifiability.
  *
  * PHP Version: 8.3+ (developed/tested on 8.4).
@@ -56,9 +58,9 @@ if (!is_file($configPath)) {
 
 require_once $configPath;
 
-// 📤 Always JSON, and cacheable (JWKS only changes on key rotation).
+// 📤 Always JSON; only a good answer is cacheable (below).
 header('Content-Type: application/json; charset=utf-8');
-header('Cache-Control: public, max-age=3600');
+header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');
 
 // 🔎 Only GET (and HEAD) make sense for a public key document.
@@ -116,13 +118,13 @@ try {
     }
 
     http_response_code(200);
+    header('Cache-Control: public, max-age=3600');
     // HEAD requests get headers only (no body) — but echoing is harmless as PHP
     // discards the body for HEAD; we keep it simple and always emit.
     echo json_encode(['keys' => $safeKeys], JSON_UNESCAPED_SLASHES);
     exit;
 } catch (Throwable $e) {
-    // 🔇 Never leak internals. Log server-side; return an empty-but-valid set so
-    //    a transient failure does not hand attackers a stack trace.
+    // 🔇 Never leak internals. Log server-side and say "try again".
     if (class_exists('ErrorLogger')) {
         try {
             ErrorLogger::log($e);
@@ -133,7 +135,9 @@ try {
         error_log('JWKS endpoint error: ' . $e->getMessage());
     }
 
-    http_response_code(200);
-    echo json_encode(['keys' => []], JSON_UNESCAPED_SLASHES);
+    http_response_code(503);
+    header('Cache-Control: no-store');
+    header('Retry-After: 60');
+    echo json_encode(['error' => 'temporarily_unavailable']);
     exit;
 }

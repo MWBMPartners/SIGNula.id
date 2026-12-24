@@ -20,6 +20,10 @@ $success = false;
 $error = null;
 $message = null;
 
+// 🔙 Carried in the link from a sign-up that began at an app; this site only
+$returnTo = sanitizeRedirectUrl($_GET['redirect'] ?? null, '');
+$returnQuery = $returnTo !== '' ? '?redirect=' . urlencode($returnTo) : '';
+
 // Get token from URL
 $token = $_GET['token'] ?? '';
 
@@ -143,7 +147,7 @@ $pageTitle = 'Email Verification - SIGNula';
                 </div>
 
                 <div class="text-center">
-                    <a href="/login" class="btn btn-primary btn-lg btn-block">
+                    <a href="/login<?php echo htmlspecialchars($returnQuery, ENT_QUOTES, 'UTF-8'); ?>" class="btn btn-primary btn-lg btn-block">
                         <i class="fas fa-sign-in-alt"></i> Sign In Now
                     </a>
                 </div>
@@ -155,10 +159,10 @@ $pageTitle = 'Email Verification - SIGNula';
                 </div>
 
                 <div class="text-center">
-                    <a href="/resend-verification" class="btn btn-primary btn-block mb-3">
+                    <a href="/resend-verification<?php echo htmlspecialchars($returnQuery, ENT_QUOTES, 'UTF-8'); ?>" class="btn btn-primary btn-block mb-3">
                         <i class="fas fa-envelope"></i> Resend Verification Email
                     </a>
-                    <a href="/login" class="btn btn-secondary btn-block">
+                    <a href="/login<?php echo htmlspecialchars($returnQuery, ENT_QUOTES, 'UTF-8'); ?>" class="btn btn-secondary btn-block">
                         <i class="fas fa-sign-in-alt"></i> Back to Login
                     </a>
                 </div>

@@ -191,6 +191,12 @@ if ($purpose === 'email') {
         // 🔗 Generate authorization URL
         $authUrl = $oauth->getAuthorizationUrl();
 
+        // 🔙 Keep where to go back to with the state, for the callback
+        $returnTo = sanitizeRedirectUrl($_GET['redirect'] ?? null, '');
+        if ($returnTo !== '') {
+            $_SESSION['oauth_state']['returnTo'] = $returnTo;
+        }
+
         // 📝 Log activity (only if user is authenticated)
         if ($userID) {
             ActivityLogger::log($userID, 'oauth_initiated', 'auth', 'info',

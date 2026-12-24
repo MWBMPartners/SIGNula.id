@@ -207,12 +207,14 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                                 always included. Tick <code>profile</code> /
                                 <code>email</code> / <code>offline_access</code>
                                 (issues a refresh token) as needed.</li>
-                            <li><strong>Advanced &rarr; Subject type</strong> &mdash;
-                                leave on <code>pairwise</code> (the default and
-                                recommended setting): your app receives a stable,
-                                per-app opaque user identifier that cannot be
-                                correlated with the same user's identifier at a
-                                <em>different</em> RP.</li>
+                            <li><strong>User IDs</strong> &mdash; your app receives a
+                                stable, per-app opaque user identifier
+                                (<code>pairwise</code>) that cannot be correlated with
+                                the same user's identifier at a <em>different</em> app.
+                                If one product has two registrations (a website and a
+                                phone app, say), ask us to join them <strong>before you
+                                register the second</strong>, so both get the same
+                                identifiers; this cannot be changed afterwards.</li>
                         </ul>
                     </li>
                     <li>Submit the form. Your <code>client_id</code> and (for
@@ -275,10 +277,17 @@ const nonce = base64url(crypto.getRandomValues(new Uint8Array(16)));
   &code_challenge_method=S256
   &nonce=NONCE_FROM_STEP_1</code></pre>
                 <p>
-                    The user is shown a SIGNula consent screen (skipped
-                    automatically on a repeat sign-in with an already-covering,
-                    non-revoked consent, unless you add <code>&amp;prompt=consent</code>
-                    to force it). On <strong>Allow</strong>, SIGNula issues a
+                    The user is shown a SIGNula consent screen. A website (an
+                    <code>https</code> return address on a domain name) skips it
+                    on a repeat sign-in with an already-covering, non-revoked
+                    consent, unless you add <code>&amp;prompt=consent</code> to
+                    force it. A phone or desktop app (its own scheme or a
+                    loopback address), or a return address using an IP address,
+                    is never signed in without a press: the user sees at least a
+                    one-tap &ldquo;Continue&rdquo; page every time. Where SIGNula
+                    requires a confirmed e-mail address to sign in, an
+                    unconfirmed user is asked to confirm it first. On
+                    <strong>Allow</strong> (or Continue), SIGNula issues a
                     single-use authorization code and redirects back to your
                     <code>redirect_uri</code>:
                 </p>

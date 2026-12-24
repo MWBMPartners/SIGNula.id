@@ -15,9 +15,14 @@
 // 🚀 Bootstrap the application
 require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_SEPARATOR . 'config.php';
 
+// 🔙 Where to go back to afterwards (an app's authorisation request, say):
+//    a path on this site or nothing
+$returnTo = sanitizeRedirectUrl($_GET['redirect'] ?? null, '');
+$returnQuery = $returnTo !== '' ? '?redirect=' . urlencode($returnTo) : '';
+
 // 🔄 Redirect if already logged in
 if (Auth::isAuthenticated()) {
-    redirect('/dashboard');
+    redirect($returnTo !== '' ? $returnTo : '/dashboard');
 }
 
 // 📝 Handle form submission
@@ -95,7 +100,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $result = Auth::register($email, $username, $password, [
                             'firstName' => $firstName,
                             'lastName' => $lastName,
-                            'displayName' => trim($firstName . ' ' . $lastName) ?: $username
+                            'displayName' => trim($firstName . ' ' . $lastName) ?: $username,
+                            'returnTo' => $returnTo
                         ]);
 
                         if ($result['success']) {
@@ -128,7 +134,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $result = Auth::register($email, $username, $password, [
                     'firstName' => $firstName,
                     'lastName' => $lastName,
-                    'displayName' => trim($firstName . ' ' . $lastName) ?: $username
+                    'displayName' => trim($firstName . ' ' . $lastName) ?: $username,
+                    'returnTo' => $returnTo
                 ]);
 
                 if ($result['success']) {
@@ -203,7 +210,7 @@ $pageTitle = 'Create Account - SIGNula';
                     <i class="fas fa-check-circle"></i>
                     <span><?php echo htmlspecialchars($success); ?></span>
                     <div class="mt-3">
-                        <a href="/login" class="btn btn-success">
+                        <a href="/login<?php echo htmlspecialchars($returnQuery, ENT_QUOTES, 'UTF-8'); ?>" class="btn btn-success">
                             <i class="fas fa-sign-in-alt"></i> Go to Login
                         </a>
                     </div>
@@ -211,7 +218,7 @@ $pageTitle = 'Create Account - SIGNula';
             <?php else: ?>
 
             <!-- 📝 Registration Form -->
-            <form method="POST" action="/register" id="registerForm">
+            <form method="POST" action="/register<?php echo htmlspecialchars($returnQuery, ENT_QUOTES, 'UTF-8'); ?>" id="registerForm">
                 <!-- 🛡️ CSRF Token -->
                 <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken); ?>">
 
@@ -426,7 +433,7 @@ $pageTitle = 'Create Account - SIGNula';
             <!-- 🔗 OAuth Registration Buttons -->
             <div class="oauth-buttons" style="display: flex; flex-direction: column; gap: 0.75rem;">
                 <!-- Google Sign Up -->
-                <a href="/oauth/authorize?provider=google&amp;purpose=signin" class="oauth-btn oauth-btn-google" style="display: flex; align-items: center; justify-content: center; padding: 0.75rem 1rem; border: 1px solid #ddd; border-radius: 0.5rem; text-decoration: none; font-weight: 500; transition: all 0.2s; background: white; color: #333;">
+                <a href="/oauth/authorize?provider=google&amp;purpose=signin<?php echo $returnTo !== '' ? '&amp;redirect=' . urlencode($returnTo) : ''; ?>" class="oauth-btn oauth-btn-google" style="display: flex; align-items: center; justify-content: center; padding: 0.75rem 1rem; border: 1px solid #ddd; border-radius: 0.5rem; text-decoration: none; font-weight: 500; transition: all 0.2s; background: white; color: #333;">
                     <svg style="width: 20px; height: 20px; margin-right: 0.75rem;" viewBox="0 0 24 24">
                         <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
                         <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
@@ -437,7 +444,7 @@ $pageTitle = 'Create Account - SIGNula';
                 </a>
 
                 <!-- Microsoft Sign Up -->
-                <a href="/oauth/authorize?provider=microsoft&amp;purpose=signin" class="oauth-btn oauth-btn-microsoft" style="display: flex; align-items: center; justify-content: center; padding: 0.75rem 1rem; border: 1px solid #ddd; border-radius: 0.5rem; text-decoration: none; font-weight: 500; transition: all 0.2s; background: white; color: #333;">
+                <a href="/oauth/authorize?provider=microsoft&amp;purpose=signin<?php echo $returnTo !== '' ? '&amp;redirect=' . urlencode($returnTo) : ''; ?>" class="oauth-btn oauth-btn-microsoft" style="display: flex; align-items: center; justify-content: center; padding: 0.75rem 1rem; border: 1px solid #ddd; border-radius: 0.5rem; text-decoration: none; font-weight: 500; transition: all 0.2s; background: white; color: #333;">
                     <svg style="width: 20px; height: 20px; margin-right: 0.75rem;" viewBox="0 0 23 23">
                         <path fill="#f35325" d="M1 1h10v10H1z"/>
                         <path fill="#81bc06" d="M12 1h10v10H12z"/>
@@ -448,13 +455,13 @@ $pageTitle = 'Create Account - SIGNula';
                 </a>
 
                 <!-- Apple Sign Up -->
-                <a href="/oauth/authorize?provider=apple&amp;purpose=signin" class="oauth-btn oauth-btn-apple" style="display: flex; align-items: center; justify-content: center; padding: 0.75rem 1rem; border: 1px solid #000; border-radius: 0.5rem; text-decoration: none; font-weight: 500; transition: all 0.2s; background: #000; color: white;">
+                <a href="/oauth/authorize?provider=apple&amp;purpose=signin<?php echo $returnTo !== '' ? '&amp;redirect=' . urlencode($returnTo) : ''; ?>" class="oauth-btn oauth-btn-apple" style="display: flex; align-items: center; justify-content: center; padding: 0.75rem 1rem; border: 1px solid #000; border-radius: 0.5rem; text-decoration: none; font-weight: 500; transition: all 0.2s; background: #000; color: white;">
                     <i class="fab fa-apple" style="font-size: 20px; margin-right: 0.75rem;"></i>
                     Sign up with Apple
                 </a>
 
                 <!-- Facebook Sign Up -->
-                <a href="/oauth/authorize?provider=facebook&amp;purpose=signin" class="oauth-btn oauth-btn-facebook" style="display: flex; align-items: center; justify-content: center; padding: 0.75rem 1rem; border: 1px solid #1877f2; border-radius: 0.5rem; text-decoration: none; font-weight: 500; transition: all 0.2s; background: #1877f2; color: white;">
+                <a href="/oauth/authorize?provider=facebook&amp;purpose=signin<?php echo $returnTo !== '' ? '&amp;redirect=' . urlencode($returnTo) : ''; ?>" class="oauth-btn oauth-btn-facebook" style="display: flex; align-items: center; justify-content: center; padding: 0.75rem 1rem; border: 1px solid #1877f2; border-radius: 0.5rem; text-decoration: none; font-weight: 500; transition: all 0.2s; background: #1877f2; color: white;">
                     <i class="fab fa-facebook" style="font-size: 20px; margin-right: 0.75rem;"></i>
                     Sign up with Facebook
                 </a>
@@ -489,7 +496,7 @@ $pageTitle = 'Create Account - SIGNula';
         <!-- 📝 Sign In Link -->
         <div class="text-center" style="color: white;">
             Already have an account?
-            <a href="/login" style="color: white; font-weight: 600;">
+            <a href="/login<?php echo htmlspecialchars($returnQuery, ENT_QUOTES, 'UTF-8'); ?>" style="color: white; font-weight: 600;">
                 Sign in <i class="fas fa-arrow-right"></i>
             </a>
         </div>

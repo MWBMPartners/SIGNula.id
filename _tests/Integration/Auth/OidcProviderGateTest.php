@@ -203,6 +203,7 @@ class OidcProviderGateTest extends DatabaseTestCase
                     'DB_USER'        => $dbUser,
                     'DB_PASS'        => $dbPass,
                     'DB_NAME'        => $dbName,
+                    'DB_PORT'        => getenv('DB_PORT') ?: '3306',
                     'ENVIRONMENT'    => 'testing',
                     'ENCRYPTION_KEY' => getenv('ENCRYPTION_KEY') ?: 'test-encryption-key-32-chars-xx',
                     'PATH'           => getenv('PATH') ?: '/usr/bin:/bin:/usr/local/bin',
