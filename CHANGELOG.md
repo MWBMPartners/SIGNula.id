@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and e-mailed sign-in links still go to the dashboard.
 - The `Authorization` header now reaches PHP on `/oauth/*` behind Apache and
   FastCGI (as on DreamHost), so app secrets and access tokens sent there work.
+- `/.well-known/jwks.json` answers 503, not an empty list, when the keys cannot
+  be read.
 
 ### App logout (#165)
 - Apps can sign a person out of SIGNula (`/oauth/logout`, OpenID Connect

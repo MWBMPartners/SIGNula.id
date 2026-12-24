@@ -38,9 +38,9 @@
 # 3️⃣ Serve index.php for the bare directory URL.
 DirectoryIndex index.php
 
-# 4️⃣ Public key material is JSON and cacheable; never framed.
+# 4️⃣ Public key material is JSON; never framed. index.php sets Cache-Control,
+#    so that a failure is not cached.
 <IfModule mod_headers.c>
     Header always set Content-Type "application/json; charset=utf-8"
     Header always set X-Content-Type-Options "nosniff"
-    Header always set Cache-Control "public, max-age=3600"
 </IfModule>

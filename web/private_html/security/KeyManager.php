@@ -420,13 +420,15 @@ class KeyManager
      * consumed by the /.well-known/jwks.json endpoint (Stage 4) and by G-001
      * relying parties. Pure read — no private material ever appears here.
      *
+     * @throws RuntimeException When keys are stored but none is usable
      * @return array{keys:array<int,array<string,string>>}
      */
     public static function getJwks(): array
     {
         $keys = [];
+        $stored = self::listPublicKidKeys();
 
-        foreach (self::listPublicKidKeys() as $settingKey) {
+        foreach ($stored as $settingKey) {
             $jwkJson = self::readSetting($settingKey);
             if ($jwkJson === null || $jwkJson === '') {
                 continue;
@@ -446,6 +448,11 @@ class KeyManager
                     'e'   => (string) $jwk['e'],
                 ];
             }
+        }
+
+        // Keys are stored but none can be read: a fault, not "no keys"
+        if ($stored !== [] && $keys === []) {
+            throw new RuntimeException('No usable public signing key');
         }
 
         return ['keys' => $keys];

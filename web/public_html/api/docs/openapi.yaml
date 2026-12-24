@@ -4261,6 +4261,16 @@ paths:
                     kid: "202607-1a2b3c4d5e6f"
                     n: "0vx7agoebGcQSuuPiLJXZp..."
                     e: "AQAB"
+        "503":
+          description: The keys could not be read. Not cacheable; try again and keep any copy already held.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: temporarily_unavailable
         "405":
           description: Method not allowed (only GET and HEAD are accepted)
           content:
