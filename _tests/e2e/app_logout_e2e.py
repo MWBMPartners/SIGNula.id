@@ -693,6 +693,20 @@ for name, headers in [('same-origin', {'Sec-Fetch-Site': 'same-origin', 'Origin'
     r = posted(headers, '/login')
     check('a %s POST without a cookie still gets a session' % name, 'SIGNULA_SESSION' in r.headers.get('Set-Cookie', ''), r.headers.get('Set-Cookie'))
 
+# ------------------------------------------- the header and the form token
+def session_file(s):
+    return os.path.join(php('echo session_save_path();').strip() or '/var/lib/php/sessions', 'sess_' + s.cookies['SIGNULA_SESSION'])
+form_token = next(f for f in Forms(s.get(B + '/settings/security').text).forms if f.get('action') == 'change_password')['csrf_token']
+data = open(session_file(s)).read()
+data = re.sub(r'csrf_token_time\|i:(\d+);', lambda m: 'csrf_token_time|i:%d;' % (int(m.group(1)) - 2400), data)
+open(session_file(s), 'w').write(data)
+for page in ['/', '/dashboard', '/settings', '/settings/activity', '/settings/notifications']:  # pages that make no form token themselves
+    s.get(B + page)
+data = open(session_file(s)).read()
+check('pages that only show the sign-out link leave an older form token alone', form_token in data, data[-400:])
+r = s.post(B + '/logout', data={'csrf_token': form_token}, allow_redirects=False)
+check('the form token is not the sign-out token', asked_first(r) and signed_in(s), r.status_code)
+
 # ------------------------------------------- a late message with no older sid
 email, uid, s, t, sid, sub_ = signed_in_user('nosid')
 rp_mode[0] = 'error'

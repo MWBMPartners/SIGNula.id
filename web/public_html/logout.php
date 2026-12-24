@@ -8,7 +8,7 @@
  * PHP Version: 8.3+
  *
  * Signing out also ends the person's sessions in connected apps, so another
- * website must not be able to do it: a request is obeyed only with our form
+ * website must not be able to do it: a request is obeyed only with our sign-out
  * token (SecurityUtils::logoutUrl() puts it on the site's own links). Anything
  * else is asked to confirm.
  *
@@ -43,7 +43,7 @@ if (Auth::getCurrentUserID() === null && empty($_SESSION['user_id'])) {
     redirect($redirect);
 }
 
-if ($token !== '' && SecurityUtils::verifyCSRFToken($token)) {
+if (SecurityUtils::verifyLogoutToken($token)) {
     // 🔐 Logout user
     Auth::logout();
     redirect($redirect);
@@ -55,7 +55,7 @@ $e = static fn (string $value): string => htmlspecialchars($value, ENT_QUOTES, '
 $user = Auth::getCurrentUser();
 logoutPage('Sign out of SIGNula?', '<p>You are signed in as <strong>' . $e((string) ($user['email'] ?? '')) . '</strong>.</p>'
     . '<form method="POST" action="/logout">'
-    . '<input type="hidden" name="csrf_token" value="' . $e(SecurityUtils::generateCSRFToken()) . '">'
+    . '<input type="hidden" name="csrf_token" value="' . $e(SecurityUtils::logoutToken()) . '">'
     . '<input type="hidden" name="redirect" value="' . $e($redirect) . '">'
     . '<div class="d-flex" style="gap: 0.75rem;">'
     . '<a class="btn btn-secondary btn-block" href="/dashboard" style="min-height: 44px;">Stay signed in</a>'

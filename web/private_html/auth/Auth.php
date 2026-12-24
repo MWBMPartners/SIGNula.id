@@ -634,6 +634,7 @@ class Auth
             $_SESSION['userID'] = $userID;
             $_SESSION['session_id'] = $sessionID;
             $_SESSION['session_token'] = $sessionToken;
+            unset($_SESSION['logout_token']); // a new sign-in gets its own
 
             // 🍪 Set cookie for remember me
             if ($rememberMe) {
