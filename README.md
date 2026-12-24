@@ -415,10 +415,10 @@ UPDATE tblSettings SET settingValue = '1' WHERE settingKey = 'auth.passwordless.
    updates**.
 
 If you loaded database files by hand in the past, mark those as already applied
-on that page first. If your installation is so old that sign-in fails after the
-upload, open the same address: it asks you to create
-`web/_private/database-update-code.txt` with a random code of at least 32
-characters (this shows the server is yours). Delete the file when you are done.
+on that page first. If the database is too old for anyone to sign in after the
+upload, import the migration files it is missing from `_database/migrations/`,
+in number order, with your hosting panel (for example phpMyAdmin), then use the
+page and mark them as already applied.
 
 ### Step 6: Initial Settings
 
