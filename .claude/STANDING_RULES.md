@@ -113,9 +113,18 @@ Commit (and push) as soon as each block of work or task is done.
 An app is first-party when it is one of the owner's own projects on GitHub: the owner's
 account, and the organisations **MeedyaSuite**, **MWBMPartners**, **Skriptey** and
 **SmartyTeky**. Class every integration as first-party or third-party as it is built.
-First-party apps **skip the consent screen** (still listed under the person's connected apps).
+First-party **websites** (https return addresses) **skip the consent screen** (still listed
+under the person's connected apps). A phone or desktop app (a custom scheme or loopback return
+address) does **not** skip it, even when first-party: the person gets a one-tap
+"Continue to <app> as <name>?" page with a way to switch account
+(owner decision, 2026-12-24).
 In the software, an app is first-party only when a SIGNula administrator marks it so
 (`isFirstParty`); it is never worked out from anything the app says about itself.
+
+### 15. 🔑 SIGNula.id is an extra way to sign in, not a replacement *(owner decision, 2026-12-24)*
+Every service that uses SIGNula.id keeps its own local accounts, and people who have one
+can carry on using it. SIGNula.id is added as a single sign-on option. This applies to all
+services, first-party and third-party.
 
 ---
 

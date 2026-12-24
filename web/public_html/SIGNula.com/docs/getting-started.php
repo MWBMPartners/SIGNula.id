@@ -29,7 +29,7 @@ Fill in your details and verify your email</code></pre>
                 </ol>
                 
                 <h2 class="h3 mt-5 mb-3">3. Make Your First API Call</h2>
-                <p>Send people to SIGNula to sign in; your app never handles their password.
+                <p>Send people to SIGNula to sign in; your app never handles their SIGNula password. If your app has its own accounts, keep them: SIGNula is an extra way to sign in.
                    See <a href="/docs/signin-with-signula">Sign in with SIGNula</a>.</p>
                 
                 <h2 class="h3 mt-5 mb-3">Next Steps</h2>
