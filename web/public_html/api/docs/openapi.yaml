@@ -4316,7 +4316,9 @@ paths:
         then required. `scope` must include `openid`.
 
         **Unauthenticated caller:** redirected to `/login?redirect=...` and
-        returned here after sign-in (MFA included).
+        returned here after sign-in by password, social sign-in or a new
+        account (MFA and e-mail confirmation included). Passkey and e-mailed-link
+        sign-in go to the dashboard instead.
       security: []
       parameters:
         - name: client_id

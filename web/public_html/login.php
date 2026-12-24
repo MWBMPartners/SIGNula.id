@@ -15,6 +15,11 @@
 // 🚀 Bootstrap the application
 require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_SEPARATOR . 'config.php';
 
+// 🔙 Where to go back to afterwards (an app's authorisation request, say):
+//    a path on this site or nothing
+$returnTo = sanitizeRedirectUrl($_GET['redirect'] ?? null, '');
+$returnQuery = $returnTo !== '' ? '?redirect=' . urlencode($returnTo) : '';
+
 // 🔄 Redirect if already logged in
 if (Auth::isAuthenticated()) {
     $redirectTo = sanitizeRedirectUrl($_GET['redirect'] ?? '/dashboard');
@@ -69,7 +74,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 // Successful login - check if email verification is required
                 if (Auth::requiresEmailVerification()) {
                     // Redirect to verification required page
-                    redirect('/verify-required?just_logged_in=1');
+                    redirect('/verify-required?just_logged_in=1'
+                        . ($returnTo !== '' ? '&redirect=' . urlencode($returnTo) : ''));
                 } else {
                     // Successful login with verified email
                     $redirectTo = sanitizeRedirectUrl($_GET['redirect'] ?? '/dashboard');
@@ -172,7 +178,7 @@ $pageTitle = 'Sign In - SIGNula';
             <?php endif; ?>
 
             <!-- 📝 Login Form -->
-            <form method="POST" action="/login<?php echo is_string($_GET['redirect'] ?? null) ? '?redirect=' . urlencode($_GET['redirect']) : ''; ?>" id="loginForm">
+            <form method="POST" action="/login<?php echo htmlspecialchars($returnQuery, ENT_QUOTES, 'UTF-8'); ?>" id="loginForm">
                 <!-- 🛡️ CSRF Token -->
                 <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken); ?>">
 
@@ -360,7 +366,7 @@ $pageTitle = 'Sign In - SIGNula';
             <?php if (!empty($enabledProviders)): ?>
             <div class="oauth-buttons" style="display: flex; flex-direction: column; gap: 0.75rem;">
                 <?php foreach ($enabledProviders as $providerKey => $provider): ?>
-                    <a href="/oauth/authorize?provider=<?php echo urlencode($providerKey); ?>&amp;purpose=signin"
+                    <a href="/oauth/authorize?provider=<?php echo urlencode($providerKey); ?>&amp;purpose=signin<?php echo $returnTo !== '' ? '&amp;redirect=' . urlencode($returnTo) : ''; ?>"
                        class="oauth-btn oauth-btn-<?php echo htmlspecialchars($providerKey); ?>"
                        style="display: flex; align-items: center; justify-content: center; padding: 0.75rem 1rem; border: 1px solid <?php echo $provider['border']; ?>; border-radius: 0.5rem; text-decoration: none; font-weight: 500; transition: all 0.2s; background: <?php echo $provider['bg']; ?>; color: <?php echo $provider['color']; ?>;">
                         <?php echo $provider['icon']; ?>
@@ -389,7 +395,7 @@ $pageTitle = 'Sign In - SIGNula';
         <!-- 📝 Sign Up Link -->
         <div class="text-center" style="color: white;">
             Don't have an account?
-            <a href="/register<?php echo is_string($_GET['redirect'] ?? null) ? '?redirect=' . urlencode($_GET['redirect']) : ''; ?>" style="color: white; font-weight: 600;">
+            <a href="/register<?php echo htmlspecialchars($returnQuery, ENT_QUOTES, 'UTF-8'); ?>" style="color: white; font-weight: 600;">
                 Sign up now <i class="fas fa-arrow-right"></i>
             </a>
         </div>

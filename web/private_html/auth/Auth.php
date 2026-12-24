@@ -224,7 +224,8 @@ class Auth
             Database::commit();
 
             // 📧 Send verification email
-            EmailService::sendVerificationEmail($email, $verificationToken, $verificationCode);
+            EmailService::sendVerificationEmail($email, $verificationToken, $verificationCode,
+                (string) ($additionalData['returnTo'] ?? ''));
 
             return [
                 'success' => true,
