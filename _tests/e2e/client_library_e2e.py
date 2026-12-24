@@ -1,0 +1,421 @@
+#!/usr/bin/env python3
+"""
+The client library (clients/php) and its example app against a real SIGNula.
+
+Needs, all on a throwaway machine:
+  * a database holding every migration, reachable through the DB_* environment
+    variables, and ENCRYPTION_KEY;
+  * $RP_DIR/cert.pem and key.pem: one certificate naming id.test.example,
+    rp.test.example and internal.test.example;
+  * 93.184.216.34 on the loopback interface (a public-looking address, so the
+    real address checks run), with  93.184.216.34 rp.test.example  and
+    127.0.0.1 id.test.example internal.test.example  in /etc/hosts;
+  * Python "requests".
+It starts both PHP servers itself (ports 8199 and 8200), with TLS in front of
+them, and stops them. It adds users and apps to the database. Never run it on a
+live copy.
+"""
+import base64, hashlib, http.client, json, os, re, secrets, shutil, ssl, subprocess, sys, tempfile, threading, time
+from html.parser import HTMLParser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlencode, urlparse
+import requests
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
+WEB = os.path.join(ROOT, 'web')
+LIB = os.path.join(ROOT, 'clients', 'php', 'SignulaClient.php')
+EXAMPLE = os.path.join(ROOT, 'clients', 'php', 'example')
+RP_DIR = os.environ['RP_DIR']
+CERT, KEY = os.path.join(RP_DIR, 'cert.pem'), os.path.join(RP_DIR, 'key.pem')
+ID = 'https://id.test.example:8446'
+APP = 'https://rp.test.example:8443'
+APP_CB = 'app.example.signin:/callback'
+PASSWORD = 'Correct-Horse-Battery-9!'
+LOCAL_PASSWORD = 'local-app-password-1'
+RUN = secrets.token_hex(3)
+# A proxy from the environment would be used for these made-up names
+for name in ('http_proxy', 'https_proxy', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'all_proxy'):
+    os.environ.pop(name, None)
+
+passed = failed = 0
+def check(name, ok, info=''):
+    global passed, failed
+    if ok: passed += 1; print('ok  ', name)
+    else: failed += 1; print('FAIL', name, str(info)[:600])
+
+# ------------------------------------------------------------------- servers
+work = tempfile.mkdtemp(prefix='signula_client_e2e_')
+processes = []
+
+ROUTER = r"""<?php
+// Stands in for SIGNula's clean-URL rules
+$root = %s;
+$f = $root . rtrim(parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH), '/');
+if (is_dir($f) && is_file($f . '/index.php')) { require $f . '/index.php'; return true; }
+if (is_file($f . '.php')) { require $f . '.php'; return true; }
+return false;
+""" % json.dumps(WEB + '/public_html')
+
+def start_php(port, docroot, router=None, env=None):
+    log = open(os.path.join(work, 'php-%d.log' % port), 'w')
+    command = ['php', '-d', 'curl.cainfo=' + CERT, '-d', 'sendmail_path=/bin/true', '-d', 'display_errors=0',
+               '-d', 'log_errors=1', '-S', '127.0.0.1:%d' % port, '-t', docroot] + ([router] if router else [])
+    processes.append(subprocess.Popen(command, stdout=log, stderr=log, start_new_session=True,
+                                      env=dict(os.environ, PHP_CLI_SERVER_WORKERS='4', **(env or {}))))
+
+class Proxy(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def forward(self):
+        body = self.rfile.read(int(self.headers.get('Content-Length', 0)))
+        upstream = http.client.HTTPConnection('127.0.0.1', self.server.target, timeout=60)
+        upstream.request(self.command, self.path, body=body, headers=dict(self.headers))
+        reply = upstream.getresponse()
+        data = reply.read()
+        self.send_response_only(reply.status)
+        for k, v in reply.getheaders():
+            if k.lower() not in ('connection', 'content-length', 'transfer-encoding'):
+                self.send_header(k, v)
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+    do_GET = do_POST = forward
+
+redirect_hits = []
+class Redirector(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def answer(self):
+        self.rfile.read(int(self.headers.get('Content-Length', 0)))
+        if self.path.startswith('/elsewhere'):
+            redirect_hits.append(self.path); self.send_response(200)
+        else:
+            self.send_response(307); self.send_header('Location', '/elsewhere' + self.path)
+        self.send_header('Content-Length', '0'); self.end_headers()
+    do_GET = do_POST = answer
+
+def serve(host, port, handler, target=None):
+    server = ThreadingHTTPServer((host, port), handler)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(CERT, KEY)
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    server.handle_error = lambda *a: None
+    server.target = target
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+# ------------------------------------------------------------------- helpers
+def php(code, *args):
+    boot = ("$_SERVER['REQUEST_METHOD']='GET';$_SERVER['REMOTE_ADDR']='127.0.0.1';$_SERVER['HTTP_USER_AGENT']='cli';"
+            "require %s;" % json.dumps(WEB + '/_config/config.php'))
+    r = subprocess.run(['php', '-d', 'display_errors=1', '-d', 'curl.cainfo=' + CERT, '-d', 'sendmail_path=/bin/true', '-r',
+                        boot + 'try{' + code + '}catch(Throwable $e){echo "EXCEPTION ", $e; exit(1);}', '--', *map(str, args)],
+                       capture_output=True, text=True)
+    if r.returncode != 0: raise RuntimeError(r.stdout[-1500:] + r.stderr[-800:])
+    return r.stdout.strip().split('\n')[-1]
+
+def library(issuer, code, ca=CERT):
+    """Run the library in its own PHP process; prints what happened"""
+    setup = ("require %s; $c = new SignulaClient(['issuer'=>%s,'clientId'=>'x','redirectUri'=>'https://x.example/cb',"
+             "'cookieSecret'=>str_repeat('k',32),'cacheDir'=>%s,'appClientId'=>'y','appRedirectUris'=>['a.b:/c']]);"
+             % (json.dumps(LIB), json.dumps(issuer), json.dumps(tempfile.mkdtemp(dir=work))))
+    r = subprocess.run(['php', '-d', 'curl.cainfo=' + ca, '-r', setup +
+                        'try {' + code + " echo 'accepted'; } catch (SignulaException $e) { echo $e->errorCode; }"],
+                       capture_output=True, text=True)
+    return r.stdout + r.stderr
+
+class Forms(HTMLParser):
+    def __init__(self, html):
+        super().__init__(); self.forms = []; self.cur = None
+        self.feed(html)
+    def handle_starttag(self, tag, a):
+        a = dict(a)
+        if tag == 'form': self.cur = {}; self.forms.append(self.cur)
+        elif self.cur is not None and tag == 'input' and a.get('name'):
+            if a.get('type') not in ('checkbox', 'radio') or 'checked' in a:
+                self.cur[a['name']] = a.get('value', '')
+
+def browser():
+    s = requests.Session(); s.verify = CERT; s.trust_env = False
+    s.headers['User-Agent'] = 'e2e-browser'
+    return s
+
+def get(s, url, **kw):
+    return s.get(url if '://' in url else APP + url, allow_redirects=False, **kw)
+
+def post(s, path, data, origin=APP):
+    return s.post(APP + path, data=data, headers={'Origin': origin} if origin else {}, allow_redirects=False)
+
+def signula_login(email):
+    php("Database::query('DELETE FROM tblRateLimits'); echo 'ok';")  # many sign-ins from one address
+    s = browser()
+    page = s.get(ID + '/login')
+    form = next(f for f in Forms(page.text).forms if 'password' in f)
+    time.sleep(3.5)  # the sign-in form refuses instant posts
+    form.update(identifier=email, password=PASSWORD)
+    s.post(ID + '/login', data=form, allow_redirects=False)
+    assert 'You are signed in as' in get(s, ID + '/oauth/logout').text, 'SIGNula sign-in failed'
+    return s
+
+def at_signula(s, url):
+    """Follow an authorize address: (where SIGNula sends the browser, page shown first or '')"""
+    r = get(s, url)
+    shown = ''
+    if 'Location' not in r.headers:
+        shown = r.text
+        form = dict(re.findall(r'<input type="hidden" name="([a-z_]+)" value="([^"]*)">', r.text))
+        r = s.post(ID + '/oauth/authorize-idp', data=dict(form, decision='approve'), allow_redirects=False)
+    assert 'Location' in r.headers, (r.status_code, r.text[-800:])
+    return r.headers['Location'], shown
+
+def web_signin(s):
+    r = get(s, '/signula-start.php')
+    back, shown = at_signula(s, r.headers['Location'])
+    return get(s, back), shown, back
+
+def page_of(s):
+    return get(s, '/index.php').text
+
+def b64(data):
+    return base64.urlsafe_b64encode(data).rstrip(b'=').decode()
+
+def phone_authorize(s, nonce=None):
+    """What the phone app does in the system browser: gives what it sends to its server"""
+    verifier, state, nonce = secrets.token_urlsafe(48), secrets.token_urlsafe(24), nonce or secrets.token_urlsafe(24)
+    url = ID + '/oauth/authorize-idp?' + urlencode(dict(
+        response_type='code', client_id=PHONE, redirect_uri=APP_CB, scope='openid profile email',
+        state=state, nonce=nonce, code_challenge=b64(hashlib.sha256(verifier.encode()).digest()),
+        code_challenge_method='S256'))
+    back, shown = at_signula(s, url)
+    query = parse_qs(urlparse(back).query)
+    assert back.startswith(APP_CB + '?') and query['state'] == [state], back
+    return dict(code=query['code'][0], codeVerifier=verifier, nonce=nonce), shown
+
+def api(path, body, token=None, **kw):
+    s = browser()
+    headers = {'Authorization': 'Bearer ' + token} if token else {}
+    return s.post(APP + path, json=body, headers=headers, **kw) if not kw else s.post(APP + path, headers=headers, **kw)
+
+def me(token):
+    return browser().get(APP + '/app-me.php', headers={'Authorization': 'Bearer ' + token})
+
+def claims(token):
+    seg = token.split('.')[1]
+    return json.loads(base64.urlsafe_b64decode(seg + '=' * (-len(seg) % 4)))
+
+def store():
+    with open(os.path.join(work, 'data', 'store.json')) as f:
+        return json.load(f)
+
+# --------------------------------------------------------------------- setup
+def main():
+    global PHONE
+    router = os.path.join(work, 'router.php')
+    open(router, 'w').write(ROUTER)
+    ALICE, BOB, ADMIN = (f'{n}{RUN}@example.test' for n in ('alice', 'bob', 'admin'))
+
+    setup = json.loads(php("""
+    foreach (['oidc.enabled'=>'1','oidc.issuer'=>$argv[1],'jwt.issuer'=>$argv[1],'url.base'=>$argv[1],'site.url'=>$argv[1]] as $k=>$v)
+      Database::query("INSERT INTO tblSettings (settingKey, settingValue, settingType, isSensitive, settingCategory) VALUES (?, ?, 'string', 0, 'oidc') ON DUPLICATE KEY UPDATE settingValue=VALUES(settingValue)", [$k,$v], 'ss');
+    Database::query("DELETE FROM tblRateLimits");
+    try { KeyManager::getActiveKey(); } catch (RuntimeException $e) { KeyManager::generateKey(true); }
+    foreach ([$argv[2], $argv[3], $argv[4]] as $i => $email) {
+      Auth::register($email, strstr($email, '@', true), $argv[5], ['firstName'=>'T','lastName'=>'User']);
+      Database::query("UPDATE tblUsers SET emailVerified=1, accountStatus='active', isSuperAdmin=? WHERE email=?", [$i === 2 ? 1 : 0, $email], 'is');
+    }
+    $admin = (int) Database::fetchOne("SELECT userID FROM tblUsers WHERE email=?", [$argv[4]], 's')['userID'];
+    $scopes = ['openid','profile','email'];
+    $web = OAuthClientManager::registerClient(null, 'Example app ' . $argv[2], 'confidential', [$argv[6] . '/signula-callback.php'], $scopes, ['isFirstParty'=>true]);
+    $phone = OAuthClientManager::registerClient(null, 'Example phone app ' . $argv[2], 'public', [$argv[7]], $scopes, ['isFirstParty'=>true, 'sameAppAs'=>$web['clientID'], 'createdBy'=>$admin]);
+    $errors = [OAuthClientManager::setLogoutSettings($web['clientID'], $argv[6] . '/signula-backchannel.php', [$argv[6] . '/index.php']),
+               OAuthClientManager::setLogoutSettings($phone['clientID'], $argv[6] . '/signula-backchannel.php', ['app.example.signin:/signed-out'])];
+    echo json_encode([$web['clientIdentifier'], $web['clientSecret'], $phone['clientIdentifier'], $errors,
+        password_hash($argv[8], PASSWORD_BCRYPT)]);
+    """, ID, ALICE, BOB, ADMIN, PASSWORD, APP, APP_CB, LOCAL_PASSWORD))
+    web_id, web_secret, PHONE, errors, local_hash = setup
+    assert errors == [None, None], errors
+
+    # The local account for bob is called by bob's SIGNula e-mail address, so an
+    # app that matched on e-mail would be caught.
+    config = dict(baseUrl=APP, dataDir=os.path.join(work, 'data'), library=LIB,
+                  users={'demo': local_hash, BOB: local_hash},
+                  signula=dict(issuer=ID, clientId=web_id, clientSecret=web_secret,
+                               redirectUri=APP + '/signula-callback.php', postLogoutRedirectUri=APP + '/index.php',
+                               cookieSecret=secrets.token_hex(32), cacheDir=os.path.join(work, 'keys'),
+                               appClientId=PHONE, appRedirectUris=[APP_CB],
+                               appPostLogoutRedirectUri='app.example.signin:/signed-out'))
+    with open(os.path.join(work, 'config.json'), 'w') as f: json.dump(config, f)
+    with open(os.path.join(work, 'config.php'), 'w') as f:
+        f.write("<?php return json_decode(file_get_contents(__DIR__ . '/config.json'), true);")
+
+    start_php(8199, WEB + '/public_html', router)
+    start_php(8200, EXAMPLE + '/public', env={'SIGNULA_EXAMPLE_CONFIG': os.path.join(work, 'config.php')})
+    serve('127.0.0.1', 8446, Proxy, 8199)
+    serve('93.184.216.34', 8443, Proxy, 8200)
+    serve('127.0.0.1', 8443, Proxy, 8200)  # what rp.test.example's port means on this machine itself
+    serve('127.0.0.1', 8444, Redirector)
+    time.sleep(1)
+
+    # ------------------------------------------------ no matching by e-mail
+    b = signula_login(BOB)
+    r, shown, _ = web_signin(b)
+    check('first-party website: no consent or Continue screen', shown == '', shown[:300])
+    check('a SIGNula person nobody connected is not signed in, even with a matching name and e-mail',
+          r.status_code == 403 and 'not connected' in r.text and 'Signed in as' not in page_of(b), (r.status_code, r.text[-300:]))
+
+    # --------------------------------------------- connecting, by the owner
+    s = signula_login(ALICE)
+    r = get(s, '/signula-link.php')
+    check('connecting needs a local sign-in first', r.status_code == 303 and r.headers['Location'] == '/')
+    check('local sign-in works on its own',
+          post(s, '/login.php', dict(user='demo', password=LOCAL_PASSWORD)).status_code == 303 and 'your password' in page_of(s))
+    r = post(s, '/signula-link.php', dict(password=LOCAL_PASSWORD), origin='https://evil.example')
+    check('a connect form posted from another site is refused', r.status_code == 403, r.status_code)
+    r = post(s, '/signula-link.php', dict(password='wrong'))
+    check('connecting with a wrong password does not go to SIGNula', r.status_code == 401 and 'Location' not in r.headers)
+    r = post(s, '/signula-link.php', dict(password=LOCAL_PASSWORD))
+    back, _ = at_signula(s, r.headers['Location'])
+    r = get(s, back)
+    check('connect: password, SIGNula, back, connected', r.status_code == 303 and 'with SIGNula.id' in page_of(s), r.text[-400:])
+
+    out = dict(s.cookies)
+    r = post(s, '/logout.php', {})
+    check('signing out of the app only leaves SIGNula signed in',
+          r.headers['Location'] == '/' and 'Signed in as' not in page_of(s) and 'You are signed in as' in get(s, ID + '/oauth/logout').text)
+    r, shown, used = web_signin(s)
+    check('then "Sign in with SIGNula.id" opens the connected account',
+          r.status_code == 303 and 'Signed in as demo' in page_of(s) and shown == '', r.text[-400:])
+    check('the same reply cannot be used twice', get(s, used).status_code == 400)
+
+    # ----------------------------------------------- state and login fixation
+    attacker = signula_login(ALICE)
+    start = get(attacker, '/signula-start.php').headers['Location']
+    theirs, _ = at_signula(attacker, start)
+    victim = browser()
+    r = get(victim, theirs)
+    check("another browser's reply address signs nobody in", r.status_code == 400 and 'Signed in as' not in page_of(victim))
+    get(victim, '/signula-start.php')
+    r = get(victim, theirs)
+    check("...nor when the victim has an attempt of their own under way", r.status_code == 400 and 'Signed in as' not in page_of(victim))
+    check('...and the code was not spent by those tries', get(attacker, theirs).status_code == 303)
+
+    # A second person cannot take over an already connected SIGNula account
+    second = signula_login(ALICE)
+    post(second, '/login.php', dict(user=BOB, password=LOCAL_PASSWORD))
+    back, _ = at_signula(second, post(second, '/signula-link.php', dict(password=LOCAL_PASSWORD)).headers['Location'])
+    check('a SIGNula account already connected elsewhere is refused', get(second, back).status_code == 409)
+
+    # A connect started by one local user is not finished for another
+    swap = signula_login(BOB)
+    post(swap, '/login.php', dict(user='demo', password=LOCAL_PASSWORD))
+    back, _ = at_signula(swap, post(swap, '/signula-link.php', dict(password=LOCAL_PASSWORD)).headers['Location'])
+    post(swap, '/login.php', dict(user=BOB, password=LOCAL_PASSWORD))
+    check('a connect is not finished for a different local user', get(swap, back).status_code == 403
+          and not any('bob' in v for v in store()['links'].values() if v == 'demo'))
+    check('only alice is connected, to demo', list(store()['links'].values()) == ['demo'], store()['links'])
+
+    # ------------------------------------------------------------- phone app
+    phone = signula_login(ALICE)
+    sent, shown = phone_authorize(phone)
+    check('phone app: SIGNula shows the Continue page', 'Continue to Example phone app' in shown, shown[:300])
+    r = api('/signula-app.php', sent)
+    token = r.json().get('token') if r.ok else None
+    check('phone app: its server exchanges the code and finds the same person (grouped apps share the user ID)',
+          r.status_code == 200 and r.json()['user'] == 'demo' and me(token).json() == {'user': 'demo', 'signula': True}, r.text)
+    check('phone app: the same code does not work twice', api('/signula-app.php', sent).status_code == 400)
+    sent, _ = phone_authorize(phone)
+    check('phone app: a wrong nonce is refused', api('/signula-app.php', dict(sent, nonce=secrets.token_urlsafe(24))).status_code == 400)
+    sent, _ = phone_authorize(phone)
+    check('phone app: a wrong verifier is refused', api('/signula-app.php', dict(sent, codeVerifier='x' * 64)).status_code == 400)
+    sent, _ = phone_authorize(phone)
+    r = api('/signula-app.php', None, data=sent)
+    check('phone endpoint refuses a web form', r.status_code == 400 and r.json()['error'] == 'bad_request', r.text)
+    check('...and sets no cookie', 'Set-Cookie' not in api('/signula-app.php', sent).headers)
+
+    bobs = signula_login(BOB)
+    sent, _ = phone_authorize(bobs)
+    r = api('/signula-app.php', sent)
+    check('phone app: an unconnected person is not signed in by name or e-mail',
+          r.status_code == 403 and r.json()['error'] == 'not_connected', r.text)
+    local = api('/app-login.php', dict(user=BOB, password=LOCAL_PASSWORD)).json()['token']
+    sent, _ = phone_authorize(bobs)
+    r = api('/signula-app.php', dict(sent, password='wrong'), token=local)
+    check('phone app: connecting with a wrong password is refused', r.status_code == 401, r.text)
+    r = api('/signula-app.php', dict(sent, password=LOCAL_PASSWORD), token=local)
+    check('phone app: connecting with the password works (the code was still unused)', r.status_code == 200, r.text)
+    bob_token = r.json().get('token', '')
+
+    # ------------------------------------------------- signing out everywhere
+    password_only = browser()
+    post(password_only, '/login.php', dict(user='demo', password=LOCAL_PASSWORD))
+    check('phone and web signed in', me(token).status_code == 200 and 'with SIGNula.id' in page_of(s))
+    r = post(s, '/logout.php', dict(everywhere='1'))
+    out_url = r.headers['Location']
+    r = get(s, out_url)
+    check('the sign-out address is accepted without asking and returns to the app',
+          r.status_code == 303 and r.headers['Location'] == APP + '/index.php', (r.status_code, r.headers.get('Location'), r.text[-300:]))
+    check('signed out of SIGNula', 'You are signed in as' not in get(s, ID + '/oauth/logout').text)
+
+    # The web SIGNula session ended; the phone's is a different one
+    check("the phone's sign-in is untouched", me(token).status_code == 200)
+    url = php("""require $argv[1]; $c = new SignulaClient(json_decode(file_get_contents($argv[2]), true)['signula']);
+                 echo $c->signOutUrl($argv[3], 'z', true);""",
+              LIB, os.path.join(work, 'config.json'),
+              next(x['idToken'] for x in store()['sessions'].values() if claims(x['idToken'] or 'a.e30.b').get('aud') == PHONE
+                   and x['user'] == 'demo'))
+    r = get(phone, url)
+    check('phone sign-out address returns to the app scheme',
+          r.status_code == 303 and r.headers['Location'] == 'app.example.signin:/signed-out?state=z', (r.status_code, r.headers.get('Location'), r.text[-300:]))
+    check('SIGNula told the app (back-channel): the phone token stops working', me(token).status_code == 401, me(token).text)
+    check("another person's phone sign-in is untouched", me(bob_token).status_code == 200)
+    check('a session made with the local password is untouched', 'Signed in as demo' in page_of(password_only))
+
+    # A sign-out with no session id (password reset and the like): all of that person's
+    web2 = signula_login(ALICE)
+    web_signin(web2)
+    check('signed in again', 'with SIGNula.id' in page_of(web2))
+    php("LogoutService::everythingEnded((int) Database::fetchOne('SELECT userID FROM tblUsers WHERE email=?', [$argv[1]], 's')['userID'], 'test'); echo 'ok';", ALICE)
+    # From the command line, delivery is left to the cron job
+    subprocess.run(['php', '-d', 'curl.cainfo=' + CERT, WEB + '/public_html/cron/logout-delivery.php'], check=True, capture_output=True)
+    check('"end everything" reaches the app', 'Signed in as' not in page_of(web2), page_of(web2))
+    check('...but not the password session or the other person',
+          'Signed in as demo' in page_of(password_only) and me(bob_token).status_code == 200 and me(local).status_code == 200)
+
+    r = browser().post(APP + '/signula-backchannel.php', data=dict(logout_token='rubbish'))
+    check('a made-up logout token is answered 400 and ends nothing', r.status_code == 400 and me(bob_token).status_code == 200)
+    r = browser().post(APP + '/signula-backchannel.php', data=dict(logout_token=claims_token()))
+    check('an ID token is not a logout token', r.status_code == 400 and me(bob_token).status_code == 200)
+
+    # ----------------------------------------------------------------- network
+    exchange = "$c->exchangeAppCode('c', str_repeat('v', 43), str_repeat('n', 22));"
+    empty_ca = os.path.join(work, 'other-ca.pem')
+    subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=other',
+                    '-keyout', os.path.join(work, 'other.key'), '-out', empty_ca], check=True, capture_output=True)
+    got = library(ID, exchange, ca=empty_ca)
+    check('an untrusted certificate is refused', got == 'network', got)
+    got = library(ID.replace('id.test.example', '127.0.0.1'), exchange)
+    check('a certificate for another name is refused', got == 'network', got)
+    got = library('https://internal.test.example:8444', exchange)
+    check('a redirect from the token address is not followed', got == 'failed' and redirect_hits == [], (got, redirect_hits))
+    token_for_keys = b64(b'{"alg":"RS256","typ":"logout+jwt","kid":"k"}') + '.' + b64(b'{}') + '.AA'
+    got = library('https://internal.test.example:8444', "$c->validateLogoutToken('%s');" % token_for_keys)
+    check('a redirect from the key address is not followed', got == 'key' and redirect_hits == [], (got, redirect_hits))
+
+    logs = ''.join(open(os.path.join(work, f)).read() for f in os.listdir(work) if f.startswith('php-'))
+    check('no PHP warnings or errors from the example app',
+          not re.search(r'PHP (Warning|Fatal|Notice|Deprecated|Parse).*clients', logs), re.findall(r'PHP .*clients.*', logs)[:3])
+    check('no code or token in what the example app logged',
+          not re.search(r'SIGNula (sign-in|logout|app sign-in): .*(eyJ|[A-Za-z0-9_-]{30})', logs))
+
+def claims_token():
+    return next(x['idToken'] for x in store()['sessions'].values() if x['idToken'])
+
+try:
+    main()
+finally:
+    for p in processes:
+        try: os.killpg(p.pid, 15)
+        except ProcessLookupError: pass
+    if failed or sys.exc_info()[0]:
+        print('server logs kept in', work)
+    else:
+        shutil.rmtree(work, ignore_errors=True)
+print('%d passed, %d failed' % (passed, failed))
+sys.exit(1 if failed else 0)
