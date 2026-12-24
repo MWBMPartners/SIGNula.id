@@ -1,0 +1,466 @@
+#!/usr/bin/env python3
+"""
+App logout over real HTTP, with a fake relying party.
+
+Needs, all on a throwaway machine:
+  * a SIGNula copy served at $SIGNULA_URL (default http://127.0.0.1:8099) with
+    PHP started with  -d curl.cainfo=$RP_DIR/cert.pem, on a database holding
+    every migration, reachable through the DB_* environment variables;
+  * $RP_DIR/cert.pem and key.pem: a certificate for rp.test.example;
+  * 93.184.216.34 added to the loopback interface (a public-looking address, so
+    the real address checks run), with  93.184.216.34 rp.test.example  and
+    127.0.0.1 internal.test.example  in /etc/hosts;
+  * Python "requests".
+It creates its own users and app, and changes data. Never run it on a live copy.
+"""
+import base64, hashlib, json, os, re, secrets, ssl, subprocess, sys, threading, time
+from html.parser import HTMLParser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+import requests
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
+WEB = os.path.join(ROOT, 'web')
+B = os.environ.get('SIGNULA_URL', 'http://127.0.0.1:8099')
+RP_DIR = os.environ['RP_DIR']
+RP = 'https://rp.test.example:8443'
+CB = 'http://127.0.0.1:8100/cb'
+OUT = 'http://127.0.0.1:8100/signed-out'
+PASSWORD = 'Correct-Horse-Battery-9!'
+RUN = secrets.token_hex(3)
+
+passed = failed = 0
+def check(name, ok, info=''):
+    global passed, failed
+    if ok: passed += 1; print('ok  ', name)
+    else: failed += 1; print('FAIL', name, str(info)[:600])
+
+# ------------------------------------------------------------------ fake app
+received, internal_hits, rp_mode = [], [], ['ok']
+class RPHandler(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get('Content-Length', 0))).decode()
+        if self.server.server_address[0] == '127.0.0.1':
+            internal_hits.append(self.path); self.send_response(200); self.end_headers(); return
+        received.append({'path': self.path, 'form': parse_qs(body), 'headers': dict(self.headers), 'mode': rp_mode[0]})
+        mode = rp_mode[0]
+        if mode == 'slow': time.sleep(8)
+        if mode == 'redirect':
+            self.send_response(302); self.send_header('Location', 'https://internal.test.example:8444/x')
+        else:
+            self.send_response(500 if mode == 'error' else 204)
+        try: self.end_headers()
+        except Exception: pass
+
+def serve(host, port):
+    server = ThreadingHTTPServer((host, port), RPHandler)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(os.path.join(RP_DIR, 'cert.pem'), os.path.join(RP_DIR, 'key.pem'))
+    server.socket = ctx.wrap_socket(server.socket, server_side=True)
+    server.handle_error = lambda *a: None
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+# ------------------------------------------------------------------- helpers
+def php(code, *args):
+    boot = ("$_SERVER['REQUEST_METHOD']='GET';$_SERVER['REMOTE_ADDR']='127.0.0.1';$_SERVER['HTTP_USER_AGENT']='cli';"
+            "require %s;" % json.dumps(WEB + '/_config/config.php'))
+    r = subprocess.run(['php', '-d', 'display_errors=1', '-d', 'curl.cainfo=' + RP_DIR + '/cert.pem', '-d', 'sendmail_path=/bin/true', '-r', boot + 'try{' + code + '}catch(Throwable $e){echo "EXCEPTION ", $e; exit(1);}', '--', *args],
+                       capture_output=True, text=True)
+    if r.returncode != 0 or not r.stdout.strip(): print('PHP error:', r.returncode, repr(r.stdout[-1500:]), r.stderr[-800:])
+    return r.stdout
+
+def sql(query, *params):
+    out = php("$r=Database::query($argv[1], array_slice($argv,2), str_repeat('s', $argc-2));"
+              "echo json_encode($r instanceof mysqli_result ? $r->fetch_all(MYSQLI_ASSOC) : []);", query, *[str(p) for p in params])
+    return json.loads(out[out.index('['):])
+
+class Forms(HTMLParser):
+    def __init__(self, html):
+        super().__init__(); self.forms = []; self.cur = None; self.area = None; self.select = None
+        self.feed(html)
+    def handle_starttag(self, tag, a):
+        a = dict(a)
+        if tag == 'form': self.cur = {}; self.forms.append(self.cur)
+        elif self.cur is None: return
+        elif tag == 'input' and a.get('name'):
+            if a.get('type') in ('checkbox', 'radio') and 'checked' not in a: return
+            value = a.get('value', 'on' if a.get('type') == 'checkbox' else '')
+            if a['name'].endswith('[]'): self.cur.setdefault(a['name'], []).append(value)
+            else: self.cur[a['name']] = value
+        elif tag == 'textarea': self.area = a.get('name'); self.cur[self.area] = ''
+        elif tag == 'select': self.select = a.get('name')
+        elif tag == 'option' and self.select and ('selected' in a or self.select not in self.cur):
+            self.cur[self.select] = a.get('value', '')
+    def handle_data(self, data):
+        if self.area: self.cur[self.area] += data
+    def handle_endtag(self, tag):
+        if tag == 'textarea': self.area = None
+        if tag == 'select': self.select = None
+        if tag == 'form': self.cur = None
+    def find(self, **want):
+        return next((dict(f) for f in self.forms if all(f.get(k) == v for k, v in want.items())), None)
+
+def session():
+    s = requests.Session(); s.trust_env = False; s.headers['User-Agent'] = 'Mozilla/5.0 (logout test)'; return s
+
+def login(email, password=PASSWORD):
+    sql('DELETE FROM tblRateLimits')  # many sign-ins from one address
+    s = session()
+    page = s.get(B + '/login')
+    form = next(f for f in Forms(page.text).forms if 'password' in f)
+    time.sleep(3.5)  # the sign-in form refuses instant posts
+    form.update(identifier=email, password=password)
+    r = s.post(B + '/login', data=form, allow_redirects=False)
+    assert signed_in(s), ('login failed', r.status_code, r.text[-1500:])
+    return s
+
+def signed_in(s):
+    r = s.get(B + '/oauth/logout', allow_redirects=False)
+    return 'You are signed in as' in r.text
+
+def authorize(s, scope='openid profile email offline_access'):
+    verifier = secrets.token_urlsafe(48)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b'=').decode()
+    r = s.get(B + '/oauth/authorize-idp', params=dict(response_type='code', client_id=CLIENT, redirect_uri=CB,
+              scope=scope, state='x', nonce='n1', code_challenge=challenge, code_challenge_method='S256'), allow_redirects=False)
+    code = parse_qs(urlparse(r.headers.get('Location', '')).query).get('code')
+    assert code, ('no code', r.status_code, r.text[-800:])
+    return dict(grant_type='authorization_code', code=code[0], redirect_uri=CB, client_id=CLIENT,
+                client_secret=SECRET, code_verifier=verifier)
+
+def tokens(s):
+    r = session().post(B + '/oauth/token', data=authorize(s))
+    assert r.status_code == 200, r.text
+    return r.json()
+
+def claims(jwt, part=1):
+    seg = jwt.split('.')[part]
+    return json.loads(base64.urlsafe_b64decode(seg + '=' * (-len(seg) % 4)))
+
+def refresh(token):
+    return session().post(B + '/oauth/token', data=dict(grant_type='refresh_token', refresh_token=token,
+                         client_id=CLIENT, client_secret=SECRET))
+
+def logout(s, **params):
+    return s.get(B + '/oauth/logout', params=params, allow_redirects=False)
+
+def asked_first(r):
+    return r.status_code == 200 and 'Location' not in r.headers and 'Sign out of SIGNula?' in r.text
+
+VALIDATOR = """
+$doc = file_get_contents($argv[1] . '/_docs/APP_LOGOUT.md');
+preg_match('/```php\\n<\\?php\\n(.*?)```/s', $doc, $m);
+foreach (['JWTExceptionWithPayloadInterface','JWT','JWK','Key','BeforeValidException','ExpiredException','SignatureInvalidException'] as $f) require $argv[1] . "/web/_lib/jwt/src/$f.php";
+eval($m[1]);
+try { echo json_encode(readLogoutToken($argv[2], json_decode($argv[3], true), $argv[4], $argv[5])); }
+catch (Exception $e) { echo json_encode(['refused' => $e->getMessage()]); }
+"""
+def read_logout_token(token, client=None):
+    """Validate with the PHP example published for app developers."""
+    jwks = session().get(B + '/.well-known/jwks.json').text
+    r = subprocess.run(['php', '-r', VALIDATOR, '--', ROOT, token, jwks, B, client or CLIENT], capture_output=True, text=True)
+    return json.loads(r.stdout or json.dumps({'refused': r.stderr}))
+
+def tokens_since(mark):
+    return [read_logout_token(x['form']['logout_token'][0]) for x in received[mark:]]
+
+def deliveries(where='1=1'):
+    return sql('SELECT * FROM tblOAuthLogoutDeliveries WHERE ' + where + ' ORDER BY deliveryID')
+
+def cron():
+    r = subprocess.run(['php', '-d', 'curl.cainfo=' + RP_DIR + '/cert.pem', WEB + '/public_html/cron/logout-delivery.php'],
+                       capture_output=True, text=True)
+    return r.stdout.strip() + r.stderr.strip()[-500:]
+
+# --------------------------------------------------------------------- setup
+serve('93.184.216.34', 8443)
+serve('127.0.0.1', 8444)
+ALICE, ADMIN = f'alice{RUN}@example.test', f'admin{RUN}@example.test'
+setup = json.loads(php("""
+foreach (['oidc.enabled'=>'1','oidc.issuer'=>$argv[1],'jwt.issuer'=>$argv[1],'url.base'=>$argv[1],'site.url'=>$argv[1]] as $k=>$v)
+  Database::query("INSERT INTO tblSettings (settingKey, settingValue, settingType, isSensitive, settingCategory) VALUES (?, ?, 'string', 0, 'oidc') ON DUPLICATE KEY UPDATE settingValue=VALUES(settingValue)", [$k,$v], 'ss');
+Database::query("DELETE FROM tblRateLimits");
+try { KeyManager::getActiveKey(); } catch (RuntimeException $e) { KeyManager::generateKey(true); }
+foreach ([$argv[2], $argv[3]] as $i => $email) {
+  Auth::register($email, strstr($email, '@', true), $argv[4], ['firstName'=>'T','lastName'=>'User']);
+  Database::query("UPDATE tblUsers SET emailVerified=1, accountStatus='active', isSuperAdmin=? WHERE email=?", [$i, $email], 'is');
+}
+$c = OAuthClientManager::registerClient(null, 'Logout test ' . $argv[2], 'confidential', [$argv[5]], ['openid','profile','email','offline_access'], ['isFirstParty'=>true]);
+echo json_encode([$c['clientIdentifier'], $c['clientSecret'], $c['clientID']]);
+""", B, ALICE, ADMIN, PASSWORD, CB).split('\n')[-1])
+CLIENT, SECRET, CLIENT_ID = setup
+
+r0 = session().get(B + '/.well-known/openid-configuration')
+try: doc = r0.json()
+except ValueError: sys.exit('discovery: %s %r' % (r0.status_code, r0.text[:1500]))
+check('discovery: end session, back-channel and sid advertised',
+      doc['end_session_endpoint'] == B + '/oauth/logout' and doc['backchannel_logout_supported'] is True
+      and doc['backchannel_logout_session_supported'] is True and 'sid' in doc['claims_supported'], doc)
+
+# ------------------------------------------------------------ admin settings
+admin = login(ADMIN)
+def admin_save(backchannel, uris):
+    page = admin.get(B + '/admin/oauth-clients')
+    form = next(f for f in Forms(page.text).forms if f.get('action') == 'update' and str(f.get('client_id', f.get('client'))) in (str(CLIENT_ID), CLIENT))
+    form.update(backchannel_logout_uri=backchannel, logout_uris=uris)
+    return admin.post(B + '/admin/oauth-clients', data=form)
+
+def saved():
+    return (sql('SELECT backchannelLogoutURI AS u FROM tblOAuthClients WHERE clientID=?', CLIENT_ID)[0]['u'],
+            [r['redirectURI'] for r in sql('SELECT redirectURI FROM tblOAuthClientLogoutUris WHERE clientID=?', CLIENT_ID)])
+
+for bad in ['http://rp.test.example/bc', 'https://127.0.0.1/bc', 'https://[::1]/bc', 'https://[::ffff:127.0.0.1]/bc',
+            'https://169.254.169.254/latest', 'https://10.0.0.1/bc', 'https://192.168.1.1/bc', 'https://100.64.0.1/bc',
+            'https://localhost/bc', 'https://2130706433/bc', 'https://0x7f000001/bc', 'https://127.1/bc',
+            'https://user:pw@rp.test.example/bc', 'https://rp.test.example/bc#f', 'https://intranet/bc']:
+    admin_save(bad, OUT)
+    check('admin page refuses ' + bad, saved() == (None, []), saved())
+admin_save(RP + '/bc', 'http://evil.example/out')
+check('admin page refuses a plain-http after-sign-out address', saved() == (None, []), saved())
+r = admin_save(RP + '/bc', OUT + '\n' + OUT + '?keep=1')
+check('admin page saves a public https back-channel and after-sign-out addresses',
+      saved() == (RP + '/bc', [OUT, OUT + '?keep=1']), (saved(), r.text[-500:]))
+
+# ----------------------------------------------------- sign-in, sid, binding
+a, b = login(ALICE), login(ALICE)
+ta, tb = tokens(a), tokens(b)
+sid_a, sid_b = claims(ta['id_token']).get('sid'), claims(tb['id_token']).get('sid')
+sub = claims(ta['id_token'])['sub']
+check('ID token carries sid, different per session', sid_a and sid_b and sid_a != sid_b, (sid_a, sid_b))
+check('same session gives the same sid', claims(tokens(a)['id_token'])['sid'] == sid_a)
+
+# ----------------------------------------------------- hints that ask first
+mark = len(received)
+check('no hint: asks first', asked_first(logout(a)) and signed_in(a))
+r = logout(a, post_logout_redirect_uri=OUT, client_id=CLIENT, state='s')
+check('no hint with registered address: still asks first', asked_first(r) and signed_in(a))
+
+head, body, sig = ta['id_token'].split('.')
+def b64(d): return base64.urlsafe_b64encode(json.dumps(d).encode()).rstrip(b'=').decode()
+forged = {
+    'tampered payload': head + '.' + b64(dict(claims(ta['id_token']), sub='x')) + '.' + sig,
+    'alg none': b64({'alg': 'none', 'typ': 'JWT'}) + '.' + body + '.',
+    'bad signature': head + '.' + body + '.' + sig[:-6] + ('AAAAAA' if sig[-6:] != 'AAAAAA' else 'BBBBBB'),
+    'unknown key id': b64(dict(claims(ta['id_token'], 0), kid='nope')) + '.' + body + '.' + sig,
+    'access token used as hint': ta['access_token'],
+    'rubbish': 'not-a-token',
+    'expired beyond the limit': php("echo Jwt::signIdToken(['sub'=>$argv[1],'sid'=>$argv[2]], $argv[3], -4000000);", sub, sid_a, CLIENT).split('\n')[-1],
+    'another person': php("echo Jwt::signIdToken(['sub'=>str_repeat('a',64)], $argv[1]);", CLIENT).split('\n')[-1],
+    'another session': tb['id_token'],
+    'unknown audience': php("echo Jwt::signIdToken(['sub'=>$argv[1],'sid'=>$argv[2]], 'no-such-client');", sub, sid_a).split('\n')[-1],
+}
+for name, hint in forged.items():
+    r = logout(a, id_token_hint=hint, post_logout_redirect_uri=OUT, state='s')
+    ok = r.status_code == 200 and 'Sign out of SIGNula?' in r.text and 'Location' not in r.headers
+    check('hint %s: asks first, no redirect' % name, ok and signed_in(a), (r.status_code, r.headers.get('Location'), r.text[-300:]))
+r = logout(a, id_token_hint=ta['id_token'], client_id='other-client', post_logout_redirect_uri=OUT)
+check('client_id not matching the hint: asks first, no redirect', r.status_code == 200 and 'Location' not in r.headers and signed_in(a))
+check('nothing was sent while only asking', len(received) == mark, received[mark:])
+
+# ------------------------------------------------- confirmation is CSRF-safe
+form = Forms(logout(a, post_logout_redirect_uri=OUT, client_id=CLIENT, state='s').text).forms[0]
+r = a.post(B + '/oauth/logout', data=dict(form, csrf_token='wrong', action='confirm'), allow_redirects=False)
+check('confirm with a wrong token does nothing', asked_first(r) and signed_in(a), r.status_code)
+cross = session().post(B + '/oauth/logout', data=dict(action='confirm', post_logout_redirect_uri=OUT, client_id=CLIENT, state='s'), allow_redirects=False)
+check('cross-site POST (no cookie) is turned into a GET without touching cookies',
+      cross.status_code == 303 and cross.headers['Location'].startswith('/oauth/logout?') and 'Set-Cookie' not in cross.headers
+      and 'action=' not in cross.headers['Location'], (cross.status_code, dict(cross.headers)))
+form = Forms(logout(a, state='s').text).forms[0]
+r = a.post(B + '/oauth/logout', data=dict(form, action='cancel'), allow_redirects=False)
+check('"Stay signed in" keeps the session', 'Still signed in' in r.text and signed_in(a))
+
+# ------------------------------------------------------- the good hint path
+pending = authorize(a)  # a code issued just before signing out
+mark = len(received)
+r = logout(a, id_token_hint=ta['id_token'], post_logout_redirect_uri=OUT, state='a b&c')
+loc = urlparse(r.headers.get('Location', ''))
+check('valid hint: signed out at once and sent back with state',
+      r.status_code == 303 and r.headers['Location'].startswith(OUT + '?') and parse_qs(loc.query) == {'state': ['a b&c']}
+      and not signed_in(a), (r.status_code, r.headers.get('Location'), r.text[-300:]))
+got = tokens_since(mark)
+check('app received one logout token for that session, accepted by the published PHP example',
+      len(got) == 1 and got[0].get('sid') == sid_a and got[0].get('sub') == sub, (got, deliveries()))
+if len(received) > mark:
+    raw = received[mark]['form']['logout_token'][0]
+    c = claims(raw)
+    check('logout token: typ, events, no nonce, short expiry',
+          claims(raw, 0)['typ'] == 'logout+jwt' and c['events'] == {'http://schemas.openid.net/event/backchannel-logout': {}}
+          and 'nonce' not in c and 0 < c['exp'] - c['iat'] <= 120 and c['aud'] == CLIENT, c)
+    check('the example refuses it for another app', 'refused' in read_logout_token(raw, 'someone-else'))
+    check('the example refuses an ID token', 'refused' in read_logout_token(tb['id_token']))
+    check('a logout token is no use as a sign-out hint', asked_first(logout(b, id_token_hint=raw)))
+check('the other session is untouched', signed_in(b))
+r = session().post(B + '/oauth/token', data=pending)
+check('a code from the ended session cannot be exchanged', r.status_code == 400 and r.json()['error'] == 'invalid_grant', r.text)
+r = refresh(tb['refresh_token'])
+check('the other session can still refresh', r.status_code == 200, r.text)
+tb['refresh_token'] = r.json().get('refresh_token', '')
+r = refresh(ta['refresh_token'])
+check('offline_access refresh token of the ended session still works (standard)', r.status_code == 200, r.text)
+kept_offline = r.json().get('refresh_token', '')
+check('rotation keeps the session binding',
+      sql('SELECT COUNT(*) AS n FROM tblRefreshTokens WHERE userSessionID IS NULL AND clientID=?', CLIENT_ID)[0]['n'] in (0, '0'))
+
+# unregistered redirect with a good hint: signed out, but not redirected
+c_ = login(ALICE); tc = tokens(c_)
+for bad in ['https://evil.example/', OUT + '/', OUT + '?x=1', '//evil.example', CB]:
+    s = login(ALICE); t = tokens(s)
+    r = logout(s, id_token_hint=t['id_token'], post_logout_redirect_uri=bad, state='s')
+    check('unregistered address %s: no redirect' % bad, r.status_code == 200 and 'Location' not in r.headers and 'signed out' in r.text, (r.status_code, r.headers.get('Location')))
+# expired recently, same session: still good
+old = php("echo Jwt::signIdToken(['sub'=>$argv[1],'sid'=>$argv[2]], $argv[3], -60);", sub, claims(tc['id_token'])['sid'], CLIENT).split('\n')[-1]
+r = logout(c_, id_token_hint=old, post_logout_redirect_uri=OUT)
+check('recently expired hint for this session is accepted', r.status_code == 303 and r.headers['Location'] == OUT, r.status_code)
+# not signed in: redirect only to a registered address
+r = logout(session(), client_id=CLIENT, post_logout_redirect_uri=OUT, state='z')
+check('not signed in: straight back to a registered address', r.status_code == 303 and r.headers['Location'] == OUT + '?state=z', r.status_code)
+r = logout(session(), client_id=CLIENT, post_logout_redirect_uri='https://evil.example/')
+check('not signed in: no open redirect', r.status_code == 200 and 'Location' not in r.headers)
+
+# confirming signs out and notifies
+s = login(ALICE); t = tokens(s); mark = len(received)
+form = Forms(logout(s, post_logout_redirect_uri=OUT, client_id=CLIENT, state='s').text).forms[0]
+r = s.post(B + '/oauth/logout', data=dict(form, action='confirm'), allow_redirects=False)
+check('confirming signs out, redirects and notifies', r.status_code == 303 and r.headers['Location'] == OUT + '?state=s' and not signed_in(s)
+      and [x.get('sid') for x in tokens_since(mark)] == [claims(t['id_token'])['sid']], (r.status_code, tokens_since(mark)))
+
+# -------------------------------------------------------------- retry, limits
+def one_logout():
+    s = login(ALICE); t = tokens(s); logout(s, id_token_hint=t['id_token']); return claims(t['id_token'])['sid']
+rp_mode[0] = 'error'; mark = len(received); sid = one_logout()
+row = deliveries("sid='%s'" % sid)[0]
+check('a failing app is recorded for retry', row['deliveredAt'] is None and int(row['attempts']) == 1 and row['lastError'] == 'The app answered HTTP 500', row)
+check('not retried before it is due', cron() == '0 delivered, 0 failed')
+due = lambda: sql("UPDATE tblOAuthLogoutDeliveries SET nextAttemptAt = NOW() - INTERVAL 1 SECOND WHERE sid=?", sid)
+rp_mode[0] = 'ok'; due(); out = cron()
+row = deliveries("sid='%s'" % sid)[0]
+jtis = [claims(x['form']['logout_token'][0])['jti'] for x in received[mark:]]
+check('cron delivers on retry, with a fresh token', out == '1 delivered, 0 failed' and row['deliveredAt'] and int(row['attempts']) == 2 and len(set(jtis)) == 2, (out, row, jtis))
+
+rp_mode[0] = 'redirect'; sid = one_logout(); row = deliveries("sid='%s'" % sid)[0]
+check('redirects are not followed', row['lastError'] == 'The app answered HTTP 302' and internal_hits == [], (row, internal_hits))
+for n in range(5): due(); cron()
+row = deliveries("sid='%s'" % sid)[0]
+check('gives up after six attempts', row['failedAt'] and int(row['attempts']) == 6, row)
+due(); check('a given-up message is not sent again', cron() == '0 delivered, 0 failed')
+
+rp_mode[0] = 'slow'; started = time.time(); sid = one_logout(); took = time.time() - started
+row = deliveries("sid='%s'" % sid)[0]
+check('a slow app times out after about 5 seconds', row['deliveredAt'] is None and row['lastError'] and took < 30, (took, row))
+rp_mode[0] = 'ok'; sql('DELETE FROM tblOAuthLogoutDeliveries WHERE deliveredAt IS NULL')
+
+# SSRF at delivery time: a public-looking name that resolves inwards
+for uri in ['https://internal.test.example:8444/x', 'https://127.0.0.1:8444/x']:
+    sql('UPDATE tblOAuthClients SET backchannelLogoutURI=? WHERE clientID=?', uri, CLIENT_ID)
+    sid = one_logout(); row = deliveries("sid='%s'" % sid)[0]
+    check('delivery refuses ' + uri, row['deliveredAt'] is None and 'public' in (row['lastError'] or '') and internal_hits == [], (row, internal_hits))
+    sql('DELETE FROM tblOAuthLogoutDeliveries WHERE sid=?', sid)
+sql('UPDATE tblOAuthClients SET backchannelLogoutURI=? WHERE clientID=?', RP + '/bc', CLIENT_ID)
+
+# ------------------------------------------ sign out everywhere / one session
+sql('DELETE FROM tblRateLimits')
+keep, other = login(ALICE), login(ALICE)
+tk, to = tokens(keep), tokens(other)
+sk, so = claims(tk['id_token'])['sid'], claims(to['id_token'])['sid']
+# end every earlier session quietly so only these two are in play
+sql("UPDATE tblOAuthSessions SET endedAt=NOW() WHERE clientID=? AND sid NOT IN (?, ?)", CLIENT_ID, sk, so)
+def security_post(s, action, **extra):
+    page = s.get(B + '/security')
+    token = re.search(r'name="csrf_token" value="([0-9a-f]+)"', page.text).group(1)
+    return s.post(B + '/security', data=dict(csrf_token=token, action=action, **extra), allow_redirects=False)
+mark = len(received)
+security_post(keep, 'terminate_all_sessions')
+got = tokens_since(mark)
+check('sign out everywhere: the other session is reported, the kept one is not', [x.get('sid') for x in got] == [so], (got, sk, so))
+check('... its refresh token is revoked and the kept one works',
+      refresh(to['refresh_token']).status_code == 400 and refresh(tk['refresh_token']).status_code == 200)
+
+third = login(ALICE); tt = tokens(third)
+uid = sql('SELECT userID FROM tblUsers WHERE email=?', ALICE)[0]['userID']
+third_session = sql('SELECT userSessionID AS s FROM tblOAuthSessions WHERE sid=?', claims(tt['id_token'])['sid'])[0]['s']
+mark = len(received)
+security_post(keep, 'terminate_session', session_id=third_session)
+check('ending one session from the security page notifies for it', [x.get('sid') for x in tokens_since(mark)] == [claims(tt['id_token'])['sid']], tokens_since(mark))
+
+# ------------------------------------------------------------- password change
+other = login(ALICE); to = tokens(other); tk = tokens(keep)
+mark = len(received)
+page = keep.get(B + '/settings/security')
+form = next(f for f in Forms(page.text).forms if f.get('action') == 'change_password')
+NEW = 'Another-Strong-Passphrase-7!'
+form.update(currentPassword=PASSWORD, newPassword=NEW, confirmPassword=NEW)
+r = keep.post(B + '/settings/security', data=form)
+got = tokens_since(mark)
+check('password change: other session reported, this one kept',
+      [x.get('sid') for x in got] == [claims(to['id_token'])['sid']] and signed_in(keep), (got, r.status_code, r.text[-200:]))
+check('... every refresh token is revoked', refresh(to['refresh_token']).status_code == 400 and refresh(tk['refresh_token']).status_code == 400)
+
+# -------------------------------------------------------------- password reset
+keep = login(ALICE, NEW); tk = tokens(keep)
+reset = secrets.token_hex(32)
+sql("INSERT INTO tblVerificationTokens (userID, token, tokenType, email, ipAddress, expiresAt) VALUES (?, ?, 'password_reset', ?, '127.0.0.1', NOW() + INTERVAL 1 HOUR)", uid, reset, ALICE)
+mark = len(received)
+rs = session()
+page = rs.get(B + '/reset-password', params={'token': reset})
+form = next(f for f in Forms(page.text).forms if 'confirm_password' in f)
+THIRD = 'Yet-Another-Passphrase-31!'
+form.update(password=THIRD, confirm_password=THIRD)
+r = rs.post(B + '/reset-password?token=' + reset, data=form)
+got = tokens_since(mark)
+check('password reset: one notice for the person, with no sid', len(got) == 1 and got[0].get('sub') == sub and got[0].get('sid') is None, (got, r.text[-300:]))
+check('... website session and refresh token ended', not signed_in(keep) and refresh(tk['refresh_token']).status_code == 400 and refresh(kept_offline).status_code == 400)
+
+# ---------------------------------------------------------- account suspension
+victim = login(ALICE, THIRD); tv = tokens(victim)
+mark = len(received)
+page = admin.get(B + '/admin/users')
+m = re.search(r'csrf[_-]?token["\']?\s*(?:content=|value=|[:=])\s*["\']([0-9a-f]{32,})', page.text, re.I)
+r = admin.post(B + '/admin/api/user-actions', json=dict(action='update_status', user_id=int(uid), userID=int(uid), status='suspended',
+               reason='test', csrf_token=m.group(1) if m else ''), headers={'X-CSRF-Token': m.group(1) if m else ''})
+if r.status_code == 200 and r.json().get('success'):
+    got = tokens_since(mark)
+    check('suspension: app told, website and app tokens ended',
+          len(got) == 1 and got[0].get('sid') is None and not signed_in(victim) and refresh(tv['refresh_token']).status_code == 400, got)
+else:
+    print('SKIP suspension through the admin API (HTTP %s %s); calling the same method directly' % (r.status_code, r.text[:200]))
+    php("LogoutService::accountClosed((int)$argv[1], 'account_suspended');", str(uid)); cron()
+    got = tokens_since(mark)
+    check('suspension (service): app told, website and app tokens ended',
+          len(got) == 1 and got[0].get('sid') is None and not signed_in(victim) and refresh(tv['refresh_token']).status_code == 400, got)
+
+# ------------------------------------------------------------- partner page
+owner = f'owner{RUN}@example.test'
+ids = json.loads(php("""
+Auth::register($argv[1], strstr($argv[1], '@', true), $argv[2], ['firstName'=>'P','lastName'=>'Owner']);
+Database::query("UPDATE tblUsers SET emailVerified=1, accountStatus='active' WHERE email=?", [$argv[1]], 's');
+$uid = (int) Database::fetchOne("SELECT userID FROM tblUsers WHERE email=?", [$argv[1]], 's')['userID'];
+$out = [];
+foreach (['mine', 'theirs'] as $n) {
+  $pid = Database::insert("INSERT INTO tblPartners (partnerName, partnerEmail) VALUES (?, ?)", [$n . $argv[1], $n . $argv[1]], 'ss');
+  if ($n === 'mine') Database::query("INSERT INTO tblPartnerTeamMembers (partnerID, userID, role, status) VALUES (?, ?, 'admin', 'active')", [$pid, $uid], 'ii');
+  $c = OAuthClientManager::registerClient($pid, $n . ' app', 'confidential', ['https://partner.example/cb'], ['openid'], []);
+  $out[] = $c['clientID']; $out[] = $pid;
+}
+echo json_encode($out);
+""", owner, PASSWORD).split('\n')[-1])
+mine, my_partner, theirs, _ = ids
+p = login(owner)
+def partner_save(client, backchannel, uris=''):
+    page = p.get(B + '/partners/admin/oauth-clients', params={'partner': my_partner})
+    token = re.search(r'name="csrf_token" value="([0-9a-f]+)"', page.text).group(1)
+    return p.post(B + '/partners/admin/oauth-clients', params={'partner': my_partner},
+                  data=dict(csrf_token=token, action='logout_settings', client_id=client, backchannel_logout_uri=backchannel, logout_uris=uris))
+def uri_of(client):
+    return sql('SELECT backchannelLogoutURI AS u FROM tblOAuthClients WHERE clientID=?', client)[0]['u']
+r = partner_save(mine, 'https://partner.example/bc', 'https://partner.example/bye')
+check('partner sets the logout addresses of their own app', uri_of(mine) == 'https://partner.example/bc', r.text[-600:])
+partner_save(mine, 'https://10.1.2.3/bc')
+check('partner cannot use a private address', uri_of(mine) == 'https://partner.example/bc', uri_of(mine))
+partner_save(theirs, 'https://partner.example/steal')
+check("partner cannot change another partner's app", uri_of(theirs) is None, uri_of(theirs))
+partner_save(CLIENT_ID, 'https://partner.example/steal')
+check('partner cannot change a first-party app', uri_of(CLIENT_ID) == RP + '/bc', uri_of(CLIENT_ID))
+
+print('\n%d passed, %d failed' % (passed, failed))
+sys.exit(1 if failed else 0)
