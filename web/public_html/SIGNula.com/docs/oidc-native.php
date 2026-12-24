@@ -101,11 +101,11 @@ let clientId = "YOUR_CLIENT_ID"
 let redirectUri = "com.example.app:/oauth/callback"
 
 // Generate PKCE
-let codeVerifier = generateCodeVerifier()  // 128 random bytes, base64url
+let codeVerifier = generateCodeVerifier()  // 32 random bytes, base64url
 let codeChallenge = try sha256(codeVerifier).base64url()
 
-let state = generateRandomString(16)
-let nonce = generateRandomString(16)
+let state = generateRandomString(32)   // from SecRandomCopyBytes
+let nonce = generateRandomString(32)
 
 // Build the authorize URL
 var components = URLComponents(string: "https://signula.id/oauth/authorize-idp")!
@@ -133,14 +133,18 @@ let session = ASWebAuthenticationSession(
     }
 
     // Parse the callback
-    let components = URLComponents(url: url, resolvingAgainstBaseURL: true)!
-    guard let code = components.queryItems?.first(where: { $0.name == "code" })?.value else {
-        print("Missing code in callback")
+    let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+
+    // FIRST: is this the answer to the sign-in we started? If not, stop.
+    guard items?.first(where: { $0.name == "state" })?.value == state else {
         return
+    }
+    guard let code = items?.first(where: { $0.name == "code" })?.value else {
+        return   // refused or cancelled: see the "error" parameter
     }
 
     // Exchange code for tokens
-    self.exchangeCode(code: code, codeVerifier: codeVerifier)
+    self.exchangeCode(code: code, codeVerifier: codeVerifier, nonce: nonce)
 }
 
 session.prefersEphemeralWebBrowserSession = false
@@ -159,8 +163,11 @@ val redirectUri = "com.example.app://oauth/callback"
 val codeVerifier = generateCodeVerifier()
 val codeChallenge = sha256(codeVerifier).toBase64Url()
 
-val state = generateRandomString(16)
-val nonce = generateRandomString(16)
+val state = generateRandomString(32)   // from SecureRandom
+val nonce = generateRandomString(32)
+
+// Keep these three: Android may close your app while the browser is in front
+pendingSignIn.save(codeVerifier, state, nonce)
 
 // Build the authorize URL
 val authorizeUrl = Uri.Builder()
@@ -182,18 +189,31 @@ val authorizeUrl = Uri.Builder()
 val customTabsIntent = CustomTabsIntent.Builder().build()
 customTabsIntent.launchUrl(context, Uri.parse(authorizeUrl))
 
-// Your app scheme deep-link handler will receive the callback:
-// adb shell am start -a android.intent.action.VIEW \
-//   -d "com.example.app://oauth/callback?code=...&amp;state=..."
+// The activity registered for your scheme receives the answer (see the
+// manifest below):
+val data = intent.data ?: return finish()
+val saved = pendingSignIn.take() ?: return finish()   // use once
+
+// FIRST: is this the answer to the sign-in we started? If not, stop.
+// Any app on the phone can send your activity a made-up one.
+if (data.getQueryParameter("state") != saved.state) return finish()
+val code = data.getQueryParameter("code") ?: return finish()
+
+exchangeCode(code, saved.codeVerifier, saved.nonce)
 </code></pre>
 
                 <!-- ============================================================ -->
                 <!-- TOKEN EXCHANGE -->
                 <!-- ============================================================ -->
-                <h2 class="h3 mt-5 mb-3">Exchange the code in-app</h2>
+                <h2 class="h3 mt-5 mb-3">Exchange the code</h2>
                 <p>
-                    In your deep-link handler, extract the <code>code</code> and
-                    exchange it server-side (or in-app if your backend is unavailable).
+                    Only after <code>state</code> has matched. If your app has a
+                    server, send it the <code>code</code>,
+                    <code>code_verifier</code> and <code>nonce</code> over https
+                    and let the server make this call, check the
+                    <code>id_token</code> and give the app your own session. If
+                    it has none, the app makes the call itself and does the
+                    checks below.
                 </p>
 
                 <h3 class="h5 mt-4">Exchange endpoint call</h3>
@@ -226,7 +246,8 @@ grant_type=authorization_code
                     The <code>id_token</code> is an RS256-signed JWT. Verify it
                     before trusting any claims:
                 </p>
-                <pre class="bg-dark text-white p-3 rounded"><code>// 1. Fetch the public keys
+                <pre class="bg-dark text-white p-3 rounded"><code>// state was already checked when the app was called back.
+// 1. Fetch the public keys
 let jwks = try JSONDecoder().decode(
     JWKSet.self,
     from: URLSession.shared.data(from: URL(string: "https://signula.id/.well-known/jwks.json")!).0
@@ -245,7 +266,7 @@ assert(verified.aud == clientId,                  "bad audience")
 assert(verified.nonce == expectedNonce,          "bad nonce — replay attack?")
 assert(verified.exp &gt; Date(),                     "token expired")
 
-// 4. Use the user ID
+// 4. Use the user ID (together with the issuer; never match on e-mail)
 let userId = verified.sub  // stable, pairwise ID for this app
 let email  = verified.email
 let name   = verified.name
@@ -396,20 +417,11 @@ encryptedPrefs.edit().apply {
 &lt;/array&gt;
 </code></pre>
                 <p>
-                    Then handle the callback in your app delegate:
+                    <code>ASWebAuthenticationSession</code> hands the callback to
+                    the completion handler shown above, so no app delegate
+                    handler is needed. If you write one anyway, it must make the
+                    same <code>state</code> check.
                 </p>
-                <pre class="bg-dark text-white p-3 rounded"><code>func application(
-    _ app: UIApplication,
-    open url: URL,
-    options: [UIApplication.OpenURLOptionsKey: Any] = [:]
-) -&gt; Bool {
-    if url.scheme == "com.example.app" {
-        NotificationCenter.default.post(name: NSNotification.Name("OAuthCallbackReceived"), object: url)
-        return true
-    }
-    return false
-}
-</code></pre>
 
                 <h3 class="h5 mt-4">Android App Links (preferred) or custom scheme</h3>
                 <p>
@@ -419,8 +431,8 @@ encryptedPrefs.edit().apply {
                 <p>
                     Or, if using a custom scheme, declare it in <code>AndroidManifest.xml</code>:
                 </p>
-                <pre class="bg-dark text-white p-3 rounded"><code>&lt;activity android:name=".OAuthCallbackActivity"&gt;
-    &lt;intent-filter android:autoVerify="true"&gt;
+                <pre class="bg-dark text-white p-3 rounded"><code>&lt;activity android:name=".OAuthCallbackActivity" android:exported="true"&gt;
+    &lt;intent-filter&gt;
         &lt;action android:name="android.intent.action.VIEW" /&gt;
         &lt;category android:name="android.intent.category.DEFAULT" /&gt;
         &lt;category android:name="android.intent.category.BROWSABLE" /&gt;

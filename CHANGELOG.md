@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Client library for our own apps
+- `clients/php/`: a PHP library and small example app for signing in with
+  SIGNula.id (website, phone app via the app's server, sign-out, back-channel
+  logout). Not served by SIGNula itself.
+- `_docs/IHYMNS_INTEGRATION.md`: how to add it to iHymns or another of our apps.
+- Removed the old `web/public_html/docs/examples/ihymns/` example. It was
+  publicly served and created accounts by itself; do not use a copy of it.
+- The native app guide's samples now check `state` when the app is called back.
+
 ### Ready for the first app
 - Where a confirmed e-mail address is required to sign in, an unconfirmed
   account can no longer get into an app over OpenID Connect; it is sent to confirm first. SAML (off by default) does not yet apply this rule (#181).
