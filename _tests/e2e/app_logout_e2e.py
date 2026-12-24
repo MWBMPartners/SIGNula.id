@@ -693,6 +693,20 @@ for name, headers in [('same-origin', {'Sec-Fetch-Site': 'same-origin', 'Origin'
     r = posted(headers, '/login')
     check('a %s POST without a cookie still gets a session' % name, 'SIGNULA_SESSION' in r.headers.get('Set-Cookie', ''), r.headers.get('Set-Cookie'))
 
+# ------------------------------------------- a late message with no older sid
+email, uid, s, t, sid, sub_ = signed_in_user('nosid')
+rp_mode[0] = 'error'
+php("Database::query('UPDATE tblUserSessions SET isActive=0 WHERE userID=?', [(int)$argv[1]], 'i');"
+    "LogoutService::everythingEnded((int)$argv[1], 'password_reset'); echo 1;", uid)
+cron()
+sql('DELETE FROM tblOAuthSessions WHERE userID=?', uid)  # as for a sign-in from before update 063
+time.sleep(1.1)
+s = login(email); tokens(s)
+rp_mode[0] = 'ok'; mark = len(received)
+sql('UPDATE tblOAuthLogoutDeliveries SET nextAttemptAt = NOW() - INTERVAL 1 SECOND WHERE userID=? AND failedAt IS NULL AND deliveredAt IS NULL', uid)
+out = cron()
+check('late "end everything" with no older sid on record is still sent', told(mark) == [(sub_, None)], (out, told(mark), deliveries('userID=%d' % int(uid))))
+
 # ------------------------------------------------------------ team invitation
 email, uid = new_user('invitee')
 invite = secrets.token_hex(32)

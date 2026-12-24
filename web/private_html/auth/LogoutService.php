@@ -327,7 +327,7 @@ class LogoutService
      * when the event happened). If the person has since signed in to the app
      * again, swap it for one message per session the event ended.
      *
-     * @return int[]|null the messages that replace it (may be none), or null to send it as it is
+     * @return int[]|null the messages that replace it, or null to send it as it is
      */
     private static function replaceIfOvertaken(array $row): ?array
     {
@@ -346,6 +346,12 @@ class LogoutService
             [(int) $row['userID'], (int) $row['clientID'], $row['createdAt'], $row['createdAt']],
             'iiss'
         );
+        // No older sid on record (sessions from before database update 063, or
+        // cleared away): send it as it is. Ending the new session too is better
+        // than leaving the old one open
+        if ($ended === []) {
+            return null;
+        }
         $ids = [];
         foreach ($ended as $session) {
             $ids[] = (int) Database::insert(
