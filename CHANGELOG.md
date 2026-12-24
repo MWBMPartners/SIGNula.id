@@ -9,6 +9,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Admin pages
+- Tightened permission checks on admin pages; the old admin migration page now
+  redirects to `/admin/users/`.
+
+### Installing and upgrading
+- The installer finishes when the database user may not create triggers or
+  events, records what was left out and says what to do; `cron/maintenance.php`
+  does the events' tidy-up jobs.
+- New page `/admin/database-updates` applies waiting database changes on an
+  installed copy, replacing the old upgrade wizard and migration endpoint.
+- README install and upgrade steps rewritten.
+- Fixed: a failed signing-key creation crashed the page; `&` in an app name was
+  escaped again on every save.
+
+### API description (#167)
+- `openapi.yaml` now gives the right server address for the OpenID Connect,
+  `/.well-known` and passkey paths, uses signula.id, and matches what the routes
+  accept and return. A test fails when a route and the description disagree.
+- Self-hosted Swagger UI (swagger-ui-dist 5.18.2) added, and its fallback loader
+  fixed so it actually runs when the CDN cannot be reached.
+- Fixed on Apache: the API folder labelled every response as JSON, so the
+  documentation pages showed as plain text; clean passkey addresses answered
+  404; the two `/.well-known` documents redirected before answering.
+
+### Our own apps (#166, migration 061)
+- Apps marked first-party by a SIGNula global administrator no longer show the
+  consent screen (consent is still recorded and listed under Connected Apps).
+  Someone who has revoked an app is asked again, as is anyone when the app sends
+  `prompt=consent`. Only registered scopes are ever granted.
+- New admin page `/admin/oauth-clients`: register and manage our own apps (name,
+  redirect addresses per release channel, public or confidential, scopes, secret
+  shown once), and create the first token signing key.
+- Redirect addresses can now be registered only as https, http on this machine
+  (127.0.0.1, ::1, localhost), or a reverse-domain app scheme such as
+  `com.example.app:/callback`. One unacceptable address refuses the whole
+  registration. Addresses already stored keep working.
+
+### Installer (#94)
+
+- The install script and migrations no longer create or select a database; they
+  install into the one the installer (or the command line) was given.
+- Triggers and scheduled events the database user may not create (usual on
+  shared hosting) are left out with a note instead of stopping the install.
+  Support ticket numbers and response deadlines are now set by the application.
+- The installer cannot be completed while database changes are missing.
+
 ### Security and sign-in fixes (migrations 051-060)
 
 - Public forms no longer fail with an error, and their rate limits now apply.

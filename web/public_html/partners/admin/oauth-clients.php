@@ -162,7 +162,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $formAction = $_POST['action'] ?? '';
 
         if ($formAction === 'register') {
-            $clientName = SecurityUtils::sanitizeString($_POST['client_name'] ?? '');
+            $clientName = trim(strip_tags((string) ($_POST['client_name'] ?? ''))); // escaped where shown
             $clientType = ($_POST['client_type'] ?? 'confidential') === 'public' ? 'public' : 'confidential';
 
             // 🔗 Redirect URIs — one per line in a textarea.
@@ -203,7 +203,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($result === false) {
                     $message = ['type' => 'danger', 'text' => 'Could not register the OAuth client — please check the redirect URI format and try again.'];
                 } else {
-                    $message = ['type' => 'success', 'text' => 'OAuth client "' . htmlspecialchars($clientName, ENT_QUOTES, 'UTF-8') . '" registered.'];
+                    $message = ['type' => 'success', 'text' => 'OAuth client "' . $clientName . '" registered.'];
                     if ($result['clientSecret'] !== null) {
                         $revealSecret = [
                             'label'            => 'New client registered',
@@ -225,7 +225,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($rotated === false) {
                     $message = ['type' => 'danger', 'text' => 'Could not rotate secret (public clients have no secret).'];
                 } else {
-                    $message = ['type' => 'success', 'text' => 'Secret rotated for "' . htmlspecialchars($client['clientName'], ENT_QUOTES, 'UTF-8') . '".'];
+                    $message = ['type' => 'success', 'text' => 'Secret rotated for "' . $client['clientName'] . '".'];
                     $revealSecret = [
                         'label'            => 'Secret rotated',
                         'clientName'       => $client['clientName'],
@@ -243,7 +243,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             } else {
                 $ok = OAuthClientManager::deactivate($clientID);
                 $message = $ok
-                    ? ['type' => 'success', 'text' => '"' . htmlspecialchars($client['clientName'], ENT_QUOTES, 'UTF-8') . '" deactivated.']
+                    ? ['type' => 'success', 'text' => '"' . $client['clientName'] . '" deactivated.']
                     : ['type' => 'danger', 'text' => 'Could not deactivate this client.'];
             }
         }

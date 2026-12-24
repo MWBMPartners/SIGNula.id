@@ -20,8 +20,9 @@ if (!$sessionManager->isLoggedIn()) {
     exit;
 }
 
+// 🔒 Global admins only
 $userInfo = $sessionManager->getUserInfo();
-if (!isset($userInfo['isAdmin']) || $userInfo['isAdmin'] != 1) {
+if (empty($userInfo['isSuperAdmin'])) {
     http_response_code(403);
     die('Access denied.');
 }
@@ -110,7 +111,7 @@ $stats = [
         <h3 class="text-white mb-3"><i class="fas fa-tools me-2"></i>System Management</h3>
         <div class="row mb-4">
             <div class="col-md-4 mb-3">
-                <a href="system/migrations.php" class="text-decoration-none">
+                <a href="database-updates" class="text-decoration-none">
                     <div class="feature-card">
                         <div class="feature-icon bg-primary text-white">
                             <i class="fas fa-database"></i>
@@ -163,6 +164,17 @@ $stats = [
                         <?php else: ?>
                         <span class="badge bg-success">All Approved</span>
                         <?php endif; ?>
+                    </div>
+                </a>
+            </div>
+            <div class="col-md-4 mb-3">
+                <a href="/admin/oauth-clients" class="text-decoration-none">
+                    <div class="feature-card">
+                        <div class="feature-icon bg-primary text-white">
+                            <i class="fas fa-id-badge"></i>
+                        </div>
+                        <h5>Our own apps</h5>
+                        <p class="text-muted">Register and manage the apps that sign in with SIGNula.id.</p>
                     </div>
                 </a>
             </div>
@@ -272,10 +284,10 @@ $stats = [
             <h5 class="alert-heading"><i class="fas fa-exclamation-triangle me-2"></i>Security Features Pending</h5>
             <p class="mb-0">
                 <?php if (!$securityFeatures['rateLimiting']): ?>
-                    ❌ Rate Limiting - <a href="system/migrations.php" class="alert-link">Deploy Migration 007</a><br>
+                    ❌ Rate Limiting - <a href="database-updates" class="alert-link">Deploy Migration 007</a><br>
                 <?php endif; ?>
                 <?php if (!$securityFeatures['apiKeys']): ?>
-                    ❌ API Keys - <a href="system/migrations.php" class="alert-link">Deploy Migration 008</a>
+                    ❌ API Keys - <a href="database-updates" class="alert-link">Deploy Migration 008</a>
                 <?php endif; ?>
             </p>
         </div>

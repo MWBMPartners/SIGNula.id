@@ -26,8 +26,9 @@ if (!$sessionManager->isLoggedIn()) {
     exit;
 }
 
+// 🔒 Global admins only
 $userInfo = $sessionManager->getUserInfo();
-if (!isset($userInfo['isAdmin']) || $userInfo['isAdmin'] != 1) {
+if (empty($userInfo['isSuperAdmin'])) {
     http_response_code(403);
     die('Access denied.');
 }
@@ -306,7 +307,7 @@ $pageTitle = 'System Health';
             <div class="card-body">
                 <h5 class="card-title mb-3"><i class="fas fa-tools me-2 text-primary"></i>Quick Actions</h5>
                 <div class="d-flex flex-wrap gap-2">
-                    <a href="migrations.php" class="btn btn-primary">
+                    <a href="/admin/database-updates" class="btn btn-primary">
                         <i class="fas fa-database me-2"></i>Deploy Migrations
                     </a>
                     <a href="../partners/list.php" class="btn btn-info text-white">

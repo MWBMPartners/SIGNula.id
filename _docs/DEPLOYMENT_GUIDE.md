@@ -28,12 +28,12 @@ Before deploying the multi-tier admin system, ensure:
 
 **How to Execute:**
 
-1. Log in to your SIGNula admin account (must have `isAdmin = 1`)
-2. Navigate to: `https://your-domain.com/admin/system/migrations.php`
-3. Find migration `009_multi_tier_admin.sql` in the list
-4. Click **"Deploy Migration"** button
-5. Wait for real-time progress bar to reach 100%
-6. Verify success message appears
+1. Sign in as a global administrator
+2. Open `https://your-domain.com/admin/database-updates`
+3. Press **Run the waiting updates**
+4. Check that it reports the database is up to date
+
+(A new installation made with `/install/` already has this.)
 
 **What This Does:**
 
@@ -83,25 +83,11 @@ SHOW TRIGGERS WHERE `Table` = 'tblPartnerTeamMembers';
 
 ---
 
-### Step 2: Migrate Existing Admins to Super Admins
+### Step 2: Add other Super Admins
 
-**Action:** Convert SIGNula owners/developers to Super Admin status
-
-**How to Execute:**
-
-1. Navigate to: `https://your-domain.com/admin/system/admin-migration.php`
-2. Review list of users with `isAdmin = 1`
-3. **IMPORTANT:** Only select SIGNula owners and core developers
-4. Check the boxes for users who should be **Super Admins**
-5. Click **"Migrate Selected Users"** button
-6. Wait for success confirmation
-
-**What This Does:**
-
-- Sets `isSuperAdmin = 1` for selected users
-- Preserves original `isAdmin` flag (not removed for safety)
-- Grants full system control to migrated users
-- Logs all migrations in activity log
+The installer creates the first Super Admin. To add more, sign in as a Super
+Admin, open `https://your-domain.com/admin/users/` and choose **Grant Super
+Admin** for the person.
 
 **Who Should Be Super Admin:**
 
@@ -119,21 +105,10 @@ SHOW TRIGGERS WHERE `Table` = 'tblPartnerTeamMembers';
 
 ```sql
 -- View all super admins
-SELECT userID, username, email, isSuperAdmin, isAdmin
+SELECT userID, username, email
 FROM tblUsers
 WHERE isSuperAdmin = 1;
-
--- Check audit log
-SELECT * FROM tblActivityLog
-WHERE activityType = 'admin_migrated'
-ORDER BY loggedAt DESC;
 ```
-
-**Troubleshooting:**
-
-- **No users appear** - All eligible users already migrated, safe to skip
-- **Can't access migration tool** - Ensure you have `isAdmin = 1` or `isSuperAdmin = 1`
-- **Page refreshes after migration** - Expected behavior if you migrated yourself
 
 ---
 
@@ -260,7 +235,7 @@ SELECT COUNT(*) FROM tblAdminAuditLog;
 2. Navigate to `/admin/index.php` - Should see admin dashboard
 3. Navigate to `/admin/features/global.php` - Should see feature toggles
 4. Navigate to `/admin/partners/list.php` - Should see all partners
-5. Navigate to `/admin/system/migrations.php` - Should see migration list
+5. Navigate to `/admin/database-updates` - Should say the database is up to date
 
 **Expected Results:**
 - ✅ All pages load without 403 errors

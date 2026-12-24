@@ -92,6 +92,9 @@ class OAuthClientManager
     /** @var int Max length of tblOAuthClients.clientName (VARCHAR(150)). */
     private const MAX_CLIENT_NAME_LENGTH = 150;
 
+    /** @var string[] Release channels a redirect address can be labelled with. */
+    public const REDIRECT_CHANNELS = ['live', 'beta', 'alpha', 'development'];
+
     /** @var int Max length of a redirect_uri (VARCHAR(500) columns). */
     private const MAX_REDIRECT_URI_LENGTH = 500;
 
@@ -126,6 +129,8 @@ class OAuthClientManager
      *   - tosURI           (string|null)
      *   - policyURI        (string|null)
      *   - createdBy        (int|null)    userID performing the registration (audit)
+     *   - redirectChannels (array)       redirect_uri => one of REDIRECT_CHANNELS
+     *                                    (label only; default 'live')
      * @return array{clientID:int,clientIdentifier:string,clientSecret:?string,client:array}|false
      *         `clientSecret` is the PLAINTEXT secret (confidential clients
      *         only) — shown here ONCE and never retrievable again. `false` on
@@ -145,14 +150,18 @@ class OAuthClientManager
             return false;
         }
 
-        // 🛡️ Validate + sanitise clientName.
-        $clientName = trim(SecurityUtils::sanitizeString($clientName));
+        // 🛡️ Validate + sanitise clientName. Stored as plain text and escaped by
+        //    each page that shows it: escaping here too turned "&" into "&amp;",
+        //    and again on every save.
+        $clientName = trim(strip_tags($clientName));
         if ($clientName === '' || strlen($clientName) > self::MAX_CLIENT_NAME_LENGTH) {
             error_log('OAuthClientManager::registerClient — invalid clientName');
             return false;
         }
 
-        // 🛡️ Validate redirect URIs: at least one, each well-formed, deduped.
+        // 🛡️ Validate redirect URIs: at least one, every one acceptable, deduped.
+        //    One bad entry refuses the whole registration, so nobody ends up with
+        //    an app that silently lost an address.
         $redirectUris = self::normaliseRedirectUris($redirectUris);
         if (empty($redirectUris)) {
             error_log('OAuthClientManager::registerClient — no valid redirect_uri supplied');
@@ -253,13 +262,7 @@ class OAuthClientManager
 
             $clientID = Database::getLastInsertId();
 
-            foreach ($redirectUris as $uri) {
-                Database::query(
-                    "INSERT INTO tblOAuthClientRedirectUris (clientID, redirectURI) VALUES (?, ?)",
-                    [$clientID, $uri],
-                    'is'
-                );
-            }
+            self::insertRedirectUris($clientID, $redirectUris, (array) ($opts['redirectChannels'] ?? []));
 
             Database::commit();
         } catch (\Throwable $e) {
@@ -281,6 +284,94 @@ class OAuthClientManager
             'clientSecret'     => $plainSecret, // 🔒 PLAINTEXT — shown ONCE, never retrievable again.
             'client'           => self::getClientByID($clientID),
         ];
+    }
+
+    /**
+     * ✏️ Change an existing client's name, redirect addresses and scopes.
+     *
+     * The client type, the secret, isFirstParty and the user-ID grouping are
+     * deliberately not changeable here. Removing a scope does not revoke tokens
+     * already issued; new requests for it are refused.
+     *
+     * @param int      $clientID      Internal clientID.
+     * @param string   $clientName    New name.
+     * @param string[] $redirectUris  Replacement redirect list (at least one).
+     * @param string[] $allowedScopes Replacement scope list.
+     * @param array<string,string> $channels redirect_uri => channel label.
+     * @param int|null $updatedBy     Acting user (audit).
+     * @return bool False when anything supplied is not acceptable (nothing is changed).
+     */
+    public static function updateClient(
+        int $clientID,
+        string $clientName,
+        array $redirectUris,
+        array $allowedScopes,
+        array $channels = [],
+        ?int $updatedBy = null
+    ): bool {
+        $clientName = trim(strip_tags($clientName)); // plain text, as in registerClient()
+        $redirectUris = self::normaliseRedirectUris($redirectUris);
+        $scopeString = self::joinScopeList($allowedScopes);
+
+        if (self::getClientByID($clientID) === null
+            || $clientName === '' || strlen($clientName) > self::MAX_CLIENT_NAME_LENGTH
+            || empty($redirectUris)
+            || $scopeString === '' || strlen($scopeString) > 512
+        ) {
+            return false;
+        }
+
+        Database::beginTransaction();
+        try {
+            Database::query(
+                "UPDATE tblOAuthClients SET clientName = ?, allowedScopes = ?, updatedAt = NOW() WHERE clientID = ?",
+                [$clientName, $scopeString, $clientID],
+                'ssi'
+            );
+            Database::query("DELETE FROM tblOAuthClientRedirectUris WHERE clientID = ?", [$clientID], 'i');
+            self::insertRedirectUris($clientID, $redirectUris, $channels);
+            Database::commit();
+        } catch (\Throwable $e) {
+            Database::rollback();
+            error_log('OAuthClientManager::updateClient — transaction failed: ' . $e->getMessage());
+            return false;
+        }
+
+        self::logEvent(
+            'oauth_client_updated',
+            $updatedBy,
+            "OAuth client \"{$clientName}\" updated",
+            ['clientID' => $clientID, 'redirectUris' => $redirectUris, 'scopes' => $scopeString]
+        );
+
+        return true;
+    }
+
+    /**
+     * 🏠 Mark or unmark a client as one of SIGNula's own apps.
+     *
+     * This removes the consent screen for it, so only a SIGNula administrator's
+     * page may call this. Never pass through anything a partner or app sent.
+     *
+     * @param int      $clientID Internal clientID.
+     * @param bool     $isFirstParty
+     * @param int|null $setBy    Acting administrator (audit).
+     */
+    public static function setFirstParty(int $clientID, bool $isFirstParty, ?int $setBy = null): void
+    {
+        Database::query(
+            "UPDATE tblOAuthClients SET isFirstParty = ?, updatedAt = NOW() WHERE clientID = ?",
+            [$isFirstParty ? 1 : 0, $clientID],
+            'ii'
+        );
+        if (Database::getAffectedRows() > 0) {
+            self::logEvent(
+                'oauth_client_first_party_changed',
+                $setBy,
+                'OAuth client ' . ($isFirstParty ? 'marked' : 'unmarked') . " as first-party (clientID {$clientID})",
+                ['clientID' => $clientID, 'isFirstParty' => $isFirstParty]
+            );
+        }
     }
 
     /**
@@ -413,6 +504,29 @@ class OAuthClientManager
         );
 
         return array_map(static fn(array $row): array => self::hydrateClient($row), $rows);
+    }
+
+    /**
+     * 📋 SIGNula's own apps: marked first-party, or owned by no partner.
+     *
+     * @return array<int,array> Hydrated client rows with `redirectChannels`
+     *                          (redirect_uri => channel), newest first.
+     */
+    public static function listOwnClients(): array
+    {
+        $rows = Database::fetchAll(
+            "SELECT * FROM tblOAuthClients WHERE isFirstParty = 1 OR partnerID IS NULL ORDER BY createdAt DESC"
+        );
+
+        return array_map(static function (array $row): array {
+            $client = self::hydrateClient($row);
+            $client['redirectChannels'] = array_column(Database::fetchAll(
+                "SELECT redirectURI, channel FROM tblOAuthClientRedirectUris WHERE clientID = ? ORDER BY redirectUriID",
+                [(int) $row['clientID']],
+                'i'
+            ), 'channel', 'redirectURI');
+            return $client;
+        }, $rows);
     }
 
     // ========================================================================
@@ -627,7 +741,8 @@ class OAuthClientManager
      * 🧹 Validate + dedupe a candidate redirect_uri list, preserving order.
      *
      * @param string[] $uris Raw candidate URIs.
-     * @return string[] Valid, trimmed, deduped URIs (possibly empty).
+     * @return string[] Trimmed, deduped URIs; empty when there are none OR any
+     *                  one of them is not acceptable.
      */
     private static function normaliseRedirectUris(array $uris): array
     {
@@ -640,8 +755,8 @@ class OAuthClientManager
             if ($uri === '' || in_array($uri, $out, true)) {
                 continue;
             }
-            if (!self::isValidRedirectUriFormat($uri)) {
-                continue;
+            if (!self::isAllowedRedirectUri($uri)) {
+                return [];
             }
             $out[] = $uri;
         }
@@ -650,29 +765,81 @@ class OAuthClientManager
     }
 
     /**
-     * 🔗 Light format sanity-check for a redirect_uri at REGISTRATION time
-     * ONLY (rejects obviously malformed entries — no scheme, whitespace,
-     * control characters, `javascript:` pseudo-protocol, over-length). This is
-     * NOT the security-relevant check — that is the byte-exact match done by
-     * {@see self::isExactRedirectMatch()} at authorize/token time. Native app
-     * custom schemes (e.g. `com.example.app://oauth/callback`) are accepted —
-     * FILTER_VALIDATE_URL only requires a `scheme://` shape, not a
-     * well-known scheme.
+     * 🔗 May this address be registered as a redirect_uri?
+     *
+     * Allowed:
+     *   - https://host/…
+     *   - http only on this machine (127.0.0.1, [::1], localhost) — for native
+     *     apps and development
+     *   - a reverse-domain scheme for native apps, e.g.
+     *     com.example.app:/callback (RFC 8252 §7.1; the dot is what keeps it
+     *     from being javascript:, data:, file: and the like)
+     * Never: a fragment (RFC 6749 §3.1.2), a user name or password, whitespace
+     * or control characters, or a backslash (browsers read it as "/").
+     *
+     * The check at sign-in time is separate and stricter still: the address must
+     * be byte-for-byte one of those registered.
      *
      * @param string $uri Candidate redirect_uri.
      * @return bool
      */
-    private static function isValidRedirectUriFormat(string $uri): bool
+    public static function isAllowedRedirectUri(string $uri): bool
     {
         if ($uri === '' || strlen($uri) > self::MAX_REDIRECT_URI_LENGTH) {
             return false;
         }
-        // 🚫 No control characters or whitespace of any kind.
-        if (preg_match('/[\x00-\x1F\x7F\s]/', $uri) === 1) {
+        if (preg_match('/[\x00-\x20\x7F\\\\#]/', $uri) === 1) {
+            return false;
+        }
+        if (preg_match('/^([a-z][a-z0-9+.\-]*):(.+)$/i', $uri, $m) !== 1) {
             return false;
         }
 
-        return filter_var($uri, FILTER_VALIDATE_URL) !== false;
+        $scheme = strtolower($m[1]);
+        $parts = parse_url($uri);
+
+        if ($scheme === 'https' || $scheme === 'http') {
+            if ($parts === false || empty($parts['host']) || isset($parts['user']) || isset($parts['pass'])
+                || filter_var($uri, FILTER_VALIDATE_URL) === false) {
+                return false;
+            }
+            return $scheme === 'https'
+                || in_array(strtolower($parts['host']), ['127.0.0.1', '[::1]', 'localhost'], true);
+        }
+
+        // Native app scheme: must be a reverse domain name.
+        return str_contains($scheme, '.') && !str_contains($m[2], '@');
+    }
+
+    /**
+     * 💾 Store a client's redirect list (caller holds the transaction).
+     *
+     * @param string[] $uris
+     * @param array<string,string> $channels redirect_uri => channel label
+     */
+    private static function insertRedirectUris(int $clientID, array $uris, array $channels): void
+    {
+        foreach ($uris as $uri) {
+            $channel = $channels[$uri] ?? 'live';
+            if (!in_array($channel, self::REDIRECT_CHANNELS, true)) {
+                $channel = 'live';
+            }
+            // 'live' is the column default, so a plain registration still works
+            // on a database that has not yet run migration 061.
+            if ($channel === 'live') {
+                Database::query(
+                    "INSERT INTO tblOAuthClientRedirectUris (clientID, redirectURI) VALUES (?, ?)",
+                    [$clientID, $uri],
+                    'is'
+                );
+                continue;
+            }
+            Database::query(
+                "INSERT INTO tblOAuthClientRedirectUris (clientID, redirectURI, channel) VALUES (?, ?, ?)",
+                [$clientID, $uri, $channel],
+                'iss'
+            );
+        }
     }
 
     /**

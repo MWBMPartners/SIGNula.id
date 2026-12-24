@@ -46,14 +46,12 @@ SET FOREIGN_KEY_CHECKS = 0;
 SET SQL_MODE = 'NO_AUTO_VALUE_ON_ZERO';
 
 -- ============================================================================
--- 🗄️ DATABASE CREATION
+-- 🗄️ WHICH DATABASE
 -- ============================================================================
-
-CREATE DATABASE IF NOT EXISTS `signula`
-    DEFAULT CHARACTER SET utf8mb4
-    COLLATE utf8mb4_unicode_ci;
-
-USE `signula`;
+-- This script does not create or select a database. It installs into the one
+-- already selected: the one given to the web installer, or
+--   mysql -u user -p your_database < this_file.sql
+-- Shared hosting often forbids CREATE DATABASE and picks its own names.
 
 
 -- ============================================================================
@@ -854,9 +852,9 @@ SET FOREIGN_KEY_CHECKS = 1;
 SELECT 'SIGNula Database Installation Complete!' AS status;
 
 SELECT
-    (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'signula') AS tables_created,
-    (SELECT COUNT(*) FROM information_schema.views WHERE table_schema = 'signula') AS views_created,
-    (SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema = 'signula') AS procedures_created,
+    (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()) AS tables_created,
+    (SELECT COUNT(*) FROM information_schema.views WHERE table_schema = DATABASE()) AS views_created,
+    (SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema = DATABASE()) AS procedures_created,
     (SELECT COUNT(*) FROM tblSettings) AS settings_configured,
     (SELECT COUNT(*) FROM tblMigrations) AS migrations_applied;
 
@@ -1491,7 +1489,7 @@ SELECT
     'Migration 004 Complete' AS status,
     COUNT(*) AS table_exists
 FROM information_schema.tables
-WHERE table_schema = 'signula'
+WHERE table_schema = DATABASE()
     AND table_name = 'tblContactSubmissions';
 
 -- Show table structure
@@ -2391,8 +2389,8 @@ AND blockedUntil < DATE_SUB(NOW(), INTERVAL 7 DAY);
 
 -- Verify tables created
 SELECT 'Rate limit tables created successfully' as Status,
-    (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'signula' AND table_name = 'tblRateLimits') as tblRateLimits_exists,
-    (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'signula' AND table_name = 'tblRateLimitConfig') as tblRateLimitConfig_exists;
+    (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'tblRateLimits') as tblRateLimits_exists,
+    (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'tblRateLimitConfig') as tblRateLimitConfig_exists;
 
 -- Verify default configurations inserted
 SELECT 'Default rate limit configs' as Status, COUNT(*) as ConfigCount FROM tblRateLimitConfig;
@@ -2660,10 +2658,10 @@ ON DUPLICATE KEY UPDATE partnerName = partnerName;
 
 -- Verify tables created
 SELECT 'API key tables created successfully' as Status,
-    (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'signula' AND table_name = 'tblPartners') as tblPartners_exists,
-    (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'signula' AND table_name = 'tblAPIKeys') as tblAPIKeys_exists,
-    (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'signula' AND table_name = 'tblAPIKeyUsage') as tblAPIKeyUsage_exists,
-    (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'signula' AND table_name = 'tblAPIKeyAudit') as tblAPIKeyAudit_exists;
+    (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'tblPartners') as tblPartners_exists,
+    (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'tblAPIKeys') as tblAPIKeys_exists,
+    (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'tblAPIKeyUsage') as tblAPIKeyUsage_exists,
+    (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'tblAPIKeyAudit') as tblAPIKeyAudit_exists;
 
 -- Verify settings added
 SELECT 'API key settings' as Status, COUNT(*) as SettingsCount FROM tblSettings WHERE settingKey LIKE 'api_keys.%';

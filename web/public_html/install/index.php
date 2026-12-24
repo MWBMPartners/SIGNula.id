@@ -1261,6 +1261,19 @@ function renderStep6_Complete(): void
         </div>
     </div>
 
+    <?php
+    // 📌 Repeat what was left out, so it is not lost with the step 3 messages
+    $conn = getInstallerDbConnection();
+    $leftOut = $conn === null ? [] : SqlScript::recordedSkipped($conn);
+    $conn?->close();
+    if ($leftOut !== []): ?>
+        <div class="alert alert-warning">
+            <h5 class="alert-heading">Some database extras were left out</h5>
+            <p><code><?php echo htmlspecialchars(implode(', ', $leftOut)); ?></code></p>
+            <p class="mb-0"><?php echo htmlspecialchars(skippedAdvice()); ?></p>
+        </div>
+    <?php endif; ?>
+
     <!-- ⚠️ Security Reminders -->
     <div class="alert alert-warning">
         <h5 class="alert-heading"><i class="bi bi-shield-exclamation"></i> Important Security Steps</h5>
@@ -1386,7 +1399,18 @@ function handleStep2(): ?string
     // @see https://www.php.net/manual/en/function.mysqli-connect.php
     mysqli_report(MYSQLI_REPORT_OFF);
 
+    // Only try to create the database when it cannot be opened: shared hosting
+    // users may not run CREATE DATABASE, even for one that already exists.
+    $exists = false;
     if ($createDb) {
+        $probe = @new mysqli($host, $username, $password, $database, $port);
+        $exists = !$probe->connect_error;
+        if ($exists) {
+            $probe->close();
+        }
+    }
+
+    if ($createDb && !$exists) {
         // 🏗️ Connect without specifying database first (to create it if needed)
         $conn = @new mysqli($host, $username, $password, '', $port);
         if ($conn->connect_error) {
@@ -1437,6 +1461,35 @@ function handleStep3(): ?string
     if (empty($_SESSION['db_config'])) {
         return 'Database configuration is missing. Please go back to Step 2.';
     }
+
+    // The page only shows "Continue" after success, but check it here too: an
+    // install with failed or missing database changes must not be completed.
+    $conn = getInstallerDbConnection();
+    if ($conn === null) {
+        return 'Cannot connect to database. Please go back to Step 2.';
+    }
+
+    $done = [];
+    $result = $conn->query("SELECT migrationName FROM tblMigrations WHERE status = 'completed'");
+    if ($result) {
+        foreach ($result->fetch_all(MYSQLI_ASSOC) as $row) {
+            $done[$row['migrationName']] = true;
+        }
+    }
+    $conn->close();
+
+    $files = glob(dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_database' . DIRECTORY_SEPARATOR
+        . 'migrations' . DIRECTORY_SEPARATOR . '*.sql') ?: [];
+    $missing = array_values(array_filter(
+        array_map('basename', $files),
+        static fn (string $name): bool => !isset($done[$name])
+    ));
+
+    if (!$result || $missing !== []) {
+        return 'The database is not fully set up yet. Run the base schema and all migrations first'
+            . ($missing !== [] ? ' (' . count($missing) . ' still to run, starting with ' . $missing[0] . ').' : '.');
+    }
+
     return null;
 }
 
@@ -2093,19 +2146,51 @@ function handleAjaxRunBaseInstall(): void
         return;
     }
 
+    // The base script records itself at its very end, so this means it already ran
+    // (a second click, or going back a step). Running it twice would fail.
+    $applied = $conn->query("SELECT 1 FROM tblMigrations WHERE migrationName = '013_kofi_patreon_providers.sql' AND status = 'completed'");
+    if ($applied && $applied->num_rows > 0) {
+        echo json_encode(['success' => true, 'message' => 'The base schema is already installed.']);
+        $conn->close();
+        return;
+    }
+
     // 🔄 Run the script one statement at a time (see SqlScript for why)
     try {
-        SqlScript::run($conn, $sql);
+        SqlScript::run($conn, $sql, $skipped);
+        SqlScript::recordSkipped($conn, $skipped);
 
         echo json_encode([
             'success' => true,
-            'message' => 'Base schema installed successfully. All core tables and default settings have been created.',
+            'message' => 'Base schema installed successfully. All core tables and default settings have been created.'
+                . skippedNote($skipped),
         ]);
     } catch (RuntimeException $e) {
-        echo json_encode(['success' => false, 'message' => $e->getMessage()]);
+        echo json_encode(['success' => false, 'message' => $e->getMessage()
+            . ' If an earlier attempt stopped part-way, empty the database and try again.']);
     }
 
     $conn->close();
+}
+
+/**
+ * Words for triggers and events the database user was not allowed to create.
+ *
+ * @param string[] $skipped
+ */
+function skippedNote(array $skipped): string
+{
+    return $skipped === [] ? '' : ' Note: this database user may not create triggers or scheduled events, '
+        . 'so these were left out: ' . implode(', ', $skipped) . '. ' . skippedAdvice();
+}
+
+/** What to do about triggers and events that were left out */
+function skippedAdvice(): string
+{
+    return 'The scheduled events are regular tidy-up jobs (clearing old records, expiring API keys, trials '
+        . 'and overdue invoices). They will not run by themselves: add an hourly cron job that runs '
+        . '"php ' . dirname(__DIR__) . DIRECTORY_SEPARATOR . 'cron' . DIRECTORY_SEPARATOR . 'maintenance.php". '
+        . 'The triggers were a second check inside the database; the application\'s own pages do not rely on them.';
 }
 
 /**
@@ -2185,9 +2270,11 @@ function handleAjaxRunMigration(): void
 
     // 🔄 Execute the migration SQL
     try {
-        SqlScript::run($conn, $sql);
+        SqlScript::run($conn, $sql, $skipped);
 
         // ✅ Record successful migration in tblMigrations
+        SqlScript::recordSkipped($conn, $skipped ?? []);
+
         $recordStmt = $conn->prepare(
             "INSERT INTO tblMigrations (migrationName, migrationDescription, appliedBy, status)
              VALUES (?, ?, 'installer', 'completed')
@@ -2203,7 +2290,7 @@ function handleAjaxRunMigration(): void
 
         echo json_encode([
             'success' => true,
-            'message' => 'Migration applied successfully: ' . $migrationName,
+            'message' => 'Migration applied successfully: ' . $migrationName . skippedNote($skipped),
         ]);
     } catch (RuntimeException $e) {
         // ❌ Record failed migration

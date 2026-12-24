@@ -17,7 +17,6 @@
 -- Version: 2.0.2
 -- ============================================================================
 
-USE signula;
 
 -- ============================================================================
 -- Table: tblContactSubmissions
@@ -144,7 +143,7 @@ SELECT
     'Migration 004 Complete' AS status,
     COUNT(*) AS table_exists
 FROM information_schema.tables
-WHERE table_schema = 'signula'
+WHERE table_schema = DATABASE()
     AND table_name = 'tblContactSubmissions';
 
 -- Show table structure

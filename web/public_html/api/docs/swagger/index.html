@@ -370,15 +370,7 @@ OpenAPI Spec: ../openapi.yaml
     <!-- ================================================================== -->
     <!-- Swagger UI JavaScript (CDN with self-hosted fallback)              -->
     <!-- ================================================================== -->
-    <script src="https://unpkg.com/swagger-ui-dist@5.18.2/swagger-ui-bundle.js"
-            onerror="loadFallbackScript('/assets/lib/swagger-ui/swagger-ui-bundle.js')"
-          integrity="sha384-NXtFPpN61oWCuN4D42K6Zd5Rt2+uxeIT36R7kpXBuY9tLnZorzrJ4ykpqwJfgjpZ"
-          crossorigin="anonymous"></script>
-    <script src="https://unpkg.com/swagger-ui-dist@5.18.2/swagger-ui-standalone-preset.js"
-            onerror="loadFallbackScript('/assets/lib/swagger-ui/swagger-ui-standalone-preset.js')"
-          integrity="sha384-qr68CD0cvHa88PmVu7e1a58Ego4qvKtcvcLdS2a8Mo5zILI01gyIV9jVwJk7X2NU"
-          crossorigin="anonymous"></script>
-
+    <!-- Defined first: the tags below call it if the CDN fails -->
     <script>
         /**
          * Fallback script loader for self-hosted Swagger UI assets.
@@ -392,7 +384,17 @@ OpenAPI Spec: ../openapi.yaml
             script.async = false;
             document.head.appendChild(script);
         }
+    </script>
+    <script src="https://unpkg.com/swagger-ui-dist@5.18.2/swagger-ui-bundle.js"
+            onerror="loadFallbackScript('/assets/lib/swagger-ui/swagger-ui-bundle.js')"
+          integrity="sha384-NXtFPpN61oWCuN4D42K6Zd5Rt2+uxeIT36R7kpXBuY9tLnZorzrJ4ykpqwJfgjpZ"
+          crossorigin="anonymous"></script>
+    <script src="https://unpkg.com/swagger-ui-dist@5.18.2/swagger-ui-standalone-preset.js"
+            onerror="loadFallbackScript('/assets/lib/swagger-ui/swagger-ui-standalone-preset.js')"
+          integrity="sha384-qr68CD0cvHa88PmVu7e1a58Ego4qvKtcvcLdS2a8Mo5zILI01gyIV9jVwJk7X2NU"
+          crossorigin="anonymous"></script>
 
+    <script>
         /**
          * Display error message when Swagger UI fails to load.
          *

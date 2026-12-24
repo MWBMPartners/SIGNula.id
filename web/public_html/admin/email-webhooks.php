@@ -22,10 +22,10 @@
 // 🚀 Bootstrap the application
 require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_SEPARATOR . 'config.php';
 
-// 🔐 Check if user is logged in and is admin
+// 🔐 Global admins only
 requireLogin();
 
-if (!isAdmin()) {
+if (empty(getCurrentUser()['isSuperAdmin'])) {
     http_response_code(403);
     die('Access denied. Admin privileges required.');
 }

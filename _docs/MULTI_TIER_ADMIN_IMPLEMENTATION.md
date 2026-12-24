@@ -58,18 +58,9 @@ Complete multi-tier admin system with:
 - `logAdminAction()` - Audit logging
 - Complete role hierarchy system
 
-### 3. Admin Migration Tool ✅
+### 3. Super Admins
 
-**File:** `admin/system/admin-migration.php`
-
-**Purpose:** Convert existing `isAdmin` users to `isSuperAdmin`
-
-**Features:**
-- Lists all unmigrated admins
-- Checkbox selection
-- Batch migration
-- Safe to run multiple times
-- Auto-reload if current user migrated
+Global admins grant or remove Super Admin on `/admin/users/`.
 
 ---
 
@@ -158,15 +149,10 @@ Partner Finance (role='finance')
 mysql -u your_username -p signula < _database/migrations/009_multi_tier_admin.sql
 ```
 
-### Step 2: Migrate Existing Admins
+### Step 2: Add other Super Admins
 
-1. Access: `https://your-domain.com/admin/system/admin-migration.php`
-2. Review list of users with `isAdmin = 1`
-3. Select users who should be **Super Admins** (SIGNula owners only!)
-4. Click **Migrate Selected Users**
-5. Verify success
-
-**IMPORTANT:** Only make SIGNula owners/developers Super Admins!
+The first Super Admin is created by the installer. Add others on `/admin/users/`
+(Grant Super Admin). Only SIGNula owners and developers should have it.
 
 ### Step 3: Assign Partner Root Admins
 
@@ -576,7 +562,6 @@ if ($maxMembers > 0 && $currentMembers >= $maxMembers) {
 - ✅ `_backend/AccessControl.php` - Permission system
 
 **Admin Tools:**
-- ✅ `admin/system/admin-migration.php` - Admin migration UI
 - ✅ `admin/features/global.php` - Global feature management
 - ✅ `admin/api/feature-actions.php` - Feature management API
 
@@ -592,7 +577,7 @@ if ($maxMembers > 0 && $currentMembers >= $maxMembers) {
 ### Ready for Deployment:
 
 **Step 1:** Deploy Migration 009 via `/admin/system/migrations.php`
-**Step 2:** Migrate existing admins via `/admin/system/admin-migration.php`
+**Step 2:** Add any other Super Admins on `/admin/users/`
 **Step 3:** Verify all team members and features in database
 **Step 4:** Test complete workflow (invite, accept, manage, transfer)
 

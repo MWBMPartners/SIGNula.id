@@ -359,6 +359,30 @@ class OAuthAuthorizeService
         return OAuthClientManager::scopesAllowed($requestedScope, (string) $row['scope']);
     }
 
+    /**
+     * 🏠 May this sign-in go ahead without the consent screen?
+     *
+     * Only for an app whose STORED row says isFirstParty (set by a SIGNula
+     * administrator; nothing in the request can set it), and not once the person
+     * has revoked that app: then they are asked again. The requested scopes have
+     * already been checked against the app's registered scopes.
+     *
+     * @param int   $userID Authenticated user.
+     * @param array $client Client row from OAuthClientManager::getClient().
+     */
+    public static function skipsConsent(int $userID, array $client): bool
+    {
+        if (empty($client['isFirstParty'])) {
+            return false;
+        }
+
+        return Database::fetchOne(
+            "SELECT 1 AS revoked FROM tblOAuthConsents WHERE userID = ? AND clientID = ? AND revokedAt IS NOT NULL",
+            [$userID, (int) $client['clientID']],
+            'ii'
+        ) === null;
+    }
+
     // ========================================================================
     // 🚫 CONSENT REVOCATION — DB-bound (G-001 Stage A4 "Connected Apps")
     // ========================================================================

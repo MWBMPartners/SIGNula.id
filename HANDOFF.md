@@ -1,52 +1,50 @@
 # 🤝 SIGNula.id — Session Handoff (live status)
 
 > **For every AI tool.** Read `.claude/STANDING_RULES.md`, then this file.
-> Older history: `.claude/archive/HANDOFF_2026-11-02.md`.
+> Older history: `.claude/archive/`.
 
-_Last updated: 2026-12-23 · working branch `claude/alpha-wip`_
+_Last updated: 2026-12-23 · working branch `claude/alpha-wip` (from `alpha`)_
 
 ## Where we are
-- CodeQL fixes merged into all four tiers (#132, #153–#159); CI passed on each.
-- The work from the four old branches is on `claude/alpha-wip`, waiting for its PR into `alpha`.
-  `autopilot/2026-06-30` and `claude/universal-login-system-…` had nothing extra.
-- Three secret-scanning alerts were placeholder values, now replaced. The owner still has to
-  close the alerts on GitHub ("used in tests"); they stay in git history.
+- `alpha` has the first batch of roll-out fixes (PR #169) on top of the old-branch work (#160).
+  `beta`, `release-candidate` and `main` do **not** have these fixes yet.
+- Tested on PHP 8.3 with MySQL 8 and MariaDB. **Not** tested on PHP 8.4, DreamHost/Apache, or real
+  email, payment or sign-in providers. Deploying needs migrations 051 onwards.
+- App password sign-in and API registration are off by default.
+- Standing test failures: #173.
 
-- API fix batch on `claude/alpha-wip` (commits `6a044a3` to `c86d68a`): the REST API loads,
-  its account, MFA and preference routes work, and account linking through the API refuses.
-  Not yet reviewed by Codex.
-- Fixes for the independent check of this branch (all High and Medium findings, plus social
-  secrets, `/mfa/setup`, code replay and unlinking), one commit per fault from `9843913`.
-  New page tests in `_tests/Integration/Pages/` drive the real pages. Migration 060 added.
-- A second round, one commit per fault (`a2ccb85` to `8525408`): migration 058 on MySQL 8,
-  migration 020, the web installer, the abandoned authenticator set-up, secret settings stored
-  encrypted, and secrets no longer decrypted twice. Loaded and tested on MySQL 8 and MariaDB.
-  A further independent check found three Low faults (mask saved over a stored value,
-  plain secrets read as empty, MFA switched on with only the session), each now fixed.
-  Not yet reviewed by Codex.
-- **The 13-and-over age rule is NOT enforced anywhere** (`compliance.age_gate.enabled` is `0`,
-  migration 044). Next batch.
-- Still to fix: the organisation dashboard always redirects; the admin email configuration page
-  saves nothing (it only calls `setSetting()`, which lasts one request); the admin OAuth page saves
-  Facebook's keys as `app_id`/`app_secret`, but sign-in reads `client_id`/`client_secret`.
+## Decisions (#162)
+Domain signula.id · social linking: admin setting, default sign in first · first-party apps skip
+consent (rule 14) · first integration: iHymns · lock-out 15 minutes, growing · apps never collect
+passwords · minimum age 13 · different user ID per app.
 
-## Goal now
-Make SIGNula.id ready to integrate with our own apps first (WebMS-Intra, Go2My.Link, CueRCode,
-iHymns, NetPLAYERapp), with a working, documented API, to current security and privacy standards.
+## ⏱️ Jobs in flight
+None. The second batch (#94 installer, #166 our own apps, #167 API description; migration 061) is
+committed on `claude/alpha-wip` and **awaits its review**. It was checked on PHP 8.3, MySQL 8 and a
+local Apache, not on DreamHost.
 
-## ⏱️ Jobs in flight (rule 11)
-| Started | Job | Where to check | Status |
-|---|---|---|---|
-| 2026-12-23 | Opus review of codebase, API, security, privacy and issues → roll-out plan | the Claude session | running |
+Since then: fixes for installing on hosts that refuse database events, upgrading from the web
+(`/admin/database-updates`), the install guide and two admin page faults. **Also awaiting review.**
+Names of apps saved before this change may still show `&amp;`; saving the corrected name fixes it.
+Also tightened permission checks on admin pages (`AdminPageAccessTest`). **Also awaiting review.**
 
-## Next steps
-| # | Task | Status |
-|---|---|---|
-| 1 | PR `claude/alpha-wip` → `alpha`, green checks, merge | in progress |
-| 2 | Roll-out plan: review, raise/update issues, ask the owner's decisions | in progress |
-| 3 | Build the plan's work packages | queued |
-| 4 | Carried over: #136 instruction-file audit (report first), #137 polish audit, #151 30-day sign-in, self-hosted Swagger UI backup files, #94, #101 | queued |
-| 5 | Owner-only: #70 billing, #71 staging, #73 pen-test, #76 accessibility, #81 legal, #83–85 live credentials/cron, #102 Dependency graph, #135 hosting patch check | owner |
+## Before the first app connects
+Turn on `oidc.enabled` (no working admin page for it, #172) and create the signing key on
+`/admin/oauth-clients`. App redirect schemes must be reverse-domain (e.g. `app.ihymns.signin:/callback`).
+
+## Next steps (tracked in #162)
+| # | Task |
+|---|---|
+| 1 | Review the second batch, then try the installer on a real hosting account (#94) |
+| 2 | Integration for iHymns: app logout (#165), client library and guide |
+| 3 | Age rule (#170), privacy work (#81, #101), secrets cleanup (#171) |
+| 4 | Admin page faults (#172), tests (#173), MariaDB decision (#174) |
+| 5 | #136 instruction-file audit, #137 polish audit |
+
+## Owner actions
+- Close the three secret-scanning alerts as "used in tests".
+- #70 billing, #71 staging, #73 pen-test, #76 accessibility, #81 legal, #83–85 live credentials.
 
 ## Open questions
 - The 5 October request ended "Also find …" (#136): what should it have said?
+- Data controller (with a lawyer). Support MariaDB (#174)?
