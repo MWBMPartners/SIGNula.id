@@ -4981,6 +4981,43 @@ CREATE TABLE IF NOT EXISTS `tblBreakGlassUsed` (
     `ipAddress` VARCHAR(45) NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Used emergency recovery codes';
 
+-- 🚪 App logout tables (also migration 063, which adds the columns to the
+--    app sign-in tables that later migrations create)
+CREATE TABLE IF NOT EXISTS `tblOAuthSessions` (
+    `sid` CHAR(32) NOT NULL PRIMARY KEY COMMENT 'Session ID as one app knows it (ID token claim)',
+    `userSessionID` BIGINT UNSIGNED NOT NULL COMMENT 'tblUserSessions.sessionID',
+    `userID` BIGINT UNSIGNED NOT NULL,
+    `clientID` BIGINT UNSIGNED NOT NULL,
+    `sub` VARCHAR(255) NOT NULL COMMENT 'Subject the app knows the person by',
+    `createdAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `endedAt` DATETIME NULL,
+    UNIQUE KEY `uq_session_client` (`userSessionID`, `clientID`),
+    KEY `idx_user` (`userID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Per-app session identifiers';
+
+CREATE TABLE IF NOT EXISTS `tblOAuthClientLogoutUris` (
+    `logoutUriID` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    `clientID` BIGINT UNSIGNED NOT NULL,
+    `redirectURI` VARCHAR(500) NOT NULL COMMENT 'post_logout_redirect_uri, matched exactly',
+    KEY `idx_client` (`clientID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Registered after-sign-out addresses';
+
+CREATE TABLE IF NOT EXISTS `tblOAuthLogoutDeliveries` (
+    `deliveryID` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    `clientID` BIGINT UNSIGNED NOT NULL,
+    `userID` BIGINT UNSIGNED NOT NULL,
+    `sub` VARCHAR(255) NOT NULL,
+    `sid` CHAR(32) NULL COMMENT 'NULL means every session of this subject',
+    `reason` VARCHAR(40) NOT NULL,
+    `attempts` SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+    `nextAttemptAt` DATETIME NOT NULL,
+    `deliveredAt` DATETIME NULL,
+    `failedAt` DATETIME NULL COMMENT 'Given up',
+    `lastError` VARCHAR(255) NULL,
+    `createdAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY `idx_due` (`deliveredAt`, `failedAt`, `nextAttemptAt`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Back-channel logout queue';
+
 -- ============================================================================
 -- ✅ INSTALLATION COMPLETE (v2.5.0-beta)
 -- ============================================================================

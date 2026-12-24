@@ -58,6 +58,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             'ii'
                         );
 
+                        LogoutService::sessionsEnded((int) $user['userID'], [$sessionID], 'session_ended');
+
                         ActivityLogger::log($user['userID'], 'session_terminated', 'security', 'info',
                             'Session terminated manually', ['session_id' => $sessionID]);
 
@@ -75,6 +77,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             [$user['userID'], $currentSessionID],
                             'ii'
                         );
+
+                        LogoutService::everythingEnded((int) $user['userID'], 'signed_out_everywhere', (int) $currentSessionID);
 
                         ActivityLogger::log($user['userID'], 'all_sessions_terminated', 'security', 'warning',
                             'All other sessions terminated');

@@ -225,6 +225,9 @@ final class BreakGlassRecovery
             throw $e;
         }
 
+        // Tell apps, after the commit so a problem there cannot undo the recovery
+        LogoutService::everythingEnded($userID, 'password_reset');
+
         // Best effort: the used-code record is what stops a second use
         @unlink(self::filePath());
         $removed = !self::filePresent();

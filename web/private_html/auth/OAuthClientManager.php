@@ -63,6 +63,9 @@ if (!defined('SIGNULA_INIT')) {
     die('Direct access not permitted');
 }
 
+// App logout hooks (not every entry point uses the autoloader)
+require_once __DIR__ . '/LogoutService.php';
+
 /**
  * 🪪 OAuth2/OIDC Relying-Party client registration manager.
  *
@@ -372,6 +375,83 @@ class OAuthClientManager
                 ['clientID' => $clientID, 'isFirstParty' => $isFirstParty]
             );
         }
+    }
+
+    /** @return string[] registered post_logout_redirect_uri values */
+    public static function logoutRedirectUris(int $clientID): array
+    {
+        if (!LogoutService::ready()) {
+            return [];
+        }
+
+        return array_column(Database::fetchAll(
+            "SELECT redirectURI FROM tblOAuthClientLogoutUris WHERE clientID = ? ORDER BY logoutUriID",
+            [$clientID],
+            'i'
+        ), 'redirectURI');
+    }
+
+    /**
+     * 🚪 Set an app's back-channel logout address and its after-sign-out
+     * addresses. The caller checks who may do this.
+     *
+     * @param string[] $logoutUris
+     * @return string|null why nothing was saved, or null when saved
+     */
+    public static function setLogoutSettings(int $clientID, string $backchannelUri, array $logoutUris, ?int $setBy = null): ?string
+    {
+        if (!LogoutService::ready()) {
+            return 'Database updates are waiting; run them first.';
+        }
+        $backchannelUri = trim($backchannelUri);
+        if ($backchannelUri !== '') {
+            $error = LogoutService::uriError($backchannelUri);
+            if ($error !== null) {
+                return $error;
+            }
+        }
+        $uris = [];
+        foreach ($logoutUris as $uri) {
+            $uri = trim((string) $uri);
+            if ($uri === '' || in_array($uri, $uris, true)) {
+                continue;
+            }
+            if (!self::isAllowedRedirectUri($uri)) {
+                return 'This after-sign-out address is not allowed: ' . $uri;
+            }
+            $uris[] = $uri;
+        }
+
+        Database::beginTransaction();
+        try {
+            Database::query(
+                "UPDATE tblOAuthClients SET backchannelLogoutURI = ?, updatedAt = NOW() WHERE clientID = ?",
+                [$backchannelUri === '' ? null : $backchannelUri, $clientID],
+                'si'
+            );
+            Database::query("DELETE FROM tblOAuthClientLogoutUris WHERE clientID = ?", [$clientID], 'i');
+            foreach ($uris as $uri) {
+                Database::query(
+                    "INSERT INTO tblOAuthClientLogoutUris (clientID, redirectURI) VALUES (?, ?)",
+                    [$clientID, $uri],
+                    'is'
+                );
+            }
+            Database::commit();
+        } catch (\Throwable $e) {
+            Database::rollback();
+            error_log('OAuthClientManager::setLogoutSettings: ' . $e->getMessage());
+            return 'The sign-out settings could not be saved.';
+        }
+
+        self::logEvent(
+            'oauth_client_logout_settings_changed',
+            $setBy,
+            "OAuth client sign-out settings changed (clientID {$clientID})",
+            ['clientID' => $clientID, 'backchannelLogoutURI' => $backchannelUri, 'logoutRedirectUris' => $uris]
+        );
+
+        return null;
     }
 
     /**

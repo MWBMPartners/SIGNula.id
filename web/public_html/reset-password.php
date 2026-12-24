@@ -176,6 +176,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tokenValid) {
                         // ✅ Commit transaction
                         Database::commit();
 
+                        // 🚪 Tell apps
+                        LogoutService::everythingEnded((int) $tokenData['userID'], 'password_reset');
+
                         // 📧 Send security notification email
                         // @see web/private_html/auth/Auth.php — sendPasswordChangedNotification()
                         Auth::sendPasswordChangedNotification(

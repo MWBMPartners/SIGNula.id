@@ -42,8 +42,6 @@
  */
 
 // 🔧 Bootstrap the application (defines constants, loads settings + autoloader).
-//    SIGNULA_INIT must be set BEFORE config.php so the guarded source files load.
-define('SIGNULA_INIT', true);
 
 // This file is web/public_html/.well-known/openid-configuration/index.php →
 // config.php is four directories up (openid-configuration → .well-known →

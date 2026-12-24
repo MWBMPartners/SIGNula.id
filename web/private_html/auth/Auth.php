@@ -28,6 +28,9 @@ if (!defined('SIGNULA_INIT')) {
     die('Direct access not permitted');
 }
 
+// App logout hooks (not every entry point uses the autoloader)
+require_once __DIR__ . '/LogoutService.php';
+
 /**
  * 🔐 Authentication Class
  *
@@ -797,6 +800,11 @@ class Auth
                 );
             }
 
+            // 🚪 Tell the apps used in this session
+            if ($userID && $sessionID) {
+                LogoutService::sessionsEnded((int) $userID, [(int) $sessionID]);
+            }
+
             // 📝 Log logout
             if ($userID) {
                 ActivityLogger::log($userID, 'logout', 'auth', 'info', 'User logged out');
@@ -1332,6 +1340,9 @@ class Auth
 
             // ✅ Commit transaction
             Database::commit();
+
+            // 🚪 Tell apps (the session kept above stays signed in)
+            LogoutService::everythingEnded($userID, 'password_change', $keep ?: null);
 
             // 📝 Log success
             if (class_exists('ActivityLogger')) {

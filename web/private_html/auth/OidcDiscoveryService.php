@@ -118,6 +118,10 @@ class OidcDiscoveryService
             'userinfo_endpoint'                       => $issuer . '/oauth/userinfo',
             'jwks_uri'                                 => $issuer . '/.well-known/jwks.json',
             'revocation_endpoint'                     => $issuer . '/oauth/revoke',
+            // 🚪 App logout (RP-Initiated and Back-Channel Logout 1.0)
+            'end_session_endpoint'                    => $issuer . '/oauth/logout',
+            'backchannel_logout_supported'            => true,
+            'backchannel_logout_session_supported'    => true,
             'response_types_supported'                => ['code'],
             // ✅ refresh_token wired at /oauth/token (G-001 Stage A5) — see class doc.
             'grant_types_supported'                   => ['authorization_code', 'refresh_token'],
@@ -127,7 +131,7 @@ class OidcDiscoveryService
             'token_endpoint_auth_methods_supported'    => ['client_secret_basic', 'client_secret_post', 'none'],
             'code_challenge_methods_supported'         => ['S256'],
             'claims_supported'                         => [
-                'sub', 'iss', 'aud', 'exp', 'iat', 'auth_time', 'nonce',
+                'sub', 'iss', 'aud', 'exp', 'iat', 'auth_time', 'nonce', 'sid',
                 'email', 'email_verified',
                 'name', 'given_name', 'family_name', 'preferred_username', 'picture',
             ],

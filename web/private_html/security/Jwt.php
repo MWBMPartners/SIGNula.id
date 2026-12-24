@@ -275,6 +275,71 @@ class Jwt
     }
 
     // ========================================================================
+    // 🚪 LOGOUT TOKEN AND SIGN-OUT HINT
+    // ========================================================================
+
+    /** A Back-Channel Logout token (header typ 'logout+jwt', two minutes) */
+    public static function signLogoutToken(array $claims, string $aud): string
+    {
+        self::ensureLibrary();
+        $active = KeyManager::getActiveKey();
+        $now = time();
+        unset($claims['nonce']); // forbidden, so it can never pass as an ID token
+
+        return FirebaseJWT::encode(
+            array_merge($claims, [
+                'iss' => (string) getSetting('oidc.issuer', getSetting('jwt.issuer', 'https://signula.id')),
+                'aud' => $aud,
+                'iat' => $now,
+                'exp' => $now + 120,
+                'jti' => SecurityUtils::generateToken(32),
+            ]),
+            $active['private_pem'],
+            self::ALG,
+            $active['kid'],
+            ['typ' => 'logout+jwt']
+        );
+    }
+
+    /**
+     * Read an id_token_hint: one of our ID tokens, which may have expired (the
+     * caller decides how old is too old). Null for anything else.
+     */
+    public static function readIdTokenHint(string $jwt): ?array
+    {
+        try {
+            self::ensureLibrary();
+            $header = self::readHeaderUnverified($jwt);
+            if (($header['alg'] ?? '') !== self::ALG || ($header['typ'] ?? '') !== self::TYP_ID_TOKEN
+                || !is_string($header['kid'] ?? null)) {
+                return null;
+            }
+            $publicPem = KeyManager::getPublicKey($header['kid']);
+            $parts = explode('.', $jwt);
+            if ($publicPem === null || openssl_verify(
+                $parts[0] . '.' . $parts[1],
+                KeyManager::base64UrlDecode($parts[2]),
+                $publicPem,
+                OPENSSL_ALGO_SHA256
+            ) !== 1) {
+                return null;
+            }
+            $claims = json_decode(KeyManager::base64UrlDecode($parts[1]), true);
+            $issuer = (string) getSetting('oidc.issuer', getSetting('jwt.issuer', 'https://signula.id'));
+            if (!is_array($claims) || isset($claims['events'])
+                || !is_string($claims['iss'] ?? null) || !hash_equals($issuer, $claims['iss'])
+                || !is_string($claims['aud'] ?? null) || !is_string($claims['sub'] ?? null)
+                || !is_int($claims['exp'] ?? null)) {
+                return null;
+            }
+
+            return $claims;
+        } catch (\Throwable $e) {
+            return null;
+        }
+    }
+
+    // ========================================================================
     // ✅ VERIFY
     // ========================================================================
 

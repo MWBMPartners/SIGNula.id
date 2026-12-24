@@ -80,6 +80,9 @@ if (!defined('SIGNULA_INIT')) {
     die('Direct access not permitted');
 }
 
+// App logout hooks (not every entry point uses the autoloader)
+require_once __DIR__ . '/LogoutService.php';
+
 /**
  * 🪪 OAuth2/OIDC authorization-request validation + code-issuance engine.
  *
@@ -486,6 +489,16 @@ class OAuthAuthorizeService
             'siisssssis'
         );
         $codeID = Database::getLastInsertId();
+
+        // 🚪 Which sign-in session this belongs to, so signing out reaches it
+        $userSessionID = (int) ($_SESSION['session_id'] ?? 0);
+        if ($userSessionID > 0 && (int) ($_SESSION['user_id'] ?? 0) === $userID && LogoutService::ready()) {
+            Database::query(
+                "UPDATE tblOAuthAuthCodes SET userSessionID = ? WHERE codeID = ?",
+                [$userSessionID, $codeID],
+                'ii'
+            );
+        }
 
         // 🤝 UPSERT consent — REPLACES the stored scope with the scope just
         //    granted (rather than merging with any earlier grant). The

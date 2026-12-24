@@ -430,6 +430,11 @@ function handleUpdateStatus($input, $db, $accessControl, $sessionManager) {
         throw new Exception('Failed to update user status');
     }
 
+    // 🚪 A closed account is signed out of the website and every app
+    if (in_array($newStatus, ['suspended', 'locked', 'deleted'], true)) {
+        LogoutService::accountClosed($userID, 'account_' . $newStatus);
+    }
+
     // 📝 Log the action with before/after state
     $accessControl->logAdminAction('update_user_status', 'user', $userID, [
         'username' => $user['username'],

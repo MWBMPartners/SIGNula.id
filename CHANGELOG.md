@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### App logout (#165)
+- Apps can sign a person out of SIGNula (`/oauth/logout`, OpenID Connect
+  RP-Initiated Logout) and are told when somebody signs out (Back-Channel
+  Logout, with a `sid` in ID tokens). See `_docs/APP_LOGOUT.md`. Migration 063;
+  new cron job `cron/logout-delivery.php`.
+- Suspending, locking or deleting an account from the admin pages now also ends
+  its website sessions and app tokens.
+- Fixed: a forced password reset failed while ending sessions (it wrote to a
+  column that does not exist); the two `.well-known` documents raised a PHP
+  warning that could end up in the response.
+
 ### Emergency access (#175)
 - New page `/recover`: someone who can add a file on the server can get an
   existing, active global administrator back in (one-time, 15 minutes). See

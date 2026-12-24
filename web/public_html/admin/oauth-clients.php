@@ -149,6 +149,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($name === '') {
                 $error = 'Please give the app a name.';
             }
+            $backchannel = trim(is_string($_POST['backchannel_logout_uri'] ?? null) ? $_POST['backchannel_logout_uri'] : '');
+            $logoutUris = preg_split('/\s+/', is_string($_POST['logout_uris'] ?? null) ? $_POST['logout_uris'] : '', -1, PREG_SPLIT_NO_EMPTY) ?: [];
+            // Checked before anything is saved, so a bad entry changes nothing
+            if ($error === '' && $backchannel !== '') {
+                $error = (string) LogoutService::uriError($backchannel);
+            }
+            foreach ($logoutUris as $logoutUri) {
+                if ($error === '' && !OAuthClientManager::isAllowedRedirectUri($logoutUri)) {
+                    $error = 'This after-sign-out address is not allowed: ' . $logoutUri;
+                }
+            }
 
             if ($error !== '') {
                 $message = ['danger', $error];
@@ -173,11 +184,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 } else {
                     $message = ['success', 'App registered.'];
                     $reveal = [$name, $result['clientIdentifier'], $result['clientSecret']];
+                    if ($backchannel !== '' || $logoutUris !== []) {
+                        $problem = OAuthClientManager::setLogoutSettings((int) $result['clientID'], $backchannel, $logoutUris, $userID);
+                        if ($problem !== null) {
+                            $message = ['warning', 'App registered, but: ' . $problem];
+                        }
+                    }
                 }
             } else {
                 if (OAuthClientManager::updateClient((int) $client['clientID'], $name, $uris, readScopes($_POST), $channels, $userID)) {
                     OAuthClientManager::setFirstParty((int) $client['clientID'], !empty($_POST['is_first_party']), $userID);
-                    $message = ['success', 'Changes saved.'];
+                    $problem = LogoutService::ready()
+                        ? OAuthClientManager::setLogoutSettings((int) $client['clientID'], $backchannel, $logoutUris, $userID)
+                        : null;
+                    $message = $problem === null ? ['success', 'Changes saved.'] : ['danger', $problem];
                 } else {
                     $message = ['danger', 'The changes could not be saved. Check the name and scopes.'];
                 }
@@ -226,6 +246,13 @@ $fields = static function (array $client) use ($e, $channelLabels, $scopeCatalog
     $extra = array_diff($allowed, ['openid'], array_keys($scopeCatalogue));
     echo '<label class="form-label mt-2" for="' . $prefix . 'extra">Other scopes (space separated)</label>'
         . '<input class="form-control" name="extra_scopes" id="' . $prefix . 'extra" value="' . $e(implode(' ', $extra)) . '"></fieldset>';
+
+    $logoutUris = isset($client['clientID']) ? OAuthClientManager::logoutRedirectUris((int) $client['clientID']) : [];
+    echo '<fieldset class="mb-3"><legend class="fs-6 fw-bold">Signing out (optional)</legend>'
+        . '<label class="form-label" for="' . $prefix . 'logout_uris">Addresses the app may send people back to after signing out (one per line, matched exactly)</label>'
+        . '<textarea class="form-control font-monospace mb-2" rows="2" name="logout_uris" id="' . $prefix . 'logout_uris">' . $e(implode("\n", $logoutUris)) . '</textarea>'
+        . '<label class="form-label" for="' . $prefix . 'backchannel">Back-channel logout address (https; SIGNula tells the app here when somebody signs out)</label>'
+        . '<input class="form-control font-monospace" type="url" name="backchannel_logout_uri" id="' . $prefix . 'backchannel" value="' . $e($client['backchannelLogoutURI'] ?? '') . '"></fieldset>';
 };
 ?>
 <!DOCTYPE html>
