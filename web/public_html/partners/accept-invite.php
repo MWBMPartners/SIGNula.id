@@ -17,7 +17,6 @@ require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_
 $db = Database::getInstance();
 $sessionManager = new SessionManager($db);
 $accessControl = new AccessControl($db, $sessionManager);
-$activityLogger = new ActivityLogger($db, $sessionManager);
 
 $token = $_GET['token'] ?? '';
 $message = '';
@@ -27,7 +26,8 @@ $invitation = null;
 // Validate token
 if ($token) {
     $stmt = $db->prepare("
-        SELECT i.*, p.companyName, p.tier
+        SELECT i.*, p.partnerName AS companyName, p.accountTier AS tier,
+               p.isActive AS partnerIsActive, p.status AS partnerStatus
         FROM tblTeamInvitations i
         JOIN tblPartners p ON i.partnerID = p.partnerID
         WHERE i.invitationToken = ? AND i.status = 'pending'
@@ -40,18 +40,22 @@ if ($token) {
         $message = 'This invitation is invalid or has already been used.';
     } elseif (strtotime($invitation['expiresAt']) < time()) {
         $message = 'This invitation has expired. Please request a new invitation from your team administrator.';
+        $invitation = null; // no button, and the accept step below does nothing
+    } elseif (empty($invitation['partnerIsActive']) || $invitation['partnerStatus'] !== 'active') {
+        $message = 'This organization is not active, so the invitation cannot be accepted.';
+        $invitation = null;
     }
 }
 
 // Handle acceptance
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['accept']) && $invitation) {
     // 🛡️ Verify CSRF token
-    if (!SecurityUtils::verifyCSRFToken($_POST['csrf_token'] ?? '')) {
+    if (!SecurityUtils::verifyCSRFToken(is_string($_POST['csrf_token'] ?? null) ? $_POST['csrf_token'] : '')) {
         $message = 'Invalid or expired security token. Please refresh and try again.';
     } else {
     // Must be logged in
     if (!$sessionManager->isLoggedIn()) {
-        header('Location: /auth/login.php?redirect=' . urlencode($_SERVER['REQUEST_URI']));
+        header('Location: /login?redirect=' . urlencode($_SERVER['REQUEST_URI']));
         exit;
     }
 
@@ -65,14 +69,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['accept']) && $invitat
         try {
             // Check if already a member
             $stmt = $db->prepare("
-                SELECT memberID FROM tblPartnerTeamMembers
-                WHERE partnerID = ? AND userID = ? AND status = 'active'
+                SELECT memberID, status FROM tblPartnerTeamMembers
+                WHERE partnerID = ? AND userID = ?
             ");
             $stmt->bind_param('ii', $invitation['partnerID'], $userID);
             $stmt->execute();
 
-            if ($stmt->get_result()->num_rows > 0) {
+            // One row per person and organization: somebody removed earlier gets it back
+            $member = $stmt->get_result()->fetch_assoc();
+
+            if ($member && $member['status'] === 'active') {
                 throw new Exception('You are already a member of this organization.');
+            }
+            if ($member && $member['status'] === 'suspended') {
+                throw new Exception('Your membership of this organization is suspended. Please contact your administrator.');
             }
 
             // Check team size limit
@@ -91,17 +101,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['accept']) && $invitat
             }
 
             // Add team member
-            $stmt = $db->prepare("
-                INSERT INTO tblPartnerTeamMembers
-                (partnerID, userID, role, status, invitedBy, joinedAt)
-                VALUES (?, ?, ?, 'active', ?, NOW())
-            ");
-            $stmt->bind_param('iisi',
-                $invitation['partnerID'],
-                $userID,
-                $invitation['role'],
-                $invitation['invitedBy']
-            );
+            if ($member) {
+                $stmt = $db->prepare("
+                    UPDATE tblPartnerTeamMembers
+                    SET role = ?, isRootAdmin = FALSE, permissions = NULL, status = 'active',
+                        invitedBy = ?, joinedAt = NOW()
+                    WHERE memberID = ?
+                ");
+                $stmt->bind_param('sii', $invitation['role'], $invitation['invitedBy'], $member['memberID']);
+            } else {
+                $stmt = $db->prepare("
+                    INSERT INTO tblPartnerTeamMembers
+                    (partnerID, userID, role, status, invitedBy, joinedAt)
+                    VALUES (?, ?, ?, 'active', ?, NOW())
+                ");
+                $stmt->bind_param('iisi',
+                    $invitation['partnerID'],
+                    $userID,
+                    $invitation['role'],
+                    $invitation['invitedBy']
+                );
+            }
 
             if (!$stmt->execute()) {
                 throw new Exception('Failed to add you to the team. Please try again or contact support.');
@@ -123,8 +143,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['accept']) && $invitat
                 'role' => $invitation['role']
             ]);
 
-            $activityLogger->logActivity(
+            ActivityLogger::log(
+                $userID,
                 'team_invitation_accepted',
+                'admin',
+                'info',
                 'User accepted team invitation',
                 ['partnerID' => $invitation['partnerID'], 'role' => $invitation['role']]
             );
@@ -134,6 +157,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['accept']) && $invitat
 
             // Redirect to partner dashboard after 3 seconds
             header("Refresh: 3; url=/partners/dashboard.php?partner=" . $invitation['partnerID']);
+        } catch (mysqli_sql_exception $e) {
+            // Database text is for the log, not for the person
+            error_log('accept-invite: ' . $e->getMessage());
+            $message = 'Failed to add you to the team. Please try again or contact support.';
         } catch (Exception $e) {
             $message = $e->getMessage();
         }
@@ -268,7 +295,7 @@ $csrfToken = SecurityUtils::generateCSRFToken();
                         but you're logged in as <strong><?php echo htmlspecialchars($userInfo['email']); ?></strong>.
                     </div>
                     <div class="d-grid gap-2">
-                        <a href="/auth/logout.php?redirect=<?php echo urlencode($_SERVER['REQUEST_URI']); ?>" class="btn btn-primary">
+                        <a href="<?php echo htmlspecialchars(SecurityUtils::logoutUrl($_SERVER['REQUEST_URI']), ENT_QUOTES, 'UTF-8'); ?>" class="btn btn-primary">
                             <i class="fas fa-sign-out-alt me-2"></i>Log Out & Sign In With Correct Account
                         </a>
                     </div>
@@ -280,12 +307,13 @@ $csrfToken = SecurityUtils::generateCSRFToken();
                         You need to sign in with a SIGNula account to accept this invitation.
                     </div>
                     <div class="d-grid gap-2">
-                        <a href="/auth/login.php?redirect=<?php echo urlencode($_SERVER['REQUEST_URI']); ?>" class="btn btn-primary btn-lg">
+                        <a href="/login?redirect=<?php echo urlencode($_SERVER['REQUEST_URI']); ?>" class="btn btn-primary btn-lg">
                             <i class="fas fa-sign-in-alt me-2"></i>Sign In to Accept
                         </a>
-                        <a href="/auth/register.php?email=<?php echo urlencode($invitation['email']); ?>&redirect=<?php echo urlencode($_SERVER['REQUEST_URI']); ?>" class="btn btn-outline-primary">
+                        <a href="/register" class="btn btn-outline-primary">
                             <i class="fas fa-user-plus me-2"></i>Create Account
                         </a>
+                        <small class="text-muted text-center">New here? Once your account is ready, open the invitation link again.</small>
                     </div>
                 <?php endif; ?>
             </div>

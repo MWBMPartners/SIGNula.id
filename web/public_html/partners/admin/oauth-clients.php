@@ -234,6 +234,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     ];
                 }
             }
+        } elseif ($formAction === 'logout_settings') {
+            $client = OAuthClientManager::getClientByID((int) ($_POST['client_id'] ?? 0));
+
+            if ($client === null || (int) $client['partnerID'] !== $selectedPartnerID) {
+                $message = ['type' => 'danger', 'text' => 'OAuth client not found, or does not belong to this partner.'];
+            } elseif (!empty($client['isFirstParty']) && !$isSuperAdmin) {
+                // Our own apps are managed by a SIGNula global administrator
+                $message = ['type' => 'danger', 'text' => 'Only a SIGNula administrator can change this app.'];
+            } else {
+                $problem = OAuthClientManager::setLogoutSettings(
+                    (int) $client['clientID'],
+                    is_string($_POST['backchannel_logout_uri'] ?? null) ? $_POST['backchannel_logout_uri'] : '',
+                    preg_split('/\s+/', is_string($_POST['logout_uris'] ?? null) ? $_POST['logout_uris'] : '', -1, PREG_SPLIT_NO_EMPTY) ?: [],
+                    $userID
+                );
+                $message = $problem === null
+                    ? ['type' => 'success', 'text' => 'Sign-out settings saved for "' . $client['clientName'] . '".']
+                    : ['type' => 'danger', 'text' => $problem];
+            }
         } elseif ($formAction === 'deactivate') {
             $clientID = (int) ($_POST['client_id'] ?? 0);
             $client = OAuthClientManager::getClientByID($clientID);
@@ -520,6 +539,23 @@ $scopeCatalogue = [
                                 <?php echo htmlspecialchars($client['subjectType'], ENT_QUOTES, 'UTF-8'); ?>
                                 &middot; PKCE <?php echo $client['pkceRequired'] ? 'required' : 'optional'; ?>
                             </div>
+                        </div>
+                        <div class="col-12 mb-2">
+                            <details>
+                                <summary>Sign-out settings</summary>
+                                <form method="POST" class="mt-2">
+                                    <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8'); ?>">
+                                    <input type="hidden" name="action" value="logout_settings">
+                                    <input type="hidden" name="client_id" value="<?php echo (int) $client['clientID']; ?>">
+                                    <label class="form-label" for="lu<?php echo (int) $client['clientID']; ?>">After-sign-out addresses (one per line, matched exactly)</label>
+                                    <textarea class="form-control mono mb-2" rows="2" name="logout_uris" id="lu<?php echo (int) $client['clientID']; ?>"><?php
+                                        echo htmlspecialchars(implode("\n", OAuthClientManager::logoutRedirectUris((int) $client['clientID'])), ENT_QUOTES, 'UTF-8'); ?></textarea>
+                                    <label class="form-label" for="bc<?php echo (int) $client['clientID']; ?>">Back-channel logout address (https)</label>
+                                    <input type="url" class="form-control mono mb-2" name="backchannel_logout_uri" id="bc<?php echo (int) $client['clientID']; ?>"
+                                           value="<?php echo htmlspecialchars((string) ($client['backchannelLogoutURI'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>">
+                                    <button type="submit" class="btn btn-sm btn-outline-primary">Save sign-out settings</button>
+                                </form>
+                            </details>
                         </div>
                         <div class="col-12">
                             <small class="text-muted">Registered <?php echo date('M j, Y', strtotime($client['createdAt'])); ?></small>

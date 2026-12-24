@@ -165,7 +165,7 @@ $pageTitle = 'Email Verification Required - SIGNula';
                     <hr style="border-top: 1px solid var(--border-color);">
                 </div>
 
-                <a href="/logout" class="btn btn-link" style="color: var(--text-secondary);">
+                <a href="<?php echo htmlspecialchars(SecurityUtils::logoutUrl(), ENT_QUOTES, 'UTF-8'); ?>" class="btn btn-link" style="color: var(--text-secondary);">
                     <i class="fas fa-sign-out-alt"></i> Logout
                 </a>
             </div>

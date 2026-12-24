@@ -28,6 +28,9 @@ if (!defined('SIGNULA_INIT')) {
     die('Direct access not permitted');
 }
 
+// App logout hooks (not every entry point uses the autoloader)
+require_once __DIR__ . '/LogoutService.php';
+
 /**
  * 🔐 Authentication Class
  *
@@ -631,6 +634,7 @@ class Auth
             $_SESSION['userID'] = $userID;
             $_SESSION['session_id'] = $sessionID;
             $_SESSION['session_token'] = $sessionToken;
+            unset($_SESSION['logout_token']); // a new sign-in gets its own
 
             // 🍪 Set cookie for remember me
             if ($rememberMe) {
@@ -795,6 +799,11 @@ class Auth
                     [$sessionID],
                     'i'
                 );
+            }
+
+            // 🚪 Tell the apps used in this session
+            if ($userID && $sessionID) {
+                LogoutService::sessionsEnded((int) $userID, [(int) $sessionID]);
             }
 
             // 📝 Log logout
@@ -1332,6 +1341,9 @@ class Auth
 
             // ✅ Commit transaction
             Database::commit();
+
+            // 🚪 Tell apps (the session kept above stays signed in)
+            LogoutService::everythingEnded($userID, 'password_change', $keep ?: null);
 
             // 📝 Log success
             if (class_exists('ActivityLogger')) {

@@ -58,6 +58,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             'ii'
                         );
 
+                        LogoutService::sessionsEnded((int) $user['userID'], [$sessionID], 'session_ended');
+
                         ActivityLogger::log($user['userID'], 'session_terminated', 'security', 'info',
                             'Session terminated manually', ['session_id' => $sessionID]);
 
@@ -75,6 +77,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             [$user['userID'], $currentSessionID],
                             'ii'
                         );
+
+                        LogoutService::everythingEnded((int) $user['userID'], 'signed_out_everywhere', (int) $currentSessionID);
 
                         ActivityLogger::log($user['userID'], 'all_sessions_terminated', 'security', 'warning',
                             'All other sessions terminated');
@@ -209,7 +213,7 @@ $pageTitle = 'Security Settings - SIGNula';
                         <li><a class="dropdown-item" href="/account"><i class="fas fa-cog"></i> Account Settings</a></li>
                         <li><a class="dropdown-item active" href="/security"><i class="fas fa-lock"></i> Security</a></li>
                         <li><hr class="dropdown-divider"></li>
-                        <li><a class="dropdown-item" href="/logout"><i class="fas fa-sign-out-alt"></i> Logout</a></li>
+                        <li><a class="dropdown-item" href="<?php echo htmlspecialchars(SecurityUtils::logoutUrl(), ENT_QUOTES, 'UTF-8'); ?>"><i class="fas fa-sign-out-alt"></i> Logout</a></li>
                     </ul>
                 </li>
             </ul>

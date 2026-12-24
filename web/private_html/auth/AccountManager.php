@@ -29,6 +29,9 @@ if (!defined('SIGNULA_INIT')) {
     die('Direct access not permitted');
 }
 
+// App logout hooks (not every entry point uses the autoloader)
+require_once __DIR__ . '/LogoutService.php';
+
 class AccountManager
 {
     // ========================================================================
@@ -269,11 +272,17 @@ class AccountManager
      */
     public static function permanentlyDeleteAccount(int $userID): void
     {
+        // 🚪 While the apps' records still exist, tell them
+        LogoutService::accountClosed($userID, 'account_deleted');
+
         Database::beginTransaction();
 
         try {
             // 🗑️ Delete sessions
             Database::query("DELETE FROM tblUserSessions WHERE userID = ?", [$userID], 'i');
+            if (LogoutService::ready()) {
+                Database::query("DELETE FROM tblOAuthSessions WHERE userID = ?", [$userID], 'i');
+            }
 
             // 🗑️ Delete verification tokens
             Database::query("DELETE FROM tblVerificationTokens WHERE userID = ?", [$userID], 'i');

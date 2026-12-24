@@ -7,7 +7,8 @@
  * Purpose: SP-initiated SAML 2.0 Single Logout (G-001 Phase B, #100). v1
  * scope (plan §7 "SLO (v1)"): HTTP-Redirect binding ONLY, in BOTH directions
  * — verifies the inbound `<samlp:LogoutRequest>`'s detached signature (C1)
- * against the SP's registered certificate, terminates the CURRENT SIGNula
+ * against the SP's registered certificate, asks the person unless the signed
+ * request names this very session, terminates the CURRENT SIGNula
  * session via the EXISTING, unmodified {@see Auth::logout()}, and redirects
  * back to the SP's `sloURL` with a matching, SIGNula-signed (C1)
  * `<samlp:LogoutResponse>`.
@@ -26,8 +27,9 @@
  * '0'). See PRE_LAUNCH_REVIEW.md before ever flipping the switch.
  *
  * URL: /saml/slo (web/public_html/.htaccess's generic clean-URL rewrite).
- * Method: GET only (HTTP-Redirect binding — v1's only supported SLO transport;
- *         see class-level notes in {@see SamlLogoutService}).
+ * Method: GET (HTTP-Redirect binding — v1's only supported SLO transport; see
+ *         class-level notes in {@see SamlLogoutService}). POST is only the
+ *         "sign out?" form this page shows.
  *
  * PHP Version: 8.3+
  *
@@ -106,10 +108,26 @@ if (class_exists('SecurityUtils') && !SecurityUtils::checkRateLimit(getClientIP(
     renderSamlSloErrorPage('rate_limited', 'Too many requests. Please try again shortly.', 429);
 }
 
-// v1: HTTP-Redirect binding ONLY (see class header) — a POST here (or a GET
-// with no SAMLRequest) has nothing this endpoint can process.
-if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
+// v1: HTTP-Redirect binding ONLY (see class header). A POST is only our own
+// "sign out?" form, which keeps the request in the address.
+$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+if ($method !== 'GET' && $method !== 'POST') {
     renderSamlSloErrorPage('method_not_allowed', 'Only the HTTP-Redirect binding (GET) is currently supported for logout.', 405);
+}
+// Refused outright: what is verified must be exactly what is acted on
+if (SamlRedirectBinding::hasAmbiguousParams((string) ($_SERVER['QUERY_STRING'] ?? ''))) {
+    renderSamlSloErrorPage('invalid_request', 'A SAML parameter is repeated or misspelled in the address.', 400);
+}
+
+$choice = '';
+if ($method === 'POST') {
+    $choice = is_string($_POST['choice'] ?? null) ? $_POST['choice'] : '';
+    if ($choice === ''
+        || !SecurityUtils::verifyCSRFToken(is_string($_POST['csrf_token'] ?? null) ? $_POST['csrf_token'] : '')
+    ) {
+        // Not our form (or it is stale): handle it as the plain link
+        redirect('/saml/slo?' . (string) ($_SERVER['QUERY_STRING'] ?? ''));
+    }
 }
 
 $samlRequestB64 = isset($_GET['SAMLRequest']) && is_string($_GET['SAMLRequest']) ? trim($_GET['SAMLRequest']) : '';
@@ -172,6 +190,44 @@ if (!$validated['ok']) {
 $userID = Auth::getCurrentUserID(); // May be null if the browser had no live SIGNula session at all — logging out is then a harmless no-op.
 
 if (Auth::isAuthenticated()) {
+    // Sign out unasked only for a signed request that names this very session.
+    // Anything less could be a link another website made (or one an app gave
+    // somebody else), so the person is asked
+    $proven = SamlRedirectBinding::hasSignatureParams($rawQueryString) // checked above when present
+        && $parsed['sessionIndex'] !== null
+        && hash_equals((string) ($_SESSION['session_id'] ?? ''), (string) $parsed['sessionIndex']);
+
+    if ($choice === 'no') {
+        $errorXml = SamlLogoutService::buildLogoutResponseXml(
+            (string) $validated['requestID'],
+            SamlLogoutService::STATUS_REQUESTER,
+            (string) $validated['sloUrl']
+        );
+        redirect(SamlRedirectBinding::buildRedirectUrl(
+            (string) $validated['sloUrl'],
+            'SAMLResponse',
+            SamlRedirectBinding::encodeMessage($errorXml),
+            $relayState,
+            $activeKey['private_pem']
+        ));
+    }
+    if (!$proven && $choice !== 'yes') {
+        require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'layout' . DIRECTORY_SEPARATOR . 'signout-page.php';
+        $e = static fn (string $value): string => htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
+        $user = Auth::getCurrentUser();
+
+        header('Cache-Control: no-store');
+        header('X-Frame-Options: DENY');
+        header("Content-Security-Policy: frame-ancestors 'none'");
+        logoutPage('Sign out of SIGNula?', '<p>' . $e((string) ($validated['sp']['displayName'] ?? 'A website'))
+            . ' asked to sign you out. You are signed in as <strong>' . $e((string) ($user['email'] ?? '')) . '</strong>.</p>'
+            . '<form method="POST" action="' . $e('/saml/slo?' . $rawQueryString) . '">'
+            . '<input type="hidden" name="csrf_token" value="' . $e(SecurityUtils::generateCSRFToken()) . '">'
+            . '<div class="d-flex" style="gap: 0.75rem;">'
+            . '<button class="btn btn-secondary btn-block" type="submit" name="choice" value="no" style="min-height: 44px;">Stay signed in</button>'
+            . '<button class="btn btn-primary btn-block" type="submit" name="choice" value="yes" style="min-height: 44px;">Sign out</button>'
+            . '</div></form>');
+    }
     Auth::logout();
 }
 

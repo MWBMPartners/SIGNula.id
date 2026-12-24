@@ -64,3 +64,10 @@
 - Social sign-in matching an existing email: an admin setting, default "ask them to sign in first".
   Microsoft and Facebook never link automatically.
 - First-party apps skip consent; see standing rule 14. First integration: **iHymns**.
+
+## App logout (#165)
+- All session-ending paths go through `LogoutService` (`sessionsEnded`, `everythingEnded`,
+  `accountClosed`). A new way of ending a session must call it.
+  Simple expiry sends nothing. Own sign-out links must use `SecurityUtils::logoutUrl()`.
+- One sign-out keeps `offline_access` refresh tokens (setting `oidc.logout.revoke_offline_access`).
+- Front-channel logout is not offered (third-party cookie blocking makes it unreliable).

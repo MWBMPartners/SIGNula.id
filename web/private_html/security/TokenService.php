@@ -65,6 +65,9 @@ if (!defined('SIGNULA_INIT')) {
     die('Direct access not permitted');
 }
 
+// App logout hooks (not every entry point uses the autoloader)
+require_once __DIR__ . '/../auth/LogoutService.php';
+
 /**
  * 🎟️ Stateful JWT token lifecycle: issuance, rotation, reuse-detection, revocation.
  *
@@ -180,7 +183,7 @@ class TokenService
      * } `refresh_token` is null when the granted scope lacked `offline_access`.
      * @throws JwtException On signing failure (propagated from Jwt::sign()).
      */
-    public static function issueForClient(int $userID, int $clientID, string $clientIdentifier, array $scope = []): array
+    public static function issueForClient(int $userID, int $clientID, string $clientIdentifier, array $scope = [], ?int $userSessionID = null): array
     {
         // 🧵 An authorization_code exchange always starts a NEW rotation family
         //    — mirrors issueTokens(); there is no "existing family" concept at
@@ -208,7 +211,10 @@ class TokenService
         //    needs to resolve it back, since a pairwise subject is one-way.
         $subject = self::resolveAndRecordSubject($userID, $clientID);
 
-        return self::mintPair($userID, $familyID, $scope, $clientIdentifier, $clientID, $withRefresh, $subject);
+        $pair = self::mintPair($userID, $familyID, $scope, $clientIdentifier, $clientID, $withRefresh, $subject);
+        self::bindToSession($pair['_new_token_id'], $userSessionID);
+
+        return $pair;
     }
 
     // ========================================================================
@@ -429,6 +435,16 @@ class TokenService
             [$pair['_new_token_id'], self::REASON_ROTATED, $tokenID],
             'isi'
         );
+
+        // 🚪 The new token stays tied to the same sign-in session
+        if (LogoutService::ready()) {
+            $bound = Database::fetchOne(
+                "SELECT userSessionID FROM tblRefreshTokens WHERE tokenID = ?",
+                [$tokenID],
+                'i'
+            );
+            self::bindToSession($pair['_new_token_id'], $bound['userSessionID'] ?? null);
+        }
 
         // 🧹 Strip the internal-only row id before returning to the caller.
         unset($pair['_new_token_id']);
@@ -947,6 +963,18 @@ class TokenService
             'user_id'       => $userID,        // internal — convenience for callers that need it post-mint (e.g. audit logging)
             '_new_token_id' => $newTokenId,     // internal — stripped by refresh(); null when $withRefresh===false
         ];
+    }
+
+    /** Tie a refresh token to the sign-in session it came from (database update 063) */
+    private static function bindToSession(?int $tokenID, mixed $userSessionID): void
+    {
+        if ($tokenID !== null && $userSessionID !== null && LogoutService::ready()) {
+            Database::query(
+                "UPDATE tblRefreshTokens SET userSessionID = ? WHERE tokenID = ?",
+                [(int) $userSessionID, $tokenID],
+                'ii'
+            );
+        }
     }
 
     /**

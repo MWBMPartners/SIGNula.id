@@ -229,7 +229,7 @@ if (class_exists('Auth')) {
                                     </li>
                                     <li><hr class="dropdown-divider"></li>
                                     <li>
-                                        <a class="dropdown-item text-danger" href="https://signula.id/logout">
+                                        <a class="dropdown-item text-danger" href="<?php echo htmlspecialchars(class_exists('SecurityUtils') ? SecurityUtils::logoutUrl() : '/logout', ENT_QUOTES, 'UTF-8'); ?>">
                                             <i class="fas fa-sign-out-alt me-2"></i>Logout
                                         </a>
                                     </li>

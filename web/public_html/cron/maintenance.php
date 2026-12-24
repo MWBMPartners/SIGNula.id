@@ -88,5 +88,16 @@ foreach ($jobs as $name => $sql) {
     }
 }
 
+// App logout: retry what is waiting (cron/logout-delivery.php does it more
+// often) and drop old records
+try {
+    LogoutService::deliverDue();
+    LogoutService::purge();
+} catch (\Throwable $e) {
+    $failed++;
+    $jobs['app_logout'] = '';
+    fwrite(STDERR, 'app_logout: ' . $e->getMessage() . PHP_EOL);
+}
+
 echo (count($jobs) - $failed) . ' of ' . count($jobs) . ' jobs done' . PHP_EOL;
 exit($failed === 0 ? 0 : 1);

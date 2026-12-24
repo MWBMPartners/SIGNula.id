@@ -577,11 +577,12 @@ class CredentialResetService
             $invalidateSessions = getSetting('security.credential_reset.invalidate_sessions', true);
             if ($invalidateSessions) {
                 Database::query(
-                    "UPDATE tblUserSessions SET isActive = FALSE, logoutReason = 'credential_reset'
+                    "UPDATE tblUserSessions SET isActive = FALSE
                      WHERE userID = ? AND isActive = TRUE",
                     [$userID],
                     'i'
                 );
+                LogoutService::everythingEnded((int) $userID, 'credential_reset');
             }
 
             // 📧 Queue notification email

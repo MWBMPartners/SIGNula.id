@@ -454,6 +454,8 @@ class AuthController extends BaseController
 
             Database::commit();
 
+            LogoutService::everythingEnded((int) $userID, 'password_reset');
+
             Auth::sendPasswordChangedNotification(
                 $userID,
                 $tokenRecord['email'],

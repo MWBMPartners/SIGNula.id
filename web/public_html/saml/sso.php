@@ -264,6 +264,32 @@ function issueSamlSuccessResponse(array $sp, array $consumed, int $userID): neve
     renderAutoPostForm((string) $consumed['acsURL'], base64_encode($result['xml']), $consumed['relayState'] ?? null);
 }
 
+/**
+ * 🙋 The app asked for a fresh sign-in (ForceAuthn) and this one is older: ask
+ * before ending it. Always asked, signed request or not - anyone who can get a
+ * request from the app can send somebody else's browser here with it.
+ */
+function renderSamlReauthScreen(array $sp, string $resumeHandle): never
+{
+    require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'layout' . DIRECTORY_SEPARATOR . 'signout-page.php';
+    $e = static fn (string $value): string => htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
+    $user = Auth::getCurrentUser();
+
+    header('Cache-Control: no-store');
+    header('X-Frame-Options: DENY');
+    header("Content-Security-Policy: frame-ancestors 'none'");
+    logoutPage('Sign in again?', '<p>' . $e((string) ($sp['displayName'] ?? 'This application'))
+        . ' asks you to sign in again. You are signed in as <strong>' . $e((string) ($user['email'] ?? ''))
+        . '</strong>. Continuing signs you out of SIGNula first.</p>'
+        . '<form method="POST" action="/saml/sso">'
+        . '<input type="hidden" name="csrf_token" value="' . $e(SecurityUtils::generateCSRFToken()) . '">'
+        . '<input type="hidden" name="resume" value="' . $e($resumeHandle) . '">'
+        . '<div class="d-flex" style="gap: 0.75rem;">'
+        . '<button class="btn btn-secondary btn-block" type="submit" name="reauth" value="no" style="min-height: 44px;">Cancel</button>'
+        . '<button class="btn btn-primary btn-block" type="submit" name="reauth" value="yes" style="min-height: 44px;">Sign out and sign in again</button>'
+        . '</div></form>');
+}
+
 // ============================================================================
 // 🚦 MAIN FLOW
 // ============================================================================
@@ -283,6 +309,11 @@ if (class_exists('SecurityUtils') && !SecurityUtils::checkRateLimit(getClientIP(
 }
 
 $isPost = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
+
+// Refused outright: what is verified must be exactly what is acted on
+if (!$isPost && SamlRedirectBinding::hasAmbiguousParams((string) ($_SERVER['QUERY_STRING'] ?? ''))) {
+    renderSamlErrorPage('invalid_request', 'A SAML parameter is repeated or misspelled in the address.', 400);
+}
 $resumeHandle = $isPost
     ? (string) samlSsoParam($_POST, 'resume', '')
     : (string) samlSsoParam($_GET, 'resume', '');
@@ -300,12 +331,51 @@ if ($resumeHandle !== '') {
 
     $userID = Auth::getCurrentUserID();
 
+    if ($isPost && !SecurityUtils::verifyCSRFToken((string) samlSsoParam($_POST, 'csrf_token', ''))) {
+        renderSamlErrorPage('invalid_request', 'Invalid or expired security token — please try again.');
+    }
+
+    // 🔁 ForceAuthn (SAML Core §3.4.1) demands fresh credentials for THIS
+    //    request: the sign-in must be newer than the request. SIGNula cannot
+    //    re-authenticate without ending the current session, so the person is
+    //    asked first. Checked on every resume, so the step cannot be skipped.
+    $pending = SamlAuthnRequestService::peekPendingRequest($resumeHandle);
+    if ($pending !== null && !empty($pending['forceAuthn']) && Database::fetchOne(
+        "SELECT 1 AS x FROM tblUserSessions WHERE sessionID = ? AND createdAt > ?",
+        [(int) ($_SESSION['session_id'] ?? 0), $pending['createdAt']],
+        'is'
+    ) === null) {
+        $sp = SamlServiceProviderManager::getBySpID((int) $pending['spID']);
+        if ($sp === null || empty($sp['isActive'])) {
+            renderSamlErrorPage('unknown_sp', 'Unknown or inactive SAML Service Provider.', 400);
+        }
+        $reauth = $isPost ? samlSsoParam($_POST, 'reauth', '') : '';
+
+        if ($reauth === 'yes') {
+            Auth::logout();
+            redirect('/login?redirect=' . urlencode('/saml/sso?resume=' . urlencode($resumeHandle)));
+        }
+        // IsPassive forbids asking; so does the person saying no
+        if (!empty($pending['isPassive']) || $reauth === 'no') {
+            $consumed = SamlAuthnRequestService::consumePendingRequest($resumeHandle);
+            if ($consumed === null) {
+                renderSamlErrorPage('invalid_request', 'This sign-in request has expired or already been used. Please try again from the application you were signing in to.', 400);
+            }
+            $errResult = SamlResponseBuilder::buildErrorResponse(
+                $sp,
+                (string) $consumed['acsURL'],
+                (string) $consumed['requestID'],
+                SamlResponseBuilder::STATUS_RESPONDER,
+                'The user was not asked to sign in again.',
+                !empty($pending['isPassive']) ? SamlResponseBuilder::STATUS_NO_PASSIVE : null
+            );
+            renderAutoPostForm((string) $consumed['acsURL'], base64_encode($errResult['xml']), $consumed['relayState'] ?? null);
+        }
+        renderSamlReauthScreen($sp, $resumeHandle);
+    }
+
     if ($isPost) {
         // ---- Consent DECISION submitted ----
-        if (!SecurityUtils::verifyCSRFToken($_POST['csrf_token'] ?? '')) {
-            renderSamlErrorPage('invalid_request', 'Invalid or expired security token — please try again.');
-        }
-
         $consumed = SamlAuthnRequestService::consumePendingRequest($resumeHandle);
         if ($consumed === null) {
             renderSamlErrorPage('invalid_request', 'This sign-in request has expired or already been used. Please try again from the application you were signing in to.', 400);
@@ -451,23 +521,7 @@ if (!Auth::isAuthenticated()) {
 }
 
 // ---- Already authenticated ----
-if ($validated['forceAuthn']) {
-    // 🔁 ForceAuthn (SAML Core §3.4.1) demands FRESH credential entry for
-    //    THIS SSO transaction. SIGNula's login.php auto-redirects an
-    //    already-authenticated visitor straight back to `?redirect=…`
-    //    WITHOUT re-prompting (verified — see login.php's "redirect if
-    //    already logged in" guard), so merely sending the visitor there
-    //    would not honour ForceAuthn at all. Per this task's explicit
-    //    instruction NOT to modify login.php/Auth.php for SAML, the only
-    //    available lever is ending the CURRENT session via the EXISTING,
-    //    unmodified `Auth::logout()` before redirecting — a documented v1
-    //    trade-off (it ends the user's whole SIGNula session, not just
-    //    this SAML transaction's notion of "freshness"). Revisit if/when a
-    //    more granular "force re-auth for this flow only" primitive exists.
-    Auth::logout();
-    $handle = SamlAuthnRequestService::issuePendingRequest($validated, (string) ($relayState ?? ''), getClientIP());
-    redirect('/login?redirect=' . urlencode('/saml/sso?resume=' . urlencode($handle)));
-}
+// ForceAuthn is dealt with on the resume path, which asks before signing out.
 
 // 🔁 Unify with the resume-path logic above (single source of truth for
 //    consent-skip + issuance) rather than duplicating it here.

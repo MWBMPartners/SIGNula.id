@@ -386,6 +386,13 @@ no harm):
 php /path/to/web/public_html/cron/maintenance.php
 ```
 
+To tell apps about sign-outs promptly, also run this every 5 minutes (it
+retries messages an app did not accept; see `_docs/APP_LOGOUT.md`):
+
+```bash
+php /path/to/web/public_html/cron/logout-delivery.php
+```
+
 ### Step 5: WebAuthn/PassKey Configuration
 
 Configure WebAuthn settings in `tblSettings`:

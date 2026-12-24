@@ -267,6 +267,8 @@ class UserController extends BaseController
                 return;
             }
 
+            LogoutService::sessionsEnded((int) $user['userID'], [(int) $sessionId], 'session_ended');
+
             // 📊 Log activity
             ActivityLogger::log($user['userID'], 'session_terminated', 'account', 'info', "Session $sessionId terminated via API");
 

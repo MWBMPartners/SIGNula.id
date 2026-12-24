@@ -427,6 +427,37 @@ function setSetting(string $key, mixed $value): void
 // ============================================================================
 
 /**
+ * Is this a form posted here by another website, arriving without our session
+ * cookie? Our cookie is SameSite=Lax, so the browser leaves it out of such a
+ * request even when the person is signed in. Answering with a new session
+ * cookie would replace theirs and sign them out.
+ *
+ * Sec-Fetch-Site is the browser's own statement; Origin covers older browsers.
+ * A request with neither is not a browser form from another site.
+ */
+function isCrossSitePostWithoutSessionCookie(): bool
+{
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' || !empty($_COOKIE['SIGNULA_SESSION'])) {
+        return false;
+    }
+
+    $fetchSite = (string) ($_SERVER['HTTP_SEC_FETCH_SITE'] ?? '');
+    if ($fetchSite !== '') {
+        return $fetchSite === 'cross-site';
+    }
+
+    $origin = (string) ($_SERVER['HTTP_ORIGIN'] ?? '');
+    if ($origin === '') {
+        return false;
+    }
+    // "null" (a hidden origin) has no host, so it counts as another site
+    $from = strtolower((string) parse_url($origin, PHP_URL_HOST));
+    $here = strtolower((string) parse_url('http://' . ($_SERVER['HTTP_HOST'] ?? ''), PHP_URL_HOST));
+
+    return $from === '' || $from !== $here;
+}
+
+/**
  * 🔧 Configure session settings
  */
 function initializeSession(): void
@@ -444,6 +475,12 @@ function initializeSession(): void
     $sessionLifetime = getSetting('security.session.lifetime', 86400);
     ini_set('session.gc_maxlifetime', (string)$sessionLifetime);
     ini_set('session.cookie_lifetime', (string)$sessionLifetime);
+
+    // Another site's form post gets a session for this request only: no cookie
+    // is sent, so the person's own cookie stays as it is
+    if (session_status() === PHP_SESSION_NONE && isCrossSitePostWithoutSessionCookie()) {
+        ini_set('session.use_cookies', '0');
+    }
 
     // Start session if not already started
     if (session_status() === PHP_SESSION_NONE) {

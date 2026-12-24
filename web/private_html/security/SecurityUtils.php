@@ -479,6 +479,49 @@ class SecurityUtils
     }
 
     /**
+     * The token that proves a sign-out click came from one of our pages. It is
+     * not the form token: the header asks for it on every page, and creating a
+     * form token there replaces one older than 30 minutes, so forms left open
+     * in other tabs were refused. It lasts as long as the sign-in.
+     */
+    public static function logoutToken(): string
+    {
+        if (session_status() === PHP_SESSION_NONE) {
+            session_start();
+        }
+        if (!is_string($_SESSION['logout_token'] ?? null) || $_SESSION['logout_token'] === '') {
+            $_SESSION['logout_token'] = bin2hex(random_bytes(self::CSRF_TOKEN_LENGTH));
+        }
+
+        return $_SESSION['logout_token'];
+    }
+
+    /** Does this request carry the sign-out token of this session? */
+    public static function verifyLogoutToken(string $token): bool
+    {
+        $current = $_SESSION['logout_token'] ?? '';
+
+        return is_string($current) && $current !== '' && hash_equals($current, $token);
+    }
+
+    /**
+     * 🚪 Address for the site's own sign-out links. It carries logoutToken(),
+     * which is how /logout knows the click came from one of our pages; without
+     * it /logout asks first. The token dies with the session it signs out.
+     *
+     * @param string|null $redirect Path on this site to go to afterwards
+     */
+    public static function logoutUrl(?string $redirect = null): string
+    {
+        $query = ['csrf_token' => self::logoutToken()];
+        if ($redirect !== null) {
+            $query['redirect'] = $redirect;
+        }
+
+        return '/logout?' . http_build_query($query);
+    }
+
+    /**
      * ✅ Verify CSRF Token
      *
      * Verifies CSRF token from request against session.

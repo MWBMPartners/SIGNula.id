@@ -94,6 +94,9 @@ if (!defined('SIGNULA_INIT')) {
     die('Direct access not permitted');
 }
 
+// App logout hooks (not every entry point uses the autoloader)
+require_once __DIR__ . '/LogoutService.php';
+
 /**
  * 🪪 OAuth2/OIDC token-endpoint engine (`/oauth/token`).
  *
@@ -393,11 +396,29 @@ class OAuthTokenService
         $scopeArray       = $scopeStr !== '' ? preg_split('/\s+/', trim($scopeStr), -1, PREG_SPLIT_NO_EMPTY) : [];
         $scopeArray       = $scopeArray !== false ? $scopeArray : [];
 
+        // 🚪 The sign-in session the code came from; it must still be open
+        $userSessionID = null;
+        if (LogoutService::ready()) {
+            $bound = Database::fetchOne(
+                "SELECT c.userSessionID, (s.isActive = TRUE AND s.expiresAt > NOW()) AS open
+                 FROM tblOAuthAuthCodes c LEFT JOIN tblUserSessions s ON s.sessionID = c.userSessionID
+                 WHERE c.codeID = ?",
+                [(int) $row['codeID']],
+                'i'
+            );
+            if ($bound !== null && $bound['userSessionID'] !== null) {
+                if ((int) $bound['open'] !== 1) {
+                    return self::errorResult(400, 'invalid_grant', 'The sign-in this code came from has ended.');
+                }
+                $userSessionID = (int) $bound['userSessionID'];
+            }
+        }
+
         // 🕵️ OIDC pairwise (or public) subject — never the raw userID for a
         //    pairwise-subject client (the default for new registrations).
         $sub = OAuthClientManager::computeSubject($userID, $client);
 
-        $pair = TokenService::issueForClient($userID, $clientID, $clientIdentifier, $scopeArray);
+        $pair = TokenService::issueForClient($userID, $clientID, $clientIdentifier, $scopeArray, $userSessionID);
 
         // 🔗 Record the newly-minted family on the (already-consumed) code row
         //    so a FUTURE replay of this exact code can find + revoke it.
@@ -417,6 +438,9 @@ class OAuthTokenService
         ];
         if (!empty($row['nonce'])) {
             $idClaims['nonce'] = (string) $row['nonce'];
+        }
+        if ($userSessionID !== null) {
+            $idClaims['sid'] = LogoutService::sidFor($userID, $userSessionID, $clientID, $sub);
         }
         self::addProfileClaims($idClaims, $userID, $scopeArray);
 
