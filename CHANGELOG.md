@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Signing in part way through an app's request now goes back to the app after
   social sign-in, a new account and its confirmation e-mail, and MFA. Passkey
   and e-mailed sign-in links still go to the dashboard.
+- The `Authorization` header now reaches PHP on `/oauth/*` behind Apache and
+  FastCGI (as on DreamHost), so app secrets and access tokens sent there work.
 
 ### App logout (#165)
 - Apps can sign a person out of SIGNula (`/oauth/logout`, OpenID Connect

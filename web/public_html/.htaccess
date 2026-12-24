@@ -19,6 +19,13 @@
 RewriteEngine On
 RewriteBase /
 
+# 🔑 Apache does not give the Authorization header to PHP run over FastCGI
+#    (DreamHost). Pass it on, for /oauth/token, /oauth/userinfo and the rest.
+#    After an internal redirect it arrives as REDIRECT_HTTP_AUTHORIZATION,
+#    which _config/config.php copies back.
+RewriteCond %{HTTP:Authorization} .
+RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
 # ----------------------------------------------------------------------------
 # 🔑 G-003: Allow the public JWKS endpoint (.well-known/jwks.json/)
 # ----------------------------------------------------------------------------
