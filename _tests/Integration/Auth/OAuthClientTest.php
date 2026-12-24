@@ -612,4 +612,89 @@ class OAuthClientTest extends DatabaseTestCase
         $this->assertFalse(\OAuthClientManager::validateRedirectUri($clientID, 'https://app.example.com/cb'));
         $this->assertTrue(\OAuthClientManager::validateRedirectUri($clientID, 'https://new.example.com/cb'));
     }
+
+    // ========================================================================
+    // 🕵️ WHICH APPS SHARE A USER ID
+    // ========================================================================
+
+    private function superAdmin(): int
+    {
+        $id = $this->createUser();
+        \Database::query("UPDATE tblUsers SET isSuperAdmin = 1, accountStatus = 'active' WHERE userID = ?", [$id], 'i');
+
+        return $id;
+    }
+
+    private function register(?int $partnerID, string $uri, array $opts = []): array|false
+    {
+        return \OAuthClientManager::registerClient($partnerID, 'App', 'public', [$uri], ['openid'], $opts);
+    }
+
+    private function subject(array $made): string
+    {
+        return \OAuthClientManager::computeSubject(4242, \OAuthClientManager::getClientByID((int) $made['clientID']));
+    }
+
+    /**
+     * A web client and a phone client joined by a global administrator give a
+     * person one user ID, and the first client's ID does not change.
+     */
+    public function testSameAppAsGivesOneUserIdAndLeavesTheFirstUnchanged(): void
+    {
+        $admin = $this->superAdmin();
+        $web = $this->register(null, 'https://app.example.com/cb', ['createdBy' => $admin]);
+        $before = $this->subject($web);
+
+        $phone = $this->register(null, 'com.example.app:/cb', ['createdBy' => $admin, 'sameAppAs' => $web['clientID']]);
+        $third = $this->register(null, 'https://third.example.com/cb', ['createdBy' => $admin, 'sameAppAs' => $phone['clientID']]);
+
+        $this->assertSame($before, $this->subject($phone));
+        $this->assertSame($before, $this->subject($third));
+        $this->assertSame($before, $this->subject($web));
+    }
+
+    /** Apps on one host are not joined by that alone, whoever owns them. */
+    public function testTheRedirectHostDoesNotJoinApps(): void
+    {
+        $a = $this->register($this->createPartner('A'), 'https://shared.example.com/cb');
+        $b = $this->register($this->createPartner('B'), 'https://shared.example.com/cb');
+
+        $this->assertNotSame($this->subject($a), $this->subject($b));
+    }
+
+    public function testOnlyAGlobalAdministratorChoosesGroupingOrPublicIds(): void
+    {
+        $partner = $this->createPartner();
+        $member = $this->createUser();
+        $first = $this->register($partner, 'https://one.example.com/cb');
+
+        foreach ([['sameAppAs' => $first['clientID']], ['subjectType' => 'public']] as $opts) {
+            $this->assertFalse($this->register($partner, 'https://two.example.com/cb', $opts + ['createdBy' => $member]));
+            $this->assertFalse($this->register($partner, 'https://two.example.com/cb', $opts));
+        }
+        $this->assertFalse($this->register($partner, 'https://two.example.com/cb',
+            ['sectorIdentifier' => 'one.example.com', 'createdBy' => $this->superAdmin()]), 'nobody types a sector');
+    }
+
+    public function testAppsOfDifferentOwnersCannotBeJoined(): void
+    {
+        $admin = $this->superAdmin();
+        $partnerApp = $this->register($this->createPartner(), 'https://p.example.com/cb');
+        $ownApp = $this->register(null, 'https://own.example.com/cb', ['createdBy' => $admin]);
+
+        $this->assertFalse($this->register(null, 'com.example.a:/cb', ['createdBy' => $admin, 'sameAppAs' => $partnerApp['clientID']]));
+        $this->assertFalse($this->register($this->createPartner('Other'), 'com.example.b:/cb', ['createdBy' => $admin, 'sameAppAs' => $ownApp['clientID']]));
+    }
+
+    /** An app registered before this rule keeps the user IDs it gave. */
+    public function testAStoredSectorIsStillUsed(): void
+    {
+        $made = $this->register($this->createPartner(), 'https://old.example.com/cb');
+        \Database::query("UPDATE tblOAuthClients SET sectorIdentifier = 'old.example.com' WHERE clientID = ?", [$made['clientID']], 'i');
+
+        $this->assertSame(
+            \OAuthClientManager::computeSubject(4242, ['sectorIdentifier' => 'old.example.com']),
+            $this->subject($made)
+        );
+    }
 }

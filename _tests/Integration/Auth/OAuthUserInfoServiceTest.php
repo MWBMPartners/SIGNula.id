@@ -163,6 +163,17 @@ class OAuthUserInfoServiceTest extends DatabaseTestCase
         );
     }
 
+    private function createSuperAdmin(): int
+    {
+        $name = 'uisadmin' . bin2hex(random_bytes(4));
+        return (int) \Database::insert(
+            "INSERT INTO tblUsers (userUUID, username, email, passwordHash, accountStatus, isSuperAdmin, createdAt)
+             VALUES (?, ?, ?, 'x', 'active', 1, NOW())",
+            [bin2hex(random_bytes(16)), $name, $name . '@example.test'],
+            'sss'
+        );
+    }
+
     /**
      * @return array{clientID:int,clientIdentifier:string,client:array}
      */
@@ -202,7 +213,7 @@ class OAuthUserInfoServiceTest extends DatabaseTestCase
             'confidential',
             ['https://rp.example.com/callback'],
             explode(' ', $scopes),
-            ['subjectType' => 'public']
+            ['subjectType' => 'public', 'createdBy' => $this->createSuperAdmin()]
         );
         $this->assertIsArray($result, 'public-subject client fixture registration must succeed');
         $client = \OAuthClientManager::getClient($result['clientIdentifier']);

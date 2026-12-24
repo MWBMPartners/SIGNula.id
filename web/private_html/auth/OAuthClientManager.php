@@ -125,8 +125,13 @@ class OAuthClientManager
      *   - isFirstParty     (bool)        default false
      *   - pkceRequired     (bool)        default true (ALWAYS true for public clients)
      *   - grantTypes       (string[])    default ['authorization_code','refresh_token']
-     *   - subjectType      (string)      'public'|'pairwise', default 'pairwise'
-     *   - sectorIdentifier (string|null) default: derived from the first redirect_uri's host
+     *   - subjectType      (string)      'public'|'pairwise', default 'pairwise'.
+     *                                    'public' only when createdBy is an active
+     *                                    SIGNula global administrator
+     *   - sameAppAs        (int)         clientID of an app with the same owner:
+     *                                    people get the same user ID in both. Only
+     *                                    when createdBy is a global administrator.
+     *                                    Cannot be changed afterwards
      *   - logoURI          (string|null)
      *   - clientURI        (string|null)
      *   - tosURI           (string|null)
@@ -200,23 +205,37 @@ class OAuthClientManager
             $subjectType = 'pairwise';
         }
 
-        // 🕵️ Default sector identifier: the host of the first redirect_uri
-        //    (the OIDC-conventional default when no explicit
-        //    sector_identifier_uri is registered) — falls back to null if the
-        //    URI has no parseable host (e.g. a bare custom scheme).
-        $sectorIdentifier = isset($opts['sectorIdentifier']) && $opts['sectorIdentifier'] !== null
-            ? trim((string) $opts['sectorIdentifier'])
-            : (parse_url($redirectUris[0], PHP_URL_HOST) ?: null);
-        if ($sectorIdentifier === '') {
-            $sectorIdentifier = null;
+        $createdBy = isset($opts['createdBy']) ? (int) $opts['createdBy'] : null;
+
+        // 🕵️ Which apps share a user ID is never typed in. A new app has its own
+        //    (sectorIdentifier NULL, see computeSubject()), unless a global
+        //    administrator joins it to an existing app of the same owner. The
+        //    redirect host is NOT used: anyone can register any host, and a
+        //    phone app's address has none. Rows registered earlier keep the
+        //    value they have, so nobody's user ID changes.
+        if (trim((string) ($opts['sectorIdentifier'] ?? '')) !== '') {
+            error_log('OAuthClientManager::registerClient — a sector cannot be chosen; use sameAppAs');
+            return false;
+        }
+        $sectorIdentifier = null;
+        $sameAppAs = (int) ($opts['sameAppAs'] ?? 0);
+        if (($sameAppAs > 0 || $subjectType === 'public') && !self::isGlobalAdmin($createdBy)) {
+            error_log('OAuthClientManager::registerClient — only a global administrator may group apps');
+            return false;
+        }
+        if ($sameAppAs > 0) {
+            $group = self::groupOf($sameAppAs, $partnerID);
+            if ($group === null) {
+                error_log('OAuthClientManager::registerClient — cannot share a user ID with that app');
+                return false;
+            }
+            [$subjectType, $sectorIdentifier] = $group;
         }
 
         $logoURI   = self::normaliseOptionalUri($opts['logoURI'] ?? null);
         $clientURI = self::normaliseOptionalUri($opts['clientURI'] ?? null);
         $tosURI    = self::normaliseOptionalUri($opts['tosURI'] ?? null);
         $policyURI = self::normaliseOptionalUri($opts['policyURI'] ?? null);
-
-        $createdBy = isset($opts['createdBy']) ? (int) $opts['createdBy'] : null;
 
         // 🆔 Generate the public client_id (collision-checked).
         $clientIdentifier = self::generateClientIdentifier();
@@ -712,6 +731,60 @@ class OAuthClientManager
     // ========================================================================
 
     /**
+     * 🕵️ The value that decides which apps share a pairwise user ID.
+     *
+     * An app with no stored sector has its own, scoped to its client_id.
+     *
+     * @param array $client A client row.
+     */
+    public static function sectorOf(array $client): string
+    {
+        $sector = (string) ($client['sectorIdentifier'] ?? '');
+
+        return $sector !== ''
+            ? $sector
+            : 'client:' . (string) ($client['clientIdentifier'] ?? $client['clientID'] ?? '');
+    }
+
+    /** Is this an active SIGNula global administrator? */
+    private static function isGlobalAdmin(?int $userID): bool
+    {
+        return $userID !== null && Database::fetchOne(
+            "SELECT 1 AS ok FROM tblUsers WHERE userID = ? AND isSuperAdmin = 1 AND accountStatus = 'active'",
+            [$userID],
+            'i'
+        ) !== null;
+    }
+
+    /**
+     * What a new app of $partnerID must store to give the same user IDs as app
+     * $clientID. Null when that app is missing, belongs to another owner, or
+     * already shares its IDs with another owner's app.
+     *
+     * @return array{0:string,1:?string}|null subjectType, sectorIdentifier
+     */
+    private static function groupOf(int $clientID, ?int $partnerID): ?array
+    {
+        $other = self::getClientByID($clientID);
+        if ($other === null) {
+            return null;
+        }
+        $owner = $other['partnerID'] !== null ? (int) $other['partnerID'] : null;
+        if ($owner !== $partnerID) {
+            return null;
+        }
+
+        $sector = self::sectorOf($other);
+        $shared = Database::fetchOne(
+            "SELECT 1 AS x FROM tblOAuthClients WHERE sectorIdentifier = ? AND NOT (partnerID <=> ?) LIMIT 1",
+            [$sector, $partnerID],
+            'si'
+        );
+
+        return $shared === null ? [(string) $other['subjectType'], $sector] : null;
+    }
+
+    /**
      * 🕵️ Compute the OIDC `sub` claim for a user + client.
      *
      * `public` subject_type returns the stable raw userID (as a string —
@@ -741,13 +814,7 @@ class OAuthClientManager
             return (string) $userID;
         }
 
-        $sector = $client['sectorIdentifier'] ?? null;
-        if ($sector === null || $sector === '') {
-            // 🛟 Fallback sector: scope pairwise-ness to the client itself so
-            //    two clients with no configured sector still get DIFFERENT
-            //    subs (rather than silently degrading to a shared/public sub).
-            $sector = 'client:' . (string) ($client['clientIdentifier'] ?? $client['clientID'] ?? '');
-        }
+        $sector = self::sectorOf($client);
 
         $salt = $pairwiseSalt ?? self::getPairwiseSalt();
 

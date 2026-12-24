@@ -207,12 +207,14 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                                 always included. Tick <code>profile</code> /
                                 <code>email</code> / <code>offline_access</code>
                                 (issues a refresh token) as needed.</li>
-                            <li><strong>Advanced &rarr; Subject type</strong> &mdash;
-                                leave on <code>pairwise</code> (the default and
-                                recommended setting): your app receives a stable,
-                                per-app opaque user identifier that cannot be
-                                correlated with the same user's identifier at a
-                                <em>different</em> RP.</li>
+                            <li><strong>User IDs</strong> &mdash; your app receives a
+                                stable, per-app opaque user identifier
+                                (<code>pairwise</code>) that cannot be correlated with
+                                the same user's identifier at a <em>different</em> app.
+                                If one product has two registrations (a website and a
+                                phone app, say), ask us to join them <strong>before you
+                                register the second</strong>, so both get the same
+                                identifiers; this cannot be changed afterwards.</li>
                         </ul>
                     </li>
                     <li>Submit the form. Your <code>client_id</code> and (for

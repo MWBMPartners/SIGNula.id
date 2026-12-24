@@ -172,15 +172,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     readScopes($_POST),
                     [
                         'isFirstParty'     => true,
-                        // A different user ID for each app, even two on one domain
+                        // A different user ID for each app, unless "Same app as" says
+                        // this is another version of one (web and phone, say)
                         'subjectType'      => 'pairwise',
-                        'sectorIdentifier' => '',
+                        'sameAppAs'        => (int) ($_POST['same_app_as'] ?? 0),
                         'redirectChannels' => $channels,
                         'createdBy'        => $userID,
                     ]
                 );
                 if ($result === false) {
-                    $message = ['danger', 'The app could not be registered. Check the name and scopes.'];
+                    $message = ['danger', 'The app could not be registered. Check the name, scopes and "Same app as".'];
                 } else {
                     $message = ['success', 'App registered.'];
                     $reveal = [$name, $result['clientIdentifier'], $result['clientSecret']];
@@ -337,6 +338,20 @@ $fields = static function (array $client) use ($e, $channelLabels, $scopeCatalog
                         </select>
                     </div>
                 </div>
+                <div class="mb-3">
+                    <label class="form-label" for="same_app_as">Same app as...</label>
+                    <select class="form-select" name="same_app_as" id="same_app_as" aria-describedby="same_app_help">
+                        <option value="">No: a separate app</option>
+                        <?php foreach ($clients as $other): ?>
+                            <?php if ($other['partnerID'] === null && !empty($other['isActive'])): ?>
+                                <option value="<?php echo (int) $other['clientID']; ?>"><?php echo $e($other['clientName'] . ' (' . $other['clientType'] . ')'); ?></option>
+                            <?php endif; ?>
+                        <?php endforeach; ?>
+                    </select>
+                    <div class="form-text" id="same_app_help">Choose the app this is another version of (for example the
+                        website, when adding the phone app), so each person has the same user ID in both.
+                        <strong>This cannot be changed later</strong>, because that would change people's user IDs.</div>
+                </div>
                 <?php $fields([]); ?>
                 <button class="btn btn-primary" type="submit">Register</button>
             </form>
@@ -358,6 +373,12 @@ $fields = static function (array $client) use ($e, $channelLabels, $scopeCatalog
                     <?php if (empty($client['isActive'])): ?><span class="badge bg-danger">deactivated</span><?php endif; ?>
                 </h3>
                 <p class="mb-2">client_id: <code><?php echo $e($client['clientIdentifier']); ?></code></p>
+                <?php $sharing = array_filter($clients, static fn (array $o): bool => $o['clientID'] !== $client['clientID']
+                    && $o['subjectType'] === 'pairwise' && $client['subjectType'] === 'pairwise'
+                    && OAuthClientManager::sectorOf($o) === OAuthClientManager::sectorOf($client)); ?>
+                <?php if ($sharing !== []): ?>
+                    <p class="mb-2">Same user IDs as: <?php echo $e(implode(', ', array_column($sharing, 'clientName'))); ?></p>
+                <?php endif; ?>
 
                 <details class="mb-2">
                     <summary>Change name, addresses or scopes</summary>

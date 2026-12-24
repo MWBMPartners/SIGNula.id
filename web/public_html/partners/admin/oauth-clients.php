@@ -174,8 +174,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $extraScopes = preg_split('/\s+/', trim((string) ($_POST['extra_scopes'] ?? '')), -1, PREG_SPLIT_NO_EMPTY);
             $allowedScopes = array_values(array_unique(array_merge(['openid'], $scopeChecks, $extraScopes ?: [])));
 
+            // Who may choose these is decided by registerClient(), not by the form
             $subjectType = ($_POST['subject_type'] ?? 'pairwise') === 'public' ? 'public' : 'pairwise';
-            $sectorIdentifier = trim((string) ($_POST['sector_identifier'] ?? '')) ?: null;
+            $sectorIdentifier = is_string($_POST['sector_identifier'] ?? null) ? $_POST['sector_identifier'] : '';
+            $sameAppAs = (int) ($_POST['same_app_as'] ?? 0);
 
             $opts = [
                 // 🛡️ isFirstParty is a privileged trust decision — only a
@@ -184,6 +186,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'isFirstParty'     => $isSuperAdmin && !empty($_POST['is_first_party']),
                 'subjectType'      => $subjectType,
                 'sectorIdentifier' => $sectorIdentifier,
+                'sameAppAs'        => $sameAppAs,
                 'logoURI'          => trim((string) ($_POST['logo_uri'] ?? '')) ?: null,
                 'clientURI'        => trim((string) ($_POST['client_uri'] ?? '')) ?: null,
                 'tosURI'           => trim((string) ($_POST['tos_uri'] ?? '')) ?: null,
@@ -419,17 +422,26 @@ $scopeCatalogue = [
                     <details class="mb-3">
                         <summary class="mb-2" style="cursor:pointer;">Advanced settings</summary>
                         <div class="row mt-2">
+                            <?php if ($isSuperAdmin): ?>
                             <div class="col-md-6 mb-3">
-                                <label class="form-label">Subject type</label>
-                                <select name="subject_type" class="form-select">
+                                <label class="form-label" for="subject_type">Subject type</label>
+                                <select name="subject_type" id="subject_type" class="form-select">
                                     <option value="pairwise" selected>Pairwise (per-app opaque user ID — recommended)</option>
                                     <option value="public">Public (shared user ID across all apps)</option>
                                 </select>
                             </div>
                             <div class="col-md-6 mb-3">
-                                <label class="form-label">Sector identifier <small class="text-muted">(optional — defaults to the first redirect URI's host)</small></label>
-                                <input type="text" name="sector_identifier" class="form-control" placeholder="app.example.com">
+                                <label class="form-label" for="same_app_as">Same app as... <small class="text-muted">(super-admin only; cannot be changed later)</small></label>
+                                <select name="same_app_as" id="same_app_as" class="form-select">
+                                    <option value="">No: a separate app</option>
+                                    <?php foreach ($clients as $other): ?>
+                                        <?php if (!empty($other['isActive'])): ?>
+                                        <option value="<?php echo (int) $other['clientID']; ?>"><?php echo htmlspecialchars($other['clientName'] . ' (' . $other['clientType'] . ')', ENT_QUOTES, 'UTF-8'); ?></option>
+                                        <?php endif; ?>
+                                    <?php endforeach; ?>
+                                </select>
                             </div>
+                            <?php endif; ?>
                             <div class="col-md-6 mb-3">
                                 <label class="form-label">Logo URL</label>
                                 <input type="url" name="logo_uri" class="form-control" placeholder="https://app.example.com/logo.png">

@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Ready for the first app
+- "Same app as..." when a SIGNula administrator registers an app: a web client
+  and a phone client then give a person the same user ID. It cannot be changed
+  afterwards.
+- A partner administrator can no longer choose a sector or the "public" user
+  ID type, and no sector can be typed by anyone. A new app has user IDs of its
+  own; before, partner apps with the same redirect host shared them. Apps
+  already registered keep the user IDs they give.
+
 ### App logout (#165)
 - Apps can sign a person out of SIGNula (`/oauth/logout`, OpenID Connect
   RP-Initiated Logout) and are told when somebody signs out (Back-Channel
