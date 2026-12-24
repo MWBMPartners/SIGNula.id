@@ -32,7 +32,7 @@ migration 062). Waiting for: an independent review; a try on Apache/DreamHost. #
 | 5 | #136 instruction-file audit, #137 polish audit |
 
 Done and in `alpha`: installer (#94), first-party consent skip (#166), API description (#167),
-database updates page (PR #176).
+database updates page (PR #176), emergency recovery (#175, PR #177; run migration 062).
 
 ## Owner actions
 - Close the three secret-scanning alerts as "used in tests".
