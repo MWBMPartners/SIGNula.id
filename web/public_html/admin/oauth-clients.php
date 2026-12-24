@@ -273,7 +273,7 @@ $fields = static function (array $client) use ($e, $channelLabels, $scopeCatalog
 <main class="container py-4">
     <p><a href="/admin/">&larr; Admin</a></p>
     <h1>Our own apps</h1>
-    <p>Apps made by us that use "Sign in with SIGNula.id". People signing in to a first-party app are not asked
+    <p>Apps made by us that use "Sign in with SIGNula.id". People signing in to a first-party <em>website</em> are not asked
        to allow it first; it is still listed under their Connected Apps.</p>
 
     <?php if ($message !== null): ?>
@@ -396,7 +396,7 @@ $fields = static function (array $client) use ($e, $channelLabels, $scopeCatalog
                             <input class="form-check-input" type="checkbox" name="is_first_party" value="1"
                                    id="fp<?php echo (int) $client['clientID']; ?>"<?php echo !empty($client['isFirstParty']) ? ' checked' : ''; ?>>
                             <label class="form-check-label" for="fp<?php echo (int) $client['clientID']; ?>">
-                                First-party (our own app: no consent screen)
+                                First-party (our own app: no consent screen; a phone or desktop app still asks one tap, "Continue")
                             </label>
                         </div>
                         <button class="btn btn-primary" type="submit">Save</button>

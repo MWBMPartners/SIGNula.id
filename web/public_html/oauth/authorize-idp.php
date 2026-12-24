@@ -273,6 +273,74 @@ function renderOAuthConsentScreen(array $client, array $validated, array $curren
     exit;
 }
 
+/**
+ * 👆 The one-tap "Continue to <app> as <name>?" page, for an app that needs no
+ * consent but comes back through a custom scheme or loopback address (see
+ * OAuthAuthorizeService::returnsToWebsite()). Exits.
+ *
+ * @param string $returnTo Same-site path of this authorization request, for
+ *                         coming back after signing in as somebody else
+ */
+function renderOAuthContinueScreen(array $client, array $validated, array $currentUser, string $csrfToken, string $returnTo): never
+{
+    $e = static fn (mixed $value): string => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+    $clientName = (string) ($client['clientName'] ?? 'This application');
+    $displayName = (string) ($currentUser['displayName'] ?? $currentUser['username'] ?? $currentUser['email'] ?? 'your account');
+    $fields = array_filter([
+        'csrf_token'            => $csrfToken,
+        'client_id'             => $client['clientIdentifier'],
+        'redirect_uri'          => $validated['redirectUri'],
+        'response_type'         => 'code',
+        'scope'                 => $validated['scope'],
+        'state'                 => $validated['state'],
+        'code_challenge'        => $validated['codeChallenge'],
+        'code_challenge_method' => $validated['codeChallenge'] !== null ? $validated['codeChallengeMethod'] : null,
+        'nonce'                 => $validated['nonce'],
+    ], static fn (mixed $value): bool => $value !== null);
+
+    header('Cache-Control: no-store');
+    header('X-Frame-Options: DENY');
+    header("Content-Security-Policy: frame-ancestors 'none'");
+    ?>
+    <!DOCTYPE html>
+    <html lang="en">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <meta name="robots" content="noindex, nofollow">
+        <title>Continue - SIGNula</title>
+        <link rel="icon" type="image/svg+xml" href="/assets/images/favicon.svg">
+        <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-T3c6CoIi6uLrA9TneNEoa7RxnatzjcDSCmG1MXxSR1GAsXEV/Dwwykc2MPK8M2HN" crossorigin="anonymous">
+        <link rel="stylesheet" href="/assets/css/main.css">
+    </head>
+    <body>
+    <div class="auth-layout">
+        <div class="auth-container">
+            <div class="auth-card">
+                <div class="auth-card-header">
+                    <h1>Continue to <?php echo $e($clientName); ?> as <?php echo $e($displayName); ?>?</h1>
+                    <p><?php echo $e($currentUser['email'] ?? ''); ?></p>
+                </div>
+                <form method="POST" action="/oauth/authorize-idp">
+                    <?php foreach ($fields as $name => $value): ?>
+                        <input type="hidden" name="<?php echo $e($name); ?>" value="<?php echo $e($value); ?>">
+                    <?php endforeach; ?>
+                    <button type="submit" name="decision" value="approve" class="btn btn-primary btn-block" style="min-height: 44px;">Continue</button>
+                    <button type="submit" name="decision" value="deny" class="btn btn-secondary btn-block mt-2" style="min-height: 44px;">Cancel</button>
+                </form>
+                <p class="text-center mt-3">
+                    <a href="<?php echo $e(SecurityUtils::logoutUrl($returnTo)); ?>">Use a different account</a>
+                </p>
+                <p class="text-center small text-muted">Press Continue only if you just asked <?php echo $e($clientName); ?> to sign you in.</p>
+            </div>
+        </div>
+    </div>
+    </body>
+    </html>
+    <?php
+    exit;
+}
+
 // ============================================================================
 // 🚦 MAIN FLOW
 // ============================================================================
@@ -427,7 +495,8 @@ if ($isPost) {
 } else {
     // 📋 GET — skip the consent screen when a covering, non-revoked consent
     //    already exists, or for one of SIGNula's own apps, unless the app
-    //    forced `prompt=consent`.
+    //    forced `prompt=consent`. An app that is not a website still needs one
+    //    tap ("Continue"), see returnsToWebsite().
     $hasConsent   = OAuthAuthorizeService::hasCoveringConsent($userID, $clientID, (string) $validated['scope'])
         || OAuthAuthorizeService::skipsConsent($userID, $client);
     $forceConsent = $prompt === 'consent';
@@ -436,6 +505,11 @@ if ($isPost) {
         $csrfToken   = SecurityUtils::generateCSRFToken();
         $currentUser = Auth::getCurrentUser() ?? [];
         renderOAuthConsentScreen($client, $validated, $currentUser, $csrfToken);
+    }
+
+    if (!OAuthAuthorizeService::returnsToWebsite((string) $validated['redirectUri'])) {
+        renderOAuthContinueScreen($client, $validated, Auth::getCurrentUser() ?? [],
+            SecurityUtils::generateCSRFToken(), (string) $_SERVER['REQUEST_URI']);
     }
 
     // ✅ No screen needed — fall through to code issuance below, which also

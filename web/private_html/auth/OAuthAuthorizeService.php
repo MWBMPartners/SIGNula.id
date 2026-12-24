@@ -386,6 +386,27 @@ class OAuthAuthorizeService
         ) === null;
     }
 
+    /**
+     * 🌐 Does this redirect address belong to a website?
+     *
+     * Only an https address on a real host does. A phone or desktop app comes
+     * back through its own scheme or a loopback address, which another program
+     * on the same device can also claim, so nobody is signed in to one without
+     * pressing a button first, first-party or not.
+     */
+    public static function returnsToWebsite(string $redirectUri): bool
+    {
+        $parts = parse_url($redirectUri);
+        if ($parts === false || strtolower($parts['scheme'] ?? '') !== 'https') {
+            return false;
+        }
+        $host = rtrim(strtolower(trim($parts['host'] ?? '', '[]')), '.');
+
+        return $host !== '' && $host !== 'localhost' && !str_ends_with($host, '.localhost')
+            && !str_starts_with($host, '127.') && $host !== '0.0.0.0'
+            && !in_array(@inet_pton($host), [inet_pton('::1'), inet_pton('::'), inet_pton('::ffff:127.0.0.1')], true);
+    }
+
     // ========================================================================
     // 🚫 CONSENT REVOCATION — DB-bound (G-001 Stage A4 "Connected Apps")
     // ========================================================================

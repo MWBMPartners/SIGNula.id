@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ID type, and no sector can be typed by anyone. A new app has user IDs of its
   own; before, partner apps with the same redirect host shared them. Apps
   already registered keep the user IDs they give.
+- Phone and desktop apps (those that come back through their own scheme or a
+  loopback address) no longer sign a person in without a tap, first-party or
+  not: SIGNula asks "Continue to (app) as (name)?", with a way to use another
+  account. Websites are unchanged.
 
 ### App logout (#165)
 - Apps can sign a person out of SIGNula (`/oauth/logout`, OpenID Connect

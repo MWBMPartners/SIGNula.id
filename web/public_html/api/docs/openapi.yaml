@@ -4293,8 +4293,10 @@ paths:
       description: |
         Validates an authorization request from a Relying Party (RP) and
         either auto-issues a code (a covering, non-revoked consent already
-        exists and `prompt=consent` was not forced), or renders an HTML
-        consent screen for the user to Allow/Deny.
+        exists or the app is first-party, `prompt=consent` was not forced, and
+        `redirect_uri` is an https website), or renders an HTML page: the
+        consent screen (Allow/Deny), or, for a custom-scheme or loopback
+        `redirect_uri` that needs no consent, a one-tap "Continue as ..." page.
 
         **Not a JSON endpoint** — this is a browser-navigated page. Success
         and redirectable errors both end in a `302` back to `redirect_uri`;
@@ -4395,7 +4397,7 @@ paths:
                 type: string
                 format: uri
         "200":
-          description: HTML consent screen (Allow/Deny) rendered for the signed-in user.
+          description: HTML consent screen (Allow/Deny) or one-tap "Continue" page rendered for the signed-in user.
           content:
             text/html:
               schema:
