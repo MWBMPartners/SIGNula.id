@@ -677,6 +677,132 @@ s.get(B + '/dashboard', allow_redirects=False)
 check("a remember-me cookie for another sign-in does not keep this one open",
       row_active(sid) == 0 and told(mark) == [(claims(t['id_token'])['sub'], sid)], (row_active(sid), told(mark)))
 
+# --------------------------------- another website posting to an ordinary page
+email, uid, s, t, sid, sub_ = signed_in_user('posted')
+def posted(headers, path='/dashboard'):
+    return session().post(B + path, data={'x': '1'}, headers=headers, allow_redirects=False)
+for name, headers in [('Sec-Fetch-Site: cross-site', {'Sec-Fetch-Site': 'cross-site', 'Origin': 'https://evil.example'}),
+                      ('another Origin only', {'Origin': 'https://evil.example'}),
+                      ('a hidden Origin', {'Origin': 'null'})]:
+    for path in ['/', '/dashboard', '/login', '/security', '/oauth/authorize-idp', '/saml/sso']:
+        r = posted(headers, path)
+        check('cross-site POST to %s (%s) sends no session cookie' % (path, name),
+              'SIGNULA_SESSION' not in r.headers.get('Set-Cookie', '') and r.status_code < 500,
+              (r.status_code, r.headers.get('Set-Cookie')))
+for name, headers in [('same-origin', {'Sec-Fetch-Site': 'same-origin', 'Origin': 'null'}), ('own Origin', {'Origin': B}), ('no browser headers', {})]:
+    r = posted(headers, '/login')
+    check('a %s POST without a cookie still gets a session' % name, 'SIGNULA_SESSION' in r.headers.get('Set-Cookie', ''), r.headers.get('Set-Cookie'))
+
+# ------------------------------------------------------------------------ SAML
+SP, ACS, SLO = f'https://sp{RUN}.example.test/meta', f'https://sp{RUN}.example.test/acs', f'https://sp{RUN}.example.test/slo'
+keys = json.loads(php("""
+Database::query("UPDATE tblSettings SET settingValue='1' WHERE settingKey='saml.enabled'");
+SamlKeyManager::generateKey(true);
+$k = openssl_pkey_new(['private_key_bits'=>2048]); openssl_pkey_export($k, $priv);
+$cert = openssl_csr_sign(openssl_csr_new(['CN'=>'sp'], $k), null, $k, 2); openssl_x509_export($cert, $pem);
+$sp = SamlServiceProviderManager::registerServiceProvider(null, $argv[1], 'Test SP', [$argv[2]],
+    ['sloURL'=>$argv[3], 'spSigningCertPEM'=>$pem, 'isFirstParty'=>true]);
+SamlServiceProviderManager::activate($sp['spID']);
+echo json_encode([$priv]);
+""", SP, ACS, SLO).split('\n')[-1])
+SP_KEY = keys[0]
+
+def deflated(root, inner='', **attrs):
+    xml = ('<samlp:%s xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" '
+           'ID="_%s" Version="2.0" IssueInstant="%s"%s><saml:Issuer>%s</saml:Issuer>%s</samlp:%s>') % (
+           root, secrets.token_hex(16), time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+           ''.join(' %s="%s"' % a for a in attrs.items()), SP, inner, root)
+    c = zlib.compressobj(wbits=-15)
+    return base64.b64encode(c.compress(xml.encode()) + c.flush()).decode()
+
+def sso(s, **attrs):
+    sql('DELETE FROM tblRateLimits')
+    r = s.get(B + '/saml/sso', params={'SAMLRequest': deflated('AuthnRequest', **attrs)}, allow_redirects=False)
+    assert '/saml/sso?resume=' in r.headers.get('Location', ''), (r.status_code, r.text[-800:])
+    return r.headers['Location']
+
+def saml_status(r):
+    m = re.search(r'name="SAMLResponse" value="([^"]+)"', r.text)
+    return base64.b64decode(m.group(1)).decode() if m else ''
+
+email, uid, s, t, sid, sub_ = signed_in_user('saml')
+mark = len(received)
+resume = sso(s, ForceAuthn='true')
+r = s.get(B + resume, allow_redirects=False)
+check('ForceAuthn while signed in: asks first', 'Sign in again?' in r.text and signed_in(s) and row_active(sid) == 1, (r.status_code, r.headers.get('Location'), r.text[-500:]))
+form = Forms(r.text).forms[0]
+r = s.get(B + resume, allow_redirects=False)
+check('... and asks again on the same link rather than letting it through', 'Sign in again?' in r.text and not saml_status(r))
+r = s.post(B + '/saml/sso', data=dict(form, decision='approve'), allow_redirects=False)
+check('... a consent answer cannot skip the question', 'Sign in again?' in r.text and not saml_status(r))
+r = s.post(B + '/saml/sso', data=dict(form, csrf_token='wrong', reauth='yes'), allow_redirects=False)
+check('... a wrong form token signs nobody out', signed_in(s), r.status_code)
+r = s.post(B + '/saml/sso', data=dict(form, reauth='no'), allow_redirects=False)
+check('... Cancel answers the app and keeps the person signed in', 'status:Responder' in saml_status(r) and signed_in(s), r.text[-500:])
+resume = sso(s, ForceAuthn='true', IsPassive='true')
+r = s.get(B + resume, allow_redirects=False)
+check('ForceAuthn with IsPassive: NoPassive answer, still signed in', 'status:NoPassive' in saml_status(r) and signed_in(s), r.text[-500:])
+check('... no app was told through any of that', len(received) == mark, told(mark))
+resume = sso(s, ForceAuthn='true')
+form = Forms(s.get(B + resume).text).forms[0]
+r = s.post(B + '/saml/sso', data=dict(form, reauth='yes'), allow_redirects=False)
+check('agreeing signs out, tells the app and goes to sign-in',
+      r.status_code == 302 and r.headers['Location'].startswith('/login?redirect=') and not signed_in(s) and told(mark) == [(sub_, sid)],
+      (r.status_code, r.headers.get('Location'), told(mark)))
+time.sleep(1.1)
+s = login(email)
+r = s.get(B + resume, allow_redirects=False)
+check('after signing in again the app gets its answer', 'status:Success' in saml_status(r), (r.status_code, r.text[-800:]))
+
+# cross-site HTTP-POST binding: arrives without the cookie, must not replace it
+def post_binding(headers):
+    sql('DELETE FROM tblRateLimits')
+    c = zlib.decompress(base64.b64decode(deflated('AuthnRequest', ForceAuthn='true')), -15)
+    return session().post(B + '/saml/sso', data={'SAMLRequest': base64.b64encode(c).decode()}, headers=headers, allow_redirects=False)
+r = post_binding({'Sec-Fetch-Site': 'cross-site'})
+loc = r.headers.get('Location', '')
+check('cross-site POST sign-in request still works and sets no cookie',
+      loc.startswith('/login?redirect=') and 'SIGNULA_SESSION' not in r.headers.get('Set-Cookie', ''), (r.status_code, loc, r.text[-500:]))
+r = s.get(B + loc, allow_redirects=False)
+r = s.get(B + r.headers.get('Location', '/'), allow_redirects=False)
+check('... then the signed-in person is asked before signing out', 'Sign in again?' in r.text and signed_in(s), (r.status_code, r.text[-500:]))
+
+# single logout
+def slo_path(session_index):
+    inner = '<saml:NameID>x</saml:NameID>' + ('<samlp:SessionIndex>%s</samlp:SessionIndex>' % session_index if session_index else '')
+    return deflated('LogoutRequest', inner)
+def slo(s, message):
+    sql('DELETE FROM tblRateLimits')
+    return s.get(B + '/saml/slo', params={'SAMLRequest': message}, allow_redirects=False)
+def signed_slo(s, message):
+    sql('DELETE FROM tblRateLimits')
+    url = php("echo SamlRedirectBinding::buildRedirectUrl($argv[1], 'SAMLRequest', $argv[2], null, $argv[3]);", B + '/saml/slo', message, SP_KEY).split('\n')[-1]
+    return s.get(url, allow_redirects=False)
+def answered(r, status):
+    loc = r.headers.get('Location', '')
+    if not loc.startswith(SLO): return False
+    raw = zlib.decompress(base64.b64decode(parse_qs(urlparse(loc).query)['SAMLResponse'][0]), -15).decode()
+    return 'status:' + status in raw
+
+email, uid, s, t, sid, sub_ = signed_in_user('slo')
+mine = session_id(sid)
+for name, r in [('unsigned', slo(s, slo_path(mine))), ('signed, no SessionIndex', signed_slo(s, slo_path(None))),
+                ('signed for another session', signed_slo(s, slo_path(int(mine) + 1000)))]:
+    check('%s logout request: asks first' % name, 'Sign out of SIGNula?' in r.text and signed_in(s), (r.status_code, r.headers.get('Location'), r.text[-500:]))
+r = slo(s, slo_path(mine)); action = re.search(r'<form method="POST" action="([^"]+)"', r.text).group(1).replace('&amp;', '&')
+form = Forms(r.text).forms[0]
+r = s.post(B + action, data={'choice': 'yes'}, allow_redirects=False)
+check('a posted "yes" without the form token signs nobody out', signed_in(s) and r.headers.get('Location', '').startswith('/saml/slo?'), (r.status_code, r.headers.get('Location')))
+r = s.post(B + action, data=dict(form, choice='no'), allow_redirects=False)
+check('"Stay signed in" tells the app it did not happen', answered(r, 'Requester') and signed_in(s), (r.status_code, r.headers.get('Location'), r.text[-500:]))
+mark = len(received)
+r = s.post(B + action, data=dict(form, choice='yes'), allow_redirects=False)
+check('agreeing signs out and answers the app', answered(r, 'Success') and not signed_in(s) and told(mark) == [(sub_, sid)], (r.status_code, r.text[-500:], told(mark)))
+s = login(email); t = tokens(s); sid = claims(t['id_token'])['sid']
+r = signed_slo(s, slo_path(session_id(sid)))
+check('a signed request naming this session signs out at once', answered(r, 'Success') and not signed_in(s), (r.status_code, r.headers.get('Location'), r.text[-500:]))
+sql("UPDATE tblSettings SET settingValue='0' WHERE settingKey='saml.enabled'")
+
 # ------------------------------------------------ before database update 063
 email, uid, s, t, sid, sub_ = signed_in_user('early')
 sql('ALTER TABLE tblOAuthClients RENAME COLUMN backchannelLogoutURI TO hiddenForTest')

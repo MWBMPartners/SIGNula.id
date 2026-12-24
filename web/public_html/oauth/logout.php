@@ -13,7 +13,8 @@
  * token we signed, for this app and this person, and either naming this very
  * session or (tokens with no "sid") not yet expired. Anything less (no hint, a
  * bad or old one, somebody else's) asks first, so another website cannot sign
- * people out; /logout asks in the same way. The browser is sent on only to an
+ * people out with a link; /logout asks in the same way, and a form posted from
+ * another site does not replace the session cookie (config.php). The browser is sent on only to an
  * address registered for the app, compared exactly.
  *
  * Copyright © 2025-2026 MWBM Partners Ltd (t/a MWservices). All rights reserved.
