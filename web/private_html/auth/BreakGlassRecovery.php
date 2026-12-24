@@ -255,7 +255,7 @@ final class BreakGlassRecovery
     private static function eligibleAdmin(mysqli $conn, string $email): ?array
     {
         $stmt = self::run($conn,
-            "SELECT userID, email, passwordHash FROM tblUsers
+            "SELECT userID, username, email, passwordHash FROM tblUsers
              WHERE email = ? AND isSuperAdmin = 1 AND accountStatus = 'active' AND deletedAt IS NULL",
             's', [$email]);
         return $stmt->get_result()->fetch_assoc() ?: null;
@@ -305,8 +305,20 @@ final class BreakGlassRecovery
         self::run($conn, 'UPDATE tblRefreshTokens SET revoked = 1, revokedReason = ? WHERE userID = ? AND revoked = 0',
             'si', [TokenService::REASON_ADMIN, $userID], true);
 
-        // So their next sign-in is not refused because of the failures that locked them out
-        self::run($conn, "DELETE FROM tblRateLimits WHERE identifier = ? AND endpoint = 'login'", 's', [$ip], true);
+        // Forget what the request limiters hold against this address and this
+        // account, or the next sign-in could still be refused. One address has
+        // more than one record: the sign-in page counts under '/login' and
+        // Auth::login() under 'login'. The API limiters also count under
+        // "id:<email or username>" and the account number. Blocks that do not
+        // come from a request limit (an administrator's IP blocklist, IP
+        // reputation) are not touched.
+        self::run($conn,
+            "DELETE FROM tblRateLimits
+             WHERE (identifierType = 'ip' AND identifier IN (?, ?, ?))
+                OR (identifierType = 'user' AND identifier = ?)",
+            'ssss',
+            [$ip, 'id:' . strtolower($admin['email']), 'id:' . strtolower((string) $admin['username']), (string) $userID],
+            true);
     }
 
     private static function run(mysqli $conn, string $sql, string $types, array $params, bool $optional = false): ?mysqli_stmt

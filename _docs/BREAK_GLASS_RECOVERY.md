@@ -34,7 +34,8 @@ manager). No command line is needed.
 ## What it does
 
 - Sets the new password (normal password rules; old passwords cannot be reused).
-- Clears the temporary lock after wrong passwords.
+- Clears the temporary lock after wrong passwords, and the "too many attempts"
+  blocks on the address you recover from and on the account.
 - **Removes** the authenticator app, email codes, backup codes, passkeys and linked
   Google, Microsoft and other sign-ins.
 - Signs the account out everywhere, including apps.
@@ -45,6 +46,12 @@ manager). No command line is needed.
 
 Create an account, make someone an administrator, or bring back a suspended,
 locked-by-an-administrator or deleted account.
+
+## If it succeeds but sign-in is still refused
+
+Recovery does not lift an IP address block made by an administrator or by the IP
+reputation check, and does not change CAPTCHA settings. Sign in from another
+network, or fix that setting.
 
 ## If it says "Recovery was not carried out"
 
