@@ -15,7 +15,7 @@ Needs, all on a throwaway machine:
 It creates its own users and app, changes data, renames a column for a moment and
 writes web/_private/break-glass.txt. Never run it on a live copy.
 """
-import base64, hashlib, json, os, re, secrets, ssl, subprocess, sys, threading, time
+import base64, hashlib, json, os, re, secrets, ssl, subprocess, sys, threading, time, zlib
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -107,13 +107,13 @@ class Forms(HTMLParser):
 def session():
     s = requests.Session(); s.trust_env = False; s.headers['User-Agent'] = 'Mozilla/5.0 (logout test)'; return s
 
-def login(email, password=PASSWORD):
+def login(email, password=PASSWORD, **fields):
     sql('DELETE FROM tblRateLimits')  # many sign-ins from one address
     s = session()
     page = s.get(B + '/login')
     form = next(f for f in Forms(page.text).forms if 'password' in f)
     time.sleep(3.5)  # the sign-in form refuses instant posts
-    form.update(identifier=email, password=password)
+    form.update(identifier=email, password=password, **fields)
     r = s.post(B + '/login', data=form, allow_redirects=False)
     assert signed_in(s), ('login failed', r.status_code, r.text[-1500:])
     return s
@@ -642,6 +642,40 @@ hits = len(internal_hits); mark = len(received)
 out = php("echo json_encode(LogoutService::post('https://internal.test.example:8443/pin', [], fn(string $h) => ['93.184.216.34']));")
 check('the connection goes to the checked address, not to a second DNS answer',
       out.strip().endswith('null') and len(received) == mark + 1 and len(internal_hits) == hits, (out[-300:], internal_hits))
+
+# ---------------------------------------- "remember me" through a mismatch
+def from_address(s, ip):
+    """Send the rest of this session's requests from another local address."""
+    class From(requests.adapters.HTTPAdapter):
+        def init_poolmanager(self, *a, **k):
+            super().init_poolmanager(*a, source_address=(ip, 0), **k)
+    s.mount('http://', From())
+
+changes = {
+    'another network': lambda s: from_address(s, '127.0.5.9'),
+    'another browser language': lambda s: s.headers.update({'Accept-Language': 'cy'}),
+    'another User-Agent': lambda s: s.headers.update({'User-Agent': 'Mozilla/5.0 (an update)'}),
+}
+for name, change in changes.items():
+    email, uid = new_user('rem' + secrets.token_hex(2))
+    s = login(email, remember_me='on'); t = tokens(s); sid = claims(t['id_token'])['sid']
+    assert s.cookies.get('signula_session'), 'no remember-me cookie'
+    mark = len(received)
+    change(s)
+    s.get(B + '/dashboard', allow_redirects=False)
+    check('remember me, %s: still signed in, session open, no app told' % name,
+          signed_in(s) and row_active(sid) == 1 and len(received) == mark, (row_active(sid), told(mark)))
+
+email, uid = new_user('remother')
+older = login(email, remember_me='on')
+s = login(email, remember_me='on'); t = tokens(s); sid = claims(t['id_token'])['sid']
+s.cookies.set('signula_session', None)
+s.cookies.set('signula_session', older.cookies['signula_session'], domain='127.0.0.1')
+mark = len(received)
+s.headers['Accept-Language'] = 'cy'
+s.get(B + '/dashboard', allow_redirects=False)
+check("a remember-me cookie for another sign-in does not keep this one open",
+      row_active(sid) == 0 and told(mark) == [(claims(t['id_token'])['sub'], sid)], (row_active(sid), told(mark)))
 
 # ------------------------------------------------ before database update 063
 email, uid, s, t, sid, sub_ = signed_in_user('early')

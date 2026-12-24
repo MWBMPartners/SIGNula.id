@@ -254,8 +254,13 @@ class SessionGuard
 
         // 🔀 Branch on configured action
         if ($action === 'invalidate') {
-            // 🚪 Close the sign-in and tell the apps, while we still know which it is
-            self::endSignIn();
+            // 🚪 Close the sign-in and tell the apps, while we still know which
+            //    it is - unless "remember me" is about to bring this very
+            //    sign-in back, in which case it has not ended
+            $remembered = self::staysSignedIn();
+            if (!$remembered) {
+                self::endSignIn();
+            }
 
             // 💣 Destroy the session completely and start a fresh one
             session_unset();
@@ -264,7 +269,9 @@ class SessionGuard
             session_regenerate_id(true);
 
             // 💬 Set flash error message for the sign-in page
-            $_SESSION['flash_error'] = 'Your session has expired for security reasons. Please sign in again.';
+            if (!$remembered) {
+                $_SESSION['flash_error'] = 'Your session has expired for security reasons. Please sign in again.';
+            }
 
         } elseif ($action === 'warn') {
             // ⚠️ Warn mode: log already happened above, nothing else to do
@@ -275,9 +282,39 @@ class SessionGuard
     }
 
     /**
+     * Will "remember me" keep this person signed in through a mismatch?
+     *
+     * The fingerprint covers the network address (by default its subnet), the
+     * browser's language and accepted encodings, and the User-Agent, so an
+     * ordinary move from Wi-Fi to mobile data or a browser update is a
+     * mismatch. Somebody holding a working "remember me" cookie for this same
+     * sign-in is signed straight back in by Auth::getCurrentUserID(), so the
+     * session row is left open and no app is told. A copied PHP session cookie
+     * alone does not pass. To close the sign-in in every case, return false.
+     */
+    private static function staysSignedIn(): bool
+    {
+        $cookie = $_COOKIE['signula_session'] ?? '';
+        if (!is_string($cookie) || $cookie === '') {
+            return false;
+        }
+
+        try {
+            return Database::fetchOne(
+                "SELECT 1 AS x FROM tblUserSessions
+                 WHERE sessionID = ? AND userID = ? AND sessionToken = ? AND isActive = TRUE AND expiresAt > NOW()",
+                [(int) ($_SESSION['session_id'] ?? 0), (int) ($_SESSION['user_id'] ?? 0), hash('sha256', $cookie)],
+                'iis'
+            ) !== null;
+        } catch (\Throwable $e) {
+            error_log('SessionGuard: could not check "remember me": ' . $e->getMessage());
+            return false;
+        }
+    }
+
+    /**
      * End this one sign-in the way any single sign-out does: the session row is
-     * closed (so a "remember me" cookie cannot bring it back) and the apps used
-     * in it are told. Runs on page loads before database update 063 too, where
+     * closed and the apps used in it are told. Runs on page loads before database update 063 too, where
      * LogoutService does nothing; a failure here must not stop the page.
      */
     private static function endSignIn(): void
