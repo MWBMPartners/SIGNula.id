@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Ready for the first app
 - Where a confirmed e-mail address is required to sign in, an unconfirmed
-  account can no longer get into an app; it is sent to confirm first.
+  account can no longer get into an app over OpenID Connect; it is sent to confirm first. SAML (off by default) does not yet apply this rule (#181).
 - An app returning to an IP address, a single-word host or an odd spelling of
   one is treated like a phone app: it shows the Continue page.
 - Odd values in the sign-in provider's return address no longer cause an error

@@ -52,7 +52,7 @@ Checked by a separate agent in four rounds; the last found no real problem. Test
 PHP 8.3 + MySQL 8 (`_tests/e2e/app_logout_e2e.py`, 174 checks; needs a certificate naming both
 `rp.test.example` and `internal.test.example`). Guide: `_docs/APP_LOGOUT.md`. **At deployment:** run
 migration 063 and add a 5-minute cron job for `cron/logout-delivery.php`. Not tried: Apache/DreamHost,
-PHP 8.4, a real app, a real SAML app.
+PHP 8.4, a real app, a real SAML app. SAML sign-in does not apply the e-mail confirmation rule yet (#181).
 
 "Remember me" (owner's choice): a change of network, browser language, accepted encodings or User-Agent
 ends a sign-in and tells the apps, unless a valid "remember me" cookie for that session is present.
