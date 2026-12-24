@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Emergency access (#175)
+- New page `/recover`: someone who can add a file on the server can get an
+  existing, active global administrator back in (one-time, 15 minutes). See
+  `_docs/BREAK_GLASS_RECOVERY.md`. New admin help page `/admin/emergency-access`.
+  Migration 062.
+
 ### Admin pages
 - Tightened permission checks on admin pages; the old admin migration page now
   redirects to `/admin/users/`.

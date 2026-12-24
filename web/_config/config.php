@@ -514,7 +514,11 @@ try {
     loadSettings();
 
     // Initialize session management
-    initializeSession();
+    // 🚨 Emergency recovery (/recover) runs without the session and security
+    // middleware below: either may be the reason nobody can get in
+    if (!defined('SIGNULA_BREAK_GLASS')) {
+        initializeSession();
+    }
 
     // 🌐 Global Privacy Control (G-004 Layer 2) — auto-record a Do-Not-Sell
     // opt-out when the request carries `Sec-GPC: 1`. Placed here (once, in
@@ -535,7 +539,7 @@ try {
     // idiom used throughout this codebase for compliance classes — it is
     // required explicitly, but ONLY when the header is actually present,
     // to avoid even the filesystem stat() on the common no-GPC path.
-    if (($_SERVER['HTTP_SEC_GPC'] ?? '') === '1') {
+    if (($_SERVER['HTTP_SEC_GPC'] ?? '') === '1' && !defined('SIGNULA_BREAK_GLASS')) {
         if (!class_exists('ConsentCategoryService')) {
             $consentCategoryServicePath = ROOT_DIR . DIRECTORY_SEPARATOR . 'private_html'
                 . DIRECTORY_SEPARATOR . 'compliance' . DIRECTORY_SEPARATOR . 'ConsentCategoryService.php';
@@ -560,7 +564,7 @@ try {
     // 🛡️ Security middleware — IP blocklist, bot detection, IP reputation checks
     // Runs on every request. Each check is independently toggleable via tblSettings.
     // @see web/private_html/security/SecurityMiddleware.php
-    if (class_exists('SecurityMiddleware')) {
+    if (class_exists('SecurityMiddleware') && !defined('SIGNULA_BREAK_GLASS')) {
         SecurityMiddleware::handle('web');
     }
 

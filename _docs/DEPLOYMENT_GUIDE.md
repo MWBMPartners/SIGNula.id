@@ -223,6 +223,9 @@ SELECT COUNT(*) FROM tblAdminAuditLog;
 
 ---
 
+**Locked out of every global administrator account?** See
+[Emergency access](BREAK_GLASS_RECOVERY.md).
+
 ## 🧪 Testing Workflow
 
 ### Test 1: Super Admin Access

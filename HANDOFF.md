@@ -19,12 +19,13 @@ consent (rule 14) · first integration: iHymns · lock-out 15 minutes, growing �
 passwords · minimum age 13 · different user ID per app.
 
 ## ⏱️ Jobs in flight
-Sonnet agent: emergency recovery for global admins (#175). Check: commits on `claude/alpha-wip`, then an Opus review.
+Emergency recovery (#175) built and tested on PHP 8.3 + MySQL 8 (`/recover`, `_docs/BREAK_GLASS_RECOVERY.md`,
+migration 062). Waiting for: an independent review; a try on Apache/DreamHost. #175 not yet updated.
 
 ## Next steps (tracked in #162)
 | # | Task |
 |---|---|
-| 1 | Emergency recovery, global admins only (#175) |
+| 1 | Review the emergency recovery, global admins only (#175) |
 | 2 | App logout (#165), then the iHymns client library and guide |
 | 3 | Age rule (#170), privacy work (#81, #101), secrets cleanup (#171) |
 | 4 | Admin page faults (#172), tests (#173), MariaDB decision (#174) |
