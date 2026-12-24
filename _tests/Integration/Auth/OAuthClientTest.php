@@ -686,6 +686,19 @@ class OAuthClientTest extends DatabaseTestCase
         $this->assertFalse($this->register($this->createPartner('Other'), 'com.example.b:/cb', ['createdBy' => $admin, 'sameAppAs' => $ownApp['clientID']]));
     }
 
+    /** IDs already shared with another owner's app (registered earlier) are not spread further. */
+    public function testAnAppSharingItsIdsWithAnotherOwnerCannotBeJoined(): void
+    {
+        $admin = $this->superAdmin();
+        $partner = $this->createPartner();
+        $mine = $this->register($partner, 'https://mine.example.com/cb');
+        $theirs = $this->register($this->createPartner('Other'), 'https://theirs.example.com/cb');
+        \Database::query("UPDATE tblOAuthClients SET sectorIdentifier = 'shared.example.com' WHERE clientID IN (?, ?)",
+            [$mine['clientID'], $theirs['clientID']], 'ii');
+
+        $this->assertFalse($this->register($partner, 'com.example.app:/cb', ['createdBy' => $admin, 'sameAppAs' => $mine['clientID']]));
+    }
+
     /** An app registered before this rule keeps the user IDs it gave. */
     public function testAStoredSectorIsStillUsed(): void
     {

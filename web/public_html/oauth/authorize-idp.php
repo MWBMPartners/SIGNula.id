@@ -6,9 +6,16 @@
  *
  * Purpose: SIGNula acting as the OAuth2/OIDC PROVIDER ("Sign in with
  * SIGNula.id") — validates an authorization request from a Relying-Party
- * (RP) client, shows the user a consent screen (or auto-skips it on a
- * repeat, already-consented sign-in), and issues a single-use, PKCE-bound
+ * (RP) client, asks the user as below, and issues a single-use, PKCE-bound
  * authorization code back to the RP's redirect_uri.
+ *
+ * A website (https on a domain name) gets no screen on a repeat sign-in already
+ * covered by a consent, nor when it is first-party. A phone or desktop app, or
+ * any other return address, is never signed in without a press: the consent
+ * screen, or a one-tap "Continue to <app> as <name>?" page.
+ *
+ * Where an e-mail address must be confirmed before signing in, an unconfirmed
+ * account is sent to /verify-required first, with this request carried along.
  *
  * ⚠️ DISTINCT FROM `web/public_html/oauth/authorize.php` — that file is
  * SIGNula acting as a Relying Party CONSUMING Google/Microsoft/etc (email
@@ -24,9 +31,9 @@
  *      `RewriteRule ^(.+?)/?$ $1.php [L]` — maps this path straight to this
  *      file; no dedicated rewrite rule needed, exactly like the existing
  *      `/oauth/authorize` → `oauth/authorize.php` mapping.)
- * Method: GET  (validate the request + show consent, or auto-issue a code if
- *               the user already consented) and POST (submit the user's
- *               Allow/Deny decision from the consent screen).
+ * Method: GET  (validate the request + ask, or issue a code at once where no
+ *               screen is needed) and POST (submit the user's decision from
+ *               the consent or Continue page).
  *
  * Query/body parameters (RFC 6749 §4.1.1 + RFC 7636 + OIDC Core §3.1.2.1):
  *   - client_id             (required) Public client_id.
@@ -156,6 +163,19 @@ function renderAuthorizeIdpErrorPage(string $error, string $description, int $st
     exit;
 }
 
+/** 👤 The name to show for the signed-in person; an empty one is passed over */
+function authorizeIdpName(array $user): string
+{
+    foreach (['displayName', 'username', 'email'] as $key) {
+        $name = trim((string) ($user[$key] ?? ''));
+        if ($name !== '') {
+            return $name;
+        }
+    }
+
+    return 'your account';
+}
+
 /**
  * 🤝 Render the consent screen (Allow/Deny) and exit. No-JS fallback: a
  * plain POST form with two submit buttons sharing `name="decision"`
@@ -172,7 +192,7 @@ function renderOAuthConsentScreen(array $client, array $validated, array $curren
     $clientName  = (string) ($client['clientName'] ?? 'This application');
     $logoUri     = $client['logoURI'] ?? null;
     $scopes      = OAuthAuthorizeService::scopeLabels((string) $validated['scope']);
-    $displayName = (string) ($currentUser['displayName'] ?? $currentUser['username'] ?? $currentUser['email'] ?? 'your account');
+    $displayName = authorizeIdpName($currentUser);
     $userEmail   = (string) ($currentUser['email'] ?? '');
     ?>
     <!DOCTYPE html>
@@ -285,7 +305,7 @@ function renderOAuthContinueScreen(array $client, array $validated, array $curre
 {
     $e = static fn (mixed $value): string => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
     $clientName = (string) ($client['clientName'] ?? 'This application');
-    $displayName = (string) ($currentUser['displayName'] ?? $currentUser['username'] ?? $currentUser['email'] ?? 'your account');
+    $displayName = authorizeIdpName($currentUser);
     $fields = array_filter([
         'csrf_token'            => $csrfToken,
         'client_id'             => $client['clientIdentifier'],
@@ -420,6 +440,29 @@ if (!$validated['ok']) {
 // ============================================================================
 // 🔐 AUTHENTICATION — never show consent to an anonymous user
 // ============================================================================
+// 🔁 This request as a same-site path, to come back to after signing in or
+//    confirming an e-mail address.
+if ($isPost) {
+    // REQUEST_URI on a POST carries no query string — rebuild the
+    // GET-equivalent authorize-idp URL from the (already re-validated)
+    // POSTed fields so the user lands back on THIS request after login.
+    $returnTo = '/oauth/authorize-idp?' . http_build_query(array_filter(
+        [
+            'client_id'             => $params['client_id'],
+            'redirect_uri'          => $params['redirect_uri'],
+            'response_type'         => 'code',
+            'scope'                 => $params['scope'],
+            'state'                 => $params['state'],
+            'code_challenge'        => $params['code_challenge'],
+            'code_challenge_method' => $params['code_challenge_method'],
+            'nonce'                 => $params['nonce'],
+        ],
+        static fn(mixed $value): bool => $value !== null && $value !== ''
+    ));
+} else {
+    $returnTo = $_SERVER['REQUEST_URI'];
+}
+
 if (!Auth::isAuthenticated()) {
     // 🔁 Return-after-login: mirrors the EXISTING, working pattern already
     // used by `oauth/authorize.php` (`/login?redirect=<relative-URI>`). This
@@ -433,28 +476,13 @@ if (!Auth::isAuthenticated()) {
     // Auth::requireAuth()'s default (getCurrentURL(), an ABSOLUTE URL) is
     // deliberately NOT used here — it would fail sanitizeRedirectUrl() on the
     // non-MFA path and silently fall back to /dashboard, losing the return trip.
-    if ($isPost) {
-        // REQUEST_URI on a POST carries no query string — rebuild the
-        // GET-equivalent authorize-idp URL from the (already re-validated)
-        // POSTed fields so the user lands back on THIS request after login.
-        $returnTo = '/oauth/authorize-idp?' . http_build_query(array_filter(
-            [
-                'client_id'             => $params['client_id'],
-                'redirect_uri'          => $params['redirect_uri'],
-                'response_type'         => 'code',
-                'scope'                 => $params['scope'],
-                'state'                 => $params['state'],
-                'code_challenge'        => $params['code_challenge'],
-                'code_challenge_method' => $params['code_challenge_method'],
-                'nonce'                 => $params['nonce'],
-            ],
-            static fn(mixed $value): bool => $value !== null && $value !== ''
-        ));
-    } else {
-        $returnTo = $_SERVER['REQUEST_URI'];
-    }
-
     redirect('/login?redirect=' . urlencode($returnTo));
+}
+
+// 📧 Signing in to an app is still signing in: where the operator requires a
+//    confirmed address first, no code is issued without one.
+if (Auth::requiresEmailVerification()) {
+    redirect('/verify-required?redirect=' . urlencode($returnTo));
 }
 
 $userID   = Auth::getCurrentUserID();
@@ -509,7 +537,7 @@ if ($isPost) {
 
     if (!OAuthAuthorizeService::returnsToWebsite((string) $validated['redirectUri'])) {
         renderOAuthContinueScreen($client, $validated, Auth::getCurrentUser() ?? [],
-            SecurityUtils::generateCSRFToken(), (string) $_SERVER['REQUEST_URI']);
+            SecurityUtils::generateCSRFToken(), $returnTo);
     }
 
     // ✅ No screen needed — fall through to code issuance below, which also

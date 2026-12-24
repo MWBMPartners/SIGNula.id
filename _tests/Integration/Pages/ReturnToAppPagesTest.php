@@ -11,6 +11,8 @@ namespace SIGNula\Tests\Integration\Pages;
 
 require_once __DIR__ . '/PageTestCase.php';
 
+requireSource('private_html/auth/OAuthClientManager.php');
+
 class ReturnToAppPagesTest extends PageTestCase
 {
     private const APP = '/oauth/authorize-idp?client_id=abc&redirect_uri=https%3A%2F%2Fapp.example.com%2Fcb&state=s%261';
@@ -138,5 +140,71 @@ PHP);
         $this->login((int) $this->value("SELECT userID FROM tblUsers WHERE email = ?", [$email]));
         $this->assertSame(self::APP, $this->http('GET', '/login?redirect=' . urlencode(self::APP))['location']);
         $this->assertSame(self::APP, $this->http('GET', '/verify-required?redirect=' . urlencode(self::APP))['location']);
+    }
+
+    public function testAnUnconfirmedAccountGetsNoCodeWhereConfirmationIsRequired(): void
+    {
+        $this->setting('oidc.enabled', '1');
+        $this->setting('email_verification.allow_login_unverified', '0');
+        $uri = 'https://app.example.com/cb';
+        $made = \OAuthClientManager::registerClient(null, 'Web', 'public', [$uri], ['openid'], ['isFirstParty' => true]);
+        $query = ['response_type' => 'code', 'client_id' => $made['clientIdentifier'], 'redirect_uri' => $uri,
+            'scope' => 'openid', 'state' => 's&1', 'code_challenge' => str_repeat('a', 43), 'code_challenge_method' => 'S256'];
+        $request = '/oauth/authorize-idp?' . http_build_query($query);
+        $user = $this->user(['emailVerified' => 0]);
+        $this->login((int) $user['userID']);
+
+        $expected = '/verify-required?redirect=' . urlencode($request);
+        $this->assertSame($expected, $this->http('GET', $request)['location']);
+
+        // Pressing a button instead of opening the address is no way round
+        $pressed = $this->post('/oauth/authorize-idp', $query + ['decision' => 'approve'])['location'];
+        parse_str((string) parse_url($pressed, PHP_URL_QUERY), $carried);
+        $this->assertStringStartsWith('/verify-required?', $pressed);
+        parse_str((string) parse_url($carried['redirect'], PHP_URL_QUERY), $again);
+        $this->assertSame($query, array_merge($query, $again));
+
+        $this->sql("UPDATE tblUsers SET emailVerified = 1 WHERE userID = ?", [$user['userID']]);
+        $this->assertStringStartsWith("{$uri}?code=", $this->http('GET', $request)['location']);
+    }
+
+    public function testPasswordSignInTakesTheAddressToTheConfirmPage(): void
+    {
+        $this->setting('security.form_protection.enabled', '0');
+        $this->setting('security.captcha.provider', 'none');
+        $this->setting('email_verification.allow_login_unverified', '0');
+        $user = $this->user(['emailVerified' => 0]);
+
+        $answer = $this->post('/login?redirect=' . urlencode(self::APP),
+            ['identifier' => $user['email'], 'password' => self::PASSWORD]);
+        $this->assertSame('/verify-required?just_logged_in=1&redirect=' . urlencode(self::APP), $answer['location']);
+    }
+
+    public function testSendingTheConfirmationAgainKeepsTheAddress(): void
+    {
+        $this->sql("INSERT IGNORE INTO tblEmailTemplates (templateKey, templateName, subject, bodyHTML, bodyText, isActive)
+            VALUES ('email_verification', 'Email Verification', 'Confirm', '<a href=\"{{verificationUrl}}\">Confirm</a>', '{{verificationUrl}}', 1)");
+        $user = $this->user(['emailVerified' => 0]);
+        $this->login((int) $user['userID']);
+        $path = '/resend-verification?redirect=' . urlencode(self::APP);
+        $this->assertStringContainsString('action="' . $path . '"', $this->http('GET', $path)['body']);
+
+        $page = $this->post($path, [])['body'];
+        $mail = (string) $this->value("SELECT bodyText FROM tblEmailQueue WHERE recipientEmail = ?
+            ORDER BY emailID DESC LIMIT 1", [$user['email']]);
+        $this->assertStringContainsString('redirect=' . urlencode(self::APP), $mail);
+        // The button goes back to the app, so it does not claim to be the dashboard
+        $this->assertStringContainsString('Continue', $page);
+        $this->assertStringNotContainsString('Go to Dashboard', $page);
+    }
+
+    public function testOddCallbackParametersGetTheUsualError(): void
+    {
+        foreach (['state=returnTo&code=x', 'state=token&code=x', 'state=provider&code=x', 'state[]=a&code=x', 'state=a&code[]=x'] as $i => $query) {
+            $this->http('GET', '/oauth/authorize?provider=google&purpose=signin&redirect=' . urlencode(self::APP), browser: "o{$i}");
+            $answer = $this->http('GET', "/oauth/callback?{$query}", browser: "o{$i}");
+            $this->assertSame(302, $answer['status'], $query);
+            $this->assertStringStartsWith('/login?oauth_error=', $answer['location'], $query);
+        }
     }
 }

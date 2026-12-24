@@ -1403,7 +1403,7 @@ without a code change (subject to the "Known gap" note above).
 | `oidc.require_pkce` | `1` | boolean | Require PKCE (S256) for **every** client, not just public ones. Keep ON in production. |
 | `oidc.allow_plain_pkce` | `0` | boolean | Allow the PKCE `plain` method. Keep **OFF** in production — `plain` sends the code_verifier itself as the challenge, which defeats PKCE's protection against a leaked authorization code. |
 | `oidc.subject_type` | `public` | string | **Global *advisory* default only** — see the pairwise-subject note below; does **not** override a client's own `subjectType` column. |
-| `oidc.consent_remember` | `1` | boolean | Remember a user's consent per client+scope so repeat sign-ins auto-skip the consent screen (unless the RP forces `prompt=consent`). |
+| `oidc.consent_remember` | `1` | boolean | Remember a user's consent per client+scope so repeat sign-ins to a **website** skip the consent screen (unless the RP forces `prompt=consent`). A phone or desktop app, or a return address that is not https on a domain name, always gets a one-tap "Continue" page. |
 | `oidc.access_ttl` | `900` | integer | RP access-token lifetime in seconds (15 min) — mirrors `jwt.access_ttl`'s default. |
 | `oidc.id_token_ttl` | `3600` | integer | `id_token` lifetime in seconds (1 hour). |
 | `oidc.refresh_enabled` | `1` | boolean | Whether the `offline_access` scope may mint a refresh token at all. |
@@ -1470,11 +1470,13 @@ salted, one-way, opaque** identifier — never the user's raw internal `userID`
 sub = SHA-256( sectorIdentifier . '|' . userID . '|' . oauth.pairwise_salt )
 ```
 
-- **`sectorIdentifier`** defaults to the host of the client's first
-  registered `redirect_uri` (falls back to `client:<clientIdentifier>` if no
-  parseable host exists, e.g. a bare native-app custom scheme) — set at
-  registration time (`OAuthClientManager::registerClient()`), stored on the
-  client row.
+- **`sectorIdentifier`** is empty for a newly registered client, which then has
+  its own, `client:<clientIdentifier>`: no two new apps get the same `sub`. The
+  redirect address's host is not used. A super admin can give one owner's apps
+  (a web and a phone version, say) one shared `sub` with "Same app as..." on
+  Admin → Our own apps, at registration only; it cannot be changed later.
+  Partners cannot choose a sector. Clients registered earlier keep the value
+  stored for them, so no existing `sub` changed.
 - **`oauth.pairwise_salt`** is the single server-wide secret described in §1
   above — encrypted at rest, minted once, shared by every pairwise
   computation. Rotating it would silently change **every** existing pairwise
@@ -1488,12 +1490,11 @@ sub = SHA-256( sectorIdentifier . '|' . userID . '|' . oauth.pairwise_salt )
   persisted separately in `tblOAuthSubjects` (migration 033,
   `033_oauth_subject_store.sql`) at mint/rotation time — never recomputed by
   guessing the salt.
-- **`subjectType = 'public'`** (settable per client at registration, or via
-  the partner-admin "Advanced settings" panel) instead returns the raw
-  `(string) userID` as `sub` — only choose this for a fully-trusted
-  first-party-equivalent RP that has an explicit reason to need a stable,
-  shared identifier; it forfeits the cross-RP-correlation protection
-  pairwise subjects exist for.
+- **`subjectType = 'public'`** (only a super admin can choose it, at
+  registration) instead returns the raw `(string) userID` as `sub` — only choose
+  this for a fully-trusted first-party-equivalent RP that has an explicit reason
+  to need a stable, shared identifier; it forfeits the cross-RP-correlation
+  protection pairwise subjects exist for.
 
 ---
 

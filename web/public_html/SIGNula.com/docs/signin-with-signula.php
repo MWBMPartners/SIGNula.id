@@ -277,10 +277,17 @@ const nonce = base64url(crypto.getRandomValues(new Uint8Array(16)));
   &code_challenge_method=S256
   &nonce=NONCE_FROM_STEP_1</code></pre>
                 <p>
-                    The user is shown a SIGNula consent screen (skipped
-                    automatically on a repeat sign-in with an already-covering,
-                    non-revoked consent, unless you add <code>&amp;prompt=consent</code>
-                    to force it). On <strong>Allow</strong>, SIGNula issues a
+                    The user is shown a SIGNula consent screen. A website (an
+                    <code>https</code> return address on a domain name) skips it
+                    on a repeat sign-in with an already-covering, non-revoked
+                    consent, unless you add <code>&amp;prompt=consent</code> to
+                    force it. A phone or desktop app (its own scheme or a
+                    loopback address), or a return address using an IP address,
+                    is never signed in without a press: the user sees at least a
+                    one-tap &ldquo;Continue&rdquo; page every time. Where SIGNula
+                    requires a confirmed e-mail address to sign in, an
+                    unconfirmed user is asked to confirm it first. On
+                    <strong>Allow</strong> (or Continue), SIGNula issues a
                     single-use authorization code and redirects back to your
                     <code>redirect_uri</code>:
                 </p>

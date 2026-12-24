@@ -204,7 +204,11 @@ $pageTitle = 'Resend Verification Email - SIGNula';
                     </a>
 
                     <a href="<?php echo htmlspecialchars($returnTo !== '' ? $returnTo : '/dashboard', ENT_QUOTES, 'UTF-8'); ?>" class="btn btn-outline btn-block">
-                        <i class="fas fa-home"></i> Go to Dashboard
+                        <?php if ($returnTo !== ''): ?>
+                            <i class="fas fa-arrow-right"></i> Continue
+                        <?php else: ?>
+                            <i class="fas fa-home"></i> Go to Dashboard
+                        <?php endif; ?>
                     </a>
                 </div>
 

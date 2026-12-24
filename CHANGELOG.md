@@ -10,6 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Ready for the first app
+- Where a confirmed e-mail address is required to sign in, an unconfirmed
+  account can no longer get into an app; it is sent to confirm first.
+- An app returning to an IP address, a single-word host or an odd spelling of
+  one is treated like a phone app: it shows the Continue page.
+- Odd values in the sign-in provider's return address no longer cause an error
+  page, and an empty display name is passed over.
 - "Same app as..." when a SIGNula administrator registers an app: a web client
   and a phone client then give a person the same user ID. It cannot be changed
   afterwards.

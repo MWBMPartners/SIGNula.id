@@ -63,7 +63,8 @@ try {
 
     // 🎯 Check if this is email delegation callback (vs account sign-in)
     // Email delegation uses state parameter from OAuthFlowHandler
-    if (!empty($requestData['state']) && !empty($requestData['code'])) {
+    // Parameters can arrive as arrays (?state[]=x); only strings are used
+    if (!empty($requestData['state']) && is_string($requestData['state']) && !empty($requestData['code'])) {
         // 🔍 Load OAuth flow handler to check if this is email delegation
         require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'auth' . DIRECTORY_SEPARATOR . 'OAuthFlowHandler.php';
 
@@ -73,7 +74,9 @@ try {
         }
 
         // Check if state exists in our OAuth flow handler's session storage
-        if (isset($_SESSION['oauth_state'][$requestData['state']])) {
+        // An entry per state, each an array. A sign-in's own state is one flat
+        // array, so its key names (?state=returnTo) must not match here.
+        if (is_array($_SESSION['oauth_state'][$requestData['state']] ?? null)) {
             // ✅ This is an email delegation callback
             $provider = $_GET['provider'] ?? '';
             if (empty($provider)) {
@@ -136,7 +139,8 @@ try {
     }
 
     // ✅ Validate required parameters
-    if (empty($requestData['code']) || empty($requestData['state'])) {
+    if (empty($requestData['code']) || empty($requestData['state'])
+        || !is_string($requestData['code']) || !is_string($requestData['state'])) {
         throw new RuntimeException('Missing required OAuth parameters');
     }
 

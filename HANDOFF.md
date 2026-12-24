@@ -28,17 +28,24 @@ None.
 - Phone/desktop apps show "Continue to <app> as <name>?"; https websites still skip consent.
 - Social sign-in, sign-up + e-mail confirmation and MFA now return to the app. Passkey and e-mailed
   sign-in links still go to the dashboard.
+- Where a confirmed e-mail is required, `/oauth/authorize-idp` sends an unconfirmed account to
+  `/verify-required` first. Passkey, e-mailed-link and social sign-in still do not apply that rule
+  themselves (only password sign-in and `Auth::requireAuth()` pages do).
+- Return addresses with an IP-style or single-word host are treated as phone apps (Continue page);
+  registration is unchanged, so no registered app stops working.
 - `Authorization` header passed to PHP (checked with local Apache 2.4 + FastCGI, not DreamHost).
   `jwks.json` answers 503 on a fault. No new migration.
 - **Owner check at deployment:** apps registered earlier keep their user IDs. This read-only query
-  lists any that already share them across owners (expected: no rows):
-  `SELECT sectorIdentifier, COUNT(DISTINCT COALESCE(partnerID,0)) owners FROM tblOAuthClients
-  WHERE sectorIdentifier IS NOT NULL GROUP BY sectorIdentifier HAVING owners > 1;`
-- Tests on PHP 8.3 + MySQL 8: integration 721, 1 error and 6 failures, all in three older suites
+  lists any that already share them across owners, counting an app with no stored sector by its own
+  `client:<id>` (expected: no rows):
+  `SELECT sector, COUNT(DISTINCT owner) owners FROM (SELECT CAST(COALESCE(NULLIF(sectorIdentifier,''),
+  CONCAT('client:', clientIdentifier)) AS BINARY) sector, COALESCE(partnerID,0) owner FROM
+  tblOAuthClients WHERE subjectType = 'pairwise') c GROUP BY sector HAVING owners > 1;`
+  Apps with `subjectType <> 'pairwise'` all receive the plain user number; list them separately.
+- Tests on PHP 8.3 + MySQL 8: integration 727, 1 error and 6 failures, all in three older suites
   (#173): `DsarAdminActionsCallSiteTest` has a broken test method; the JWT endpoint and OIDC gate
-  suites pick random ports 9000-9999 and need `DB_PORT` to reach a non-default database. Both pass
-  with free ports. Unit: the same 12 errors as before. Logout end-to-end: 173 of 174, the same
-  certificate-name check failing before and after in this sandbox.
+  suites pick random ports 9000-9999 and fail on and off here, with and without these changes.
+  Unit: the same 12 errors as before. Security suite 12 pass. Logout end-to-end: 174 of 174.
 
 ## Earlier: app logout (#165, PR #180)
 Checked by a separate agent in four rounds; the last found no real problem. Tested over real HTTP on

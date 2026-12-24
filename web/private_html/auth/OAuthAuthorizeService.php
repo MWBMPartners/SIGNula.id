@@ -389,10 +389,16 @@ class OAuthAuthorizeService
     /**
      * 🌐 Does this redirect address belong to a website?
      *
-     * Only an https address on a real host does. A phone or desktop app comes
-     * back through its own scheme or a loopback address, which another program
-     * on the same device can also claim, so nobody is signed in to one without
+     * Only https on a domain name does. A phone or desktop app comes back
+     * through its own scheme or a loopback address, which another program on
+     * the same device can also claim, so nobody is signed in to one without
      * pressing a button first, first-party or not.
+     *
+     * The host must be plain ASCII labels with a dot, ending in a label of
+     * letters (or xn--). A browser reads many other spellings (2130706433,
+     * 0x7f000001, 127.1, percent-encoded) as this computer, so rather than
+     * list them, every IP address and single-word host counts as not a
+     * website. Such an app still works; it just gets the Continue page.
      */
     public static function returnsToWebsite(string $redirectUri): bool
     {
@@ -400,11 +406,10 @@ class OAuthAuthorizeService
         if ($parts === false || strtolower($parts['scheme'] ?? '') !== 'https') {
             return false;
         }
-        $host = rtrim(strtolower(trim($parts['host'] ?? '', '[]')), '.');
+        $host = rtrim(strtolower($parts['host'] ?? ''), '.');
 
-        return $host !== '' && $host !== 'localhost' && !str_ends_with($host, '.localhost')
-            && !str_starts_with($host, '127.') && $host !== '0.0.0.0'
-            && !in_array(@inet_pton($host), [inet_pton('::1'), inet_pton('::'), inet_pton('::ffff:127.0.0.1')], true);
+        return preg_match('/^(?:[a-z0-9_-]+\.)+(?:[a-z]{2,}|xn--[a-z0-9-]+)$/D', $host) === 1
+            && !str_ends_with($host, '.localhost');
     }
 
     // ========================================================================
