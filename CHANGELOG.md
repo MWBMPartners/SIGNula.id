@@ -14,12 +14,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   RP-Initiated Logout) and are told when somebody signs out (Back-Channel
   Logout, with a `sid` in ID tokens). See `_docs/APP_LOGOUT.md`. Migration 063;
   new cron job `cron/logout-delivery.php`.
-- `/logout` now asks to confirm unless the request carries the site's form
-  token, so another website cannot sign people out. The site's own links carry it.
-- A session ended because the browser changed (fingerprint check) is now closed
-  properly and apps are told.
+- `/logout` now asks to confirm unless the request carries the session's
+  sign-out token. The site's own links carry it.
+- A form posted from another website no longer signs the person out: the answer
+  sends no new session cookie. SAML asks the person before signing them out when
+  an app asks for a fresh sign-in, and before a single-logout request that is not
+  signed and naming that very session.
+- A session ended by the fingerprint check is now closed properly and apps are
+  told. A change of network (by default its subnet), browser language, accepted
+  encodings or User-Agent all count. Somebody with "remember me" for that
+  sign-in stays signed in as before: the session stays open and no app is told.
 - Fixed: two sign-out links (admin page, partner invitation) led to a page that
   did not exist.
+- Fixed: the partner invitation page failed with an error, its sign-in and
+  register buttons led nowhere, and accepting an invitation failed.
 - Suspending, locking or deleting an account from the admin pages now also ends
   its website sessions and app tokens.
 - Fixed: a forced password reset failed while ending sessions (it wrote to a

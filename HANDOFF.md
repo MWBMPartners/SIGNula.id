@@ -21,9 +21,15 @@ passwords · minimum age 13 · different user ID per app.
 ## ⏱️ Jobs in flight
 App logout (#165) built on `claude/alpha-wip`, tested over real HTTP on PHP 8.3 + MySQL 8
 (`_tests/e2e/app_logout_e2e.py`, `_docs/APP_LOGOUT.md`, migration 063). An independent review found five
-problems; they are fixed (e2e 107 passed). Waiting for: a second review of those fixes; Apache/DreamHost;
-a real relying party. #165 not yet updated. Needs cron `logout-delivery.php` every 5 minutes.
+problems; they were fixed. A second check then found two real and three minor problems, also fixed
+(e2e 156 passed). Waiting for: a third check of those fixes; Apache/DreamHost; a real relying party and SAML
+app. #165 not yet updated. Needs cron `logout-delivery.php` every 5 minutes.
 The e2e now needs a certificate naming both `rp.test.example` and `internal.test.example`.
+
+For the owner to confirm: the fingerprint check counts a change of network, browser language, accepted
+encodings or User-Agent. With "remember me" the person now stays signed in (session left open, apps not
+told); without it the session is closed and apps are told. To close it in every case, make
+`SessionGuard::staysSignedIn()` return false.
 
 For the owner: one sign-out keeps `offline_access` refresh tokens (the standard), and apps only get refresh
 tokens with that scope, so by default a single sign-out revokes none
@@ -50,5 +56,7 @@ database updates page (PR #176), emergency recovery (#175, PR #177; run migratio
 - #70 billing, #71 staging, #73 pen-test, #76 accessibility, #81 legal, #83–85 live credentials.
 
 ## Open questions
+- Apple sign-in posts back from Apple's site, without our session cookie, so its state check cannot pass
+  (read from the code, not tried; older than app logout). Needs its own fix before Apple sign-in is enabled.
 - The 5 October request ended "Also find …" (#136): what should it have said?
 - Data controller (with a lawyer). Support MariaDB (#174)?

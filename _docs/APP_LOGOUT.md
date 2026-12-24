@@ -30,7 +30,9 @@ sends it a `POST` with one form field, `logout_token`.
   (password reset or change, account closed, "sign out everywhere"). If it
   could not be delivered at once and the person has signed in to your app again
   since, you get one token for each older `sid` instead, so the new session is
-  left alone.
+  left alone. If SIGNula has no older `sid` on record (a sign-in from before
+  update 063), you still get the token without `sid`, which ends the new session
+  too.
 - Answer `200` or `204`. Anything else, or no answer within 5 seconds, is tried
   again (after 1 minute, 5 minutes, 30 minutes, 2 hours and 12 hours). While
   your address gives no answer at all, other messages for you wait too. A
@@ -43,9 +45,13 @@ all of them, and "sign out everywhere" revokes all except those of the session
 the person kept. Signing out of one session does not revoke refresh tokens
 granted `offline_access`.
 
-One sign-in can also end without the person asking: if SIGNula sees the browser
-change in the middle of a session (it may have been stolen), it ends that session
-and tells you. No notice is sent when a SIGNula session simply expires.
+One sign-in can also end without the person asking. SIGNula takes a fingerprint
+of each session, and by default ends the session and tells you if it changes (it
+may have been stolen). All of these count: the network address (by default its
+subnet, so moving from Wi-Fi to mobile data counts), the browser's language or
+accepted encodings, and its User-Agent (so a browser update counts). If the
+person ticked "remember me" for that sign-in they are signed straight back in,
+the session stays open and you are not told. No notice is sent when a SIGNula session simply expires.
 
 ### PHP example
 
