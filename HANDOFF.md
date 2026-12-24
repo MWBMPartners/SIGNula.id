@@ -21,7 +21,7 @@ passwords · minimum age 13 · different user ID per app.
 ## ⏱️ Jobs in flight
 None.
 
-## Just landed: ready for the first app (on `claude/alpha-wip`, not merged, not independently checked)
+## Just landed: ready for the first app (PR #182, in `alpha`, checked by a separate agent)
 - "Same app as..." on Admin → Our own apps gives a web and a phone client one user ID. Set it when
   registering the second one; it cannot be changed later.
 - Partner admins cannot choose a sector or the "public" ID type; new apps no longer share IDs by host.
