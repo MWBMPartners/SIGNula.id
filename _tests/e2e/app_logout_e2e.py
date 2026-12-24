@@ -6,12 +6,14 @@ Needs, all on a throwaway machine:
   * a SIGNula copy served at $SIGNULA_URL (default http://127.0.0.1:8099) with
     PHP started with  -d curl.cainfo=$RP_DIR/cert.pem, on a database holding
     every migration, reachable through the DB_* environment variables;
-  * $RP_DIR/cert.pem and key.pem: a certificate for rp.test.example;
+  * $RP_DIR/cert.pem and key.pem: one certificate for both rp.test.example and
+    internal.test.example;
   * 93.184.216.34 added to the loopback interface (a public-looking address, so
     the real address checks run), with  93.184.216.34 rp.test.example  and
     127.0.0.1 internal.test.example  in /etc/hosts;
   * Python "requests".
-It creates its own users and app, and changes data. Never run it on a live copy.
+It creates its own users and app, changes data, renames a column for a moment and
+writes web/_private/break-glass.txt. Never run it on a live copy.
 """
 import base64, hashlib, json, os, re, secrets, ssl, subprocess, sys, threading, time
 from html.parser import HTMLParser
@@ -46,6 +48,7 @@ class RPHandler(BaseHTTPRequestHandler):
         received.append({'path': self.path, 'form': parse_qs(body), 'headers': dict(self.headers), 'mode': rp_mode[0]})
         mode = rp_mode[0]
         if mode == 'slow': time.sleep(8)
+        if mode == 'wait': time.sleep(0.3)
         if mode == 'redirect':
             self.send_response(302); self.send_header('Location', 'https://internal.test.example:8444/x')
         else:
@@ -65,7 +68,7 @@ def serve(host, port):
 def php(code, *args):
     boot = ("$_SERVER['REQUEST_METHOD']='GET';$_SERVER['REMOTE_ADDR']='127.0.0.1';$_SERVER['HTTP_USER_AGENT']='cli';"
             "require %s;" % json.dumps(WEB + '/_config/config.php'))
-    r = subprocess.run(['php', '-d', 'display_errors=1', '-d', 'curl.cainfo=' + RP_DIR + '/cert.pem', '-d', 'sendmail_path=/bin/true', '-r', boot + 'try{' + code + '}catch(Throwable $e){echo "EXCEPTION ", $e; exit(1);}', '--', *args],
+    r = subprocess.run(['php', '-d', 'display_errors=1', '-d', 'curl.cainfo=' + RP_DIR + '/cert.pem', '-d', 'sendmail_path=/bin/true', '-r', boot + 'try{' + code + '}catch(Throwable $e){echo "EXCEPTION ", $e; exit(1);}', '--', *map(str, args)],
                        capture_output=True, text=True)
     if r.returncode != 0 or not r.stdout.strip(): print('PHP error:', r.returncode, repr(r.stdout[-1500:]), r.stderr[-800:])
     return r.stdout
@@ -176,6 +179,7 @@ def cron():
 # --------------------------------------------------------------------- setup
 serve('93.184.216.34', 8443)
 serve('127.0.0.1', 8444)
+serve('127.0.0.1', 8443)  # what rp.test.example's port means on this machine itself
 ALICE, ADMIN = f'alice{RUN}@example.test', f'admin{RUN}@example.test'
 setup = json.loads(php("""
 foreach (['oidc.enabled'=>'1','oidc.issuer'=>$argv[1],'jwt.issuer'=>$argv[1],'url.base'=>$argv[1],'site.url'=>$argv[1]] as $k=>$v)
@@ -461,6 +465,201 @@ partner_save(theirs, 'https://partner.example/steal')
 check("partner cannot change another partner's app", uri_of(theirs) is None, uri_of(theirs))
 partner_save(CLIENT_ID, 'https://partner.example/steal')
 check('partner cannot change a first-party app', uri_of(CLIENT_ID) == RP + '/bc', uri_of(CLIENT_ID))
+
+# ------------------------------------------------------------ helpers for the rest
+def new_user(prefix, superadmin=False):
+    email = f'{prefix}{RUN}@example.test'
+    php("Auth::register($argv[1], strstr($argv[1], '@', true), $argv[2], ['firstName'=>'T','lastName'=>'User']);"
+        "Database::query('UPDATE tblUsers SET emailVerified=1, accountStatus=?, isSuperAdmin=? WHERE email=?', ['active', (int)$argv[3], $argv[1]], 'sis'); echo 1;",
+        email, PASSWORD, '1' if superadmin else '0')
+    return email, sql('SELECT userID FROM tblUsers WHERE email=?', email)[0]['userID']
+
+def signed_in_user(prefix, **kw):
+    email, uid = new_user(prefix, **kw)
+    s = login(email)
+    t = tokens(s)
+    return email, uid, s, t, claims(t['id_token'])['sid'], claims(t['id_token'])['sub']
+
+def told(mark):
+    return [(x.get('sub'), x.get('sid')) for x in tokens_since(mark)]
+
+def session_id(sid):
+    return sql('SELECT userSessionID AS s FROM tblOAuthSessions WHERE sid=?', sid)[0]['s']
+
+def row_active(sid):
+    return int(sql('SELECT isActive AS a FROM tblUserSessions WHERE sessionID=?', session_id(sid))[0]['a'])
+
+def queue_rows(count, reason, extra='', values=''):
+    for n in range(count):
+        sql('INSERT INTO tblOAuthLogoutDeliveries (clientID, userID, sub, sid, reason, nextAttemptAt' + extra + ') '
+            "VALUES (?, 1, 'x', ?, ?, NOW() - INTERVAL 1 SECOND" + values + ')', CLIENT_ID, secrets.token_hex(16), reason)
+
+sql('DELETE FROM tblOAuthLogoutDeliveries')
+
+# ---------------------------------------------- every other way a sign-in ends
+admin_id = sql('SELECT userID FROM tblUsers WHERE email=?', ADMIN)[0]['userID']
+email, uid, s, t, sid, sub_ = signed_in_user('forced')
+mark = len(received)
+out = php("require_once $argv[3] . '/private_html/admin/CredentialResetService.php'; $r = CredentialResetService::initiateMassReset((int)$argv[1], 'mass_password_reset', 'test', 'specific_users', ['userIDs'=>[(int)$argv[2]]]);"
+          "echo json_encode([$r, CredentialResetService::processNextBatch((int)($r['resetID'] ?? 0))]);", admin_id, uid, WEB)
+cron()
+check('forced password reset: app told', told(mark) == [(sub_, None)], (told(mark), out[-600:]))
+
+email, uid, s, t, sid, sub_ = signed_in_user('closing')
+mark = len(received)
+out = php('AccountManager::permanentlyDeleteAccount((int)$argv[1]); echo 1;', uid)
+cron()
+check('account deletion: app told', told(mark) == [(sub_, None)], (told(mark), out[-600:]))
+check('... and no delivery record of the deleted account is kept', deliveries('userID=%d' % int(uid)) == [], deliveries('userID=%d' % int(uid)))
+
+email, uid, s, t, sid, sub_ = signed_in_user('apiend')
+other = login(email)
+to = tokens(other)
+other_sid = claims(to['id_token'])['sid']
+page = s.get(B + '/security')
+token = re.search(r'name="csrf_token" value="([0-9a-f]+)"', page.text).group(1)
+mark = len(received)
+r = s.delete(B + '/api/v1/user/session/%s' % session_id(other_sid), headers={'X-CSRF-Token': token})
+check('API "end session": app told', r.status_code == 200 and told(mark) == [(sub_, other_sid)], (r.status_code, r.text[-400:], told(mark)))
+
+email, uid, s, t, sid, sub_ = signed_in_user('apireset')
+reset = secrets.token_hex(32)
+sql("INSERT INTO tblVerificationTokens (userID, token, tokenType, email, ipAddress, expiresAt) VALUES (?, ?, 'password_reset', ?, '127.0.0.1', NOW() + INTERVAL 1 HOUR)", uid, reset, email)
+mark = len(received)
+r = session().post(B + '/api/v1/auth/reset-password', json={'token': reset, 'password': 'Api-Reset-Passphrase-58!'})
+check('API password reset: app told', r.status_code == 200 and told(mark) == [(sub_, None)], (r.status_code, r.text[-400:], told(mark)))
+
+email, uid, s, t, sid, sub_ = signed_in_user('rescued', superadmin=True)
+code = secrets.token_urlsafe(40)
+mark = len(received)
+out = php("$p = PRIVATE_DIR . '/break-glass.txt'; if (!is_dir(PRIVATE_DIR)) { mkdir(PRIVATE_DIR, 0700, true); }"
+          "file_put_contents($p, 'email: ' . $argv[1] . \"\\ncode: \" . $argv[2] . \"\\nexpires: \" . gmdate('Y-m-d H:i', time() + 600) . \"\\n\");"
+          "echo json_encode(BreakGlassRecovery::attempt($argv[2], $argv[3], $argv[3], '127.0.0.1'));",
+          email, code, 'Rescue-Passphrase-Long-92!')
+cron()
+check('emergency recovery: app told', '"ok":true' in out and told(mark) == [(sub_, None)], (out[-600:], told(mark)))
+
+# ------------------------------------------------ the browser-fingerprint check
+email, uid, s, t, sid, sub_ = signed_in_user('changed')
+mark = len(received)
+s.headers['User-Agent'] = 'Mozilla/5.0 (a different browser)'
+s.get(B + '/dashboard', allow_redirects=False)
+check('changed browser: signed out, session row closed, app told',
+      not signed_in(s) and row_active(sid) == 0 and told(mark) == [(sub_, sid)], (row_active(sid), told(mark)))
+
+# ------------------------------------------------------ the site's own /logout
+email, uid, s, t, sid, sub_ = signed_in_user('plain')
+mark = len(received)
+for name, kw in [('cross-site GET', {}), ('GET with a wrong token', {'params': {'csrf_token': 'wrong'}})]:
+    r = s.get(B + '/logout', headers={'Referer': 'https://evil.example/', 'Sec-Fetch-Site': 'cross-site'}, allow_redirects=False, **kw)
+    check('/logout %s: asks first' % name, asked_first(r) and signed_in(s), (r.status_code, r.headers.get('Location'), r.text[-300:]))
+r = s.post(B + '/logout', data={'csrf_token': 'wrong'}, allow_redirects=False)
+check('/logout POST with a wrong token: asks first', asked_first(r) and signed_in(s), (r.status_code, r.text[-300:]))
+r = session().post(B + '/logout', data={'csrf_token': 'x'}, allow_redirects=False)
+check('/logout cross-site POST (no cookie) sets no cookie', r.status_code == 303 and r.headers['Location'] == '/logout' and 'Set-Cookie' not in r.headers, (r.status_code, dict(r.headers)))
+check('/logout: nothing was sent while only asking', len(received) == mark, told(mark))
+for page in ['/', '/dashboard', '/account', '/security']:
+    html = s.get(B + page).text
+    check('sign-out link on %s carries the token' % page, 'href="/logout?csrf_token=' in html and 'href="/logout"' not in html, html.count('/logout'))
+link = re.search(r'href="(/logout\?csrf_token=[0-9a-f]+)"', s.get(B + '/dashboard').text).group(1)
+r = s.get(B + link, allow_redirects=False)
+check("the site's own link signs out at once and tells the app",
+      r.status_code == 302 and r.headers['Location'] == '/?logout=success' and not signed_in(s) and told(mark) == [(sub_, sid)], (r.status_code, told(mark)))
+s = login(email)
+form = Forms(s.get(B + '/logout').text).forms[0]
+r = s.post(B + '/logout', data=dict(form, redirect='//evil.example/'), allow_redirects=False)
+check('/logout confirmation signs out and never leaves the site', r.status_code == 302 and r.headers['Location'] == '/?logout=success' and not signed_in(s), (r.status_code, r.headers.get('Location')))
+
+# -------------------------------------------- a retry that arrives after a new sign-in
+email, uid, s, t, sid, sub_ = signed_in_user('late')
+rp_mode[0] = 'error'
+def end_everything():
+    php("Database::query('UPDATE tblUserSessions SET isActive=0 WHERE userID=?', [(int)$argv[1]], 'i');"
+        "LogoutService::everythingEnded((int)$argv[1], 'password_reset'); echo 1;", uid)
+end_everything(); cron()
+time.sleep(1.1)
+s = login(email); t2 = tokens(s); sid2 = claims(t2['id_token'])['sid']
+rp_mode[0] = 'ok'; mark = len(received)
+sql('UPDATE tblOAuthLogoutDeliveries SET nextAttemptAt = NOW() - INTERVAL 1 SECOND WHERE userID=? AND failedAt IS NULL AND deliveredAt IS NULL', uid)
+out = cron()
+check('late "end everything" names the old session and leaves the new one alone',
+      told(mark) == [(sub_, sid)] and signed_in(s), (out, told(mark), sid, sid2, deliveries('userID=%d' % int(uid))))
+
+# ----------------------------------------------- the setting for offline_access
+sql("UPDATE tblSettings SET settingValue='1' WHERE settingKey='oidc.logout.revoke_offline_access'")
+email, uid, s, t, sid, sub_ = signed_in_user('offline')
+logout(s, id_token_hint=t['id_token'])
+check('with revoke_offline_access on, signing out revokes the offline_access token too', refresh(t['refresh_token']).status_code == 400)
+sql("UPDATE tblSettings SET settingValue='0' WHERE settingKey='oidc.logout.revoke_offline_access'")
+
+# ----------------------------------------------------- queue: claim and limits
+sql('DELETE FROM tblOAuthLogoutDeliveries')
+queue_rows(12, 'claim')
+rp_mode[0] = 'wait'; mark = len(received)
+runs = [subprocess.Popen(['php', '-d', 'curl.cainfo=' + RP_DIR + '/cert.pem', WEB + '/public_html/cron/logout-delivery.php'],
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(4)]
+for p in runs: p.communicate(timeout=120)
+check('four cron runs at once send each message once', len(received) - mark == 12 and len(deliveries('deliveredAt IS NOT NULL')) == 12,
+      (len(received) - mark, len(deliveries('deliveredAt IS NOT NULL'))))
+
+sql('DELETE FROM tblOAuthLogoutDeliveries')
+queue_rows(1, 'killed')
+rp_mode[0] = 'slow'
+p = subprocess.Popen(['php', '-d', 'curl.cainfo=' + RP_DIR + '/cert.pem', WEB + '/public_html/cron/logout-delivery.php'],
+                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+time.sleep(2); p.kill(); p.communicate()
+rp_mode[0] = 'ok'
+check('an attempt is counted even if the process dies', int(deliveries()[0]['attempts']) == 1, deliveries())
+sql('UPDATE tblOAuthLogoutDeliveries SET attempts = 6, nextAttemptAt = NOW() - INTERVAL 1 SECOND')
+mark = len(received); cron(); row = deliveries()[0]
+check('a message that used up its attempts without finishing is given up', row['failedAt'] and len(received) == mark, row)
+
+sql('DELETE FROM tblOAuthLogoutDeliveries')
+sql("UPDATE tblOAuthClients SET backchannelLogoutURI='https://rp.test.example:8499/bc' WHERE clientID=?", CLIENT_ID)
+queue_rows(3, 'dead')
+out = cron()
+check('an app that does not answer is tried once a run, its other messages wait',
+      out == '0 delivered, 1 failed' and sorted(int(r['attempts']) for r in deliveries()) == [0, 0, 1], (out, deliveries()))
+sql('UPDATE tblOAuthClients SET backchannelLogoutURI=? WHERE clientID=?', RP + '/bc', CLIENT_ID)
+
+# ------------------------------------------------------------------- clean-up
+sql('DELETE FROM tblOAuthLogoutDeliveries')
+gone_email, gone_id = new_user('purged')
+sql("UPDATE tblUsers SET accountStatus='deleted' WHERE userID=?", gone_id)
+queue_rows(1, 'fresh-sent', ', deliveredAt', ', NOW()')
+queue_rows(1, 'old-sent', ', deliveredAt', ', NOW() - INTERVAL 31 DAY')
+queue_rows(1, 'fresh-unsent')
+queue_rows(1, 'old-unsent', ', createdAt', ', NOW() - INTERVAL 31 DAY')
+queue_rows(1, 'deleted-sent', ', deliveredAt', ', NOW()')
+sql("UPDATE tblOAuthLogoutDeliveries SET userID=? WHERE reason='deleted-sent'", gone_id)
+php('LogoutService::purge(); echo 1;')
+kept = sorted(r['reason'] for r in deliveries())
+check('clean-up removes only old or finished-and-deleted rows', kept == ['fresh-sent', 'fresh-unsent'], kept)
+sql('DELETE FROM tblOAuthLogoutDeliveries')
+
+# ------------------------------------- connect only to the address that was checked
+hits = len(internal_hits); mark = len(received)
+out = php("echo json_encode(LogoutService::post('https://internal.test.example:8443/pin', [], fn(string $h) => ['93.184.216.34']));")
+check('the connection goes to the checked address, not to a second DNS answer',
+      out.strip().endswith('null') and len(received) == mark + 1 and len(internal_hits) == hits, (out[-300:], internal_hits))
+
+# ------------------------------------------------ before database update 063
+email, uid, s, t, sid, sub_ = signed_in_user('early')
+sql('ALTER TABLE tblOAuthClients RENAME COLUMN backchannelLogoutURI TO hiddenForTest')
+try:
+    doc = session().get(B + '/.well-known/openid-configuration').json()
+    check('before update 063, discovery does not advertise back-channel logout or sid',
+          doc['backchannel_logout_supported'] is False and doc['backchannel_logout_session_supported'] is False
+          and 'sid' not in doc['claims_supported'] and isinstance(doc['claims_supported'], list), doc)
+    r = admin_save(RP + '/other', OUT)
+    check('before update 063, the admin page says the addresses were not saved',
+          'sign-out addresses were NOT' in r.text and 'Changes saved.' not in r.text, r.text[-600:])
+    s.headers['User-Agent'] = 'Mozilla/5.0 (a different browser)'
+    r = s.get(B + '/dashboard', allow_redirects=False)
+    check('before update 063, a changed browser still signs out without an error',
+          r.status_code in (200, 302, 303) and 'Fatal error' not in r.text and not signed_in(s), (r.status_code, r.text[-300:]))
+finally:
+    sql('ALTER TABLE tblOAuthClients RENAME COLUMN hiddenForTest TO backchannelLogoutURI')
 
 print('\n%d passed, %d failed' % (passed, failed))
 sys.exit(1 if failed else 0)
