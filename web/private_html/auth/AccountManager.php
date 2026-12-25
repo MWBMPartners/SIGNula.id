@@ -265,7 +265,11 @@ class AccountManager
                 $result['processed']++;
 
                 try {
-                    self::permanentlyDeleteAccount($user['userID']);
+                    // Looked at again under a row lock: it may have been
+                    // cancelled, approved or deleted since the list was made
+                    if (!self::permanentlyDeleteAccount($user['userID'], true)) {
+                        continue;
+                    }
 
                     // 📧 Send deletion completion email
                     if (class_exists('EmailService') && !empty($user['email'])) {
@@ -299,18 +303,33 @@ class AccountManager
      * tblActivityLog (anonymised), tblUserMFA, tblWebAuthnCredentials,
      * tblOAuthAccounts, tblUserAvatars, tblUserPreferences, tblPasswordHistory.
      *
-     * @param int $userID The user's ID
-     * @return void
+     * @param int  $userID    The user's ID
+     * @param bool $onlyIfDue delete only if the scheduled date is still set and
+     *                        has passed
+     * @return bool false, having changed nothing, if $onlyIfDue and it is not
      * @throws RuntimeException If deletion fails
      */
-    public static function permanentlyDeleteAccount(int $userID): void
+    public static function permanentlyDeleteAccount(int $userID, bool $onlyIfDue = false): bool
     {
-        // 🚪 While the apps' records still exist, tell them
-        LogoutService::accountClosed($userID, 'account_deleted');
-
         Database::beginTransaction();
 
         try {
+            // 🔒 Held until the end, so that a cancellation, an approval or a
+            //    second run of the job waits for this one
+            $row = Database::fetchOne(
+                "SELECT *, (deletionScheduledFor <= NOW()) AS isDue FROM tblUsers WHERE userID = ? FOR UPDATE",
+                [$userID],
+                'i'
+            );
+            if ($onlyIfDue && !self::isStillDue($row)) {
+                Database::rollback();
+
+                return false;
+            }
+
+            // 🚪 While the apps' records still exist, tell them
+            LogoutService::accountClosed($userID, 'account_deleted');
+
             // 🗑️ Delete sessions
             Database::query("DELETE FROM tblUserSessions WHERE userID = ?", [$userID], 'i');
             if (LogoutService::ready()) {
@@ -438,10 +457,25 @@ class AccountManager
                 );
             }
 
+            return true;
+
         } catch (Exception $e) {
             Database::rollback();
             throw new RuntimeException('Account deletion failed: ' . $e->getMessage(), 0, $e);
         }
+    }
+
+    /** @param array<string,mixed>|null $row the account, read under the lock */
+    private static function isStillDue(?array $row): bool
+    {
+        if ($row === null || $row['deletedAt'] !== null || !(int) $row['isDue']) {
+            return false;
+        }
+
+        // The age rule's own date counts only while the account is still shut
+        // out by it: not once approved (#170)
+        return $row['deletionReason'] !== 'age_rule' || !array_key_exists('ageStatus', $row)
+            || in_array($row['ageStatus'], ['waiting_parent', 'refused', 'withdrawn'], true);
     }
 
     // ========================================================================

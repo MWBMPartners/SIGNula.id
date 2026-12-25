@@ -331,31 +331,60 @@ class ParentApproval
             if (self::sameAddress($email, $account['email'])) {
                 return 'same_address';
             }
-            Database::query(
-                "UPDATE tblParentApprovals SET status = 'used', approvedAt = NOW()
-                 WHERE approvalID = ? AND status = 'pending'",
-                [$row['approvalID']],
-                'i'
-            );
-            if (Database::getAffectedRows() !== 1) {
+            if (!self::openWaitingAccount((int) $row['userID'], (int) $row['approvalID'])) {
                 return 'gone';
             }
-            Database::query(
-                "UPDATE tblUsers SET ageStatus = 'child' WHERE userID = ? AND ageStatus = 'waiting_parent'",
-                [$row['userID']],
-                'i'
-            );
-            self::cancelWaitingDeletion((int) $row['userID']);
-            // Any other request for this account has its answer now
-            Database::query(
-                "UPDATE tblParentApprovals SET status = 'cancelled' WHERE userID = ? AND status = 'pending'",
-                [$row['userID']],
-                'i'
-            );
             self::send($email, 'parent_approval_done', ['link' => $link]);
 
             return 'ok';
         });
+    }
+
+    /**
+     * All of an approval for an account that exists, or none of it. The account
+     * comes first: that waits for the deletion job if it has the row, and then
+     * finds nothing to open.
+     */
+    private static function openWaitingAccount(int $userID, int $approvalID): bool
+    {
+        Database::beginTransaction();
+        try {
+            Database::query(
+                "UPDATE tblUsers SET ageStatus = 'child'
+                 WHERE userID = ? AND ageStatus = 'waiting_parent' AND deletedAt IS NULL",
+                [$userID],
+                'i'
+            );
+            if (Database::getAffectedRows() !== 1) {
+                Database::rollback();
+
+                return false;
+            }
+            Database::query(
+                "UPDATE tblParentApprovals SET status = 'used', approvedAt = NOW()
+                 WHERE approvalID = ? AND status = 'pending'",
+                [$approvalID],
+                'i'
+            );
+            if (Database::getAffectedRows() !== 1) {
+                Database::rollback();
+
+                return false;
+            }
+            self::cancelWaitingDeletion($userID);
+            // Any other request for this account has its answer now
+            Database::query(
+                "UPDATE tblParentApprovals SET status = 'cancelled' WHERE userID = ? AND status = 'pending'",
+                [$userID],
+                'i'
+            );
+            Database::commit();
+
+            return true;
+        } catch (\Throwable $e) {
+            Database::rollback();
+            throw $e;
+        }
     }
 
     /** The parent says no. @return string 'ok' or 'gone' */

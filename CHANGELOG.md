@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: the deletion job now looks again before deleting (live fault, #170)
+- `processScheduledDeletions()` deleted every account on the list it had read,
+  even if the person cancelled (or a parent approved) before it reached them.
+  Each account is now read again under a row lock and deleted only if still due;
+  two runs at once delete once. A parent's approval is written all or nothing.
+
 ### Fixed: what the check of block 5 found (#170; the switch is still off)
 - A parent could lose the right to withdraw while the child still needed them: a
   code asked for an older child and used by a younger one left the approval with
