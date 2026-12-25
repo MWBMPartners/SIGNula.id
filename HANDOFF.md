@@ -22,8 +22,8 @@ passwords · minimum age 13 · different user ID per app.
 None.
 
 ## Just landed on `claude/alpha-wip`: SAML fix, before-switch fixes and block 8 of 9 (#170)
-Not checked by a second reviewer. The switch `compliance.age_gate.enabled` stays **off**.
-**Next: an independent check of these three commits, then block 9** (switch on, with an
+Checked once by a second reviewer; its five findings are fixed (not re-checked). The switch `compliance.age_gate.enabled` stays **off**.
+**Next: block 9** (switch on, with an
 end-to-end test and another check).
 
 - **SAML attributes now arrive** (136ee31). Before going live, check what each SAML service is

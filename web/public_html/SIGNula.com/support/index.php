@@ -237,10 +237,10 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                             </h3>
                             <div id="faqAge" class="accordion-collapse collapse" data-bs-parent="#supportFAQ">
                                 <div class="accordion-body">
-                                    <p>You must be at least 13. In some countries a parent or guardian also has to approve
-                                        an account for somebody under 14, 15, 16 or 18; the age check tells you. You give
-                                        us their e-mail address and they decide from a link we send them. For a new
-                                        account they are then sent a code for you to type in.</p>
+                                    <p>You must be at least 13. Where our age check is running: in some countries a parent
+                                        or guardian also has to approve an account for somebody under 14, 15, 16 or 18; the
+                                        age check tells you. You give us their e-mail address and they decide from a link we
+                                        send them. For a new account they are then sent a code for you to type in.</p>
                                     <p>A parent or guardian can take approval back, or change their choice about other
                                         companies' apps, using the link in our e-mail. If they have lost it, they can ask
                                         for it again at <a href="https://signula.id/parent-approval">signula.id/parent-approval</a>.</p>

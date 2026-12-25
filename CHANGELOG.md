@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Works on waiting, approved, withdrawn and "adult" accounts, with the rule on or
   off; never on a super admin or yourself. No button undoes it:
   `_docs/setup/SECURITY_SETUP.md` has the statement.
+- Admin user actions refuse a user number that is not a whole number (an array
+  used to mean account 1), and the user list no longer logs a warning per user.
+- The support FAQ says parents' approval applies only where the age check is running.
 - Terms and Privacy no longer say "16 in the EEA"; they describe the rule as the
   code does it. Support FAQ, client guide, API description updated.
 - Draft impact assessment: `_docs/DPIA_AGE_RULE_DRAFT.md` (not legally checked).
@@ -42,6 +45,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   NameID is separate: with the e-mail address format it has always held it.)
 - Also fixed: a value holding `&` (a name, an e-mail address, a service's
   entity ID) was left out or cut short in the answer.
+- Also fixed (found by the second check): with attributes in it, the answer did
+  not pass the SAML schema (`xs` was never declared), so a service that checks
+  would have refused the whole sign-in. Control characters, which XML cannot
+  hold, are now left out of values.
 
 ### Age rule, part 7 of 9 (#170): under-18 defaults and other companies' apps
 - **For everyone, rule on or off:** analytics is now off until somebody turns it

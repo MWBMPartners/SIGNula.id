@@ -719,7 +719,10 @@ try:
         m = re.search(r'name="SAMLResponse" value="([^"]+)"', r.text)
         assert m, ('no SAML answer', r.status_code, r.headers, r.text[-700:])
         out = base64.b64decode(m.group(1).replace('&#43;', '+').replace('&#x2B;', '+')).decode()
+        sent.append(out)
         return 'status:Success' in out, out
+
+    sent = []  # every SAML answer a service was really sent
 
     def attributes(xml):
         """The attributes in an answer a service was really sent, {name: value}"""
@@ -788,6 +791,11 @@ try:
     ok, xml = saml(A, 'theirs')
     check('SAML: a name with &, < and quotes arrives whole', ok and attributes(xml).get('name') == odd, attributes(xml))
     rename('Grace ' + SURNAME)
+
+    bad = php("""foreach (json_decode($argv[1]) as $xml) { $d = new DOMDocument(); $d->loadXML($xml);
+          libxml_use_internal_errors(true); if (!$d->schemaValidate($argv[2])) { echo libxml_get_errors()[0]->message; exit; } }
+          echo 'ok';""", json.dumps(sent), ROOT + '/_tests/Fixtures/saml-schema/saml-schema-protocol-2.0.xsd')
+    check('SAML: every answer so far passes the SAML schema', bad == 'ok' and len(sent) >= 6, (len(sent), bad))
 
     # --- another company's app and a parent-approved child
     r, data = authorize(P, 'theirs')
@@ -1028,6 +1036,15 @@ try:
               and audit(who) == 0, (r.status_code, r.text[:200], state(who)))
     listed = {int(u['userID']): u for u in admin.get(BASE + '/admin/api/user-actions.php',
               params={'action': 'list_users', 'perPage': 100, 'search': RUN}).json()['users']}
+    check('user list: no PHP warning', 'ageColumn' not in (open(ERRORS).read() if os.path.exists(ERRORS) else ''))
+    odd_ids = ([int(victim_id)], str(victim_id) + 'abc', int(victim_id) + 0.5, True, -1, None, {'id': 1})
+    for odd_id in odd_ids:
+        reset_limits()
+        r = admin.post(BASE + '/admin/api/user-actions.php', allow_redirects=False,
+                       json={'action': 'close_under_age', 'userID': odd_id, 'csrf_token': form_token})
+        check('close: userID %r is refused' % (odd_id,), r.status_code == 400 and state(victim_id)['ageStatus'] == 'adult'
+              and int(rows("SELECT COUNT(*) AS n FROM tblAdminAuditLog WHERE action = 'close_under_age'")[0]['n']) == 0,
+              (r.status_code, r.text[:200]))
     check('close: offered for an ordinary account, not for super admins',
           listed[int(victim_id)]['canCloseUnderAge'] and not listed[int(other_id)]['canCloseUnderAge'], listed.keys())
 

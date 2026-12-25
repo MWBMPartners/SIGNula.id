@@ -79,6 +79,9 @@ class SamlResponseBuilder
     /** @var string XML Schema Instance namespace (for typed AttributeValue). */
     private const XSI_NS = 'http://www.w3.org/2001/XMLSchema-instance';
 
+    /** @var string XML Schema namespace (the "xs" in xs:string). */
+    private const XSD_NS = 'http://www.w3.org/2001/XMLSchema';
+
     /** @var string SAML 2.0 "Success" top-level status code. */
     public const STATUS_SUCCESS = 'urn:oasis:names:tc:SAML:2.0:status:Success';
 
@@ -357,9 +360,24 @@ class SamlResponseBuilder
     private static function textElement(DOMDocument $dom, string $name, string $value): DOMElement
     {
         $element = $dom->createElementNS(self::SAML_NS, $name);
-        $element->appendChild($dom->createTextNode($value));
+        $element->appendChild($dom->createTextNode(self::xmlText($value)));
 
         return $element;
+    }
+
+    /**
+     * Drop the characters XML cannot hold (most control characters), escaped or
+     * not: one of them in a name made the whole answer unreadable.
+     *
+     * @link https://www.w3.org/TR/xml/#charsets
+     */
+    private static function xmlText(string $value): string
+    {
+        return (string) preg_replace(
+            '/[^\x{9}\x{A}\x{D}\x{20}-\x{D7FF}\x{E000}-\x{FFFD}\x{10000}-\x{10FFFF}]/u',
+            '',
+            $value
+        );
     }
 
     /**
@@ -392,6 +410,9 @@ class SamlResponseBuilder
             $attribute->setAttribute('NameFormat', 'urn:oasis:names:tc:SAML:2.0:attrname-format:unspecified');
 
             $attributeValue = self::textElement($dom, 'saml:AttributeValue', (string) $claims[$claimName]);
+            // "xs" is only named inside a value, so the DOM does not declare it
+            // by itself, and services that check the schema refuse the sign-in.
+            $attributeValue->setAttributeNS('http://www.w3.org/2000/xmlns/', 'xmlns:xs', self::XSD_NS);
             $attributeValue->setAttributeNS(self::XSI_NS, 'xsi:type', 'xs:string');
             $attribute->appendChild($attributeValue);
 
@@ -425,6 +446,8 @@ class SamlResponseBuilder
         }
         // 🧒 No surname or photo for under-18s (#170)
         $user = ChildDefaults::userForApps($userID, $user);
+        // Cleaned before the empty checks, so nothing is sent as an empty value
+        $user = array_map(static fn($v) => is_string($v) ? self::xmlText($v) : $v, $user);
 
         $claims = [];
 

@@ -180,6 +180,19 @@ try {
 }
 
 /**
+ * A user number as sent in a request, or 0 (refused) unless it is a whole
+ * number. A cast alone made an array into 1 and "39abc" into 39, so an action
+ * could land on an account nobody named.
+ */
+function userIDFrom($value): int
+{
+    if (is_int($value)) {
+        return max(0, $value);
+    }
+    return is_string($value) && ctype_digit($value) ? (int)$value : 0;
+}
+
+/**
  * 📋 List users with pagination, search, and filtering
  *
  * GET parameters:
@@ -282,7 +295,7 @@ function handleListUsers($db) {
     $users = $listStmt->get_result()->fetch_all(MYSQLI_ASSOC);
 
     // 🔒 Sanitise output — never expose password hashes
-    $users = array_map(function($user) {
+    $users = array_map(function($user) use ($ageColumn) {
         return [
             'userID' => (int)$user['userID'],
             'userUUID' => $user['userUUID'],
@@ -328,7 +341,7 @@ function handleListUsers($db) {
  * and recent activity for the user detail modal.
  */
 function handleGetUser($userID, $db) {
-    $userID = (int)$userID;
+    $userID = userIDFrom($userID);
 
     if ($userID <= 0) {
         throw new Exception('Invalid user ID');
@@ -408,7 +421,7 @@ function handleGetUser($userID, $db) {
  * All status changes are logged in the admin audit trail.
  */
 function handleUpdateStatus($input, $db, $accessControl, $sessionManager) {
-    $userID = (int)($input['userID'] ?? 0);
+    $userID = userIDFrom($input['userID'] ?? null);
     $newStatus = $input['status'] ?? '';
 
     // ✅ Validate inputs
@@ -468,7 +481,7 @@ function handleUpdateStatus($input, $db, $accessControl, $sessionManager) {
  * Changes accountTier to one of: free, basic, premium, enterprise, admin
  */
 function handleUpdateTier($input, $db, $accessControl, $sessionManager) {
-    $userID = (int)($input['userID'] ?? 0);
+    $userID = userIDFrom($input['userID'] ?? null);
     $newTier = $input['tier'] ?? '';
 
     // ✅ Validate inputs
@@ -519,7 +532,7 @@ function handleUpdateTier($input, $db, $accessControl, $sessionManager) {
  * change their password on next login.
  */
 function handleResetPassword($input, $db, $accessControl, $sessionManager) {
-    $userID = (int)($input['userID'] ?? 0);
+    $userID = userIDFrom($input['userID'] ?? null);
 
     if ($userID <= 0) {
         throw new Exception('Invalid user ID');
@@ -561,7 +574,7 @@ function handleResetPassword($input, $db, $accessControl, $sessionManager) {
  * Extra validation is performed to prevent accidentally removing the last super admin.
  */
 function handleToggleSuperAdmin($input, $db, $accessControl, $sessionManager) {
-    $userID = (int)($input['userID'] ?? 0);
+    $userID = userIDFrom($input['userID'] ?? null);
     $enabled = (bool)($input['enabled'] ?? false);
 
     if ($userID <= 0) {
@@ -626,7 +639,7 @@ function handleToggleSuperAdmin($input, $db, $accessControl, $sessionManager) {
  * There is no button to undo it (SECURITY_SETUP.md says what to do).
  */
 function handleCloseUnderAge($input, $accessControl, $sessionManager) {
-    $userID = (int)($input['userID'] ?? 0);
+    $userID = userIDFrom($input['userID'] ?? null);
 
     if ($userID <= 0) {
         throw new Exception('Invalid user ID');
@@ -668,7 +681,7 @@ function handleCloseUnderAge($input, $accessControl, $sessionManager) {
  * Used when a user has been locked out due to too many failed login attempts.
  */
 function handleUnlockUser($input, $db, $accessControl, $sessionManager) {
-    $userID = (int)($input['userID'] ?? 0);
+    $userID = userIDFrom($input['userID'] ?? null);
 
     if ($userID <= 0) {
         throw new Exception('Invalid user ID');
