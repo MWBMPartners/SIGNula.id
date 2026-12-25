@@ -636,6 +636,15 @@ class ParentApproval
                 [$row['childUntil'], $row['childUntil'], $row['parentUntil'], $row['parentUntil'], $userID],
                 'ssssi'
             );
+            // The approval carries the account's dates: withdraw() reads them,
+            // and the parent must be able to for as long as the account needs it
+            Database::query(
+                "UPDATE tblParentApprovals a JOIN tblUsers u ON u.userID = a.userID
+                 SET a.childUntil = u.childUntil, a.parentUntil = u.parentUntil
+                 WHERE a.approvalID = ?",
+                [$row['approvalID']],
+                'i'
+            );
             self::cancelWaitingDeletion($userID);
             self::tellAccountCreated((int) $row['approvalID'], SecurityUtils::decrypt($row['parentEmail']));
 
@@ -665,7 +674,12 @@ class ParentApproval
         Database::query(
             "UPDATE tblUsers
              SET deletionRequestedAt = NULL, deletionScheduledFor = NULL, deletionReason = NULL
-             WHERE userID = ? AND deletionReason = 'age_rule' AND ageStatus = 'child'",
+             WHERE userID = ? AND BINARY deletionReason = 'age_rule' AND ageStatus = 'child'",
+            [$userID],
+            'i'
+        );
+        Database::query(
+            "UPDATE tblUsers SET ageDeadline = NULL WHERE userID = ? AND ageStatus = 'child'",
             [$userID],
             'i'
         );

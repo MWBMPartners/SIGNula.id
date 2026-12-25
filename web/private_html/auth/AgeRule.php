@@ -264,7 +264,7 @@ class AgeRule
     }
 
     /**
-     * Has migration 064 been run? Callers ask first, so that sign-in still works
+     * Have migrations 064 and 068 been run? Callers ask first, so that sign-in still works
      * between uploading the code and updating the database.
      */
     public static function ready(): bool
@@ -274,9 +274,9 @@ class AgeRule
                 $row = Database::fetchOne(
                     "SELECT COUNT(*) AS n FROM information_schema.COLUMNS
                      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'tblUsers'
-                       AND COLUMN_NAME IN ('ageStatus', 'childUntil', 'parentUntil')"
+                       AND COLUMN_NAME IN ('ageStatus', 'childUntil', 'parentUntil', 'ageDeadline')"
                 );
-                self::$ready = (int) ($row['n'] ?? 0) === 3;
+                self::$ready = (int) ($row['n'] ?? 0) === 4;
             } catch (\Throwable $e) {
                 return false;
             }

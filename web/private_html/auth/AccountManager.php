@@ -88,7 +88,8 @@ class AccountManager
             // 🔍 Check if deletion already requested
             // (The date the age rule sets on a waiting account is not a request
             // of theirs: theirs replaces it, so that an approval cannot undo it)
-            $waiting = ($user['ageStatus'] ?? null) === 'waiting_parent' && $user['deletionReason'] === 'age_rule';
+            $waiting = ($user['ageStatus'] ?? null) === 'waiting_parent' && $user['deletionReason'] === 'age_rule'
+                && !empty($user['deletionScheduledFor']);
             if (!empty($user['deletionRequestedAt']) && !$waiting) {
                 return ['success' => false, 'message' => 'Account deletion already requested.', 'scheduled_for' => null];
             }
@@ -102,6 +103,8 @@ class AccountManager
                 $deletionDate = min($deletionDate, new DateTime((string) $user['deletionScheduledFor']));
             }
             $deletionDateStr = $deletionDate->format('Y-m-d H:i:s');
+            // The date may be sooner than the usual period (a waiting account)
+            $daysLeft = $waiting ? max(0, (int) ceil(($deletionDate->getTimestamp() - time()) / 86400)) : $graceDays;
 
             // 💾 Update user record
             $sanitizedReason = SecurityUtils::sanitizeString($reason);
@@ -111,7 +114,8 @@ class AccountManager
                      deletionScheduledFor = ?,
                      deletionReason = ?
                  WHERE userID = ?",
-                // Their own "age_rule" must not look like the age rule's
+                // Their own "age_rule" must not look like the age rule's. Only
+                // the exact text does: the comparisons are made byte for byte
                 [$deletionDateStr, $sanitizedReason === 'age_rule' || $sanitizedReason === '' ? null : $sanitizedReason,
                     $userID],
                 'ssi'
@@ -134,7 +138,7 @@ class AccountManager
                 EmailService::sendTemplateEmail($user['email'], 'account_deletion_requested', [
                     'displayName'  => $user['displayName'] ?? 'User',
                     'deletionDate' => $deletionDate->format('j F Y'),
-                    'gracePeriod'  => (string) $graceDays,
+                    'gracePeriod'  => (string) $daysLeft,
                     'loginUrl'     => $baseURL . '/login',
                 ]);
             }
@@ -155,7 +159,9 @@ class AccountManager
 
             return [
                 'success'       => true,
-                'message'       => "Account deletion scheduled. You have {$graceDays} days to cancel.",
+                'message'       => $waiting
+                    ? 'Account deletion scheduled for ' . $deletionDate->format('j F Y') . '. You can cancel before then.'
+                    : "Account deletion scheduled. You have {$graceDays} days to cancel.",
                 'scheduled_for' => $deletionDateStr,
             ];
 
@@ -184,7 +190,7 @@ class AccountManager
                      deletionScheduledFor = NULL,
                      deletionReason = NULL
                  WHERE userID = ? AND deletionRequestedAt IS NOT NULL AND deletedAt IS NULL
-                 AND (deletionReason IS NULL OR deletionReason <> ?)",
+                 AND (deletionReason IS NULL OR BINARY deletionReason <> ?)",
                 // A closure by the age rule (#170) is not the person's to cancel
                 [$userID, 'age_rule'],
                 'is'
@@ -195,9 +201,20 @@ class AccountManager
             }
 
             // 🎂 Still waiting for a parent: that date applies again (#170)
+            $message = 'Account deletion cancelled successfully.';
             require_once __DIR__ . DIRECTORY_SEPARATOR . 'AgeGate.php';
             if (AgeRule::ready()) {
                 AgeGate::scheduleWaitingDeletion($userID);
+                $still = Database::fetchOne(
+                    "SELECT deletionScheduledFor AS d FROM tblUsers
+                     WHERE userID = ? AND ageStatus = 'waiting_parent'",
+                    [$userID],
+                    'i'
+                )['d'] ?? null;
+                if ($still !== null) {
+                    $message = 'Your request is cancelled. Unless a parent or guardian approves it, this account '
+                        . 'will still be deleted on ' . date('j F Y', strtotime($still)) . '.';
+                }
             }
 
             // 🐛 B-066: mapped to $description — see requestAccountDeletion()'s
@@ -210,7 +227,7 @@ class AccountManager
                 );
             }
 
-            return ['success' => true, 'message' => 'Account deletion cancelled successfully.'];
+            return ['success' => true, 'message' => $message];
 
         } catch (Exception $e) {
             if (class_exists('ErrorLogger')) {

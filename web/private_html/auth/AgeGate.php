@@ -168,19 +168,25 @@ class AgeGate
     }
 
     /**
-     * An account waiting for a parent is deleted if none approves in time. A
-     * deletion the person already asked for keeps its own date.
+     * An account waiting for a parent is deleted if none approves in time. The
+     * date is set once, so that asking for deletion and cancelling cannot push
+     * it back. A deletion the person already asked for keeps its own date.
      */
     public static function scheduleWaitingDeletion(int $userID): void
     {
         $days = max(1, (int) getSetting('compliance.age_gate.waiting_days', 30));
         Database::query(
+            "UPDATE tblUsers SET ageDeadline = DATE_ADD(NOW(), INTERVAL ? DAY)
+             WHERE userID = ? AND ageStatus = 'waiting_parent' AND ageDeadline IS NULL",
+            [$days, $userID],
+            'ii'
+        );
+        Database::query(
             "UPDATE tblUsers
-             SET deletionRequestedAt = NOW(), deletionScheduledFor = DATE_ADD(NOW(), INTERVAL ? DAY),
-                 deletionReason = ?
+             SET deletionRequestedAt = NOW(), deletionScheduledFor = ageDeadline, deletionReason = ?
              WHERE userID = ? AND ageStatus = 'waiting_parent' AND deletionRequestedAt IS NULL",
-            [$days, self::DELETION_REASON, $userID],
-            'isi'
+            [self::DELETION_REASON, $userID],
+            'si'
         );
     }
 

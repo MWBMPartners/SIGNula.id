@@ -462,12 +462,13 @@ class AgeExistingAccountsTest extends PageTestCase
     public function testSignInStillWorksBeforeTheDatabaseIsUpdated(): void
     {
         $user = $this->unasked();
-        $this->db->query('ALTER TABLE tblUsers DROP COLUMN ageStatus, DROP COLUMN childUntil, DROP COLUMN parentUntil');
+        $this->db->query('ALTER TABLE tblUsers DROP COLUMN ageStatus, DROP COLUMN childUntil, DROP COLUMN parentUntil, DROP COLUMN ageDeadline');
         try {
             $this->assertSame('/dashboard', $this->signIn($user)['location']);
             $this->assertTrue($this->signedIn());
         } finally {
             \SqlScript::run($this->db, file_get_contents(PROJECT_ROOT . '/_database/migrations/064_age_rule.sql'));
+            \SqlScript::run($this->db, file_get_contents(PROJECT_ROOT . '/_database/migrations/068_age_deadline.sql'));
         }
     }
 }

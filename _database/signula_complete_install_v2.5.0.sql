@@ -90,6 +90,7 @@ CREATE TABLE IF NOT EXISTS `tblUsers` (
     `ageStatus` ENUM('adult','child','waiting_parent','withdrawn','refused') NULL COMMENT 'Age rule state; NULL = not asked yet',
     `childUntil` DATE NULL COMMENT 'Under-18 protections apply up to and including this day',
     `parentUntil` DATE NULL COMMENT 'Parent approval needed up to and including this day',
+    `ageDeadline` DATETIME NULL COMMENT 'A waiting account is deleted on this date unless a parent approves',
     `lastLoginAt` DATETIME NULL COMMENT 'Timestamp of last successful login',
     `lastLoginIP` VARCHAR(45) NULL COMMENT 'IP address of last login (IPv4 or IPv6)',
     `lastLoginUserAgent` TEXT NULL COMMENT 'User agent string of last login',

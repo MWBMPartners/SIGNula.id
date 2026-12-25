@@ -45,6 +45,7 @@ class ParentApprovalTest extends DatabaseTestCase
         // Other tests empty the template table; 066 is safe to run again
         \SqlScript::run($this->db, file_get_contents(PROJECT_ROOT . '/_database/migrations/066_parent_approval.sql'));
         \SqlScript::run($this->db, file_get_contents(PROJECT_ROOT . '/_database/migrations/067_parent_account_created.sql'));
+        \SqlScript::run($this->db, file_get_contents(PROJECT_ROOT . '/_database/migrations/068_age_deadline.sql'));
     }
 
     // ------------------------------------------------------------- helpers
@@ -489,6 +490,95 @@ class ParentApprovalTest extends DatabaseTestCase
         $this->assertNotSame('age_rule', $this->account($child)['deletionReason'], 'their words are not the rule');
         $this->assertTrue(\AccountManager::cancelAccountDeletion($id)['success']);
         $this->assertSame('age_rule', $this->account($child)['deletionReason']);
+    }
+
+    /** The child who uses the code is younger than the one it was asked for */
+    public function testTheParentCanWithdrawForAsLongAsTheAccountNeedsApproval(): void
+    {
+        // Asked for a child who needs nobody any more, used by one who does
+        \ParentApproval::ask(self::PARENT, 'b1', '192.0.2.1', null, '2020-12-31', '2020-12-31');
+        $token = $this->lastLink();
+        $this->assertSame('ok', \ParentApproval::approve($token));
+        $ticket = \ParentApproval::redeem($this->lastCode(), 'kid', '192.0.2.9')['ticket'];
+        $user = $this->child();
+        $this->assertSame('ok', \ParentApproval::use($ticket, (int) $user['userID']));
+
+        $link = $this->lastLink();
+        $this->assertSame([self::UNTIL, self::UNTIL], [$this->row($link)['childUntil'], $this->row($link)['parentUntil']]);
+        $this->assertSame('ok', \ParentApproval::withdraw($link));
+        $this->assertSame('withdrawn', $this->account($user)['ageStatus']);
+    }
+
+    public function testTheLaterParentDateIsKept(): void
+    {
+        [, $code] = $this->approved();
+        $ticket = \ParentApproval::redeem($code, 'kid', '192.0.2.9')['ticket'];
+        $user = $this->createTestUser(['ageStatus' => 'waiting_parent', 'childUntil' => '2090-12-31',
+            'parentUntil' => '2090-12-31']);
+        $this->assertSame('ok', \ParentApproval::use($ticket, (int) $user['userID']));
+        $this->assertSame('2090-12-31', $this->account($user)['parentUntil']);
+        $this->assertSame('2090-12-31', $this->row($this->lastLink())['parentUntil']);
+    }
+
+    /** What keeps an account closed if the process stops before the approval is tied to it */
+    public function testAnAccountMadeWithACodeStartsWaitingWithADeletionDate(): void
+    {
+        \AgeGate::grantWithApproval('not a ticket', self::UNTIL, self::UNTIL);
+        $this->assertSame('waiting_parent', \AgeGate::forNewAccount()['ageStatus']);
+
+        $user = $this->createTestUser(['ageStatus' => 'waiting_parent', 'childUntil' => self::UNTIL]);
+        $this->assertFalse(\AgeGate::accountCreated((int) $user['userID']));
+        $row = $this->account($user);
+        $this->assertSame(['waiting_parent', self::UNTIL, 'age_rule'],
+            [$row['ageStatus'], $row['parentUntil'], $row['deletionReason']]);
+        $this->assertNotNull($row['deletionScheduledFor']);
+        $this->assertSame($row['deletionScheduledFor'], $row['ageDeadline']);
+    }
+
+    public function testAskingToDeleteAndCancellingDoesNotPushTheWaitingDateBack(): void
+    {
+        $child = $this->waiting();
+        $id = (int) $child['userID'];
+        $this->db->query("UPDATE tblUsers SET ageDeadline = DATE_ADD(NOW(), INTERVAL 3 DAY),
+            deletionScheduledFor = ageDeadline WHERE userID = {$id}");
+        $deadline = $this->account($child)['ageDeadline'];
+        $date = date('j F Y', strtotime($deadline));
+
+        foreach (range(1, 2) as $i) {
+            $asked = \AccountManager::requestAccountDeletion($id, 'password123', 'mine');
+            $this->assertStringContainsString($date, $asked['message']);
+            $this->assertStringNotContainsString('30 days', $asked['message']);
+            $cancelled = \AccountManager::cancelAccountDeletion($id);
+            $this->assertStringContainsString($date, $cancelled['message']);
+            $this->assertSame($deadline, $this->account($child)['deletionScheduledFor']);
+        }
+    }
+
+    /** Their own request came first: cancelling starts the waiting date once */
+    public function testAWaitingDateIsSetOnceEvenAfterAnEarlierRequest(): void
+    {
+        $child = $this->child();
+        $id = (int) $child['userID'];
+        \AccountManager::requestAccountDeletion($id, 'password123', 'mine');
+        \AgeGate::scheduleWaitingDeletion($id);
+        $this->db->query("UPDATE tblUsers SET ageDeadline = DATE_ADD(NOW(), INTERVAL 3 DAY) WHERE userID = {$id}");
+        $deadline = $this->account($child)['ageDeadline'];
+        \AccountManager::cancelAccountDeletion($id);
+        $this->assertSame($deadline, $this->account($child)['deletionScheduledFor']);
+    }
+
+    /** The database compares without regard to capitals; the reason must not */
+    public function testAReasonThatOnlyLooksLikeTheRulesIsThePersonsOwn(): void
+    {
+        $child = $this->waiting();
+        $id = (int) $child['userID'];
+        \AccountManager::requestAccountDeletion($id, 'password123', 'AGE_RULE');
+        $this->ask(userID: $id);
+        $this->assertSame('ok', \ParentApproval::approve($this->lastLink()));
+        $row = $this->account($child);
+        $this->assertSame(['AGE_RULE', null], [$row['deletionReason'], $row['ageDeadline']]);
+        $this->assertNotNull($row['deletionScheduledFor'], 'their own request stays');
+        $this->assertTrue(\AccountManager::cancelAccountDeletion($id)['success']);
     }
 
     public function testNewCodesAndUndosAreLimitedADay(): void

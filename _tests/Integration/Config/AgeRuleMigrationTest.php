@@ -110,9 +110,11 @@ class AgeRuleMigrationTest extends DatabaseTestCase
     {
         $this->assertFalse($this->ready($this->scratch), 'before 064');
         $this->migrate();
+        $this->assertFalse($this->ready($this->scratch), 'before 068');
+        $this->migrate('068_age_deadline.sql');
         $this->assertTrue($this->ready($this->scratch));
         $this->db->query('ALTER TABLE tblUsers DROP COLUMN parentUntil');
-        $this->assertFalse($this->ready($this->scratch), 'two of the three');
+        $this->assertFalse($this->ready($this->scratch), 'one short');
     }
 
     public function testRunsTwiceAndKeepsWhatIsThere(): void

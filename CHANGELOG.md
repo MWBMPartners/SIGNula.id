@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: what the check of block 5 found (#170; the switch is still off)
+- A parent could lose the right to withdraw while the child still needed them: a
+  code asked for an older child and used by a younger one left the approval with
+  the earlier date. The approval now carries the account's dates.
+- Asking for deletion and cancelling no longer pushes back a waiting account's
+  deletion date (migration 068, `tblUsers.ageDeadline`), and the messages give
+  the real date.
+- A typed reason such as "AGE_RULE" is no longer taken for the age rule's own.
+
 ### Age rule, part 5 of 9 (#170): the parent approval pages (switch still off)
 - New page `/parent-approval`: approve (tick box and button), say no, "never
   e-mail me again", get a new code, take approval back, undo that, and have lost
