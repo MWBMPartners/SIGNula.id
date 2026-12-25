@@ -71,6 +71,11 @@ Never log `$_GET` on your callback, or any token.
    with a `sid` ends that session; without one, end that `sub`'s sessions of the
    token's `clientId` only.
 5. SIGNula does not prove anybody's age. Keep your own age checks.
+6. Do not require a surname or picture: with SIGNula's age rule on, under-18s
+   have neither, and an app that is not SIGNula's own is refused for a child
+   approved by a parent until the parent allows it.
+7. An account can be closed at any time, including because of its owner's age.
+   Handle the sign-out notice and a refused refresh as signed out.
 
 The "remembered attempt" is a short-lived `__Host-` cookie (HttpOnly, Secure,
 SameSite=Lax), so the site must be https. Two sign-ins started in two tabs: only

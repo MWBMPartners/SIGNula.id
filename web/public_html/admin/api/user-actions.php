@@ -19,6 +19,8 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_S
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'Database.php';
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'SessionManager.php';
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'AccessControl.php';
+require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'auth'
+    . DIRECTORY_SEPARATOR . 'AgeGate.php';
 
 // 📋 Set JSON response header
 header('Content-Type: application/json');
@@ -124,6 +126,10 @@ try {
 
         case 'toggle_super_admin':
             handleToggleSuperAdmin($input, $db, $accessControl, $sessionManager);
+            break;
+
+        case 'close_under_age':
+            handleCloseUnderAge($input, $accessControl, $sessionManager);
             break;
 
         case 'unlock_user':
@@ -236,6 +242,8 @@ function handleListUsers($db) {
     $totalUsers = $countStmt->get_result()->fetch_assoc()['total'];
 
     // 📋 Get paginated user list
+    // (the column exists only once migration 064 has run)
+    $ageColumn = AgeRule::ready() ? 'u.ageStatus,' : '';
     $listSQL = "
         SELECT
             u.userID,
@@ -250,6 +258,7 @@ function handleListUsers($db) {
             u.accountStatus,
             u.accountTier,
             u.isSuperAdmin,
+            {$ageColumn}
             u.failedLoginAttempts,
             u.lastLoginAt,
             u.lastLoginIP,
@@ -287,6 +296,11 @@ function handleListUsers($db) {
             'accountStatus' => $user['accountStatus'],
             'accountTier' => $user['accountTier'],
             'isSuperAdmin' => (bool)$user['isSuperAdmin'],
+            // null also where the column does not exist yet; the menu item
+            // "Close: under age" needs canCloseUnderAge, not this
+            'ageStatus' => $user['ageStatus'] ?? null,
+            'canCloseUnderAge' => $ageColumn !== '' && !$user['isSuperAdmin']
+                && $user['accountStatus'] !== 'deleted' && ($user['ageStatus'] ?? null) !== 'refused',
             'failedLoginAttempts' => (int)$user['failedLoginAttempts'],
             'lastLoginAt' => $user['lastLoginAt'],
             'lastLoginIP' => $user['lastLoginIP'],
@@ -601,6 +615,49 @@ function handleToggleSuperAdmin($input, $db, $accessControl, $sessionManager) {
         'message' => $enabled
             ? $user['username'] . ' is now a Super Admin'
             : 'Super Admin access revoked for ' . $user['username']
+    ]);
+}
+
+/**
+ * 🚪 Close an account because its owner is under age (#170)
+ *
+ * The account cannot be used from now on, is signed out everywhere, is set to
+ * be deleted, and its owner is e-mailed. See AgeGate::closeByAdministrator().
+ * There is no button to undo it (SECURITY_SETUP.md says what to do).
+ */
+function handleCloseUnderAge($input, $accessControl, $sessionManager) {
+    $userID = (int)($input['userID'] ?? 0);
+
+    if ($userID <= 0) {
+        throw new Exception('Invalid user ID');
+    }
+
+    $refuse = static function (string $message): void {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'message' => $message]);
+    };
+
+    if ($userID === (int)$sessionManager->getUserID()) {
+        $refuse('You cannot close your own account here.');
+        return;
+    }
+
+    $result = AgeGate::closeByAdministrator($userID);
+    if ($result !== 'closed') {
+        $refuse([
+            'already' => 'This account is closed already.',
+            'super_admin' => 'A super administrator\'s account cannot be closed here. '
+                . 'Remove that role first.',
+            'not_found' => 'No such account.',
+        ][$result] ?? 'The account could not be closed. Nothing was changed; please try again.');
+        return;
+    }
+
+    $accessControl->logAdminAction('close_under_age', 'user', $userID);
+
+    echo json_encode([
+        'success' => true,
+        'message' => 'The account is closed as under age. Its owner has been e-mailed.'
     ]);
 }
 

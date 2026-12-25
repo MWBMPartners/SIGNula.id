@@ -23,7 +23,7 @@ $ogImage = '/assets/images/og-legal.png';
 // Include header component
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'layout' . DIRECTORY_SEPARATOR . 'public-header.php';
 
-$lastUpdated = '2026-02-03';
+$lastUpdated = '2026-12-25';
 ?>
 
 <!-- ========================================================================
@@ -385,13 +385,63 @@ $lastUpdated = '2026-02-03';
                     </section>
 
                     <!-- 10. Children's Privacy -->
+                    <!-- Matches AgeRule, AgeGate, ParentApproval, AgeCleanup and ChildDefaults: change them together -->
                     <section id="children" class="mb-5">
                         <h2 class="h3 mb-3">10. Children's Privacy</h2>
                         <p>
-                            SIGNula is not intended for children under 13 years of age (or 16 in the European Economic Area). We do not knowingly collect personal information from children.
+                            SIGNula is not for children under 13. Some countries require a parent's or guardian's
+                            approval for older children too: the age is between 13 and 18, depending on the country.
                         </p>
+
+                        <h3 class="h5 mt-4 mb-3">The age check</h3>
                         <p>
-                            If you believe we have collected information from a child, please contact us immediately at <a href="mailto:privacy@signula.com">privacy@signula.com</a>, and we will delete it promptly.
+                            Where our age check is running, we ask for your date of birth before you create an account,
+                            or once if you already have one, and ask where you live only when the answer depends on it.
+                            We do not keep the date of birth or the country. We do keep whether the account is an
+                            adult's, a child's, waiting for a parent, or closed. For under-18s we also keep 31 December
+                            of the year they turn 18 and, where a parent is needed, of the year they can agree for
+                            themselves. These dates show the year of birth.
+                        </p>
+                        <ul>
+                            <li><strong>Under 13:</strong> no account is made. A cookie stops another sign-up from that
+                                browser for 24 hours. An existing account is closed and set to be deleted after 30 days.</li>
+                            <li><strong>A parent is needed:</strong> no new account is made until they approve. An
+                                existing account cannot be used, here or in apps, and is set to be deleted after 30 days if
+                                nobody approves. Its owner can still get a copy of their data or delete it.</li>
+                            <li><strong>Approval taken back:</strong> the account stops at once. The parent can undo this
+                                for 14 days; after that the account is closed and set to be deleted after 30 days.</li>
+                        </ul>
+
+                        <h3 class="h5 mt-4 mb-3">What we hold about a parent</h3>
+                        <p>
+                            Their e-mail address (encrypted) and a one-way fingerprint of it, fingerprints of the link and
+                            code we send, the two dates above, their choice about other companies' apps, and when they
+                            approved or withdrew. We also count requests against a scrambled form of the
+                            browser and network address. The messages we send them are deleted shortly after they are
+                            sent, or after 7 days if they cannot be sent. Requests nobody answers lapse after 7 days and are deleted. A record of
+                            an approval is kept until the child is old enough to agree for themselves or the account is
+                            deleted. If a parent asks never to be e-mailed again, we keep the fingerprint of their address
+                            for 5 years.
+                        </p>
+
+                        <h3 class="h5 mt-4 mb-3">What is different for under-18s</h3>
+                        <p>Where our age check is running:</p>
+                        <ul>
+                            <li>Websites and apps are not given their surname or photo from SIGNula. They can be given
+                                their first name (or username) and e-mail address. We cannot recognise a surname typed
+                                somewhere else, such as in an e-mail address or username.</li>
+                            <li>No picture is fetched from an outside service.</li>
+                            <li>Analytics and marketing stay off, and they are not added to an organisation
+                                automatically.</li>
+                            <li>A child who needed a parent's approval can use other companies' websites and apps only if
+                                the parent allows it.</li>
+                        </ul>
+
+                        <p>
+                            If you believe a child under 13 has an account, or a child has one without an approval they
+                            needed, write to <a href="mailto:privacy@signula.com">privacy@signula.com</a>. We can close the
+                            account, which is then set to be deleted after 30 days. If an account is closed by mistake,
+                            write to us before then and we can put it right.
                         </p>
                     </section>
 

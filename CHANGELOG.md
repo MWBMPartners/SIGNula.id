@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Age rule, block 8: close an account as under age; legal pages and help (#170)
+
+- **Admin → Users → "Close: under age"** (super admins). The account stops at once,
+  is signed out everywhere, parents' approvals are cancelled, the owner is
+  e-mailed and it is deleted after the usual grace period by the deletion job.
+  Works on waiting, approved, withdrawn and "adult" accounts, with the rule on or
+  off; never on a super admin or yourself. No button undoes it:
+  `_docs/setup/SECURITY_SETUP.md` has the statement.
+- Terms and Privacy no longer say "16 in the EEA"; they describe the rule as the
+  code does it. Support FAQ, client guide, API description updated.
+- Draft impact assessment: `_docs/DPIA_AGE_RULE_DRAFT.md` (not legally checked).
+- The switch `compliance.age_gate.enabled` stays off.
+
 ### Age rule: fixes before the switch can go on (#170)
 - A partner's invoice names an under-18 by first name only (rule on). Invoices
   already made are not changed.

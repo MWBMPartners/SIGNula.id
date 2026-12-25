@@ -23,8 +23,8 @@ $ogImage = '/assets/images/og-legal.png';
 // Include header component
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'layout' . DIRECTORY_SEPARATOR . 'public-header.php';
 
-$lastUpdated = '2026-02-03';
-$effectiveDate = '2026-02-03';
+$lastUpdated = '2026-12-25';
+$effectiveDate = '2026-12-25';
 ?>
 
 <!-- ========================================================================
@@ -109,11 +109,21 @@ $effectiveDate = '2026-02-03';
                         <h2 class="h3 mb-3">3. Eligibility</h2>
                         <p>You must meet the following requirements to use our Service:</p>
                         <ul>
-                            <li>Be at least 13 years old (16 in the European Economic Area)</li>
-                            <li>Have the legal capacity to enter into binding contracts</li>
+                            <li>Be at least 13 years old</li>
+                            <li>If you are too young to agree for yourself where you live, have the approval of your
+                                parent or guardian. The age at which you can agree for yourself is 13 in the United
+                                Kingdom, between 13 and 16 in the European Economic Area depending on the country, and
+                                up to 18 in some other countries</li>
+                            <li>Be able to agree to these Terms, or have a parent or guardian who agrees to them for you</li>
                             <li>Not be prohibited from using the Service under applicable laws</li>
                             <li>Comply with all local, state, national, and international laws</li>
                         </ul>
+                        <p>
+                            Where our age check is running, it asks for your date of birth, tells you if a parent or
+                            guardian has to approve, and lets them do so. Whether or not it is running, we may close an
+                            account that belongs to somebody who may not have one. Our
+                            <a href="/legal/privacy#children">Privacy Policy</a> says what happens then.
+                        </p>
                         <p>
                             If you are using the Service on behalf of an organization, you represent that you have authority to bind that organization to these Terms.
                         </p>

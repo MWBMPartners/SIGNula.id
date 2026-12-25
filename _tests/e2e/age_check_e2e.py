@@ -976,6 +976,133 @@ try:
     setting('compliance.age_gate.enabled', '1')
     status('adult')
 
+    # ------------------------------------- "Close: under age" by an administrator
+    def make(name, extra=''):
+        setting('compliance.age_gate.enabled', '0')
+        register(browser(), name)
+        setting('compliance.age_gate.enabled', '1')
+        php("Database::query(\"UPDATE tblUsers SET accountStatus = 'active', emailVerified = 1 %s "
+            "WHERE username = ?\", [$argv[1]], 's'); echo 'ok';" % extra, name)
+        return account(name + '@form.example')['userID']
+
+    boss, plain, other = 'boss' + RUN, 'plain' + RUN, 'boss2' + RUN
+    boss_id = make(boss, ", isSuperAdmin = 1, ageStatus = 'adult'")
+    other_id = make(other, ", isSuperAdmin = 1, ageStatus = 'adult'")
+    make(plain, ", ageStatus = 'adult'")
+    admin, nobody, user_session = sign_in(boss), browser(), sign_in(plain)
+
+    def csrf(s, page):
+        return re.search(r"csrfToken = '([^']+)'", get(s, page).text).group(1)
+    form_token = csrf(admin, '/admin/users/index.php')
+
+    def close(s, who, token=None):
+        reset_limits()
+        return s.post(BASE + '/admin/api/user-actions.php', allow_redirects=False,
+                      json={'action': 'close_under_age', 'userID': int(who), 'csrf_token': token or form_token})
+
+    def state(uid):
+        return rows('SELECT ageStatus, ageDeadline, deletionReason, deletionScheduledFor, '
+                    'TIMESTAMPDIFF(HOUR, NOW(), deletionScheduledFor) AS hours FROM tblUsers WHERE userID = ?', uid)[0]
+
+    def days(a):
+        return round(int(a['hours']) / 24)
+
+    def audit(uid):
+        return int(rows("SELECT COUNT(*) AS n FROM tblAdminAuditLog WHERE action = 'close_under_age' "
+                        "AND userID = ? AND targetID = ?", boss_id, uid)[0]['n'])
+
+    victim = 'victim' + RUN
+    victim_id = make(victim, ", ageStatus = 'adult'")
+    victim_session = sign_in(victim)
+    check('close: (the victim is signed in)', get(victim_session, '/settings/privacy').status_code == 200)
+    check('close: not signed in is refused', close(nobody, victim_id).status_code == 401)
+    r = close(user_session, victim_id)
+    check('...and somebody who is not a super admin', r.status_code == 403 and state(victim_id)['ageStatus'] == 'adult', (r.status_code, r.text[:200]))
+    r = close(admin, victim_id, 'wrong')
+    check('...and a wrong form token', r.status_code == 403 and state(victim_id)['ageStatus'] == 'adult', (r.status_code, r.text[:200]))
+    r = admin.get(BASE + '/admin/api/user-actions.php', params={'action': 'close_under_age', 'userID': victim_id}, allow_redirects=False)
+    check('...and a GET', r.status_code == 405 and state(victim_id)['ageStatus'] == 'adult', (r.status_code, r.text[:200]))
+    for who, words in ((boss_id, 'your own account'), (other_id, 'super administrator')):
+        r = close(admin, who)
+        check('close: never ' + words, r.status_code == 400 and words in r.text and state(who)['ageStatus'] == 'adult'
+              and audit(who) == 0, (r.status_code, r.text[:200], state(who)))
+    listed = {int(u['userID']): u for u in admin.get(BASE + '/admin/api/user-actions.php',
+              params={'action': 'list_users', 'perPage': 100, 'search': RUN}).json()['users']}
+    check('close: offered for an ordinary account, not for super admins',
+          listed[int(victim_id)]['canCloseUnderAge'] and not listed[int(other_id)]['canCloseUnderAge'], listed.keys())
+
+    r = close(admin, victim_id)
+    a = state(victim_id)
+    check('close: an account that said it was adult is closed, deletion 30 days off',
+          r.json().get('success') and a['ageStatus'] == 'refused' and a['deletionReason'] == 'age_rule'
+          and days(a) == 30, (r.text[:300], a))
+    check('...logged, its owner e-mailed, the admin still signed in',
+          audit(victim_id) == 1 and len([m for m in mail(victim + '@form.example') if 'has been closed' in m['subject']]) == 1
+          and get(admin, '/admin/users/index.php').status_code == 200)
+    r = get(victim_session, '/settings/privacy')
+    check('...the person is signed out', r.status_code == 302 and '/login' in r.headers.get('Location', ''), (r.status_code, r.headers))
+    check('...and cannot sign in again', get(sign_in(victim), '/settings/privacy').status_code == 302)
+    r = close(admin, victim_id)
+    check('...a second close says so and logs nothing', 'closed already' in r.text and audit(victim_id) == 1, r.text[:200])
+
+    # waiting for a parent, with a request open: the link must not open it again
+    waiting, nan = 'waitc' + RUN, 'nan%s@family.example' % RUN
+    waiting_id = make(waiting)
+    s = sign_in(waiting)
+    _, r = age_check(s, born(14), 'DE')
+    step(s, r, 'parent_email', nan)
+    token = link_in(mail(nan)[0])
+    keeper = browser()
+    page = parent_page(keeper, token)
+    approve = next(f for f in Forms(page.text).forms if f.get('action') == 'approve')
+    php("Database::query('UPDATE tblUsers SET deletionScheduledFor = DATE_ADD(NOW(), INTERVAL 2 DAY), "
+        "ageDeadline = DATE_ADD(NOW(), INTERVAL 2 DAY) WHERE userID = ?', [$argv[1]], 's'); echo 'ok';", waiting_id)
+    r = close(admin, waiting_id)
+    a = state(waiting_id)
+    check('close: a waiting account, with a fresh 30 days to put a mistake right',
+          a['ageStatus'] == 'refused' and a['ageDeadline'] is None and days(a) == 30, (r.text[:200], a))
+    post(keeper, '/parent-approval', dict(approve, agree='yes'))
+    a = state(waiting_id)
+    check("...the parent's approval no longer opens it",
+          a['ageStatus'] == 'refused' and a['deletionScheduledFor'] is not None, a)
+
+    # withdrawn: the parent's undo must not reopen it
+    dad2 = 'dadc%s@family.example' % RUN
+    gone = 'withc' + RUN
+    gone_id = make(gone)
+    s = sign_in(gone)
+    _, r = age_check(s, born(14), 'DE')
+    step(s, r, 'parent_email', dad2)
+    token = link_in(mail(dad2)[0])
+    press(browser(), token, 'approve', agree='yes')
+    keeper = browser()
+    press(keeper, token, 'withdraw')
+    undo = next(f for f in Forms(parent_page(keeper, token).text).forms if f.get('action') == 'undo')
+    check('close: (a withdrawn account, which the parent could undo)', state(gone_id)['ageStatus'] == 'withdrawn', state(gone_id))
+    close(admin, gone_id)
+    post(keeper, '/parent-approval', undo)
+    check('close: a withdrawn approval cannot be undone afterwards', state(gone_id)['ageStatus'] == 'refused', state(gone_id))
+
+    # a deletion the person asked for keeps its date and reason
+    asked = 'asked' + RUN
+    asked_id = make(asked, ", deletionRequestedAt = NOW(), deletionScheduledFor = DATE_ADD(NOW(), INTERVAL 5 DAY), "
+                    "deletionReason = 'my own reason'")
+    setting('compliance.age_gate.enabled', '0')
+    r = close(admin, asked_id)
+    setting('compliance.age_gate.enabled', '1')
+    a = state(asked_id)
+    check('close: works with the rule switched off; their own deletion date stays',
+          a['ageStatus'] == 'refused' and a['deletionReason'] == 'my own reason' and days(a) == 5, (r.text[:200], a))
+
+    # putting a mistake right, with the statement in SECURITY_SETUP.md
+    with open(os.path.join(ROOT, '_docs', 'setup', 'SECURITY_SETUP.md')) as f:
+        undo_sql = re.search(r'```sql\n(-- reopen an account closed as under age.*?)```', f.read(), re.S).group(1)
+    undo_sql = ' '.join(l for l in undo_sql.splitlines() if not l.startswith('--')).strip().rstrip(';')
+    php("Database::query($argv[1], [$argv[2]], 's'); echo 'ok';", undo_sql.replace('123', '?'), victim_id)
+    a = state(victim_id)
+    check('close: the written way to reopen works', a['ageStatus'] == 'adult' and a['deletionScheduledFor'] is None
+          and get(sign_in(victim), '/settings/privacy').status_code == 200, a)
+
     # ------------------------------------------------------------ switch off
     setting('compliance.age_gate.enabled', '0')
     s = browser()

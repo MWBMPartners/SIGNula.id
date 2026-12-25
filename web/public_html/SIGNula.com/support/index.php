@@ -231,6 +231,41 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
 
                         <div class="accordion-item">
                             <h3 class="accordion-header">
+                                <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#faqAge">
+                                    How old do I have to be, and what is a parent's approval?
+                                </button>
+                            </h3>
+                            <div id="faqAge" class="accordion-collapse collapse" data-bs-parent="#supportFAQ">
+                                <div class="accordion-body">
+                                    <p>You must be at least 13. In some countries a parent or guardian also has to approve
+                                        an account for somebody under 14, 15, 16 or 18; the age check tells you. You give
+                                        us their e-mail address and they decide from a link we send them. For a new
+                                        account they are then sent a code for you to type in.</p>
+                                    <p>A parent or guardian can take approval back, or change their choice about other
+                                        companies' apps, using the link in our e-mail. If they have lost it, they can ask
+                                        for it again at <a href="https://signula.id/parent-approval">signula.id/parent-approval</a>.</p>
+                                    <p>More in our <a href="/legal/privacy#children">Privacy Policy</a>.</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="accordion-item">
+                            <h3 class="accordion-header">
+                                <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#faqClosed">
+                                    My account was closed because of age, and that is wrong
+                                </button>
+                            </h3>
+                            <div id="faqClosed" class="accordion-collapse collapse" data-bs-parent="#supportFAQ">
+                                <div class="accordion-body">
+                                    Write to us from the account's e-mail address before the deletion date in the e-mail we
+                                    sent you. A person will look at it; nothing changes by itself. To get a copy of your
+                                    data, use the <a href="/legal/data-request">data request form</a>.
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="accordion-item">
+                            <h3 class="accordion-header">
                                 <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#faq5">
                                     How long does it take to get a response?
                                 </button>

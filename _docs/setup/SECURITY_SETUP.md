@@ -1847,13 +1847,15 @@ fails open.
   is pure CRUD over `tblProcessingActivities` — purpose, lawful basis, data
   categories, recipients, and retention period are entered by you or your DPO;
   the migration seeds no rows and the admin page never pre-fills a value.
-- **The age rule (#170) is OFF and not finished: do not turn it on.** It is being
-  built in 9 blocks. So far: the decision (`auth/AgeRule.php`) and new sign-ups
-  (`/age-check` before `/register` and before a first social sign-in;
-  `auth/AgeGate.php`), existing accounts, and parents' approval
-  (`/parent-approval`, `auth/ParentApproval.php`; migrations 066 and 067),
-  and the scheduled work (`auth/AgeCleanup.php`; migration 068). The under-18
-  defaults, admin screens and legal text are not built. With `compliance.age_gate.enabled` at `'0'` sign-up works as before.
+- **The age rule (#170) is OFF: do not turn it on yet.** Blocks 1 to 8 of 9 are
+  built: the decision (`auth/AgeRule.php`), new sign-ups (`/age-check` before
+  `/register` and before a first social sign-in; `auth/AgeGate.php`), existing
+  accounts, parents' approval (`/parent-approval`, `auth/ParentApproval.php`;
+  migrations 066 and 067), the scheduled work (`auth/AgeCleanup.php`; migration
+  068), the under-18 defaults (migration 070), and "Close: under age", the legal
+  pages and a draft impact assessment (`_docs/DPIA_AGE_RULE_DRAFT.md`). Block 9
+  is turning it on, with its own check. A lawyer has not looked at any of it.
+  With `compliance.age_gate.enabled` at `'0'` sign-up works as before.
   When on, the date of birth and country are used for one request and not kept;
   a refusal under 13 leaves a signed cookie that blocks sign-up from that browser
   for 24 hours. The older parental-consent page and `AgeGateService` are gone;
@@ -1874,6 +1876,34 @@ parent's link (`/parent-approval?token=...`), so keep those logs private and sho
 | `php web/public_html/cron/maintenance.php` | hourly | withdrawn accounts are not closed, approvals never end, parents' records and sent e-mails (address and working link) are kept |
 | `/cron/compliance.php?token=…` (needs `compliance.cron.secret_token`) | at least daily | **no account is ever deleted**, although people are told a date; it also does the work in the row above |
 | `php web/_scripts/process_email_queue.php` | every few minutes | no parent ever gets a link or code |
+
+#### "Close: under age" (Admin → Users)
+
+For when you learn that an account belongs to somebody who may not have one. A
+super admin picks it from the account's menu. It works whether or not the rule
+is switched on (it needs migration 064), and never on a super admin or on your
+own account. The account stops at once and is signed out everywhere, parents'
+approvals for it are cancelled, its owner is e-mailed, and it is deleted after
+`gdpr.deletion.grace_period_days` (30) **if the deletion job below runs**. A
+deletion the person had asked for keeps its own date. Both logs record it.
+
+There is no button to undo it, nor to undo a closure by the age check itself.
+If it was a mistake, run this before the deletion date, with the account's
+number in place of `123`, only when you are satisfied the person is an adult:
+
+```sql
+-- reopen an account closed as under age (the person is an adult)
+UPDATE tblUsers
+SET ageStatus = 'adult', childUntil = NULL, parentUntil = NULL, ageDeadline = NULL,
+    deletionRequestedAt = IF(BINARY deletionReason = 'age_rule', NULL, deletionRequestedAt),
+    deletionScheduledFor = IF(BINARY deletionReason = 'age_rule', NULL, deletionScheduledFor),
+    deletionReason = IF(BINARY deletionReason = 'age_rule', NULL, deletionReason)
+WHERE userID = 123 AND ageStatus = 'refused' AND deletedAt IS NULL;
+```
+
+For somebody who is allowed an account but is under 18, put `'child'` and the
+last day of the year they turn 18 in `childUntil` instead. A parent's approval
+cancelled by the closure is not brought back.
 
 #### Under-18s and other companies' apps (#170): run migration 070
 

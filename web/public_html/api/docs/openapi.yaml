@@ -1516,6 +1516,8 @@ components:
         has no `family_name` or `picture`, and `name` is the first name or the
         username (the same in the id_token). An app not marked first-party is
         refused for a child approved by a parent who has not allowed it.
+        A closed account, including one closed because of its owner's age, is
+        signed out: its tokens stop working.
       required:
         - sub
       properties:
