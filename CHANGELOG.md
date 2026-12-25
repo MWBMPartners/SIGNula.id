@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Age rule, part 1 of 9 (#170): columns and the rule itself, switched off
+- Nothing changes for anyone yet: nothing calls the new rule, and the switch
+  (`compliance.age_gate.enabled`, the existing one) stays off. Do not turn it on
+  before the work is finished; today it would only start the older sign-up check.
+- Migration `064_age_rule.sql` (mirrored in the install script) adds
+  `ageStatus`, `childUntil` and `parentUntil` to accounts, and the settings:
+  minimum age 13, the age a child can agree for themselves by country (an EU or
+  EEA country not listed counts as 16), 14 days to undo a parent's withdrawal,
+  30 days' wait before an unapproved account is deleted.
+- `web/private_html/auth/AgeRule.php` decides: refused, account, or needs a
+  parent. It keeps no date of birth, only two 31 December dates. Someone born on
+  29 February has their birthday on 1 March in other years.
+
 ### Client library for our own apps
 - `clients/php/`: a PHP library and small example app for signing in with
   SIGNula.id (website, phone app via the app's server, sign-out, back-channel

@@ -156,8 +156,8 @@ class OAuthUserInfoServiceTest extends DatabaseTestCase
 
         return \Database::insert(
             "INSERT INTO tblUsers
-                (userUUID, username, email, passwordHash, displayName, firstName, lastName, accountStatus, emailVerified, mfaEnabled, createdAt)
-             VALUES (?, ?, ?, ?, 'UIS User', 'UIS', 'User', 'active', 1, 0, NOW())",
+                (userUUID, username, email, passwordHash, displayName, firstName, lastName, accountStatus, emailVerified, mfaEnabled, createdAt, ageStatus)
+             VALUES (?, ?, ?, ?, 'UIS User', 'UIS', 'User', 'active', 1, 0, NOW(), 'adult')",
             [$uuid, $username, $email, password_hash('x', PASSWORD_ARGON2ID)],
             'ssss'
         );
@@ -167,8 +167,8 @@ class OAuthUserInfoServiceTest extends DatabaseTestCase
     {
         $name = 'uisadmin' . bin2hex(random_bytes(4));
         return (int) \Database::insert(
-            "INSERT INTO tblUsers (userUUID, username, email, passwordHash, accountStatus, isSuperAdmin, createdAt)
-             VALUES (?, ?, ?, 'x', 'active', 1, NOW())",
+            "INSERT INTO tblUsers (userUUID, username, email, passwordHash, accountStatus, isSuperAdmin, createdAt, ageStatus)
+             VALUES (?, ?, ?, 'x', 'active', 1, NOW(), 'adult')",
             [bin2hex(random_bytes(16)), $name, $name . '@example.test'],
             'sss'
         );

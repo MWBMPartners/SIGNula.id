@@ -185,13 +185,13 @@ serve('127.0.0.1', 8444)
 serve('127.0.0.1', 8443)  # what rp.test.example's port means on this machine itself
 ALICE, ADMIN = f'alice{RUN}@example.test', f'admin{RUN}@example.test'
 setup = json.loads(php("""
-foreach (['oidc.enabled'=>'1','oidc.issuer'=>$argv[1],'jwt.issuer'=>$argv[1],'url.base'=>$argv[1],'site.url'=>$argv[1]] as $k=>$v)
+foreach (['oidc.enabled'=>'1','oidc.issuer'=>$argv[1],'jwt.issuer'=>$argv[1],'url.base'=>$argv[1],'site.url'=>$argv[1],'compliance.age_gate.enabled'=>'0'] as $k=>$v)
   Database::query("INSERT INTO tblSettings (settingKey, settingValue, settingType, isSensitive, settingCategory) VALUES (?, ?, 'string', 0, 'oidc') ON DUPLICATE KEY UPDATE settingValue=VALUES(settingValue)", [$k,$v], 'ss');
 Database::query("DELETE FROM tblRateLimits");
 try { KeyManager::getActiveKey(); } catch (RuntimeException $e) { KeyManager::generateKey(true); }
 foreach ([$argv[2], $argv[3]] as $i => $email) {
   Auth::register($email, strstr($email, '@', true), $argv[4], ['firstName'=>'T','lastName'=>'User']);
-  Database::query("UPDATE tblUsers SET emailVerified=1, accountStatus='active', isSuperAdmin=? WHERE email=?", [$i, $email], 'is');
+  Database::query("UPDATE tblUsers SET emailVerified=1, accountStatus='active', ageStatus='adult', isSuperAdmin=? WHERE email=?", [$i, $email], 'is');
 }
 $c = OAuthClientManager::registerClient(null, 'Logout test ' . $argv[2], 'confidential', [$argv[5]], ['openid','profile','email','offline_access'], ['isFirstParty'=>true]);
 echo json_encode([$c['clientIdentifier'], $c['clientSecret'], $c['clientID']]);
@@ -440,7 +440,7 @@ else:
 owner = f'owner{RUN}@example.test'
 ids = json.loads(php("""
 Auth::register($argv[1], strstr($argv[1], '@', true), $argv[2], ['firstName'=>'P','lastName'=>'Owner']);
-Database::query("UPDATE tblUsers SET emailVerified=1, accountStatus='active' WHERE email=?", [$argv[1]], 's');
+Database::query("UPDATE tblUsers SET emailVerified=1, accountStatus='active', ageStatus='adult' WHERE email=?", [$argv[1]], 's');
 $uid = (int) Database::fetchOne("SELECT userID FROM tblUsers WHERE email=?", [$argv[1]], 's')['userID'];
 $out = [];
 foreach (['mine', 'theirs'] as $n) {
@@ -473,7 +473,7 @@ check('partner cannot change a first-party app', uri_of(CLIENT_ID) == RP + '/bc'
 def new_user(prefix, superadmin=False):
     email = f'{prefix}{RUN}@example.test'
     php("Auth::register($argv[1], strstr($argv[1], '@', true), $argv[2], ['firstName'=>'T','lastName'=>'User']);"
-        "Database::query('UPDATE tblUsers SET emailVerified=1, accountStatus=?, isSuperAdmin=? WHERE email=?', ['active', (int)$argv[3], $argv[1]], 'sis'); echo 1;",
+        "Database::query('UPDATE tblUsers SET emailVerified=1, accountStatus=?, ageStatus=?, isSuperAdmin=? WHERE email=?', ['active', 'adult', (int)$argv[3], $argv[1]], 'ssis'); echo 1;",
         email, PASSWORD, '1' if superadmin else '0')
     return email, sql('SELECT userID FROM tblUsers WHERE email=?', email)[0]['userID']
 

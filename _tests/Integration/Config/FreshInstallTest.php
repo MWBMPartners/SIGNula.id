@@ -74,5 +74,11 @@ class FreshInstallTest extends DatabaseTestCase
         }
 
         $this->assertGreaterThanOrEqual(47, $applied);
+
+        // #170: the age rule's columns are there and its switch is off
+        $this->db->query('SELECT ageStatus, childUntil, parentUntil FROM tblUsers');
+        $this->assertSame('0', $this->db->query(
+            "SELECT settingValue FROM tblSettings WHERE settingKey = 'compliance.age_gate.enabled'"
+        )->fetch_row()[0]);
     }
 }

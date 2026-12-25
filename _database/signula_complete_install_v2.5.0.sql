@@ -87,6 +87,9 @@ CREATE TABLE IF NOT EXISTS `tblUsers` (
     `lastFailedLogin` DATETIME NULL COMMENT 'Timestamp of last failed login',
     `lockedUntil` DATETIME NULL COMMENT 'Password sign-in refused until this time (UTC)',
     `lockoutCount` SMALLINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'Locks since the last successful sign-in',
+    `ageStatus` ENUM('adult','child','waiting_parent','withdrawn','refused') NULL COMMENT 'Age rule state; NULL = not asked yet',
+    `childUntil` DATE NULL COMMENT 'Under-18 protections apply up to and including this day',
+    `parentUntil` DATE NULL COMMENT 'Parent approval needed up to and including this day',
     `lastLoginAt` DATETIME NULL COMMENT 'Timestamp of last successful login',
     `lastLoginIP` VARCHAR(45) NULL COMMENT 'IP address of last login (IPv4 or IPv6)',
     `lastLoginUserAgent` TEXT NULL COMMENT 'User agent string of last login',
@@ -5017,6 +5020,21 @@ CREATE TABLE IF NOT EXISTS `tblOAuthLogoutDeliveries` (
     `createdAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     KEY `idx_due` (`deliveredAt`, `failedAt`, `nextAttemptAt`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Back-channel logout queue';
+
+-- 🎂 Age rule settings (also migration 064; the columns are in tblUsers above)
+INSERT IGNORE INTO `tblSettings`
+    (`settingKey`, `settingValue`, `settingType`, `settingCategory`, `isSensitive`, `description`)
+VALUES
+    ('compliance.age_gate.enabled', '0', 'boolean', 'privacy', FALSE,
+     'Master switch for the age rule (#170). Off until the sign-up, sign-in and parent-approval steps are built and checked.'),
+    ('compliance.age_gate.minimum_age', '13', 'integer', 'privacy', FALSE,
+     'Nobody younger may have an account, in any country. Cannot be set below 13.'),
+    ('compliance.age_gate.country_ages', '{"GB":13,"FI":13,"LV":13,"PT":13,"AT":14,"BG":14,"CY":14,"IT":14,"ES":14,"FR":15,"OTHER":13}', 'json', 'privacy', FALSE,
+     'Age from which a child may agree for themselves, by two-letter country; OTHER is somewhere else. An EU or EEA country not listed counts as 16.'),
+    ('compliance.age_gate.close_days', '14', 'integer', 'privacy', FALSE,
+     'Days during which a parent can undo a withdrawal of approval, before the account is closed.'),
+    ('compliance.age_gate.waiting_days', '30', 'integer', 'privacy', FALSE,
+     'Days an existing account may wait for a parent to approve before it is deleted.');
 
 -- ============================================================================
 -- ✅ INSTALLATION COMPLETE (v2.5.0-beta)

@@ -238,13 +238,13 @@ def main():
     ALICE, BOB, ADMIN, CAROL = (f'{n}{RUN}@example.test' for n in ('alice', 'bob', 'admin', 'carol'))
 
     setup = json.loads(php("""
-    foreach (['oidc.enabled'=>'1','oidc.issuer'=>$argv[1],'jwt.issuer'=>$argv[1],'url.base'=>$argv[1],'site.url'=>$argv[1]] as $k=>$v)
+    foreach (['oidc.enabled'=>'1','oidc.issuer'=>$argv[1],'jwt.issuer'=>$argv[1],'url.base'=>$argv[1],'site.url'=>$argv[1],'compliance.age_gate.enabled'=>'0'] as $k=>$v)
       Database::query("INSERT INTO tblSettings (settingKey, settingValue, settingType, isSensitive, settingCategory) VALUES (?, ?, 'string', 0, 'oidc') ON DUPLICATE KEY UPDATE settingValue=VALUES(settingValue)", [$k,$v], 'ss');
     Database::query("DELETE FROM tblRateLimits");
     try { KeyManager::getActiveKey(); } catch (RuntimeException $e) { KeyManager::generateKey(true); }
     foreach ([$argv[2], $argv[3], $argv[4], $argv[9]] as $i => $email) {
       Auth::register($email, strstr($email, '@', true), $argv[5], ['firstName'=>'T','lastName'=>'User']);
-      Database::query("UPDATE tblUsers SET emailVerified=1, accountStatus='active', isSuperAdmin=? WHERE email=?", [$i === 2 ? 1 : 0, $email], 'is');
+      Database::query("UPDATE tblUsers SET emailVerified=1, accountStatus='active', ageStatus='adult', isSuperAdmin=? WHERE email=?", [$i === 2 ? 1 : 0, $email], 'is');
     }
     $admin = (int) Database::fetchOne("SELECT userID FROM tblUsers WHERE email=?", [$argv[4]], 's')['userID'];
     $scopes = ['openid','profile','email'];

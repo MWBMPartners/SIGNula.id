@@ -17,7 +17,7 @@
 - All GitHub Actions jobs use `runs-on: ubuntu-latest` (PR #128).
 - From 2026-09-23: **no PR stacking** — one working branch, one PR into `alpha` later.
 - Cloud sessions can only push to their own `claude/...` branch. Current working branch:
-  `claude/review-merge-branches-main-ckh2sr` (built on `alpha`, 24 Sep). Q1 in the handoff is still open.
+  `claude/review-merge-branches-main-ckh2sr` (24 Sep). Since 23 Dec it is `claude/alpha-wip` (below).
 - 23 Sep: Dependabot library updates were merged by the owner's account (Salem874) into
   **all three** lower tiers (`alpha` #110/#116, `beta` #111/#126, `release-candidate` #117/#127).
   13 Oct: owner merged PR #130 into `main` (same updates; #93/#118 closed), so all four tiers match on these.
@@ -76,3 +76,13 @@
 - Services using SIGNula.id keep their own local accounts; SIGNula is an extra option (rule 15).
 - Phone/desktop apps never skip consent: one-tap "Continue" page. Https websites do (rule 14).
 - Apps share user IDs only through "Same app as..." (super admin, same owner, set at registration).
+
+## Age rule (#170, owner decisions 2026-12-25)
+- Everyone, existing accounts included (asked once). Date of birth checked, never kept. Minimum 13;
+  where a country sets a higher consent age, 13 to 15 needs a parent. Open to 13+ without waiting for
+  legal advice (review still wanted). First-party apps apply 13 to their own local accounts too;
+  public content stays usable without an account. Apps are not told ages.
+- Built in 9 blocks (plan on #170); the switch `compliance.age_gate.enabled` stays off until block 9
+  and the owner says so. Rule: `web/private_html/auth/AgeRule.php`. A new place that needs to know if
+  someone is a child asks `AgeRule::isOn()`, `ready()` and `isChild()`.
+- New test users set `ageStatus='adult'`.

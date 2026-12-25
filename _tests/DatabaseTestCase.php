@@ -153,6 +153,7 @@ abstract class DatabaseTestCase extends TestCase
             'accountStatus' => 'active', // 🔧 B-028: ENUM canonical case ('active', not 'Active')
             'emailVerified' => 1,
             'mfaEnabled' => 0,
+            'ageStatus' => 'adult', // #170: not the subject of the age rule
             'createdAt' => date('Y-m-d H:i:s')
         ];
         

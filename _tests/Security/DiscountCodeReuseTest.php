@@ -90,8 +90,8 @@ class DiscountCodeReuseTest extends DatabaseTestCase
         $uname = 'redteam_' . bin2hex(random_bytes(4));
         \Database::query(
             "INSERT INTO tblUsers
-                (userUUID, username, email, passwordHash, displayName, accountStatus, emailVerified, mfaEnabled, createdAt)
-             VALUES (?, ?, ?, ?, 'Red Team', 'active', 1, 0, NOW())",
+                (userUUID, username, email, passwordHash, displayName, accountStatus, emailVerified, mfaEnabled, createdAt, ageStatus)
+             VALUES (?, ?, ?, ?, 'Red Team', 'active', 1, 0, NOW(), 'adult')",
             [$uuid, $uname, $uname . '@example.com', password_hash('x', PASSWORD_BCRYPT)],
             'ssss'
         );
@@ -135,8 +135,8 @@ class DiscountCodeReuseTest extends DatabaseTestCase
         $uname = 'redteam_' . bin2hex(random_bytes(4));
         \Database::query(
             "INSERT INTO tblUsers
-                (userUUID, username, email, passwordHash, displayName, accountStatus, emailVerified, mfaEnabled, createdAt)
-             VALUES (?, ?, ?, ?, 'Red Team 2', 'active', 1, 0, NOW())",
+                (userUUID, username, email, passwordHash, displayName, accountStatus, emailVerified, mfaEnabled, createdAt, ageStatus)
+             VALUES (?, ?, ?, ?, 'Red Team 2', 'active', 1, 0, NOW(), 'adult')",
             [$uuid, $uname, $uname . '@example.com', password_hash('x', PASSWORD_BCRYPT)],
             'ssss'
         );
