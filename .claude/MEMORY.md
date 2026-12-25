@@ -89,4 +89,6 @@
   without `requireLogin()`, `Auth::requireAuth()` or `SessionManager` calls `Auth::stopIfAgeCheckDue()`.
 - Outside the UK and EU: 13 except the countries listed on #170 (migration 065; lawyer to confirm). A new place that needs to know if
   someone is a child asks `AgeRule::isOn()`, `ready()` and `isChild()`.
+- Parents' approval (block 4): `ParentApproval.php`, migration 066. No ActivityLogger for parent
+  actions; no child-typed text or names in its e-mails.
 - New test users set `ageStatus='adult'`.

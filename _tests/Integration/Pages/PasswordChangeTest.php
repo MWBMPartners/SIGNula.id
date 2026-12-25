@@ -33,7 +33,7 @@ class PasswordChangeTest extends PageTestCase
         $kind === 'api' ? $this->api('POST', $path, $fields) : $this->post($path, $fields);
     }
 
-    private function hashOf(int $userID): string
+    private function hashOf(int $userID): ?string
     {
         return $this->value("SELECT passwordHash FROM tblUsers WHERE userID = ?", [$userID]);
     }
@@ -64,5 +64,21 @@ class PasswordChangeTest extends PageTestCase
         $this->change($kind, $path, $fields, self::EARLIER);
 
         $this->assertTrue(password_verify(self::PASSWORD, $this->hashOf($user['userID'])));
+    }
+
+    public function testASocialOnlyAccountCanSetAFirstPasswordByResetLink(): void
+    {
+        $user = $this->user([], '');
+        $token = bin2hex(random_bytes(32));
+        $this->sql("INSERT INTO tblVerificationTokens (userID, token, tokenType, email, expiresAt)
+            VALUES (?, ?, 'password_reset', ?, DATE_ADD(NOW(), INTERVAL 1 HOUR))",
+            [$user['userID'], $token, $user['email']]);
+
+        $response = $this->post("/reset-password?token={$token}",
+            ['password' => self::NEXT, 'confirm_password' => self::NEXT]);
+
+        $this->assertSame(200, $response['status'], $response['body']);
+        $this->assertStringContainsString('has been reset successfully', $response['body']);
+        $this->assertTrue(password_verify(self::NEXT, (string) $this->hashOf($user['userID'])));
     }
 }

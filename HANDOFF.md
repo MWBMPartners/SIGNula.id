@@ -21,22 +21,35 @@ passwords · minimum age 13 · different user ID per app.
 ## ⏱️ Jobs in flight
 None.
 
-## Just landed on `claude/alpha-wip`: age rule, block 3 of 9 (#170), not yet checked by a second reviewer
-Existing accounts are asked once (`Auth::stopIfAgeCheckDue()`, `AgeRule::isDue()`,
-`AgeGate::answerForAccount()`); the higher-age countries are in (migration 065). Block 2 (new sign-ups)
-was checked and passed; its one small fault is fixed. The switch `compliance.age_gate.enabled` stays
-**off**. **Next: block 4.** Plan and the owner's answers: comments on #170.
+## Just landed on `claude/alpha-wip`: age rule, blocks 3 (checked; gaps fixed) and 4 of 9 (#170)
+Block 4 and the gap fixes are **not** yet checked by a second reviewer. The switch
+`compliance.age_gate.enabled` stays **off**. **Next: block 5 (parent approval pages).** Plan and the
+owner's answers: comments on #170.
 
+**Block 4** is `web/private_html/auth/ParentApproval.php` and migration 066; nothing calls it yet.
+For block 5:
+- Act only on a button press, never on opening a link (`open()` changes nothing). Take CSRF into account.
+- Keep the parent's address, the link token and the code away from `ErrorLogger` and server logs where
+  possible (the link token is in the address bar).
+- `ask()` needs a random per-browser key and the network address. For a new sign-up pass `childUntil`
+  and `parentUntil` from `AgeRule::decide()`; for a waiting account pass its `userID`.
+- `redeem()` gives a ticket: keep it in the session and call `use($ticket, $userID)` once the account
+  exists. The account must be made through `AgeGate::forNewAccount()`; anything but `ok` from `use()`
+  means it has no approval, so it must not be left as a child's account.
+- Block 6 must clear out lapsed, declined and withdrawn rows, close accounts withdrawn more than
+  `compliance.age_gate.close_days` ago, and delete accounts left waiting.
+- The e-mail queue holds the parent's address, link and code until it is cleared.
+- A parent can only be matched by address: the child can still give a second address of their own.
+
+Also still true:
 - A new page that asks who is signed in another way than `requireLogin()`, `Auth::requireAuth()` or
   `SessionManager::isLoggedIn()` must call `Auth::stopIfAgeCheckDue()` (`AgeAccessGateTest` fails
   otherwise). A new place that creates accounts asks `AgeGate::forNewAccount()`.
 - While due, these still work: sign-out, legal pages, export, deletion, data requests, and recording a
   payment already taken (`checkout/success.php`).
-- Gaps: app access tokens already issued work until they expire (`userinfo`), and a parent-needed
-  account's app sessions are not ended; export and deletion on the privacy page need a password, so a
-  social-only account must ask support; there is no admin screen to undo a closure (support clears
-  `ageStatus` and the deletion fields in the database); the SAML passive-request refusal has no test.
-  Account anonymisation does not clear the three age columns.
+- Gaps: app access tokens already issued work until they expire (`userinfo`); there is no admin screen
+  to undo a closure (support clears `ageStatus` and the deletion fields in the database); the SAML
+  passive-request refusal has no test. Account anonymisation does not clear the three age columns.
 - The country ages have **not** been confirmed by a lawyer (Canada: Quebec's rule applied to all;
   India and Sri Lanka applied before they start in 2027).
 - Found, not fixed (older faults): 45 pages redirect to `/auth/login.php`, which does not exist (partner
@@ -44,11 +57,11 @@ was checked and passed; its one small fault is fixed. The switch `compliance.age
   `EmailQueueProcessor` calls `Database::affectedRows()`, which does not exist; `SIGNula.id/support/*`
   and `admin/blog-editor.php` load files that do not exist.
 - Tests, PHP 8.3 + MySQL 8.0: unit 927 with the 12 older errors; integration and security, run one file
-  at a time, 753 with 15 errors and 2 failures, all also seen before this work (classes not loaded when
-  a file runs alone, random-port clashes, #173); `app_logout_e2e.py` 174 of 174,
-  `client_library_e2e.py` 79 of 79, `age_check_e2e.py` 70 of 70. **Not** tried: MariaDB, PHP 8.4, the
-  web installer, DreamHost, a real browser, a real provider. Unit and page tests leave `php -S`
-  servers running, so send their output to a file, not a pipe.
+  at a time, 780 with 15 errors and 1 failure, the same kinds as before this work (classes not loaded
+  when a file runs alone, #173); `app_logout_e2e.py` 174 of 174, `client_library_e2e.py` 79 of 79,
+  `age_check_e2e.py` 70 of 70. **Not** tried: MariaDB, PHP 8.4, the web installer, DreamHost, a real
+  browser, real e-mail.
+- Unit and page tests leave `php -S` servers running, so send their output to a file, not a pipe.
 
 ## Earlier: client library and guide (checked, in `alpha` via PR #184)
 - `clients/php/` (library, copy of the JWT files, example app, README), `_docs/IHYMNS_INTEGRATION.md`;
@@ -113,7 +126,7 @@ Emergency recovery (#175, PR #177) is in `alpha` and checked; run migration 062.
 | # | Task |
 |---|---|
 | 1 | Put the client library into iHymns (`_docs/IHYMNS_INTEGRATION.md`); nothing in iHymns is changed yet |
-| 2 | Age rule, 13 and over (#170): blocks 1 to 3 of 9 built; next block 4; needed before new sign-ups go through SIGNula |
+| 2 | Age rule, 13 and over (#170): blocks 1 to 4 of 9 built; next block 5; needed before new sign-ups go through SIGNula |
 | 3 | Partner invitations (#179); Apple sign-in (#178); privacy work (#81, #101); secrets cleanup (#171) |
 | 4 | Admin page faults (#172), tests (#173), MariaDB decision (#174) |
 | 5 | #136 instruction-file audit, #137 polish audit |

@@ -114,7 +114,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tokenValid) {
                 $historyCheck = Auth::checkPasswordHistory($tokenData['userID'], $password);
                 if (!$historyCheck['allowed']) {
                     $error = $historyCheck['message'];
-                } elseif (password_verify($password, $tokenData['passwordHash'])) {
+                } elseif (($tokenData['passwordHash'] ?? '') !== ''
+                    && password_verify($password, $tokenData['passwordHash'])) {
                     // 🚫 Also check against current password
                     $error = 'New password must be different from your current password.';
                 } else {
@@ -123,12 +124,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tokenValid) {
                         Database::beginTransaction();
 
                         // 📝 Record current password in history BEFORE replacing it
-                        Auth::recordPasswordHistory(
-                            $tokenData['userID'],
-                            $tokenData['passwordHash'],
-                            'user',
-                            'reset'
-                        );
+                        //    (an account that only signs in another way has none yet)
+                        if (($tokenData['passwordHash'] ?? '') !== '') {
+                            Auth::recordPasswordHistory(
+                                $tokenData['userID'],
+                                $tokenData['passwordHash'],
+                                'user',
+                                'reset'
+                            );
+                        }
 
                         // 🔐 Hash new password (Argon2id)
                         $passwordHash = SecurityUtils::hashPassword($password);

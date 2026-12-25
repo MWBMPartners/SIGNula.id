@@ -9,6 +9,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Age rule, part 4 of 9 (#170): parents' approval, no pages yet
+- New `ParentApproval` class (ask, look, approve, decline, "never e-mail me
+  again", new code, redeem and use the code, withdraw, undo, lost link). Nothing
+  calls it yet and the switch stays off, so nothing changes for anybody.
+- Migration 066: two tables (`tblParentApprovals`, `tblParentAddressBlocks`), six
+  e-mail templates and the setting `compliance.age_gate.parent_daily_cap` (200).
+- Only hashes of the links and codes are kept; the parent's address is encrypted.
+  The e-mail queue holds the address, link and code until it is cleared.
+- Limits: 3 e-mails to an address in 7 days, 3 requests a day per browser and 20
+  per network address, a site-wide daily limit that e-mails administrators, 10
+  code tries an hour, at most 6 working approvals per parent. A request lapses
+  after 7 days.
+
+### Fixed: gaps found by the check of the age rule, part 3 (#170)
+- An account that needs a parent now has its apps' sessions and tokens ended; it
+  stays signed in to SIGNula.
+- A late under-age answer (a second browser) can no longer close an account that
+  was already answered.
+- An account with no password is pointed to the public data request form, on the
+  privacy page; the closure e-mail gives that form's address too.
+- The public data request form is now also served at `/legal/data-request` on the
+  main site, where the existing e-mails already pointed.
+- Setting a first password through "forgot password" answered with an error for
+  an account that only signs in another way.
+
 ### Age rule, part 3 of 9 (#170): existing accounts, still switched off
 - With the switch off nothing changes. Do not turn it on yet: parents' approval is
   not built.
