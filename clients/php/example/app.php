@@ -3,6 +3,8 @@
  * A very small app with its OWN accounts, plus "Sign in with SIGNula.id".
  *
  * The rules it shows:
+ *  - before connecting, the person is shown WHICH SIGNula.id it is and presses a
+ *    button: a browser may still be signed in to somebody else's;
  *  - local accounts stay; SIGNula is an extra way in;
  *  - a SIGNula sign-in is matched to a local account by (provider, sub) ONLY,
  *    never by e-mail address;
@@ -32,8 +34,9 @@ function store(callable $change): mixed
     }
     $handle = fopen($config['dataDir'] . '/store.json', 'c+');
     flock($handle, LOCK_EX);
+    chmod($config['dataDir'] . '/store.json', 0600); // it holds ID tokens
     $data = json_decode((string) stream_get_contents($handle), true) ?: [];
-    $data += ['links' => [], 'sessions' => [], 'seen' => []];
+    $data += ['links' => [], 'sessions' => [], 'seen' => [], 'pending' => []];
     $result = $change($data);
     ftruncate($handle, 0);
     rewind($handle);
@@ -55,6 +58,7 @@ function newSession(string $user, ?array $signin = null): string
             'expires'  => time() + SESSION_SECONDS,
             'provider' => $signin['provider'] ?? null,
             'sub'      => $signin['sub'] ?? null,
+            'clientId' => $signin['client_id'] ?? null, // website or phone app
             'sid'      => $signin['sid'] ?? null,
             'idToken'  => $signin['id_token'] ?? null, // for signing out of SIGNula
         ];
@@ -126,7 +130,65 @@ function connectAccount(string $provider, string $sub, string $user): bool
     });
 }
 
-/** A form post must come from this site */
+/** Remove the connection, and end the sign-ins that came through it */
+function disconnectAccount(string $user): void
+{
+    store(static function (array &$data) use ($user): void {
+        $data['links'] = array_filter($data['links'], static fn ($owner) => $owner !== $user);
+        $data['sessions'] = array_filter(
+            $data['sessions'],
+            static fn ($s) => $s['user'] !== $user || $s['provider'] === null
+        );
+    });
+}
+
+function isConnected(string $user): bool
+{
+    return store(static fn (array &$data) => in_array($user, $data['links'], true));
+}
+
+/** Hold a SIGNula sign-in until the person confirms it is the one to connect */
+function holdForConfirmation(string $user, array $signin): void
+{
+    $key = hash('sha256', (string) ($_COOKIE[SESSION_COOKIE] ?? ''));
+    store(static function (array &$data) use ($key, $user, $signin): void {
+        $data['pending'] = array_filter($data['pending'], static fn ($p) => $p['expires'] > time());
+        $data['pending'][$key] = [
+            'ref'     => bin2hex(random_bytes(16)), // so the button confirms what was shown
+            'user'    => $user,
+            'expires' => time() + 600,
+            'signin'  => array_intersect_key($signin, array_flip(
+                ['provider', 'client_id', 'sub', 'sid', 'name', 'email', 'id_token']
+            )),
+        ];
+    });
+}
+
+/** What this browser's session is waiting to confirm, if anything */
+function heldConfirmation(): ?array
+{
+    $key = hash('sha256', (string) ($_COOKIE[SESSION_COOKIE] ?? ''));
+
+    return store(static function (array &$data) use ($key): ?array {
+        $held = $data['pending'][$key] ?? null;
+
+        return $held !== null && $held['expires'] > time() ? $held : null;
+    });
+}
+
+function dropConfirmation(): void
+{
+    $key = hash('sha256', (string) ($_COOKIE[SESSION_COOKIE] ?? ''));
+    store(static function (array &$data) use ($key): void {
+        unset($data['pending'][$key]);
+    });
+}
+
+/**
+ * A form post must come from this site. Browsers send "Origin: null" from a page
+ * whose Referrer-Policy is "no-referrer", which this refuses, so pages with
+ * forms must use "same-origin" (see page()).
+ */
 function requireSameSitePost(): void
 {
     global $config;
@@ -141,12 +203,13 @@ function e(mixed $text): string
     return htmlspecialchars((string) $text, ENT_QUOTES, 'UTF-8');
 }
 
-function page(string $body, int $status = 200): never
+/** @param string $referrer "no-referrer" where the address holds a code (never with a form) */
+function page(string $body, int $status = 200, string $referrer = 'same-origin'): never
 {
     http_response_code($status);
     header('Content-Type: text/html; charset=utf-8');
     header('Cache-Control: no-store');
-    header('Referrer-Policy: no-referrer');
+    header('Referrer-Policy: ' . $referrer);
     header('X-Frame-Options: DENY');
     echo "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"robots\" content=\"noindex\">"
         . "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Example app</title></head><body>"

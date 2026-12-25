@@ -206,7 +206,8 @@ final class SignulaClient
     /**
      * The address that signs the person out of SIGNula (and so of every app).
      * End your own session first. With their ID token, and in the same browser
-     * sign-in, SIGNula does not ask "are you sure".
+     * sign-in, SIGNula does not ask "are you sure" - unless that token expired
+     * more than 30 days ago (SIGNula's default).
      */
     public function signOutUrl(
         #[\SensitiveParameter] ?string $idToken = null,
@@ -226,9 +227,12 @@ final class SignulaClient
     /**
      * Check a logout token SIGNula POSTed to your back-channel address.
      *
-     * Then: if 'sid' is set, end that one session; if not, end every session
-     * that SIGNula started for that 'sub'. Ignore a 'jti' you have already
-     * handled. Answer 200, or 400 if this throws.
+     * Then: if 'sid' is set, end that one session. If not, end every session
+     * that SIGNula started for that 'sub' THROUGH THE CLIENT IN 'clientId', and
+     * no other: your website and phone app share a 'sub', and SIGNula sends one
+     * notice to each. Ending both on the phone's notice would also end a web
+     * sign-in the person chose to keep. Ignore a 'jti' you have already handled.
+     * Answer 200, or 400 if this throws.
      *
      * @return array{provider:string,sub:?string,sid:?string,jti:string,expires:int,clientId:string}
      */
@@ -267,7 +271,7 @@ final class SignulaClient
     {
         // Browsers read "\" as "/" and drop tabs and new lines, so "/\evil" and
         // "/<tab>/evil" would both leave the site.
-        if (!is_string($path) || strlen($path) > 1000 || preg_match('/^\/(?!\/)[^\x00-\x20\x7F\\\\]*$/D', $path) !== 1) {
+        if (!is_string($path) || strlen($path) > 1000 || preg_match('/^\/(?!\/)[^\x00-\x20\x7F\\\\]*$/Du', $path) !== 1) { // u: valid UTF-8 only
             return $fallback;
         }
 
@@ -313,6 +317,7 @@ final class SignulaClient
 
         return [
             'provider'       => $this->config['issuer'],
+            'client_id'      => $clientId, // keep it with the session: see validateLogoutToken()
             'sub'            => $sub,
             'sid'            => self::text($claims['sid'] ?? null),
             // For showing on screen and pre-filling forms. Never for finding an account.
@@ -344,7 +349,9 @@ final class SignulaClient
         if ($kid === null || strlen($kid) > 200) {
             throw new SignulaException('token', 'The token names no key');
         }
-        $key = $this->key($kid);
+        // An ID token only reaches us from SIGNula's own token address, so its
+        // key id can be believed. A logout token can come from anybody.
+        $key = $this->key($kid, $type === 'JWT');
 
         $previous = \Firebase\JWT\JWT::$leeway;
         \Firebase\JWT\JWT::$leeway = self::LEEWAY;
@@ -373,41 +380,103 @@ final class SignulaClient
 
     /**
      * SIGNula's public key with this id. An id we have not seen means SIGNula
-     * may have changed keys, so they are fetched again - but not more than once
-     * a minute, or anybody could make us fetch on every request by sending
-     * made-up ids. A failed or empty answer never replaces the keys we hold.
+     * may have changed keys, so they are fetched again.
+     *
+     * For an id named by a logout token, not more than once a minute, or anybody
+     * could make us fetch on every request by sending made-up ids. For an ID
+     * token ($fromSignula) there is no such wait: nobody else can make those
+     * up, and refusing one would waste the person's one-use code.
+     *
+     * One request fetches at a time, under a file lock. The others wait for it
+     * and then read what it saved. A failed or empty answer never replaces the
+     * keys we hold.
      */
-    private function key(string $kid): \Firebase\JWT\Key
+    private function key(string $kid, bool $fromSignula): \Firebase\JWT\Key
     {
         $file = rtrim($this->config['cacheDir'], '/\\') . DIRECTORY_SEPARATOR
             . 'signula-keys-' . hash('sha256', $this->config['issuer']) . '.json';
-        $cache = json_decode((string) @file_get_contents($file), true);
-        $cache = (is_array($cache) ? $cache : []) + ['keys' => [], 'fetched' => 0, 'tried' => 0];
-        $now = time();
+        $started = microtime(true);
+        $cache = self::load($file);
 
-        $known = isset($cache['keys'][$kid]);
-        if (!($known && $now - $cache['fetched'] < self::KEYS_FRESH)
-            && $now - $cache['tried'] >= ($cache['keys'] === [] ? self::REFETCH_WAIT_EMPTY : self::REFETCH_WAIT)) {
-            $cache['tried'] = $now;
-            $this->save($file, $cache); // before fetching, so parallel requests wait
-            try {
-                [$status, $body] = $this->request($this->config['issuer'] . '/.well-known/jwks.json', null);
-                $keys = $status === 200 ? self::usableKeys(json_decode($body, true)) : [];
-            } catch (SignulaException $e) {
-                $keys = [];
+        if (!isset($cache['keys'][$kid]) || time() - $cache['fetched'] >= self::KEYS_FRESH) {
+            $lock = $this->openLock($file . '.lock');
+            // With a key that is still usable there is no need to wait.
+            $usable = isset($cache['keys'][$kid]) && time() - $cache['fetched'] < self::KEYS_STALE;
+            if (flock($lock, $usable ? LOCK_EX | LOCK_NB : LOCK_EX)) {
+                $cache = $this->refresh($file, $kid, $fromSignula, $started);
             }
-            if ($keys !== []) {
-                $cache['keys'] = $keys;
-                $cache['fetched'] = $now;
-                $this->save($file, $cache);
-            }
+            fclose($lock); // also releases the lock
         }
 
-        if (!isset($cache['keys'][$kid]) || $now - $cache['fetched'] >= self::KEYS_STALE) {
+        if (!isset($cache['keys'][$kid]) || time() - $cache['fetched'] >= self::KEYS_STALE) {
             throw new SignulaException('key', 'No current SIGNula key matches this token');
         }
+        try {
+            return \Firebase\JWT\JWK::parseKey($cache['keys'][$kid], 'RS256');
+        } catch (\Throwable $e) {
+            throw new SignulaException('key', 'SIGNula\'s key could not be read');
+        }
+    }
 
-        return \Firebase\JWT\JWK::parseKey($cache['keys'][$kid], 'RS256');
+    /** Fetch the keys if that is due. Only call while holding the lock. */
+    private function refresh(string $file, string $kid, bool $fromSignula, float $started): array
+    {
+        $cache = self::load($file); // somebody may have fetched while we waited
+        $known = isset($cache['keys'][$kid]);
+        $now = time();
+        if (($known && $now - $cache['fetched'] < self::KEYS_FRESH) || $cache['tried'] >= $started) {
+            return $cache; // nothing to do, or a fetch was made after we began
+        }
+        $wait = $cache['keys'] === [] ? self::REFETCH_WAIT_EMPTY : self::REFETCH_WAIT;
+        if (!($fromSignula && !$known) && $now - $cache['tried'] < $wait) {
+            return $cache;
+        }
+
+        $cache['tried'] = microtime(true);
+        $this->save($file, $cache);
+        try {
+            [$status, $body] = $this->request($this->config['issuer'] . '/.well-known/jwks.json', null);
+            $keys = $status === 200 ? self::usableKeys(json_decode($body, true)) : [];
+        } catch (SignulaException $e) {
+            $keys = [];
+        }
+        if ($keys !== []) {
+            $cache['keys'] = $keys;
+            $cache['fetched'] = $now;
+            $this->save($file, $cache);
+        }
+
+        return $cache;
+    }
+
+    /** The saved keys. A missing or damaged file reads as "none". */
+    private static function load(string $file): array
+    {
+        $data = json_decode((string) @file_get_contents($file), true);
+        $data = is_array($data) ? $data : [];
+        $keys = is_array($data['keys'] ?? null) ? array_values($data['keys']) : [];
+
+        return [
+            'keys'    => self::usableKeys(['keys' => $keys]),
+            'fetched' => is_int($data['fetched'] ?? null) ? $data['fetched'] : 0,
+            'tried'   => is_int($data['tried'] ?? null) || is_float($data['tried'] ?? null) ? $data['tried'] : 0,
+        ];
+    }
+
+    /** @return resource */
+    private function openLock(string $file)
+    {
+        $directory = dirname($file);
+        if (!is_dir($directory)) {
+            @mkdir($directory, 0700, true);
+        }
+        $handle = @fopen($file, 'c');
+        if ($handle === false) {
+            throw new SignulaException('config', 'cacheDir is not writable');
+        }
+        @chmod($file, 0600);
+
+        return $handle;
     }
 
     /** Public RSA signing keys only, by key id */
@@ -427,13 +496,11 @@ final class SignulaClient
 
     private function save(string $file, array $cache): void
     {
-        $directory = dirname($file);
-        if (!is_dir($directory)) {
-            @mkdir($directory, 0700, true);
-        }
         // Written aside and renamed, so a reader never sees half a file.
+        // The folder is made by openLock(), which always runs first.
         $temporary = $file . '.' . bin2hex(random_bytes(6));
-        if (@file_put_contents($temporary, json_encode($cache)) === false || !@rename($temporary, $file)) {
+        if (@file_put_contents($temporary, json_encode($cache)) === false
+            || !@chmod($temporary, 0600) || !@rename($temporary, $file)) {
             @unlink($temporary);
             throw new SignulaException('config', 'cacheDir is not writable');
         }
@@ -486,7 +553,11 @@ final class SignulaClient
             $_SESSION['signula_tx'] = $tx;
             return;
         }
-        $payload = self::b64((string) json_encode($tx));
+        $json = json_encode($tx);
+        if ($json === false) { // e.g. a context cut in the middle of a character
+            throw new SignulaException('bad_request', 'The context must be valid UTF-8 text');
+        }
+        $payload = self::b64($json);
         $this->cookie($payload . '.' . $this->mac($payload), $tx['e']);
     }
 

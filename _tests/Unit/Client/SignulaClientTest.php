@@ -175,6 +175,16 @@ final class SignulaClientTest extends TestCase
         $this->assertSame(self::b64(hash('sha256', $tx['v'], true)), $query['code_challenge']);
     }
 
+    public function testEveryAttemptHasItsOwnStateNonceAndVerifier(): void
+    {
+        $client = $this->client();
+        $first = $this->start($client);
+        $second = $this->start($client);
+        foreach (['state', 'nonce', 'code_challenge'] as $name) {
+            $this->assertNotSame($first[$name], $second[$name], $name);
+        }
+    }
+
     public function testReturnExchangesTheCodeAndNamesThePerson(): void
     {
         $client = $this->client();
@@ -185,6 +195,7 @@ final class SignulaClientTest extends TestCase
             [self::ISSUER, 'person-1', 'sid-1', '/songs', 'note', true],
             [$result['provider'], $result['sub'], $result['sid'], $result['returnTo'], $result['context'], $result['email_verified']]
         );
+        $this->assertSame('web-app', $result['client_id']);
         [$url, $fields] = $this->calls[0];
         $this->assertSame(self::ISSUER . '/oauth/token', $url);
         $this->assertSame('s3cret', $fields['client_secret']);
@@ -340,7 +351,7 @@ final class SignulaClientTest extends TestCase
     public static function paths(): array
     {
         return [
-            ['/', '/'], ['/a?b=1#c', '/a?b=1#c'], ['//evil.example', '/'], ['https://evil.example', '/'],
+            ['/', '/'], ['/a?b=1#c', '/a?b=1#c'], ["/\xff", '/'], ["/caf\u{e9}", "/caf\u{e9}"], ['//evil.example', '/'], ['https://evil.example', '/'],
             ['/\\evil.example', '/'], ["/\t/evil.example", '/'], ["/a\r\nX: y", '/'], ['evil', '/'], ['', '/'],
             [null, '/'], [['/a'], '/'], ["/a\n", '/'],
         ];
@@ -398,18 +409,113 @@ final class SignulaClientTest extends TestCase
         $this->assertSame(1, $this->keyCalls());
     }
 
-    public function testAnUnknownKeyIdRefetchesButNotAgainStraightAway(): void
+    /** A logout token, which anybody could send us, naming key $kid */
+    private function notice(string $kid = 'one'): array
     {
-        $this->signIn($this->client());
+        return $this->client()->validateLogoutToken($this->token($this->logoutClaims(), 'logout+jwt', $kid));
+    }
+
+    public function testAnUnknownKeyIdInALogoutTokenRefetchesButNotAgainStraightAway(): void
+    {
+        $this->notice();
         $this->jwks = [self::$keys['two'][1]];
         $this->ageCache(61, 100);
-        $this->assertSame('person-1', $this->signIn($this->client(), 'two'));
+        $this->assertSame('person-1', $this->notice('two')['sub']);
         $this->assertSame(2, $this->keyCalls());
         // Made-up ids must not make us fetch again within a minute
         for ($i = 0; $i < 3; $i++) {
-            $this->assertRefused('key', fn () => $this->signIn($this->client(), 'one'));
+            $this->assertRefused('key', fn () => $this->notice('one'));
         }
         $this->assertSame(2, $this->keyCalls());
+    }
+
+    public function testASignInRightAfterAKeyChangeIsNotRefused(): void
+    {
+        $this->notice(); // fetched just now
+        $this->jwks = [self::$keys['two'][1]];
+        $this->assertSame('person-1', $this->signIn($this->client(), 'two'));
+        $this->assertSame(2, $this->keyCalls());
+    }
+
+    public static function parallelRequests(): array
+    {
+        return ['sign-ins' => ['signin'], 'logout tokens' => ['logout']];
+    }
+
+    /** Two processes, no keys saved yet, and SIGNula slow to give them */
+    #[DataProvider('parallelRequests')]
+    public function testARequestArrivingDuringAKeyFetchWaitsForIt(string $mode): void
+    {
+        mkdir($this->cache, 0700);
+        $claims = $mode === 'logout' ? $this->logoutClaims() : ['aud' => 'phone-app', 'nonce' => str_repeat('n', 22)];
+        file_put_contents($this->cache . '/input', json_encode([
+            'jwks'  => ['keys' => $this->jwks],
+            'token' => $this->token($claims, $mode === 'logout' ? 'logout+jwt' : 'JWT'),
+        ]));
+        file_put_contents($this->cache . '/child.php', <<<'PHP'
+            <?php
+            [, $library, $folder, $mode] = $argv;
+            require $library;
+            $input = json_decode(file_get_contents($folder . '/input'), true);
+            $client = new SignulaClient([
+                'issuer' => 'https://id.example', 'clientId' => 'web-app', 'redirectUri' => 'https://app.example/cb',
+                'cookieSecret' => str_repeat('k', 32), 'cacheDir' => $folder, 'appClientId' => 'phone-app',
+                'appRedirectUris' => ['a.b:/c'],
+                'transport' => static function (string $url) use ($input, $folder): array {
+                    if (!str_ends_with($url, '/jwks.json')) {
+                        return [200, json_encode(['id_token' => $input['token']])];
+                    }
+                    file_put_contents($folder . '/fetches', "x", FILE_APPEND);
+                    usleep(1500000);
+                    return [200, json_encode($input['jwks'])];
+                },
+            ]);
+            try {
+                $mode === 'logout' ? $client->validateLogoutToken($input['token'])
+                    : $client->exchangeAppCode('c', str_repeat('v', 43), str_repeat('n', 22));
+                echo 'ok';
+            } catch (SignulaException $e) {
+                echo $e->errorCode;
+            }
+            PHP);
+        $run = function () use ($mode) {
+            $process = proc_open([PHP_BINARY, $this->cache . '/child.php',
+                PROJECT_ROOT . '/clients/php/SignulaClient.php', $this->cache, $mode], [1 => ['pipe', 'w']], $pipes);
+            return [$process, $pipes[1]];
+        };
+        $first = $run();
+        for ($i = 0; $i < 500 && !is_file($this->cache . '/fetches'); $i++) {
+            usleep(10000); // until the first is inside its fetch
+        }
+        $second = $run();
+        foreach ([$first, $second] as [$process, $pipe]) {
+            $this->assertSame('ok', stream_get_contents($pipe));
+            proc_close($process);
+        }
+        $this->assertSame('x', file_get_contents($this->cache . '/fetches'), 'fetched once');
+    }
+
+    public function testADamagedKeyFileIsFetchedAgain(): void
+    {
+        $this->signIn($this->client());
+        foreach (['{"keys":"x","fetched":"y","tried":[]}', '{"keys":{"one":5},"fetched":9999999999}', 'rubbish'] as $damage) {
+            file_put_contents($this->cacheFile(), $damage);
+            $this->assertSame('person-1', $this->signIn($this->client()), $damage);
+        }
+    }
+
+    public function testKeyFilesAreReadableOnlyByTheirOwner(): void
+    {
+        $previous = umask(0002);
+        try {
+            $this->signIn($this->client());
+        } finally {
+            umask($previous);
+        }
+        clearstatcache();
+        foreach (glob($this->cache . '/*') as $file) {
+            $this->assertSame(0600, fileperms($file) & 0777, basename($file));
+        }
     }
 
     public function testAnEmptyOrFailedKeyListIsNeverKept(): void
@@ -426,12 +532,12 @@ final class SignulaClientTest extends TestCase
     public function testNoKeysAtAllIsRetriedAfterAShortWait(): void
     {
         $this->jwksReply = [200, '{"keys":[]}'];
-        $this->assertRefused('key', fn () => $this->signIn($this->client()));
-        $this->assertRefused('key', fn () => $this->signIn($this->client()));
+        $this->assertRefused('key', fn () => $this->notice());
+        $this->assertRefused('key', fn () => $this->notice());
         $this->assertSame(1, $this->keyCalls());
         $this->jwksReply = null;
         $this->ageCache(6, 100);
-        $this->assertSame('person-1', $this->signIn($this->client()));
+        $this->assertSame('person-1', $this->notice()['sub']);
     }
 
     public function testKeysADayOldAreNotUsed(): void

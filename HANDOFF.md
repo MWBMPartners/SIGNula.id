@@ -24,12 +24,15 @@ None.
 ## Just landed: client library and guide (on `claude/alpha-wip`, not yet in `alpha`)
 - `clients/php/` (library, copy of the JWT files, example app, README), `_docs/IHYMNS_INTEGRATION.md`;
   the old public iHymns example is removed; `docs/oidc-native.php` samples check `state`.
-- Checked on PHP 8.3 + MySQL 8: 78 unit tests; `_tests/e2e/client_library_e2e.py` 45 of 45 against a
-  real local SIGNula over TLS. Deliberately removed checks were caught, except the library's own
-  `alg` test, which the pinned RS256 key also covers. **Not** tried: PHP 8.1, Apache/DreamHost, a
-  phone (the Swift and Kotlin are not compiled). No independent review yet.
-- Found, not fixed: `docs/oidc-web.php`'s back-end exchange sample accepts GET or a form post with no
-  CSRF check and sets a sign-in cookie, so another site could sign a visitor in as itself.
+- An independent check found faults in the example app, one small one in the library and four in the
+  older public guides; all are fixed in the next commit (see `CHANGELOG.md`). That fix is **not yet
+  re-checked** by anybody else.
+- Checked on PHP 8.3 + MariaDB: 86 client unit tests; `_tests/e2e/client_library_e2e.py` 63 of 63
+  against a real local SIGNula over TLS, including one Chromium run (needs Node + Playwright). The
+  new tests were seen to fail with each fix removed. **Not** tried: PHP 8.1, Apache/DreamHost,
+  Firefox, Safari, a phone (the Swift and Kotlin are not compiled). The changed public guide samples
+  were not run.
+- Still open: CI does not run PHPUnit.
 
 ## Earlier: ready for the first app (PR #182, in `alpha`, checked by a separate agent)
 - "Same app as..." on Admin → Our own apps gives a web and a phone client one user ID. Set it when

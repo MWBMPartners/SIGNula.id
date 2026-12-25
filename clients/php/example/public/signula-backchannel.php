@@ -28,7 +28,9 @@ store(static function (array &$data) use ($notice): void {
         }
         $ends = $notice['sid'] !== null
             ? $session['sid'] === $notice['sid'] && ($notice['sub'] === null || $session['sub'] === $notice['sub'])
-            : $session['sub'] === $notice['sub'];
+            // No "sid": everything of theirs through THAT client only. The
+            // website and the phone app each get a notice of their own.
+            : $session['sub'] === $notice['sub'] && $session['clientId'] === $notice['clientId'];
 
         return !$ends;
     });

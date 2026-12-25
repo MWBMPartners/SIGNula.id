@@ -1,16 +1,19 @@
 # SIGNula client for PHP apps
 
 Adds "Sign in with SIGNula.id" to a PHP app. Built for our own apps (first one:
-iHymns), usable by any app. No Composer and no command line; needs PHP 8.1 or
-newer with `curl` and `openssl`. The full guide, including phone apps, is in
+iHymns), usable by any app. No Composer and no command line; needs `curl`,
+`openssl` and PHP **8.1.28, 8.2.18, 8.3.6 or newer** (any 8.4). Older releases
+let another subdomain forge the `__Host-` cookie that this relies on
+(CVE-2024-2756). Some Linux distributions fix this without changing the version
+number; check with yours. The full guide, including phone apps, is in
 [`_docs/IHYMNS_INTEGRATION.md`](../../_docs/IHYMNS_INTEGRATION.md).
 
 ## What to copy
 
 `SignulaClient.php` and the `jwt/` folder, together, to a folder **outside** your
 web root. `jwt/` is a copy of `firebase/php-jwt` as SIGNula itself uses it (see
-`jwt/VERSION`); a test fails if the two copies differ. When SIGNula updates it,
-copy the folder again. If your app already loads that library, yours is used.
+`jwt/VERSION`); a unit test fails if the two copies differ (it is not run
+automatically, so run it). When SIGNula updates it, copy the folder again. If your app already loads that library, yours is used.
 
 ## Set up
 
@@ -48,7 +51,7 @@ sign-in, so it must not be shared with other users of the server.
 Everything throws `SignulaException`; its `errorCode` and message are safe to log.
 Never log `$_GET` on your callback, or any token.
 
-`$who` has `provider`, `sub`, `sid`, `email`, `email_verified`, `name`,
+`$who` has `provider`, `client_id`, `sub`, `sid`, `email`, `email_verified`, `name`,
 `id_token`, `access_token`, `refresh_token`, and (website only) `returnTo` and
 `context`.
 
@@ -61,7 +64,12 @@ Never log `$_GET` on your callback, or any token.
 3. Connect an existing account only when somebody signed in to it asks, and
    proves it is them again (their password, or however they normally sign in).
    Put their user id in `startSignIn()`'s second argument and check it on return.
-4. Keep `sub` and `sid` with each session you start, so a logout token can end it.
+   Then **show which SIGNula.id came back (name, e-mail) and connect only when
+   they press a button**: a website of ours gets no SIGNula screen, so it may be
+   whoever was still signed in on that browser.
+4. Keep `sub`, `sid` and `client_id` with each session you start. A logout token
+   with a `sid` ends that session; without one, end that `sub`'s sessions of the
+   token's `clientId` only.
 5. SIGNula does not prove anybody's age. Keep your own age checks.
 
 The "remembered attempt" is a short-lived `__Host-` cookie (HttpOnly, Secure,
@@ -70,10 +78,14 @@ the last one finishes. Use `'storage' => 'session'` to keep it in `$_SESSION`
 instead; the session cookie must then be Lax, not Strict, or the browser leaves
 it behind on the way back from SIGNula.
 
+Pages with forms must not be sent with `Referrer-Policy: no-referrer` if your
+check of where a form came from reads the `Origin` header: browsers then send
+`Origin: null`. Use `same-origin` there, and `no-referrer` only on the callback.
+
 ## Example app
 
 `example/` is a very small app with local accounts, both kinds of sign-in,
-connecting an account, sign-out and back-channel logout. Point a web server at
+connecting and disconnecting an account, sign-out and back-channel logout. Point a web server at
 `example/public/`, copy `config.sample.php` to `config.php` and fill it in. It is
 for reading and trying: it keeps everything in one JSON file and does not limit
 password guesses.

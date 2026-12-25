@@ -260,11 +260,15 @@ let verified = try JWT&lt;IDTokenClaims&gt;.verify(
     using: key
 )
 
-// 3. Check the essential claims
-assert(verified.iss == "https://signula.id",      "bad issuer")
-assert(verified.aud == clientId,                  "bad audience")
-assert(verified.nonce == expectedNonce,          "bad nonce — replay attack?")
-assert(verified.exp &gt; Date(),                     "token expired")
+// 3. Check the essential claims. Not assert(): Swift removes it from
+//    release builds, so nothing would be checked.
+guard verified.iss == "https://signula.id",
+      verified.aud == clientId,
+      verified.nonce == expectedNonce,
+      verified.exp &gt; Date()
+else {
+    throw SignInError.invalidIdToken
+}
 
 // 4. Use the user ID (together with the issuer; never match on e-mail)
 let userId = verified.sub  // stable, pairwise ID for this app

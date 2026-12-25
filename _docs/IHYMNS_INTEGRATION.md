@@ -1,6 +1,7 @@
 # Adding "Sign in with SIGNula.id" to our own apps (iHymns first)
 
 The first app is iHymns; the same steps fit any app with a server of its own.
+The server needs PHP 8.1.28, 8.2.18, 8.3.6 or newer (see the library's README).
 The PHP code is in [`clients/php/`](../clients/php/README.md). Do the website
 first, then Apple, then Android: the phone apps use the website's server.
 
@@ -34,6 +35,9 @@ first, then Apple, then Android: the phone apps use the website's server.
 
 - Register the website **first**. The paths are examples; return addresses must
   match exactly, so add one for each host you really use (live, beta, alpha).
+- There is only **one** back-channel address per app registration. If live, beta
+  and alpha use the same client, that one server must be able to end sign-ins
+  made on all of them (a shared database), or register a client for each.
 - One public client covers Apple and Android. A reverse-domain scheme (with a
   dot) is required.
 - The website sees no consent screen. A phone app always shows one tap,
@@ -58,7 +62,7 @@ CREATE TABLE IF NOT EXISTS tblUserSignula (
 ```
 
 On `tblApiTokens` add `SignulaSubject VARCHAR(64) NULL`, `SignulaSid VARCHAR(64)
-NULL` and `SignulaIdToken TEXT NULL`, so a sign-in that SIGNula started can be
+NULL`, `SignulaClientId VARCHAR(100) NULL` and `SignulaIdToken TEXT NULL`, so a sign-in that SIGNula started can be
 ended by SIGNula. Keep used logout token ids (`jti`) until they expire.
 
 An account that is anonymised rather than deleted must have its rows in
@@ -72,14 +76,17 @@ An account that is anonymised rather than deleted must have its rows in
    signature (RS256), issuer, audience, nonce and expiry.
 3. Look up `(provider, sub)`. Found, and the account is active: sign them in
    exactly as `auth_login` does (a row in `tblApiTokens`, the `ihymns_auth`
-   cookie), storing `sub`, `sid` and the ID token with the row.
+   cookie), storing `sub`, `sid`, `client_id` and the ID token with the row.
 4. Not found: say so. Offer "sign in to your iHymns account, then connect it",
    or create a **new** account. Never attach the sign-in to an existing account,
    even one with the same e-mail address.
 
 The start page and callback must be on the same host (the attempt is kept in a
-cookie for that host only). Send `Referrer-Policy: no-referrer` and do not log
-the callback's query string.
+cookie for that host only). On the **callback**, send
+`Referrer-Policy: no-referrer`, and do not log its query string. Do not put that
+header on pages with forms if your CSRF check reads `Origin`: browsers then send
+`Origin: null` and every post is refused. Use `same-origin` there. Try your forms
+in a real browser.
 
 Think about staff accounts: SIGNula does not say how the person signed in there,
 so anything extra you ask of an administrator you must still ask.
@@ -92,20 +99,34 @@ From account settings, signed in:
    one, a fresh e-mailed code or Sign in with Apple. Check your CSRF protection.
 2. `startSignIn('/settings', 'link:' . $userId)`.
 3. In the callback, when `context` starts with `link:`, require that the same
-   user is **still** signed in. Refuse if `(provider, sub)` belongs to another
-   account.
+   user is **still** signed in. **Do not connect yet.** Keep the result on your
+   server for a few minutes and redirect to a page of yours.
+4. That page shows "Connect SIGNula.id *name, e-mail* to this account?" and
+   connects only on a press (a CSRF-checked post). This step is required: our own
+   websites get no SIGNula screen, so on a shared computer the answer can be
+   somebody else who is still signed in to SIGNula, and they could then open
+   this account. Offer "that is not me", which sends them to
+   `signOutUrl($idToken)`.
+5. Refuse if `(provider, sub)` belongs to another account.
 
 Offer "disconnect" too, but never leave an account with no way to sign in.
-(`example/public/signula-link.php` and `signula-callback.php` show all of this.)
+(`example/public/signula-link.php`, `signula-callback.php` and
+`signula-confirm.php` show all of this.)
 
 ### Signing out
 
 - **Sign out of iHymns:** delete your token and cookie. SIGNula stays signed in.
 - **Also sign out of SIGNula** (their choice; it signs them out of every
-  connected app): after that, redirect to `signOutUrl($idToken)`.
+  connected app): after that, redirect to `signOutUrl($idToken)`. SIGNula asks
+  "are you sure?" only in a few cases, for example when the ID token expired more
+  than 30 days ago.
 - **Back-channel:** SIGNula POSTs `logout_token` to your address. Call
   `validateLogoutToken()`; with a `sid`, end that sign-in; without, end every
-  sign-in SIGNula started for that `sub`. Ignore a repeated `jti`. Answer `200`,
+  sign-in SIGNula started for that `sub` **through the client named in the
+  token's `clientId`**, and no other. The website and phone apps share a `sub`
+  and each gets its own notice; ending everything on the phone's notice would
+  also end the web sign-in a person kept with "sign out everywhere else" or a
+  password change. Ignore a repeated `jti`. Answer `200`,
   or `400` if it throws. This request has no cookie and no
   `X-Requested-With` header, so it must not go through a check that needs them.
   Password sign-ins are yours and stay.

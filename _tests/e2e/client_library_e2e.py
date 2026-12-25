@@ -10,7 +10,9 @@ Needs, all on a throwaway machine:
   * 93.184.216.34 on the loopback interface (a public-looking address, so the
     real address checks run), with  93.184.216.34 rp.test.example  and
     127.0.0.1 id.test.example internal.test.example  in /etc/hosts;
-  * Python "requests".
+  * Python "requests";
+  * Node with Playwright and its Chromium, for the real-browser test (NODE_PATH
+    is found with "npm root -g"; SKIP_BROWSER=1 leaves that test out).
 It starts both PHP servers itself (ports 8199 and 8200), with TLS in front of
 them, and stops them. It adds users and apps to the database. Never run it on a
 live copy.
@@ -196,9 +198,32 @@ def api(path, body, token=None, **kw):
 def me(token):
     return browser().get(APP + '/app-me.php', headers={'Authorization': 'Bearer ' + token})
 
+def deliver():
+    # From the command line, delivery is left to the cron job
+    subprocess.run(['php', '-d', 'curl.cainfo=' + CERT, WEB + '/public_html/cron/logout-delivery.php'], check=True, capture_output=True)
+
 def claims(token):
     seg = token.split('.')[1]
     return json.loads(base64.urlsafe_b64decode(seg + '=' * (-len(seg) % 4)))
+
+def confirm_page(s, back):
+    """Follow SIGNula's reply when connecting: (the reply, the confirmation page)"""
+    r = get(s, back)
+    if r.headers.get('Location') != '/signula-confirm.php':
+        return r, ''
+    return r, get(s, '/signula-confirm.php').text
+
+def confirm(s, page, decision='connect', origin=APP, ref=None):
+    form = Forms(page).forms[0]
+    return post(s, '/signula-confirm.php', dict(ref=ref or form['ref'], decision=decision), origin=origin)
+
+def browser_with(other):
+    """A second browser signed in to SIGNula the same way, with no app cookie"""
+    s = browser()
+    for c in other.cookies:
+        if not c.name.startswith('__Host-'):
+            s.cookies.set_cookie(c)
+    return s
 
 def store():
     with open(os.path.join(work, 'data', 'store.json')) as f:
@@ -209,14 +234,14 @@ def main():
     global PHONE
     router = os.path.join(work, 'router.php')
     open(router, 'w').write(ROUTER)
-    ALICE, BOB, ADMIN = (f'{n}{RUN}@example.test' for n in ('alice', 'bob', 'admin'))
+    ALICE, BOB, ADMIN, CAROL = (f'{n}{RUN}@example.test' for n in ('alice', 'bob', 'admin', 'carol'))
 
     setup = json.loads(php("""
     foreach (['oidc.enabled'=>'1','oidc.issuer'=>$argv[1],'jwt.issuer'=>$argv[1],'url.base'=>$argv[1],'site.url'=>$argv[1]] as $k=>$v)
       Database::query("INSERT INTO tblSettings (settingKey, settingValue, settingType, isSensitive, settingCategory) VALUES (?, ?, 'string', 0, 'oidc') ON DUPLICATE KEY UPDATE settingValue=VALUES(settingValue)", [$k,$v], 'ss');
     Database::query("DELETE FROM tblRateLimits");
     try { KeyManager::getActiveKey(); } catch (RuntimeException $e) { KeyManager::generateKey(true); }
-    foreach ([$argv[2], $argv[3], $argv[4]] as $i => $email) {
+    foreach ([$argv[2], $argv[3], $argv[4], $argv[9]] as $i => $email) {
       Auth::register($email, strstr($email, '@', true), $argv[5], ['firstName'=>'T','lastName'=>'User']);
       Database::query("UPDATE tblUsers SET emailVerified=1, accountStatus='active', isSuperAdmin=? WHERE email=?", [$i === 2 ? 1 : 0, $email], 'is');
     }
@@ -228,14 +253,14 @@ def main():
                OAuthClientManager::setLogoutSettings($phone['clientID'], $argv[6] . '/signula-backchannel.php', ['app.example.signin:/signed-out'])];
     echo json_encode([$web['clientIdentifier'], $web['clientSecret'], $phone['clientIdentifier'], $errors,
         password_hash($argv[8], PASSWORD_BCRYPT)]);
-    """, ID, ALICE, BOB, ADMIN, PASSWORD, APP, APP_CB, LOCAL_PASSWORD))
+    """, ID, ALICE, BOB, ADMIN, PASSWORD, APP, APP_CB, LOCAL_PASSWORD, CAROL))
     web_id, web_secret, PHONE, errors, local_hash = setup
     assert errors == [None, None], errors
 
     # The local account for bob is called by bob's SIGNula e-mail address, so an
     # app that matched on e-mail would be caught.
     config = dict(baseUrl=APP, dataDir=os.path.join(work, 'data'), library=LIB,
-                  users={'demo': local_hash, BOB: local_hash},
+                  users={'demo': local_hash, BOB: local_hash, 'chrome': local_hash},
                   signula=dict(issuer=ID, clientId=web_id, clientSecret=web_secret,
                                redirectUri=APP + '/signula-callback.php', postLogoutRedirectUri=APP + '/index.php',
                                cookieSecret=secrets.token_hex(32), cacheDir=os.path.join(work, 'keys'),
@@ -270,12 +295,36 @@ def main():
     check('a connect form posted from another site is refused', r.status_code == 403, r.status_code)
     r = post(s, '/signula-link.php', dict(password='wrong'))
     check('connecting with a wrong password does not go to SIGNula', r.status_code == 401 and 'Location' not in r.headers)
-    r = post(s, '/signula-link.php', dict(password=LOCAL_PASSWORD))
-    back, _ = at_signula(s, r.headers['Location'])
-    r = get(s, back)
-    check('connect: password, SIGNula, back, connected', r.status_code == 303 and 'with SIGNula.id' in page_of(s), r.text[-400:])
+    check('a login form posted from another site is refused',
+          post(browser(), '/login.php', dict(user='demo', password=LOCAL_PASSWORD), origin='https://evil.example').status_code == 403)
+    r = post(s, '/logout.php', {}, origin='https://evil.example')
+    check('a sign-out form posted from another site is refused', r.status_code == 403 and 'Signed in as demo' in page_of(s), r.status_code)
 
-    out = dict(s.cookies)
+    def ask():
+        back, _ = at_signula(s, post(s, '/signula-link.php', dict(password=LOCAL_PASSWORD)).headers['Location'])
+        return confirm_page(s, back)[1]
+    shown = ask()
+    check('connecting first shows which SIGNula.id and which account, and connects nothing',
+          ALICE in shown and '>demo<' in shown and not store()['links'] and 'your password' in page_of(s), shown[-500:])
+    check('a confirmation posted from another site is refused',
+          confirm(s, shown, origin='https://evil.example').status_code == 403 and not store()['links'])
+    check('a confirmation for something not on the screen is refused',
+          confirm(s, shown, ref='0' * 32).status_code == 409 and not store()['links'])
+    r = confirm(s, shown, 'cancel')
+    check('Cancel connects nothing, and the button cannot be used afterwards',
+          r.headers['Location'] == '/' and confirm(s, shown).headers['Location'] == '/' and not store()['links'])
+    shown = ask()
+    r = confirm(s, shown, 'other')
+    check('"That is not me" connects nothing and signs that person out of SIGNula',
+          r.headers['Location'].startswith(ID + '/oauth/logout?') and not store()['links'], r.headers.get('Location'))
+    get(s, r.headers['Location'])
+    check('...without asking', 'You are signed in as' not in get(s, ID + '/oauth/logout').text)
+    s.cookies.update(signula_login(ALICE).cookies)
+    r = confirm(s, ask())
+    check('connect: password, SIGNula, confirm, connected', r.status_code == 303 and 'Signed in with SIGNula.id' in page_of(s), r.text[-400:])
+    check('the file holding ID tokens is readable only by its owner',
+          os.stat(os.path.join(work, 'data', 'store.json')).st_mode & 0o777 == 0o600)
+
     r = post(s, '/logout.php', {})
     check('signing out of the app only leaves SIGNula signed in',
           r.headers['Location'] == '/' and 'Signed in as' not in page_of(s) and 'You are signed in as' in get(s, ID + '/oauth/logout').text)
@@ -300,7 +349,8 @@ def main():
     second = signula_login(ALICE)
     post(second, '/login.php', dict(user=BOB, password=LOCAL_PASSWORD))
     back, _ = at_signula(second, post(second, '/signula-link.php', dict(password=LOCAL_PASSWORD)).headers['Location'])
-    check('a SIGNula account already connected elsewhere is refused', get(second, back).status_code == 409)
+    r = confirm(second, confirm_page(second, back)[1])
+    check('a SIGNula account already connected elsewhere is refused', r.status_code == 409, r.status_code)
 
     # A connect started by one local user is not finished for another
     swap = signula_login(BOB)
@@ -310,6 +360,18 @@ def main():
     check('a connect is not finished for a different local user', get(swap, back).status_code == 403
           and not any('bob' in v for v in store()['links'].values() if v == 'demo'))
     check('only alice is connected, to demo', list(store()['links'].values()) == ['demo'], store()['links'])
+
+    # ----------------------------------------------------------- disconnecting
+    r = post(s, '/signula-link.php', dict(password='wrong', disconnect='1'))
+    check('disconnecting needs the password', r.status_code == 401 and list(store()['links'].values()) == ['demo'])
+    r = post(s, '/signula-link.php', dict(password=LOCAL_PASSWORD, disconnect='1'))
+    check('disconnect: the link and its sign-ins go, the person stays signed in locally',
+          not store()['links'] and 'your password' in page_of(s)
+          and not any(x['user'] == 'demo' and x['provider'] for x in store()['sessions'].values()), store()['links'])
+    check('...and SIGNula no longer opens the account', web_signin(browser_with(s))[0].status_code == 403)
+    back, _ = at_signula(s, post(s, '/signula-link.php', dict(password=LOCAL_PASSWORD)).headers['Location'])
+    confirm(s, confirm_page(s, back)[1])
+    web_signin(s)
 
     # ------------------------------------------------------------- phone app
     phone = signula_login(ALICE)
@@ -338,6 +400,8 @@ def main():
     sent, _ = phone_authorize(bobs)
     r = api('/signula-app.php', dict(sent, password='wrong'), token=local)
     check('phone app: connecting with a wrong password is refused', r.status_code == 401, r.text)
+    r = api('/signula-app.php', dict(sent, password=LOCAL_PASSWORD))
+    check('phone app: a connect that lost its Authorization header is not treated as a sign-in', r.status_code == 401, r.text)
     r = api('/signula-app.php', dict(sent, password=LOCAL_PASSWORD), token=local)
     check('phone app: connecting with the password works (the code was still unused)', r.status_code == 200, r.text)
     bob_token = r.json().get('token', '')
@@ -345,7 +409,7 @@ def main():
     # ------------------------------------------------- signing out everywhere
     password_only = browser()
     post(password_only, '/login.php', dict(user='demo', password=LOCAL_PASSWORD))
-    check('phone and web signed in', me(token).status_code == 200 and 'with SIGNula.id' in page_of(s))
+    check('phone and web signed in', me(token).status_code == 200 and 'Signed in with SIGNula.id' in page_of(s))
     r = post(s, '/logout.php', dict(everywhere='1'))
     out_url = r.headers['Location']
     r = get(s, out_url)
@@ -370,18 +434,51 @@ def main():
     # A sign-out with no session id (password reset and the like): all of that person's
     web2 = signula_login(ALICE)
     web_signin(web2)
-    check('signed in again', 'with SIGNula.id' in page_of(web2))
+    check('signed in again', 'Signed in with SIGNula.id' in page_of(web2))
     php("LogoutService::everythingEnded((int) Database::fetchOne('SELECT userID FROM tblUsers WHERE email=?', [$argv[1]], 's')['userID'], 'test'); echo 'ok';", ALICE)
-    # From the command line, delivery is left to the cron job
-    subprocess.run(['php', '-d', 'curl.cainfo=' + CERT, WEB + '/public_html/cron/logout-delivery.php'], check=True, capture_output=True)
+    deliver()
     check('"end everything" reaches the app', 'Signed in as' not in page_of(web2), page_of(web2))
     check('...but not the password session or the other person',
           'Signed in as demo' in page_of(password_only) and me(bob_token).status_code == 200 and me(local).status_code == 200)
+
+    # "Sign out everywhere else" / password change: the web sign-in is kept
+    kept = signula_login(ALICE)
+    web_signin(kept)
+    sent, _ = phone_authorize(signula_login(ALICE))
+    other_phone = api('/signula-app.php', sent).json()['token']
+    web_sid = next(x['sid'] for x in reversed(list(store()['sessions'].values())) if x['user'] == 'demo' and x['clientId'] == web_id)
+    time.sleep(2)
+    php("""$row = Database::fetchOne('SELECT userID, userSessionID FROM tblOAuthSessions WHERE sid=?', [$argv[1]], 's');
+           LogoutService::everythingEnded((int) $row['userID'], 'test', (int) $row['userSessionID']); echo 'ok';""", web_sid)
+    deliver()
+    check('"everywhere else" ends the phone sign-in', me(other_phone).status_code == 401, me(other_phone).text)
+    check('...and not the web sign-in the person kept', 'Signed in with SIGNula.id' in page_of(kept), page_of(kept))
+
+    # The same logout token a second time does nothing
+    web_signin(kept)
+    sub_ = next(x['sub'] for x in store()['sessions'].values() if x['user'] == 'demo' and x['clientId'] == web_id)
+    logout = php("echo LogoutService::logoutToken($argv[1], $argv[2], null);", web_id, sub_)
+    r = browser().post(APP + '/signula-backchannel.php', data=dict(logout_token=logout))
+    check('a logout token for the website ends its sign-ins', r.status_code == 200 and 'Signed in as' not in page_of(kept), r.status_code)
+    web_signin(kept)
+    r = browser().post(APP + '/signula-backchannel.php', data=dict(logout_token=logout))
+    check('the same logout token again is answered 200 and ends nothing',
+          r.status_code == 200 and 'Signed in with SIGNula.id' in page_of(kept), r.status_code)
 
     r = browser().post(APP + '/signula-backchannel.php', data=dict(logout_token='rubbish'))
     check('a made-up logout token is answered 400 and ends nothing', r.status_code == 400 and me(bob_token).status_code == 200)
     r = browser().post(APP + '/signula-backchannel.php', data=dict(logout_token=claims_token()))
     check('an ID token is not a logout token', r.status_code == 400 and me(bob_token).status_code == 200)
+
+    # ------------------------------------------------------------ real browser
+    if not os.environ.get('SKIP_BROWSER'):
+        php("Database::query('DELETE FROM tblRateLimits'); echo 'ok';")
+        modules = os.environ.get('NODE_PATH') or subprocess.run(['npm', 'root', '-g'], capture_output=True, text=True).stdout.strip()
+        r = subprocess.run(['node', os.path.join(ROOT, '_tests', 'e2e', 'client_library_browser.js')], capture_output=True, text=True,
+                           timeout=180, env=dict(os.environ, NODE_PATH=modules, APP=APP, ID=ID, EMAIL=CAROL,
+                                                 PASSWORD=PASSWORD, LOCAL_PASSWORD=LOCAL_PASSWORD))
+        check('a real browser can sign in, connect, confirm, sign in with SIGNula and sign out',
+              r.returncode == 0, r.stdout[-600:] + r.stderr[-900:])
 
     # ----------------------------------------------------------------- network
     exchange = "$c->exchangeAppCode('c', str_repeat('v', 43), str_repeat('n', 22));"

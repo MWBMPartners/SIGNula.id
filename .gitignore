@@ -626,5 +626,9 @@ ProjectBrief_Chat.gpt
 # 🌳 Claude Code agent worktrees (transient; created by isolated background agents)
 .claude/worktrees/
 
+# Client library example: a filled-in config holds a secret, data/ holds ID tokens
+clients/php/example/config.php
+clients/php/example/data/
+
 # 🚨 Emergency recovery file: exists only on a server, for a few minutes
 web/_private/break-glass*

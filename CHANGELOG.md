@@ -14,6 +14,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   SIGNula.id (website, phone app via the app's server, sign-out, back-channel
   logout). Not served by SIGNula itself.
 - `_docs/IHYMNS_INTEGRATION.md`: how to add it to iHymns or another of our apps.
+- After an independent check: the example app's forms now work in a real browser
+  (and one test drives a real browser); connecting shows which SIGNula.id it is
+  and waits for a press, and can be disconnected; a back-channel notice with no
+  session ID ends only that client's sign-ins; requests that arrive while keys
+  are being fetched wait, and a sign-in just after a key change is not refused;
+  key and store files are readable by their owner only. Minimum PHP is 8.1.28,
+  8.2.18 or 8.3.6.
+- Public OpenID Connect guides: the web and quickstart samples now check where
+  a sign-in came from before using a code; no `assert()` for security checks;
+  the server guide's session cookie is `SameSite=Lax`, as sign-in needs.
 - Removed the old `web/public_html/docs/examples/ihymns/` example. It was
   publicly served and created accounts by itself; do not use a copy of it.
 - The native app guide's samples now check `state` when the app is called back.

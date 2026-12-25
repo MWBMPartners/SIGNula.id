@@ -9,7 +9,10 @@ declare(strict_types=1);
 require dirname(__DIR__) . '/app.php';
 
 $body = jsonBody();
-$linking = isset($_SERVER['HTTP_AUTHORIZATION']) || isset($_SERVER['REDIRECT_HTTP_AUTHORIZATION']);
+// A "password" means they meant to connect. Without this, a web server that drops
+// the Authorization header would turn "connect" into "sign in".
+$linking = isset($_SERVER['HTTP_AUTHORIZATION']) || isset($_SERVER['REDIRECT_HTTP_AUTHORIZATION'])
+    || array_key_exists('password', $body);
 $session = $linking ? bearerSession() : null;
 // Check who is asking BEFORE the code is used: it works only once.
 if ($linking && ($session === null || !passwordIsRight($session['user'], $body['password'] ?? ''))) {
