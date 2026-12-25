@@ -176,7 +176,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     // 🖼️ Use a linked provider's profile picture as the SIGNula avatar
                     $avatarProvider = SecurityUtils::sanitizeString($_POST['avatar_provider'] ?? '');
 
-                    if (empty($avatarProvider) || !class_exists('AvatarService')) {
+                    // An under-18 gets no pictures from other companies (#170)
+                    if (empty($avatarProvider) || !class_exists('AvatarService')
+                        || ChildDefaults::applies((int) $user['userID'])) {
                         $error = 'Unable to set profile picture.';
                     } else {
                         // 🔍 Look up the provider's profile picture from tblOAuthAccounts
@@ -629,7 +631,7 @@ $pageTitle = 'Account Settings - SIGNula';
                         <div class="d-flex align-items-center justify-content-between p-3 mb-2" style="border: 1px solid #dee2e6; border-radius: 0.5rem; background: #f8f9fa;">
                             <div class="d-flex align-items-center">
                                 <div style="width: 48px; height: 48px; border-radius: 50%; background: white; display: flex; align-items: center; justify-content: center; margin-right: 1rem; box-shadow: 0 2px 4px rgba(0,0,0,0.1);">
-                                    <?php if (!empty($account['profilePicture'])): ?>
+                                    <?php if (!empty($account['profilePicture']) && !ChildDefaults::applies((int) $user['userID'])): ?>
                                         <img src="<?php echo htmlspecialchars($account['profilePicture']); ?>" alt="<?php echo htmlspecialchars($providerName); ?>" style="width: 48px; height: 48px; border-radius: 50%;" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
                                         <i class="<?php echo $icon; ?>" style="font-size: 24px; display: none;"></i>
                                     <?php else: ?>
@@ -647,7 +649,8 @@ $pageTitle = 'Account Settings - SIGNula';
                                 </div>
                             </div>
                             <div class="d-flex gap-2">
-                                <?php if (!empty($account['profilePicture']) && class_exists('AvatarService')): ?>
+                                <?php if (!empty($account['profilePicture']) && class_exists('AvatarService')
+                                    && !ChildDefaults::applies((int) $user['userID'])): ?>
                                     <form method="POST" style="display: inline;">
                                         <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken); ?>">
                                         <input type="hidden" name="action" value="set_provider_avatar">

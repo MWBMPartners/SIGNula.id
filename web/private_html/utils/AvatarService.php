@@ -33,6 +33,8 @@ if (!defined('SIGNULA_INIT')) {
     die('Direct access not permitted');
 }
 
+require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'auth' . DIRECTORY_SEPARATOR . 'ChildDefaults.php';
+
 /**
  * 🖼️ Avatar Service Class
  *
@@ -220,7 +222,10 @@ class AvatarService
 
             case 'oauth':
             case 'url':
-                // 🌐 External URL — return directly
+                // 🌐 External URL — return directly (never for an under-18, #170)
+                if (ChildDefaults::applies($userID)) {
+                    return null;
+                }
                 return !empty($row['avatarURL']) ? $row['avatarURL'] : null;
 
             default:
@@ -239,6 +244,11 @@ class AvatarService
      */
     public static function getOAuthAvatar(int $userID): ?string
     {
+        // 🧒 No pictures from other companies for under-18s (#170)
+        if (ChildDefaults::applies($userID)) {
+            return null;
+        }
+
         // 🔍 Query primary OAuth account for profile picture
         $sql = "SELECT profilePicture
                 FROM tblOAuthAccounts
@@ -264,6 +274,11 @@ class AvatarService
      */
     public static function getFallbackAvatar(int $userID, string $email, string $displayName, int $size = 96): ?string
     {
+        // 🧒 No outside picture services for under-18s (#170)
+        if (ChildDefaults::applies($userID)) {
+            return null;
+        }
+
         // 📋 Get service priority order (user custom → system default)
         $services = self::getUserFallbackPriority($userID);
 
@@ -674,6 +689,9 @@ class AvatarService
 
         if ($oauth === null) {
             return ['success' => false, 'error' => 'OAuth account not found or has no profile picture.'];
+        }
+        if (ChildDefaults::applies($userID)) {
+            return ['success' => false, 'error' => 'Pictures from other companies are off until you are 18.'];
         }
 
         // 🗑️ Clean existing global avatar files if it was an upload

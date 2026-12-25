@@ -359,6 +359,13 @@ class TokenService
         if (AgeRule::isDue($userID)) {
             throw new JwtException('Age check needed');
         }
+        // 🧒 Nor for another company's app a child may not use
+        if ($clientID !== null) {
+            $owner = Database::fetchOne("SELECT isFirstParty FROM tblOAuthClients WHERE clientID = ?", [$clientID], 'i');
+            if (!AgeRule::mayUseApp($userID, !empty($owner['isFirstParty']))) {
+                throw new JwtException('This app is not allowed for this account');
+            }
+        }
 
         // 🔒 4. ATOMIC SINGLE-USE SPEND. The guard (rotatedAt IS NULL AND
         //    revoked = 0) makes this a compare-and-set: exactly ONE concurrent

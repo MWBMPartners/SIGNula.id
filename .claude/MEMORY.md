@@ -98,6 +98,11 @@
   waiting account's date in `tblUsers.ageDeadline`. Deletion looks again under a row lock
   (`permanentlyDeleteAccount($id, true)`); lock the account row before writing an approval.
 - New test users set `ageStatus='adult'`.
+- Under-18 (block 7): profile details leaving SIGNula go through `auth/ChildDefaults.php` (no surname
+  or photo; e-mail still given). A new output of names or photos to apps or partners uses it; a new
+  way of issuing or honouring an app token asks `AgeRule::mayUseApp()`. The parent's choice for other
+  companies' apps is `tblParentApprovals.otherApps` (migration 070). Apps must be correctly marked
+  `isFirstParty`. Organisation admin pages still show members' names and photos (not an app).
 
 ## E-mail queue (#192, fixed 2026-12-25)
 - Sender: `web/_scripts/process_email_queue.php` (not `EmailQueueProcessor.php`). Needs migration 069.

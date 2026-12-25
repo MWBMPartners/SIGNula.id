@@ -56,6 +56,8 @@ if (!defined('SIGNULA_INIT')) {
     die('Direct access not permitted');
 }
 
+require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'auth' . DIRECTORY_SEPARATOR . 'ChildDefaults.php';
+
 // 🌍 G-004 Layer 3 (migration 042): RegimeResolver — web/private_html/compliance/
 // is not covered by config.php's spl_autoload_register() directory list (see
 // DSARManager.php's identical note), so this needs an explicit require. A
@@ -134,6 +136,11 @@ class ConsentManager
         // value must never reach the database (it would throw a MySQL ENUM
         // truncation error under strict mode), so we fail safe to 'banner'.
         $mechanism = self::resolveMechanism($opts['mechanism'] ?? null);
+
+        // 🧒 Analytics and marketing stay off for under-18s (#170)
+        if (self::offForChild($userID, $consentType)) {
+            $granted = false;
+        }
 
         // 🌍 G-004 Layer 3 (migration 042): honour an explicitly-passed
         // regimeCode first; otherwise best-effort resolve one via
@@ -320,6 +327,10 @@ class ConsentManager
      */
     public static function hasGranted(?int $userID, ?string $visitorID, string $consentType): bool
     {
+        if (self::offForChild($userID, $consentType)) {
+            return false;
+        }
+
         $current = self::getCurrent($userID, $visitorID, $consentType);
 
         return $current !== null && (bool) $current['granted'];
@@ -533,6 +544,13 @@ class ConsentManager
             . ($ipPacked ?? '') . '|'
             . $userAgent
         );
+    }
+
+    /** Analytics or marketing consent for an account treated as a child's */
+    private static function offForChild(?int $userID, string $consentType): bool
+    {
+        return in_array($consentType, ['cookies.analytics', 'cookies.marketing', 'marketing.email'], true)
+            && \ChildDefaults::applies($userID);
     }
 
     /**

@@ -21,6 +21,17 @@ first, then Apple, then Android: the phone apps use the website's server.
    one is registered ("Same app as..."). It cannot be changed afterwards.
 6. **SIGNula does not yet prove anybody's age.** Keep your own age checks.
 
+## Under-18 accounts
+
+When SIGNula's age rule is on, plan for these (nothing changes while it is off):
+
+- For an under-18 there is **no `family_name` and no `picture`**, and `name` is the
+  first name or the username. Do not require either claim.
+- An app that is **not** marked as your own is refused for a child approved by a
+  parent until the parent allows it: `access_denied` from a silent
+  (`prompt=none`) request, `invalid_grant` at code exchange or refresh (treat it
+  as signed out), 401 from userinfo, and an explanation page otherwise.
+
 ## 1. Register the apps (a SIGNula administrator, on Admin → Our own apps)
 
 | | Website | Phone apps |

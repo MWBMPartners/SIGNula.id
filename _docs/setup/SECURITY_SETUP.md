@@ -1875,6 +1875,16 @@ parent's link (`/parent-approval?token=...`), so keep those logs private and sho
 | `/cron/compliance.php?token=…` (needs `compliance.cron.secret_token`) | at least daily | **no account is ever deleted**, although people are told a date; it also does the work in the row above |
 | `php web/_scripts/process_email_queue.php` | every few minutes | no parent ever gets a link or code |
 
+#### Under-18s and other companies' apps (#170): run migration 070
+
+- Run `_database/migrations/070_parent_other_apps.sql` (database updates page, or
+  `mysql … < 070_parent_other_apps.sql`). Safe to run again. It adds one column,
+  where the parent's choice is kept. Until it has run, no parent can allow
+  other companies' apps, so they are all refused for those children.
+- Before turning the age rule on, check each app and SAML service is correctly
+  marked as yours (first-party) or not: only yours work for a parent-approved
+  child without the parent's permission.
+
 #### The e-mail queue sender (#192): run migration 069
 
 Before 069 no install file gave a working sender (on MySQL **and** MariaDB).

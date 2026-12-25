@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """
 The age rule (#170): the pages, the API, social sign-up and a parent's approval
-over real HTTP, against a real database, with a stand-in for Google.
+over real HTTP, against a real database, with a stand-in for Google. Also what is
+different for under-18s: what apps are told, other companies' apps, pictures,
+analytics and joining organisations.
 
 Needs, all on a throwaway machine:
   * a database holding every migration, reachable through the DB_* environment
@@ -12,7 +14,7 @@ Needs, all on a throwaway machine:
 It starts the servers it needs and stops them. It changes settings and empties
 rate limits. Never run it on a live copy.
 """
-import datetime, json, os, re, secrets, shutil, ssl, subprocess, sys, tempfile, threading, time
+import base64, datetime, hashlib, json, os, re, secrets, shutil, ssl, subprocess, sys, tempfile, threading, time, zlib
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlencode, urlparse
@@ -71,8 +73,8 @@ with open(router, 'w') as f:
 // Stands in for SIGNula's clean-URL rules
 $root = %s;
 $path = rtrim(parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH), '/');
-if (str_starts_with($path, '/api/')) { $_SERVER['SCRIPT_NAME'] = '/api/v1/index.php'; require $root . '/api/v1/index.php'; return true; }
 if (is_dir($root . $path) && is_file($root . $path . '/index.php')) { require $root . $path . '/index.php'; return true; }
+if (str_starts_with($path, '/api/')) { $_SERVER['SCRIPT_NAME'] = '/api/v1/index.php'; require $root . '/api/v1/index.php'; return true; }
 if (is_file($root . $path . '.php')) { require $root . $path . '.php'; return true; }
 return false;
 """ % json.dumps(WEB + '/public_html'))
@@ -571,6 +573,360 @@ try:
         d = datetime.date.fromisoformat(birth)
         check('born %s: in no table, session or log' % birth,
               birth not in everything and '%d %s %d' % (d.day, d.strftime('%B'), d.year) not in everything)
+
+    # ------------------------------------------- under-18s and other companies' apps
+    setting('jwt.issuer', BASE); setting('oidc.issuer', BASE); setting('saml.enabled', '1')
+    setting('url.base', BASE)
+    CB = 'https://rp.example/cb'
+    SURNAME = 'Zylvarado' + RUN
+    FACE = 'https://lh3.googleusercontent.example/face-' + RUN
+    SCOPES = ['openid', 'profile', 'email', 'offline_access']
+    NAMES = ['email', 'name', 'given_name', 'family_name', 'preferred_username', 'picture']
+    setup = json.loads(php("""
+      try { KeyManager::getActiveKey(); } catch (RuntimeException $e) { KeyManager::generateKey(true); }
+      try { SamlKeyManager::generateKey(true); } catch (Throwable $e) {}
+      $out = [];
+      foreach (['ours' => true, 'theirs' => false] as $who => $first) {
+        $c = OAuthClientManager::registerClient(null, "U18 $who " . $argv[1], 'confidential', [$argv[2]],
+            json_decode($argv[3]), ['isFirstParty' => $first]);
+        $sp = SamlServiceProviderManager::registerServiceProvider(null, "https://$who{$argv[1]}.example/meta", "SP $who",
+            ["https://$who{$argv[1]}.example/acs"], ['isFirstParty' => $first,
+            'attributeMap' => array_combine(json_decode($argv[4]), json_decode($argv[4]))]);
+        SamlServiceProviderManager::activate($sp['spID']);
+        $out[$who] = [$c['clientIdentifier'], $c['clientSecret'], $c['clientID']];
+      }
+      echo json_encode($out);""", RUN, CB, json.dumps(SCOPES), json.dumps(NAMES)))
+
+    def set_up(email_name, first_name):
+        """Make a sign-up usable and give it what an older account may hold: a surname and a provider photo"""
+        php("""$u = Database::fetchOne('SELECT userID FROM tblUsers WHERE username = ?', [$argv[1]], 's');
+          Database::query("UPDATE tblUsers SET accountStatus='active', emailVerified=1, firstName=?, lastName=?,
+              displayName=?, profilePicture=? WHERE userID=?", [$argv[2], $argv[3], $argv[2].' '.$argv[3], $argv[4], $u['userID']], 'ssssi');
+          Database::query("INSERT INTO tblUserAvatars (userID, avatarType, avatarURL, isActive) VALUES (?, 'url', ?, TRUE)",
+              [$u['userID'], $argv[4]], 'is');
+          Database::query("INSERT INTO tblOAuthAccounts (userID, provider, providerUserID, email, profilePicture, isPrimary)
+              VALUES (?, 'google', ?, ?, ?, TRUE)", [$u['userID'], 'p-'.$argv[1], $argv[1].'@form.example', $argv[4]], 'isss');
+          echo 'ok';""", email_name, first_name, SURNAME, FACE)
+
+    def sign_up(s, name, first_name):
+        reset_limits()
+        page = get(s, '/register')
+        form = next(f for f in Forms(page.text).forms if 'password' in f)
+        form.update(first_name=first_name, last_name=SURNAME)
+        register(s, name, form=form)
+        return page.text
+
+    reset_limits()
+    php("Database::query('DELETE FROM tblEmailQueue'); echo 'ok';")
+    # an adult
+    s = browser(); age_check(s, born(31))
+    page = sign_up(s, 'u18a' + RUN, 'Grace')
+    check('adult: asked for a last name, and it is kept',
+          'name="last_name"' in page and rows('SELECT lastName FROM tblUsers WHERE username = ?', 'u18a' + RUN)[0]['lastName'] == SURNAME)
+    # a child who needs no parent
+    s = browser(); age_check(s, born(16), 'GB')
+    page = sign_up(s, 'u18t' + RUN, 'Tess')
+    row = rows('SELECT ageStatus, lastName, displayName FROM tblUsers WHERE username = ?', 'u18t' + RUN)[0]
+    check('under-18: no last-name box', 'name="first_name"' in page and 'name="last_name"' not in page)
+    check('...and a last name posted anyway is not kept',
+          row == {'ageStatus': 'child', 'lastName': None, 'displayName': 'Tess'}, row)
+    # a child a parent approved, without ticking the box
+    pa = 'pa%s@family.example' % RUN
+    s, r = teenager()
+    step(s, r, 'parent_email', pa)
+    ptoken = link_in(mail(pa)[0])
+    page = parent_page(browser(), ptoken).text
+    check('the approval page offers other companies\' apps, unticked',
+          re.search(r'<input type="checkbox" name="other_apps" value="yes">', page) is not None
+          and 'surname or photo' in page)
+    press(browser(), ptoken, 'approve', agree='yes')
+    s, r = teenager()
+    step(s, r, 'parent_code', code_in(mail(pa)[1]))
+    sign_up(s, 'u18p' + RUN, 'Pip')
+    ptoken = link_in(mail(pa)[-1])
+    otherApps = lambda: int(rows('SELECT a.otherApps FROM tblParentApprovals a JOIN tblUsers u ON u.userID = a.userID '
+                                 'WHERE u.username = ?', 'u18p' + RUN)[0]['otherApps'])
+    check('parent-approved child: other companies\' apps are off', otherApps() == 0)
+    # ...and one whose parent ticked it
+    pb = 'pb%s@family.example' % RUN
+    s, r = teenager()
+    step(s, r, 'parent_email', pb)
+    press(browser(), link_in(mail(pb)[0]), 'approve', agree='yes', other_apps='yes')
+    s, r = teenager()
+    step(s, r, 'parent_code', code_in(mail(pb)[1]))
+    sign_up(s, 'u18y' + RUN, 'Yaz')
+
+    for name, first_name in (('u18a', 'Grace'), ('u18t', 'Tess'), ('u18p', 'Pip'), ('u18y', 'Yaz')):
+        set_up(name + RUN, first_name)
+
+    def authorize(s, app, **more):
+        cid, secret, _ = setup[app]
+        verifier = secrets.token_urlsafe(48)
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b'=').decode()
+        reset_limits()
+        r = s.get(BASE + '/oauth/authorize-idp', params=dict(response_type='code', client_id=cid, redirect_uri=CB,
+                  scope=' '.join(SCOPES), state='st', code_challenge=challenge, code_challenge_method='S256', **more),
+                  allow_redirects=False)
+        if r.status_code == 200 and 'name="decision"' in r.text:
+            form = dict(re.findall(r'<input type="hidden" name="([a-z_]+)" value="([^"]*)">', r.text))
+            r = post(s, '/oauth/authorize-idp', dict(form, decision='approve'))
+        code = parse_qs(urlparse(r.headers.get('Location', '')).query).get('code')
+        return r, code and dict(grant_type='authorization_code', code=code[0], redirect_uri=CB, client_id=cid,
+                                client_secret=secret, code_verifier=verifier)
+
+    def token(data):
+        reset_limits()
+        return browser().post(BASE + '/oauth/token', data=data)
+
+    def refresh(app, value):
+        return token(dict(grant_type='refresh_token', refresh_token=value, client_id=setup[app][0], client_secret=setup[app][1]))
+
+    def userinfo(access):
+        reset_limits()
+        return browser().get(BASE + '/oauth/userinfo', headers={'Authorization': 'Bearer ' + access})
+
+    def claims(jwt):
+        seg = jwt.split('.')[1]
+        return json.loads(base64.urlsafe_b64decode(seg + '=' * (-len(seg) % 4)))
+
+    def tokens(s, app):
+        r, data = authorize(s, app)
+        assert data, ('no code', app, r.status_code, r.headers, r.text[-700:])
+        r = token(data)
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    def saml(s, app):
+        entity = 'https://%s%s.example/meta' % (app, RUN)
+        xml = ('<samlp:AuthnRequest xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" '
+               'xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="_%s" Version="2.0" IssueInstant="%s">'
+               '<saml:Issuer>%s</saml:Issuer></samlp:AuthnRequest>'
+               % (secrets.token_hex(16), time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), entity))
+        c = zlib.compressobj(wbits=-15)
+        reset_limits()
+        r = s.get(BASE + '/saml/sso', params={'SAMLRequest': base64.b64encode(c.compress(xml.encode()) + c.flush()).decode()},
+                  allow_redirects=False)
+        r = s.get(BASE + r.headers['Location'], allow_redirects=False)
+        if 'name="decision"' in r.text:
+            form = dict(re.findall(r'<input type="hidden" name="([a-z_]+)" value="([^"]*)">', r.text))
+            r = post(s, '/saml/sso', dict(form, decision='approve'))
+        m = re.search(r'name="SAMLResponse" value="([^"]+)"', r.text)
+        assert m, ('no SAML answer', r.status_code, r.headers, r.text[-700:])
+        out = base64.b64decode(m.group(1).replace('&#43;', '+').replace('&#x2B;', '+')).decode()
+        return 'status:Success' in out, out
+
+    def saml_attributes(uid):
+        """
+        The attributes the real response builder puts in an assertion. Called
+        directly: SamlServiceProviderManager::hydrate() empties every
+        attributeMap (older fault), so none reach a service over HTTP yet.
+        """
+        out = php("$id = (int) Database::fetchOne('SELECT spID FROM tblSAMLServiceProviders ORDER BY spID DESC LIMIT 1')['spID'];"
+                  "$sp = SamlServiceProviderManager::getBySpID($id); $n = json_decode($argv[2]); $sp['attributeMap'] = array_combine($n, $n);"
+                  "$r = SamlResponseBuilder::buildSuccessResponse($sp, (int) $argv[1], 'req', 'https://x.example/acs', '1', '127.0.0.1');"
+                  "echo json_encode($r['xml']);", uid, json.dumps(NAMES))
+        return dict(re.findall(r'<saml:Attribute [^>]*?\bName="([^"]+)"[^>]*><saml:AttributeValue[^>]*>([^<]*)<', json.loads(out), re.S))
+
+    user_id = lambda n: rows('SELECT userID FROM tblUsers WHERE username = ?', n + RUN)[0]['userID']
+
+    def inside(s):
+        """A sign-in that worked: its own browser, signed in"""
+        assert get(s, '/dashboard').status_code != 302, get(s, '/dashboard').headers
+        return s
+
+    A, T, P, Y = (inside(sign_in(n + RUN)) for n in ('u18a', 'u18t', 'u18p', 'u18y'))
+
+    # --- what an app is told
+    full = SURNAME
+    for s, label, first_name in ((A, 'adult', 'Grace'), (T, 'under-18', 'Tess')):
+        t = tokens(s, 'theirs')
+        idt, info = claims(t['id_token']), userinfo(t['access_token']).json()
+        ok, xml = saml(s, 'theirs')
+        attrs = saml_attributes(user_id('u18a' if label == 'adult' else 'u18t'))
+        outputs = (('ID token', idt), ('userinfo', info), ('SAML', attrs))
+        for output, got in outputs:
+            if label == 'adult':
+                check('adult, %s: full name and surname as before' % output,
+                      got.get('name') == first_name + ' ' + full and got.get('family_name') == full, got)
+            else:
+                check('under-18, %s: first name only, no surname or photo' % output,
+                      got.get('name') == first_name and got.get('given_name') == first_name
+                      and 'family_name' not in got and 'picture' not in got
+                      and full not in json.dumps(got) and FACE not in json.dumps(got) and got.get('email'), got)
+        if label == 'adult':
+            check('adult: the photo is given', info.get('picture') == FACE and attrs.get('picture') == FACE, (info, attrs))
+        else:
+            check('under-18: the surname and photo are nowhere in the SAML answer', ok and full not in xml and FACE not in xml)
+        if label == 'adult':
+            adult_tokens = t
+        else:
+            r = refresh('theirs', t['refresh_token'])
+            check('under-18 with no parent needed: another company\'s app can still refresh', r.status_code == 200, r.text)
+
+    # --- another company's app and a parent-approved child
+    r, data = authorize(P, 'theirs')
+    check('not allowed: no code, and the page says why',
+          r.status_code == 403 and not data and 'parent or guardian' in r.text and 'error=access_denied' in r.text, (r.status_code, r.text[-500:]))
+    r, data = authorize(P, 'theirs', prompt='none')
+    q = parse_qs(urlparse(r.headers.get('Location', '')).query)
+    check('...a silent request goes straight back with access_denied', q == {'error': ['access_denied'], 'state': ['st']}, (r.status_code, q))
+    ok, xml = saml(P, 'theirs')
+    check('...SAML: refused, with no assertion', not ok and 'status:Responder' in xml and 'Assertion' not in xml, xml[-500:])
+    ours = tokens(P, 'ours')
+    ok, xml = saml(P, 'ours')
+    attrs = saml_attributes(user_id('u18p'))
+    info = userinfo(ours['access_token']).json()
+    check('...SIGNula\'s own apps work, still with no surname or photo',
+          ok and info.get('name') == 'Pip' and 'family_name' not in info and full not in xml and FACE not in xml, (info, attrs))
+    check('...and can refresh', refresh('ours', ours['refresh_token']).status_code == 200)
+
+    parent = browser()
+    check('the parent is shown the choice, off', 'cannot use their account with them' in parent_page(parent, ptoken).text)
+    r = press(parent, ptoken, 'allow_apps')
+    check('the parent allows other companies\' apps', 'may now use' in r.text and otherApps() == 1, r.text[-500:])
+    theirs = tokens(P, 'theirs')
+    info = userinfo(theirs['access_token']).json()
+    ok, xml = saml(P, 'theirs')
+    attrs = saml_attributes(user_id('u18p'))
+    check('allowed: the app works, with no surname or photo',
+          info.get('name') == 'Pip' and 'family_name' not in info and 'picture' not in info and ok and full not in xml, (info, attrs))
+    r = refresh('theirs', theirs['refresh_token'])
+    check('...and can refresh', r.status_code == 200, r.text)
+    theirs['refresh_token'] = r.json()['refresh_token']
+    _, pending = authorize(P, 'theirs')
+    r = press(parent, ptoken, 'stop_apps')
+    check('the parent stops them again', 'may no longer use' in r.text and otherApps() == 0, r.text[-500:])
+    r = token(pending)
+    check('...a code already given cannot be exchanged', r.status_code == 400 and r.json()['error'] == 'invalid_grant', r.text)
+    r = refresh('theirs', theirs['refresh_token'])
+    check('...the refresh token is refused', r.status_code == 400 and r.json()['error'] == 'invalid_grant', r.text)
+    check('...userinfo answers no more', userinfo(theirs['access_token']).status_code == 401)
+    check('...while SIGNula\'s own app is untouched', userinfo(tokens(P, 'ours')['access_token']).status_code == 200)
+    # the checks at each step, with the parent's choice changed underneath (no tokens are taken back by this)
+    allow = lambda v: php("Database::query('UPDATE tblParentApprovals a JOIN tblUsers u ON u.userID = a.userID SET a.otherApps = ? "
+                          "WHERE u.username = ?', [(int) $argv[1], $argv[2]], 'is'); echo 'ok';", v, 'u18p' + RUN)
+    allow(1); theirs = tokens(P, 'theirs'); _, pending = authorize(P, 'theirs'); allow(0)
+    check('each step checks for itself: userinfo', userinfo(theirs['access_token']).status_code == 401)
+    r = token(pending)
+    check('...code exchange', r.status_code == 400 and 'may not be used' in r.text, r.text)
+    check('...refresh', refresh('theirs', theirs['refresh_token']).status_code == 400)
+    allow(1)
+    check('...and the refused refresh token was not spent', refresh('theirs', theirs['refresh_token']).status_code == 200)
+    r, data = authorize(Y, 'theirs')
+    check('a parent who ticked the box at approval: allowed at once', bool(data), (r.status_code, r.text[-400:]))
+
+    # --- pictures
+    uuid = lambda n: rows('SELECT userUUID FROM tblUsers WHERE username = ?', n + RUN)[0]['userUUID']
+    def picture(n):
+        return browser().get(BASE + '/avatar?uuid=%s&size=96' % uuid(n), allow_redirects=False)
+    OUTSIDE = ('gravatar.com', 'libravatar', 'ui-avatars.com', 'dicebear.com', 'robohash.org', 'googleusercontent')
+    check('adult: the provider photo, as before', picture('u18a').headers.get('Location') == FACE)
+    r = picture('u18t')
+    check('under-18: initials drawn here, no redirect', r.status_code == 200 and 'Location' not in r.headers
+          and 'svg' in r.headers.get('Content-Type', ''), (r.status_code, r.headers))
+    for page in ('/settings/profile', '/account'):
+        a, t = get(A, page), get(T, page)
+        found = [w for w in OUTSIDE if w in t.text]
+        check('%s: an adult is shown outside pictures, an under-18 none' % page,
+              a.status_code == 200 and t.status_code == 200 and any(w in a.text for w in OUTSIDE) and not found,
+              (a.status_code, t.status_code, found))
+    for s, label in ((A, 'adult'), (T, 'under-18')):
+        reset_limits()
+        r = s.get(BASE + '/api/v1/user/profile')
+        url = r.json()['data']['profile']['avatar_url']
+        reset_limits()
+        sources = s.get(BASE + '/api/v1/user/avatar/sources').json()['data']
+        if label == 'adult':
+            check('API, adult: outside picture and sources as before',
+                  url == FACE and sources['oauth_accounts'] and sources['available_fallback_services'], (url, sources))
+        else:
+            check('API, under-18: no outside picture or source', url.startswith('data:image/svg')
+                  and sources['oauth_accounts'] == [] and sources['available_fallback_services'] == []
+                  and sources['uploaded_avatar'] is None and FACE not in json.dumps(sources), (url[:60], sources))
+
+    # --- analytics and marketing
+    def privacy(s, **data):
+        form = next(f for f in Forms(get(s, '/settings/privacy').text).forms if f.get('action') == data['action'])
+        return post(s, '/settings/privacy', dict(form, **data))
+    box = lambda s: re.search(r'name="analyticsTracking"[^>]*?(checked)?\s*>', get(s, '/settings/privacy').text, re.S)
+    check('analytics is off until somebody turns it on', box(A) is not None and box(A).group(1) is None)
+    pref = lambda n: {r['preferenceKey']: r['preferenceValue'] for r in rows(
+        'SELECT preferenceKey, preferenceValue FROM tblUserPreferences p JOIN tblUsers u ON u.userID = p.userID '
+        'WHERE u.username = ?', n + RUN)}
+    for s, n, want in ((A, 'u18a', '1'), (T, 'u18t', '0')):
+        privacy(s, action='update_privacy', analyticsTracking='on', marketingEmails='on', profileVisibility='private')
+        got = pref(n)
+        check('%s: asks for analytics and marketing, stored %s' % (n, want),
+              got.get('privacy.analyticsTracking') == want and got.get('privacy.marketingEmails') == want, got)
+    def granted(n):
+        return {r['consentType'] for r in rows('SELECT consentType FROM tblConsentRecords c JOIN tblUsers u ON u.userID = c.userID '
+                                               'WHERE u.username = ? AND granted = 1', n + RUN)}
+    for s, n in ((A, 'u18a'), (T, 'u18t')):
+        reset_limits()
+        csrf = Forms(get(s, '/settings/privacy').text).forms[-1]['csrf_token']
+        r = s.post(BASE + '/api/v1/consent', json={'accept_mode': 'all', 'csrf_token': csrf})
+        got = granted(n) & {'cookies.analytics', 'cookies.marketing'}
+        check('%s: "Accept all" records analytics and marketing %s' % (n, 'granted' if n == 'u18a' else 'refused'),
+              r.status_code == 200 and len(got) == (2 if n == 'u18a' else 0), (r.status_code, r.text[:300], got))
+
+    # --- organisations join nobody under 18
+    org = 'org%s.example' % RUN
+    php("""$u = Database::fetchOne('SELECT userID FROM tblUsers WHERE username = ?', [$argv[1]], 's');
+      $id = Database::insert("INSERT INTO tblOrganizations (organizationUUID, organizationName, organizationSlug, createdBy, accountStatus)
+          VALUES (UUID(), ?, ?, ?, 'active')", [$argv[2], $argv[2], $u['userID']], 'ssi');
+      Database::query("INSERT INTO tblOrganizationDomains (organizationID, domain, isVerified, autoEnroll) VALUES (?, ?, 1, 1)",
+          [$id, $argv[2]], 'is'); echo 'ok';""", 'u18a' + RUN, org)
+    for years, n, joined in ((31, 'ja', 1), (16, 'jt', 0)):
+        s = browser(); age_check(s, born(years), 'GB')
+        reset_limits()
+        form = next(f for f in Forms(get(s, '/register').text).forms if 'password' in f)
+        time.sleep(3.5)
+        form.update(email='%s@%s' % (n + RUN, org), username=n + RUN, password=PASSWORD, confirm_password=PASSWORD, agree_terms='on')
+        post(s, '/register', form)
+        got = rows('SELECT u.organizationID AS o, (SELECT COUNT(*) FROM tblOrganizationMembers m WHERE m.userID = u.userID) AS n '
+                   'FROM tblUsers u WHERE u.username = ?', n + RUN)
+        check('%s with the organisation\'s address: %s' % ('adult' if joined else 'under-18', 'joined' if joined else 'not joined'),
+              len(got) == 1 and int(got[0]['n']) == joined and (got[0]['o'] is not None) == bool(joined), got)
+
+    # --- social sign-up
+    got = rows('SELECT username, displayName, firstName, lastName FROM tblUsers WHERE email = ?', 'psoc%s@social.example' % RUN)[0]
+    check('social sign-up of a child: no part of the surname is kept', got['username'].rstrip('0123456789') == 'social'
+          and got['displayName'] == 'Social' and got['firstName'] == 'Social' and got['lastName'] is None, got)
+
+    # --- a partner's list
+    ids = {n: user_id(n) for n in ('u18a', 'u18t')}
+    partner = lambda n: php("echo ChildDefaults::partnerName((int) $argv[1], $argv[2]);", ids[n], 'First ' + SURNAME)
+    check('partner list: adult in full, under-18 by first name', partner('u18a') == 'First ' + SURNAME and partner('u18t') == 'Tess',
+          (partner('u18a'), partner('u18t')))
+
+    # --- an age SIGNula never asked
+    status = lambda v: php("Database::query('UPDATE tblUsers SET ageStatus = NULLIF(?, \"\") WHERE username = ?', [$argv[1], $argv[2]], 'ss'); echo 'ok';", v, 'u18a' + RUN)
+    status('')
+    info = userinfo(adult_tokens['access_token']).json()
+    check('unknown age, userinfo: told as for a child', info.get('name') == 'Grace' and 'family_name' not in info and 'picture' not in info, info)
+    r, data = authorize(A, 'theirs')
+    check('unknown age: asked before any code', not data and '/age-check' in r.headers.get('Location', ''), (r.status_code, r.headers))
+    r = refresh('theirs', adult_tokens['refresh_token'])
+    check('unknown age: no refresh', r.status_code == 400, r.text)
+    saml_attrs = saml_attributes(ids['u18a'])
+    idt = json.loads(php("$m = new ReflectionMethod('OAuthTokenService', 'addProfileClaims'); $c = [];"
+        "$a = [&$c, (int) $argv[1], ['profile','email']]; $m->invokeArgs(null, $a); echo json_encode($c);", ids['u18a']))
+    check('unknown age, SAML and ID token: told as for a child', all('family_name' not in g and 'picture' not in g and g.get('name') == 'Grace'
+          for g in (saml_attrs, idt)), (saml_attrs, idt))
+    check('unknown age: no outside picture', 'Location' not in picture('u18a').headers)
+
+    # --- with the rule off, all as before
+    setting('compliance.age_gate.enabled', '0')
+    info = userinfo(adult_tokens['access_token']).json()
+    check('off: unknown age is told as before', info.get('family_name') == SURNAME and info.get('picture') == FACE, info)
+    theirs = tokens(P, 'theirs')
+    info = userinfo(theirs['access_token']).json()
+    check('off: the parent-approved child uses the app, with surname and photo',
+          info.get('family_name') == SURNAME and info.get('picture') == FACE and saml(P, 'theirs')[0]
+          and saml_attributes(user_id('u18p')).get('family_name') == SURNAME, info)
+    check('off: pictures as before', picture('u18t').headers.get('Location') == FACE)
+    setting('compliance.age_gate.enabled', '1')
+    status('adult')
 
     # ------------------------------------------------------------ switch off
     setting('compliance.age_gate.enabled', '0')

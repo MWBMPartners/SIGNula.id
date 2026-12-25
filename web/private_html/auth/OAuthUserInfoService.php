@@ -84,6 +84,8 @@ if (!defined('SIGNULA_INIT')) {
     die('Direct access not permitted');
 }
 
+require_once __DIR__ . DIRECTORY_SEPARATOR . 'ChildDefaults.php';
+
 /**
  * 🪪 OAuth2/OIDC userinfo-endpoint engine (`/oauth/userinfo`).
  *
@@ -176,6 +178,11 @@ class OAuthUserInfoService
             return self::invalidTokenResult();
         }
 
+        // 🧒 Another company's app may no longer be allowed this child (#170)
+        if (!AgeRule::mayUseApp($userID, !empty($client['isFirstParty']))) {
+            return self::invalidTokenResult();
+        }
+
         $grantedScopes = self::parseScope((string) ($claims['scope'] ?? ''));
 
         $body = ['sub' => $sub];
@@ -257,6 +264,8 @@ class OAuthUserInfoService
         if ($user === null) {
             return;
         }
+        // 🧒 No surname or photo for under-18s (#170)
+        $user = ChildDefaults::userForApps($userID, $user);
 
         if ($wantsEmail) {
             $body['email']          = (string) $user['email'];

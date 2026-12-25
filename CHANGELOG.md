@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Age rule, part 7 of 9 (#170): under-18 defaults and other companies' apps
+- **For everyone, rule on or off:** analytics is now off until somebody turns it
+  on (the privacy settings box used to start ticked).
+- Everything below happens only while the age rule is on (it is still off). While
+  it is on, an account never asked its age counts as a child.
+- Apps and partners are told no surname and no photo for an under-18: ID token,
+  userinfo, SAML attributes, partner usage lists. The name is the first name, or
+  the username. The e-mail address is still given.
+- No outside picture services (Gravatar, sign-in providers, made-up avatars) for
+  an under-18; uploaded pictures still work.
+- No last-name box at sign-up, no surname kept from a social sign-up, and no
+  automatic joining of an organisation by e-mail domain.
+- Analytics cookies, marketing cookies and marketing e-mail cannot be turned on.
+- **A child approved by a parent cannot use apps marked as another company's**
+  unless the parent allows it: an unticked box when approving, and allow/stop
+  buttons on the parent's page afterwards. Checked at sign-in (OAuth and SAML),
+  code exchange, refresh and userinfo. Stopping signs the child out of those
+  apps. **Run migration 070.**
+
 ### Fixed: queued e-mail was never sent (#192; run migration 069)
 - No install created the columns the sender uses. Migration 069 and the full
   install file now do. Old tables keyed `queueID` are renamed; older layouts are

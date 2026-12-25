@@ -5064,6 +5064,7 @@ CREATE TABLE IF NOT EXISTS `tblParentApprovals` (
     `approvedAt` DATETIME NULL,
     `withdrawnAt` DATETIME NULL,
     `statusBeforeWithdrawal` VARCHAR(10) NULL,
+    `otherApps` TINYINT(1) NOT NULL DEFAULT 0 COMMENT 'The parent allows apps run by other companies',
     `createdAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY `uq_link` (`linkHash`),
     UNIQUE KEY `uq_code` (`codeHash`),

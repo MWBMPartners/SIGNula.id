@@ -30,10 +30,32 @@ Not checked by a second reviewer yet. **Deploying needs migration 069** (notes:
 - Very old queue layouts (no `replyToEmail`, `scheduledAt`, …) are refused, not repaired.
 - Not tried: the live database, PHP 8.4, DreamHost, a real mail provider.
 
-## Just landed on `claude/alpha-wip`: fixes from the block 5 check, then block 6 of 9 (#170)
-Not checked by a second reviewer yet. The switch `compliance.age_gate.enabled` stays **off**.
-**Next: block 7** (under-18 defaults). Plan and the owner's answers: comments on #170. Needs
-migrations 066, 067 and 068.
+## Just landed on `claude/alpha-wip`: block 7 of 9, under-18 defaults and other companies' apps (#170)
+Not checked by a second reviewer. The switch `compliance.age_gate.enabled` stays **off**.
+**Next: block 8** (see the plan on #170). **Deploying needs migration 070.**
+With the switch off, one change: analytics is off until somebody turns it on (everyone).
+
+- `auth/ChildDefaults.php`: no surname or photo to apps (ID token, userinfo, SAML, partner usage),
+  no outside picture services, no last-name box, no organisation auto-join, analytics and marketing
+  stay off. `AgeRule::mayUseApp()`: other companies' apps only if the parent allowed them
+  (`ParentApproval::setOtherApps`, `tblParentApprovals.otherApps`); stopping signs those apps out.
+- Limits: the e-mail claim (and SAML e-mail NameID) may hold a surname; an access token an app checks
+  by itself lasts until it expires; SAML sessions already open at a service are not ended when the
+  parent stops; organisation admin pages still show members' names and photos; what PayPal is sent
+  was not checked; an age that was never asked is filtered as a child, but `mayUseApp()` leaves
+  refusing it to the age check.
+- **Found, not fixed (older):** `SamlServiceProviderManager::hydrate()` empties every `attributeMap`,
+  so **SAML services receive no attributes at all** (one-line fix; it changes what services get,
+  so it wants its own change and test). The e2e test calls the response builder directly for this.
+- Tests (PHP 8.3 + MySQL 8.0): unit 927 with the 12 older errors (one wrong-key decryption test
+  failed once by chance, then passed 3 times); integration and security file by file 835 with 15
+  errors and 5 failures: the older ones, plus `JwtAuthEndpointsTest` failing on and off, which the
+  code before this block does too (random ports, #173); `app_logout_e2e.py` 174 of 174,
+  `client_library_e2e.py` 79 of 79, `age_check_e2e.py` 161 of 161. **Not** tried: MariaDB, PHP 8.4, the web installer, DreamHost, a real
+  browser or provider.
+
+## Just landed: fixes from the block 5 check, then block 6 of 9 (#170)
+Not checked by a second reviewer yet. Needs migrations 066, 067 and 068.
 
 - **Check 20 fixes:** the approval row carries the account's dates (the parent can always withdraw);
   delete-and-cancel cannot push a waiting account's date back (`tblUsers.ageDeadline`).
@@ -137,7 +159,7 @@ Emergency recovery (#175, PR #177) is in `alpha` and checked; run migration 062.
 | # | Task |
 |---|---|
 | 1 | Put the client library into iHymns (`_docs/IHYMNS_INTEGRATION.md`); nothing in iHymns is changed yet |
-| 2 | Age rule, 13 and over (#170): blocks 1 to 5 of 9 built; next block 6; needed before new sign-ups go through SIGNula |
+| 2 | Age rule, 13 and over (#170): blocks 1 to 7 of 9 built; next block 8; needed before new sign-ups go through SIGNula |
 | 3 | Partner invitations (#179); Apple sign-in (#178); privacy work (#81, #101); secrets cleanup (#171) |
 | 4 | Admin page faults (#172), tests (#173), MariaDB decision (#174) |
 | 5 | #136 instruction-file audit, #137 polish audit |

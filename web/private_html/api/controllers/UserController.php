@@ -750,6 +750,15 @@ class UserController extends BaseController
                 'i'
             ) ?? [];
 
+            // 🧒 No pictures from other companies for under-18s (#170)
+            $under18 = ChildDefaults::applies((int) $user['userID']);
+            if ($under18) {
+                $oauthAccounts = [];
+                if (($uploadedAvatar['avatarType'] ?? '') !== 'upload') {
+                    $uploadedAvatar = null;
+                }
+            }
+
             // ⚙️ Fallback services and priority
             $fallbackPriority = AvatarService::getUserFallbackPriority($user['userID']);
 
@@ -770,8 +779,9 @@ class UserController extends BaseController
                         'is_primary' => (bool) $account['isPrimary'],
                     ];
                 }, $oauthAccounts),
-                'fallback_priority' => $fallbackPriority,
-                'available_fallback_services' => ['gravatar', 'libravatar', 'ui_avatars', 'dicebear', 'robohash'],
+                'fallback_priority' => $under18 ? [] : $fallbackPriority,
+                'available_fallback_services' => $under18
+                    ? [] : ['gravatar', 'libravatar', 'ui_avatars', 'dicebear', 'robohash'],
             ], 'Avatar sources retrieved successfully');
 
         } catch (Exception $e) {

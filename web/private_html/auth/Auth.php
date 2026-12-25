@@ -139,11 +139,20 @@ class Auth
             // 🆔 Generate UUID for user
             $userUUID = self::generateUUID();
 
+            // 🧒 Under-18s (#170): no surname is kept, and nobody joins an
+            //    organisation by their e-mail address alone
+            $under18 = ($age['childUntil'] ?? null) !== null;
+            if ($under18) {
+                $additionalData['lastName'] = null;
+                $firstName = trim((string) ($additionalData['firstName'] ?? ''));
+                $additionalData['displayName'] = $firstName !== '' ? $firstName : $username;
+            }
+
             // 🏢 Check for organization by email domain
             $organizationID = null;
             $autoEnrolled = false;
             try {
-                $orgData = Organization::findByEmailDomain($email);
+                $orgData = $under18 ? null : Organization::findByEmailDomain($email);
                 if ($orgData) {
                     // Check if auto-enrollment is enabled for this domain
                     $domain = substr(strrchr($email, '@'), 1);
