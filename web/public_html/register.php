@@ -30,6 +30,7 @@ require_once ROOT_DIR . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARAT
     . DIRECTORY_SEPARATOR . 'AgeGate.php';
 if (AgeGate::forNewAccount() === null) {
     redirect('/age-check' . $returnQuery);
+    exit; // redirect() returns once output has started
 }
 
 // 📝 Handle form submission

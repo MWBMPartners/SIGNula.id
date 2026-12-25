@@ -37,11 +37,14 @@ $next = $provider !== ''
         . ($returnTo !== '' ? '&redirect=' . urlencode($returnTo) : '')
     : '/register' . ($returnTo !== '' ? '?redirect=' . urlencode($returnTo) : '');
 
+// redirect() returns once output has started, so each one is followed by exit
 if (Auth::isAuthenticated()) {
     redirect($returnTo !== '' ? $returnTo : '/dashboard');
+    exit;
 }
 if (!AgeRule::isOn()) {
     redirect($next);
+    exit;
 }
 
 header('Cache-Control: no-store');
@@ -79,6 +82,7 @@ if (!AgeRule::ready()) {
                 if ($result['outcome'] === AgeRule::ACCOUNT) {
                     AgeGate::grant($result['childUntil']);
                     redirect($next);
+                    exit;
                 }
                 if ($result['outcome'] === AgeRule::REFUSED) {
                     AgeGate::block();

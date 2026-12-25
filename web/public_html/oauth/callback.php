@@ -335,6 +335,10 @@ try {
                     redirect('/age-check?' . http_build_query(array_filter(
                         ['provider' => $provider, 'redirect' => $returnTo]
                     )));
+                    // redirect() only ends the request while headers can still
+                    // be sent. After any output it returns, and the account
+                    // would be made without an age answer.
+                    exit;
                 }
 
                 // 📝 Generate username from email or name
