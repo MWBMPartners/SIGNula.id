@@ -15,8 +15,12 @@
 // 🚀 Bootstrap the application
 require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_SEPARATOR . 'config.php';
 
-// 🔒 Require login
-requireLogin();
+// 🔒 Require login. Reachable while the age check (#170) is due, so that a
+//    person can always get their data or delete the account. The address
+//    confirmation is skipped then too, or it would send them round to the age
+//    check again.
+$ageDue = Auth::requiresAgeCheck();
+Auth::requireAuth('', $ageDue, true);
 
 $pageTitle = 'Privacy Settings';
 $user = getCurrentUser();
@@ -167,6 +171,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && !empty($_GET['action']) && $_GET['ac
 // 📝 Handle form submission
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = $_POST['action'] ?? '';
+
+    // Until then, only exporting, deleting and data requests work
+    if ($ageDue && !in_array($action, ['export_data', 'request_deletion', 'cancel_deletion', 'request_dsar'], true)) {
+        Auth::stopIfAgeCheckDue();
+    }
 
     if ($action === 'update_privacy') {
         // 🛡️ B-066: this branch (and revoke_app_access below) had NO CSRF

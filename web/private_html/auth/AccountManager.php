@@ -175,12 +175,14 @@ class AccountManager
                  SET deletionRequestedAt = NULL,
                      deletionScheduledFor = NULL,
                      deletionReason = NULL
-                 WHERE userID = ? AND deletionRequestedAt IS NOT NULL AND deletedAt IS NULL",
-                [$userID],
-                'i'
+                 WHERE userID = ? AND deletionRequestedAt IS NOT NULL AND deletedAt IS NULL
+                 AND (deletionReason IS NULL OR deletionReason <> ?)",
+                // A closure by the age rule (#170) is not the person's to cancel
+                [$userID, 'age_rule'],
+                'is'
             );
 
-            if (Database::affectedRows() === 0) {
+            if (Database::getAffectedRows() === 0) {
                 return ['success' => false, 'message' => 'No pending deletion request found.'];
             }
 

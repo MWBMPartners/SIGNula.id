@@ -548,8 +548,10 @@ class Auth
      */
     private static function accountBlockReason(int $userID): ?string
     {
+        // ageStatus exists only once migration 064 has run
+        $age = AgeRule::ready() ? ', ageStatus' : '';
         $user = Database::fetchOne(
-            "SELECT accountStatus FROM tblUsers WHERE userID = ? AND deletedAt IS NULL",
+            "SELECT accountStatus{$age} FROM tblUsers WHERE userID = ? AND deletedAt IS NULL",
             [$userID],
             'i'
         );
@@ -562,6 +564,10 @@ class Auth
         }
         if ($user['accountStatus'] === 'suspended') {
             return 'Account is suspended. Please contact support.';
+        }
+        // The age rule (#170) closed it, or a parent withdrew their approval
+        if (in_array($user['ageStatus'] ?? null, ['refused', 'withdrawn'], true)) {
+            return 'This account cannot be used. Please contact support.';
         }
 
         return null;
@@ -1142,13 +1148,18 @@ class Auth
      * 🔄 Require Authentication
      *
      * Redirects to login if not authenticated.
-     * Also enforces email verification if required.
+     * Also enforces the age check (#170) and email verification.
      *
      * @param string $redirectTo URL to redirect after login
      * @param bool $skipVerificationCheck Skip email verification check
+     * @param bool $skipAgeCheck Only for pages a person must reach before
+     *                           answering: exporting or deleting their data
      */
-    public static function requireAuth(string $redirectTo = '', bool $skipVerificationCheck = false): void
-    {
+    public static function requireAuth(
+        string $redirectTo = '',
+        bool $skipVerificationCheck = false,
+        bool $skipAgeCheck = false
+    ): void {
         if (!self::isAuthenticated()) {
             $loginURL = '/login';
 
@@ -1162,10 +1173,45 @@ class Auth
             redirect($loginURL);
         }
 
+        // 🎂 Asked before anything else is shown
+        if (!$skipAgeCheck) {
+            self::stopIfAgeCheckDue();
+        }
+
         // 📧 Check email verification requirement
         if (!$skipVerificationCheck && self::requiresEmailVerification()) {
             redirect('/verify-required');
         }
+    }
+
+    /** 🎂 Does the signed-in account still owe the age check an answer? (#170) */
+    public static function requiresAgeCheck(): bool
+    {
+        return AgeRule::isDue(self::getCurrentUserID());
+    }
+
+    /**
+     * 🎂 End the request if the age check is due: a page goes to /age-check,
+     * an AJAX or API address answers 403. Does nothing for a visitor who is
+     * not signed in, so it goes after the sign-in check.
+     */
+    public static function stopIfAgeCheckDue(bool $json = false): void
+    {
+        if (!self::requiresAgeCheck()) {
+            return;
+        }
+        if ($json) {
+            if (!headers_sent()) {
+                http_response_code(403);
+                header('Content-Type: application/json; charset=utf-8');
+            }
+            $message = 'Please open SIGNula and answer the age check first.';
+            echo json_encode(['success' => false, 'error' => $message, 'message' => $message]);
+            exit;
+        }
+        $back = sanitizeRedirectUrl($_SERVER['REQUEST_URI'] ?? null, '');
+        redirect('/age-check' . ($back !== '' ? '?redirect=' . urlencode($back) : ''));
+        exit; // redirect() returns once output has started
     }
 
     /**

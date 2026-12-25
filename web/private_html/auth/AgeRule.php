@@ -17,8 +17,9 @@
  *    country sets a higher age for a child's own consent.
  * ============================================================================
  *
- * New sign-ups use it through AgeGate. The switch (compliance.age_gate.enabled)
- * stays off until the sign-in and parent-approval work is built.
+ * New sign-ups use it through AgeGate; existing accounts are asked once, when
+ * they next sign in (isDue()). The switch (compliance.age_gate.enabled) stays
+ * off until the parent-approval work is built.
  *
  * 🔒 A birth date is used once, here, and never kept: decide() returns only an
  *    outcome and two year-end dates. Never store it, log it, put it in an
@@ -245,6 +246,21 @@ class AgeRule
         $until = (string) ($user['childUntil'] ?? '');
 
         return !($status === 'child' && $until !== '' && $until < $today->format('Y-m-d'));
+    }
+
+    /**
+     * Does this account still owe an answer before it may be used? True while
+     * the rule is on for an account never asked, waiting for a parent, or
+     * refused or withdrawn. False when the rule is off or 064 has not been run.
+     */
+    public static function isDue(?int $userID): bool
+    {
+        if ($userID === null || !self::isOn() || !self::ready()) {
+            return false;
+        }
+        $row = Database::fetchOne("SELECT ageStatus FROM tblUsers WHERE userID = ?", [$userID], 'i');
+
+        return $row !== null && !in_array($row['ageStatus'], ['adult', 'child'], true);
     }
 
     /**

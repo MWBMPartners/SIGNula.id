@@ -13,7 +13,7 @@
 
 /**
  * ============================================================================
- * 🚪 What the age rule (#170) asks of a new sign-up
+ * 🚪 What the age rule (#170) does with an answer from /age-check
  * ============================================================================
  *
  * /age-check works out the answer with AgeRule and leaves behind one of:
@@ -23,6 +23,9 @@
  *     which stops new sign-ups from that browser for 24 hours.
  *
  * Neither holds the date of birth or the country.
+ *
+ * An existing account's answer is written to the account instead
+ * (answerForAccount()).
  *
  * 🔒 EVERY code path that creates an account must ask forNewAccount() first and
  *    write the columns it returns (AccountCreationGateTest checks this).
@@ -42,6 +45,8 @@ class AgeGate
     public const PASS_SECONDS = 1800;
     public const BLOCK_COOKIE = 'SIGNULA_AGE_WAIT';
     public const BLOCK_SECONDS = 86400;
+    /** Marks a deletion this rule scheduled, apart from one the person asked for */
+    public const DELETION_REASON = 'age_rule';
 
     public const UNAVAILABLE_MESSAGE = 'New accounts are not available at the moment. If you already have one, you can still sign in.';
 
@@ -140,6 +145,124 @@ class AgeGate
             'error' => 'access_denied',
             'state' => $check['state'],
         ]);
+    }
+
+    /**
+     * Record a signed-in, never-asked account's answer.
+     *
+     * @param array{outcome:string, childUntil:?string, parentUntil:?string} $result from AgeRule::decide()
+     * @return string 'account', 'waiting', 'closed', or 'review' for a super
+     *         administrator under age, whose account is left as it was
+     */
+    public static function answerForAccount(int $userID, array $result): string
+    {
+        if ($result['outcome'] === AgeRule::ACCOUNT) {
+            Database::query(
+                "UPDATE tblUsers SET ageStatus = ?, childUntil = ? WHERE userID = ? AND ageStatus IS NULL",
+                [$result['childUntil'] === null ? 'adult' : 'child', $result['childUntil'], $userID],
+                'ssi'
+            );
+            ActivityLogger::log($userID, 'age_checked', 'security', 'info', 'Age check answered');
+
+            return 'account';
+        }
+
+        $user = Database::fetchOne("SELECT email, isSuperAdmin FROM tblUsers WHERE userID = ?", [$userID], 'i');
+
+        // Never close or restrict the people who run the site: tell them instead
+        if ((int) ($user['isSuperAdmin'] ?? 0) === 1) {
+            self::alertSuperAdministrators($userID);
+
+            return 'review';
+        }
+
+        if ($result['outcome'] === AgeRule::NEEDS_PARENT) {
+            Database::query(
+                "UPDATE tblUsers SET ageStatus = 'waiting_parent', childUntil = ?, parentUntil = ?
+                 WHERE userID = ? AND ageStatus IS NULL",
+                [$result['childUntil'], $result['parentUntil'], $userID],
+                'ssi'
+            );
+            ActivityLogger::log($userID, 'age_needs_parent', 'security', 'info', 'Parent approval needed');
+
+            return 'waiting';
+        }
+
+        self::closeAccount($userID, (string) ($user['email'] ?? ''));
+
+        return 'closed';
+    }
+
+    /**
+     * Too young: stop the account now, delete it after the usual grace period,
+     * sign it out everywhere and say how to correct a mistake. A deletion the
+     * person already asked for keeps its own date and reason.
+     */
+    private static function closeAccount(int $userID, string $email): void
+    {
+        Database::query(
+            "UPDATE tblUsers SET ageStatus = 'refused' WHERE userID = ? AND ageStatus IS NULL",
+            [$userID],
+            'i'
+        );
+        $days = max(1, (int) getSetting('gdpr.deletion.grace_period_days', 30));
+        Database::query(
+            "UPDATE tblUsers
+             SET deletionRequestedAt = NOW(), deletionScheduledFor = DATE_ADD(NOW(), INTERVAL ? DAY),
+                 deletionReason = ?
+             WHERE userID = ? AND deletionRequestedAt IS NULL",
+            [$days, self::DELETION_REASON, $userID],
+            'isi'
+        );
+        ActivityLogger::log($userID, 'age_account_closed', 'security', 'warning', 'Account closed by the age rule');
+
+        // Apps first, then this browser
+        LogoutService::accountClosed($userID, self::DELETION_REASON);
+        Auth::logout();
+
+        $deleteOn = Database::fetchOne(
+            "SELECT deletionScheduledFor AS d FROM tblUsers WHERE userID = ?",
+            [$userID],
+            'i'
+        )['d'] ?? null;
+        $support = getSetting('support.email_address', 'support@signula.id');
+        if ($email !== '') {
+            EmailService::queueEmail(
+                recipientEmail: $email,
+                subject: 'Your SIGNula account has been closed',
+                bodyHTML: null,
+                bodyText: "Our age check means we have closed your SIGNula account, and signed you out of it "
+                    . "and of the apps that use it.\n\n"
+                    . ($deleteOn !== null
+                        ? 'It will be deleted on ' . date('j F Y', strtotime($deleteOn)) . ".\n\n"
+                        : '')
+                    . "If you typed your date of birth wrongly, we can put it right. Write to {$support} "
+                    . "from this e-mail address before then.\n",
+                userID: $userID,
+                priority: 2
+            );
+        }
+    }
+
+    private static function alertSuperAdministrators(int $userID): void
+    {
+        $message = "A super administrator (account #{$userID}) answered the age check as under the age "
+            . 'allowed without a parent. Nothing was changed: please check the account.';
+        ActivityLogger::log($userID, 'age_super_admin_review', 'security', 'critical', $message);
+
+        $to = array_column(Database::fetchAll(
+            "SELECT email FROM tblUsers WHERE isSuperAdmin = 1 AND accountStatus = 'active' AND deletedAt IS NULL"
+        ) ?? [], 'email');
+        $to[] = (string) getSetting('admin.email', '');
+        foreach (array_unique(array_filter($to)) as $recipient) {
+            EmailService::queueEmail(
+                recipientEmail: $recipient,
+                subject: 'SIGNula: a super administrator needs an age check review',
+                bodyHTML: null,
+                bodyText: $message,
+                priority: 2
+            );
+        }
     }
 
     private static function signedExpiry(int $expires): string

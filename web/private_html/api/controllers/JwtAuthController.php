@@ -108,6 +108,12 @@ class JwtAuthController extends BaseController
         $subject = $this->resolveSubject($body, $identifier);
         $userID  = $subject['userID'];
 
+        // 🎂 No tokens before the age check is answered (#170)
+        if (AgeRule::isDue($userID)) {
+            $this->error('Please open SIGNula and answer the age check first.', Response::HTTP_FORBIDDEN);
+            return;
+        }
+
         // 🎚️ Scope: honour a requested subset, but never widen beyond what a
         //    first-party user credential is allowed.
         $scope = $this->resolveRequestedScope($body);

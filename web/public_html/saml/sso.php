@@ -331,6 +331,12 @@ if ($resumeHandle !== '') {
 
     $userID = Auth::getCurrentUserID();
 
+    // 🎂 No app is given anything before the age check is answered (#170)
+    if (Auth::requiresAgeCheck()) {
+        redirect('/age-check?redirect=' . urlencode('/saml/sso?resume=' . urlencode($resumeHandle)));
+        exit;
+    }
+
     if ($isPost && !SecurityUtils::verifyCSRFToken((string) samlSsoParam($_POST, 'csrf_token', ''))) {
         renderSamlErrorPage('invalid_request', 'Invalid or expired security token — please try again.');
     }
@@ -501,7 +507,8 @@ if (!$validated['ok']) {
 // ============================================================================
 // 🔐 AUTHENTICATION
 // ============================================================================
-if (!Auth::isAuthenticated()) {
+// A passive request cannot be asked anything, the age check included
+if (!Auth::isAuthenticated() || ($validated['isPassive'] && Auth::requiresAgeCheck())) {
     if ($validated['isPassive']) {
         // 🚫 IsPassive forbids ANY interactive prompt — respond immediately
         //    with the spec-correct nested NoPassive status (SAML Core §3.2.2.2).

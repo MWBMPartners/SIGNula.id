@@ -48,6 +48,7 @@ if (!Auth::isAuthenticated()) {
     echo json_encode(['success' => false, 'error' => 'Authentication required.']);
     exit;
 }
+Auth::stopIfAgeCheckDue(true); // 🎂 #170
 
 // 🔍 Verify super admin role
 $adminUser = Auth::getCurrentUser();

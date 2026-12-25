@@ -44,6 +44,7 @@ if (!Auth::isAuthenticated()) {
     header('Location: /login');
     exit;
 }
+Auth::stopIfAgeCheckDue(); // 🎂 nothing is sold before the age check (#170)
 
 // 🔐 CSRF validation
 $csrfToken = $_POST['csrf_token'] ?? '';

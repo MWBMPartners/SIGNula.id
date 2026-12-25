@@ -90,6 +90,9 @@ try {
             $state = $requestData['state'];
             $error = $requestData['error'] ?? null;
 
+            // 🎂 Not before the age check is answered (#170)
+            Auth::stopIfAgeCheckDue();
+
             // 🔄 Handle email delegation callback
             $result = OAuthFlowHandler::handleCallback($provider, $code, $state, $error);
 
@@ -233,6 +236,7 @@ try {
     if ($isLinking) {
         // 🔗 ACCOUNT LINKING MODE
         // User is already logged in and wants to link this OAuth account
+        Auth::stopIfAgeCheckDue();
 
         $currentUserID = $currentUser['userID'];
 
