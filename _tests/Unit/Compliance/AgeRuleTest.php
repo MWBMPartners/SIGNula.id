@@ -95,7 +95,7 @@ class AgeRuleTest extends TestCase
         $ages = [
             13 => ['GB', 'UK', 'gb', 'FI', 'LV', 'PT', 'OTHER', 'US', 'CH'],
             14 => ['AT', 'BG', 'CY', 'IT', 'ES'],
-            15 => ['FR'],
+            15 => ['FR', 'GF', 'GP', 'MQ', 'RE', 'YT', 'MF', 'BL', 'PM', 'NC', 'PF', 'WF', 'TF', 're'],
             // every other EU/EEA country, and no usable country at all
             16 => ['BE', 'HR', 'CZ', 'DK', 'EE', 'DE', 'GR', 'EL', 'HU', 'IE', 'LT', 'LU', 'MT', 'NL',
                 'PL', 'RO', 'SK', 'SI', 'SE', 'IS', 'LI', 'NO', '', 'France'],
@@ -160,6 +160,33 @@ class AgeRuleTest extends TestCase
         foreach ([true, '1', 'true', ''] as $on) {
             setTestSetting('compliance.age_gate.enabled', $on);
             $this->assertTrue(\AgeRule::isOn(), var_export($on, true));
+        }
+    }
+
+    public function testUkMeansGbAndNoCountryGoesAboveEighteen(): void
+    {
+        setTestSetting('compliance.age_gate.country_ages', ['GB' => 15, 'OTHER' => 13, 'FR' => 30]);
+        $this->assertSame(15, \AgeRule::consentAge('UK'));
+        $this->assertSame(18, \AgeRule::consentAge('FR'));
+        $this->assertSame('account', self::decide('2008-06-15', 'FR')['outcome'], '18 today');
+    }
+
+    public function testTheCountriesOffered(): void
+    {
+        $offered = array_keys(\AgeRule::COUNTRIES);
+        $this->assertCount(32, $offered, 'the UK, 27 EU states, 3 more in the EEA, somewhere else');
+        $this->assertSame('GB', $offered[0]);
+        $this->assertSame('OTHER', end($offered));
+        $euEea = (new \ReflectionClassConstant(\AgeRule::class, 'EU_EEA'))->getValue();
+        $this->assertEqualsCanonicalizing($euEea, array_values(array_diff($offered, ['GB', 'OTHER'])));
+    }
+
+    public function testTheCountryIsAskedOnlyWhereItMatters(): void
+    {
+        $today = new \DateTimeImmutable('2026-06-15');
+        foreach ([12 => false, 13 => true, 15 => true, 16 => false, 40 => false] as $age => $matters) {
+            $born = $today->modify("-{$age} years")->format('Y-m-d');
+            $this->assertSame($matters, \AgeRule::countryMatters($born, $today), (string) $age);
         }
     }
 

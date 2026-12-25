@@ -1876,7 +1876,9 @@ paths:
         confirmed before signing in.
         
         **Off by default.** Unless the `api.registration.enabled` setting is on, this
-        returns 403: send people to the SIGNula sign-up page (`/register`).
+        returns 403: send people to the SIGNula sign-up page (`/register`). It also
+        returns 403 while the age rule (`compliance.age_gate.enabled`) is on, because
+        the date of birth can only be asked on SIGNula's own pages.
       requestBody:
         required: true
         content:

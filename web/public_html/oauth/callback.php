@@ -23,6 +23,7 @@
 
 // 🚀 Initialize SIGNula (config.php defines SIGNULA_INIT and loads all classes)
 require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_SEPARATOR . 'config.php';
+require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'auth' . DIRECTORY_SEPARATOR . 'AgeGate.php';
 
 // 📝 Handle OAuth callback
 $error = null;
@@ -326,6 +327,16 @@ try {
             } else {
                 // 🆕 CREATE NEW USER ACCOUNT
 
+                // 🎂 The age rule (#170): somebody not yet checked is asked, and
+                //    then starts again at the provider. Nothing about them is
+                //    kept: not in the database, the session or a log.
+                $age = AgeGate::forNewAccount();
+                if ($age === null) {
+                    redirect('/age-check?' . http_build_query(array_filter(
+                        ['provider' => $provider, 'redirect' => $returnTo]
+                    )));
+                }
+
                 // 📝 Generate username from email or name
                 $baseUsername = !empty($userData['first_name'])
                     ? strtolower($userData['first_name'] . substr($userData['last_name'] ?? '', 0, 1))
@@ -377,6 +388,16 @@ try {
 
                 if (!$userID) {
                     throw new RuntimeException('Failed to create user account');
+                }
+
+                // 🎂 Where the account stands (empty when the rule is off)
+                if ($age !== []) {
+                    Database::query(
+                        "UPDATE tblUsers SET ageStatus = ?, childUntil = ? WHERE userID = ?",
+                        [$age['ageStatus'], $age['childUntil'], $userID],
+                        'ssi'
+                    );
+                    AgeGate::clear();
                 }
 
                 // 🔗 Link OAuth account

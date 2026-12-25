@@ -1,0 +1,395 @@
+#!/usr/bin/env python3
+"""
+The age rule on new sign-ups (#170): the pages, the API and social sign-up over
+real HTTP, against a real database, with a stand-in for Google.
+
+Needs, all on a throwaway machine:
+  * a database holding every migration, reachable through the DB_* environment
+    variables, and ENCRYPTION_KEY;
+  * permission to listen on 127.0.0.1:443, with
+    127.0.0.1 oauth2.googleapis.com www.googleapis.com  in /etc/hosts;
+  * openssl, mysqldump (or MYSQLDUMP=path) and Python "requests".
+It starts the servers it needs and stops them. It changes settings and empties
+rate limits. Never run it on a live copy.
+"""
+import datetime, json, os, re, secrets, shutil, ssl, subprocess, sys, tempfile, threading, time
+from html.parser import HTMLParser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlencode, urlparse
+import requests
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
+WEB = os.path.join(ROOT, 'web')
+BASE = 'http://127.0.0.1:8299'
+RUN = secrets.token_hex(3)
+PASSWORD = 'Correct-Horse-Battery-9!'
+for name in ('http_proxy', 'https_proxy', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'all_proxy'):
+    os.environ.pop(name, None)
+
+passed = failed = 0
+def check(name, ok, info=''):
+    global passed, failed
+    if ok: passed += 1; print('ok  ', name)
+    else: failed += 1; print('FAIL', name, str(info)[:600])
+
+# ------------------------------------------------------------------- servers
+work = tempfile.mkdtemp(prefix='signula_age_e2e_')
+sessions = os.path.join(work, 'sessions'); os.mkdir(sessions)
+CERT, KEY = os.path.join(work, 'cert.pem'), os.path.join(work, 'key.pem')
+subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-keyout', KEY, '-out', CERT,
+                '-subj', '/CN=oauth2.googleapis.com', '-addext',
+                'subjectAltName=DNS:oauth2.googleapis.com,DNS:www.googleapis.com'], check=True, capture_output=True)
+
+# The stand-in for Google: the "code" the browser brings back names the person
+class Google(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def reply(self, data):
+        body = json.dumps(data).encode()
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def do_POST(self):
+        sent = parse_qs(self.rfile.read(int(self.headers.get('Content-Length', 0))).decode())
+        self.reply({'access_token': sent['code'][0], 'token_type': 'Bearer', 'expires_in': 3600})
+    def do_GET(self):
+        who = self.headers['Authorization'].split()[-1]
+        self.reply({'id': 'g-' + who, 'email': who + '@social.example', 'verified_email': True,
+                    'name': 'Social ' + who, 'given_name': 'Social', 'family_name': who})
+
+google = ThreadingHTTPServer(('127.0.0.1', 443), Google)
+context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+context.load_cert_chain(CERT, KEY)
+google.socket = context.wrap_socket(google.socket, server_side=True)
+google.handle_error = lambda *a: None
+threading.Thread(target=google.serve_forever, daemon=True).start()
+
+router = os.path.join(work, 'router.php')
+with open(router, 'w') as f:
+    f.write(r"""<?php
+// Stands in for SIGNula's clean-URL rules
+$root = %s;
+$path = rtrim(parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH), '/');
+if (str_starts_with($path, '/api/')) { $_SERVER['SCRIPT_NAME'] = '/api/v1/index.php'; require $root . '/api/v1/index.php'; return true; }
+if (is_dir($root . $path) && is_file($root . $path . '/index.php')) { require $root . $path . '/index.php'; return true; }
+if (is_file($root . $path . '.php')) { require $root . $path . '.php'; return true; }
+return false;
+""" % json.dumps(WEB + '/public_html'))
+server_log = os.path.join(work, 'server.log')
+ERRORS = os.path.join(work, 'php-errors.log')
+server = subprocess.Popen(
+    ['php', '-d', 'curl.cainfo=' + CERT, '-d', 'sendmail_path=/bin/true', '-d', 'display_errors=0', '-d', 'log_errors=1',
+     '-d', 'error_log=' + ERRORS, '-d', 'session.save_path=' + sessions, '-S', '127.0.0.1:8299',
+     '-t', WEB + '/public_html', router],
+    stdout=open(server_log, 'w'), stderr=subprocess.STDOUT)
+
+# ------------------------------------------------------------------- helpers
+def php(code, *args):
+    boot = ("$_SERVER['REQUEST_METHOD']='GET';$_SERVER['REMOTE_ADDR']='127.0.0.1';$_SERVER['HTTP_USER_AGENT']='cli';"
+            "require %s;" % json.dumps(WEB + '/_config/config.php'))
+    r = subprocess.run(['php', '-d', 'display_errors=1', '-d', 'sendmail_path=/bin/true', '-r',
+                        boot + 'try{' + code + '}catch(Throwable $e){echo "EXCEPTION ", $e; exit(1);}', '--', *map(str, args)],
+                       capture_output=True, text=True)
+    if r.returncode != 0: raise RuntimeError(r.stdout[-1500:] + r.stderr[-800:])
+    return r.stdout.strip().split('\n')[-1]
+
+def setting(key, value):
+    php("Database::query('INSERT INTO tblSettings (settingCategory, settingKey, settingValue) VALUES (?, ?, ?) "
+        "ON DUPLICATE KEY UPDATE settingValue = VALUES(settingValue)', [strtok($argv[1], '.'), $argv[1], $argv[2]], 'sss'); echo 'ok';", key, value)
+
+def rows(sql, *args):
+    return json.loads(php("echo json_encode(Database::fetchAll($argv[1], array_slice($argv, 2), "
+                          "str_repeat('s', $argc - 2)));", sql, *args))
+
+def counts():
+    """Rows in every table, apart from the ones that only count requests"""
+    tables = [r['t'] for r in rows("SELECT TABLE_NAME AS t FROM information_schema.TABLES "
+                                   "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'")]
+    # Every request without a browscap file logs a warning (older than this work)
+    where = {'tblErrorLog': " WHERE errorMessage NOT LIKE 'get_browser()%'"}
+    return {t: int(rows('SELECT COUNT(*) AS n FROM `%s`%s' % (t, where.get(t, '')))[0]['n'])
+            for t in tables if 'RateLimit' not in t}
+
+def reset_limits():
+    php("Database::query('DELETE FROM tblRateLimits'); echo 'ok';")
+
+class Forms(HTMLParser):
+    def __init__(self, text):
+        super().__init__(); self.forms = []; self.cur = None; self.feed(text)
+    def handle_starttag(self, tag, a):
+        a = dict(a)
+        if tag == 'form': self.cur = {}; self.forms.append(self.cur)
+        elif self.cur is not None and tag == 'input' and a.get('name'):
+            if a.get('type') not in ('checkbox', 'radio') or 'checked' in a:
+                self.cur[a['name']] = a.get('value', '')
+
+def browser():
+    s = requests.Session(); s.trust_env = False
+    s.headers['User-Agent'] = 'Mozilla/5.0 (X11; Linux x86_64) age-e2e'
+    return s
+
+def get(s, path):
+    return s.get(BASE + path, allow_redirects=False)
+
+def post(s, path, data):
+    return s.post(BASE + path, data=data, allow_redirects=False)
+
+today = datetime.date.today()
+def born(years):
+    """A date of birth for somebody who turned `years` some months ago; no seeded data has these days"""
+    d = today - datetime.timedelta(days=200)
+    return '%04d-%02d-%02d' % (d.year - years, d.month, min(d.day, 28))
+
+def age_check(s, birth, country=None, query=''):
+    """Fill in both steps: (the confirmation page, the reply to "yes")"""
+    path = '/age-check' + query
+    form = Forms(get(s, path).text).forms[0]
+    first = post(s, path, dict(form, birth_date=birth))
+    confirm = Forms(first.text).forms[0]
+    data = dict(confirm, answer='yes')
+    if country is not None:
+        data['country'] = country
+    return first, post(s, path, data)
+
+def register(s, name, query='', form=None):
+    reset_limits()
+    if form is None:
+        page = get(s, '/register' + query)
+        assert page.status_code == 200, (page.status_code, page.headers)
+        form = next(f for f in Forms(page.text).forms if 'password' in f)
+    time.sleep(3.5)  # the sign-up form refuses instant posts
+    form.update(email=name + '@form.example', username=name, password=PASSWORD, confirm_password=PASSWORD, agree_terms='on')
+    return post(s, '/register' + query, form)
+
+def user(email):
+    found = rows('SELECT ageStatus, childUntil, parentUntil, dateOfBirth FROM tblUsers WHERE email = ?', email)
+    return found[0] if found else None
+
+def social(s, who, query='', follow=True):
+    """Start at Google from a sign-in or sign-up page and come back: the callback's reply"""
+    reset_limits()
+    start = get(s, '/oauth/authorize?provider=google&purpose=signin' + query)
+    assert start.headers.get('Location', '').startswith('https://accounts.google.com/'), (start.status_code, start.text[-500:])
+    state = parse_qs(urlparse(start.headers['Location']).query)['state'][0]
+    return get(s, '/oauth/callback?' + urlencode({'code': who, 'state': state}))
+
+def signed_in(s):
+    return get(s, '/register').status_code == 302 and '/age-check' not in get(s, '/register').headers['Location']
+
+def stored_text():
+    """Everything written anywhere: the whole database, the sessions and the logs"""
+    env = dict(os.environ, MYSQL_PWD=os.environ.get('DB_PASS', ''))
+    dump = subprocess.run([os.environ.get('MYSQLDUMP', 'mysqldump'), '--no-tablespaces', '--skip-extended-insert',
+                           '-h', os.environ['DB_HOST'], '-P', os.environ.get('DB_PORT', '3306'),
+                           '-u', os.environ['DB_USER'], os.environ['DB_NAME']],
+                          env=env, capture_output=True, text=True, errors='replace', check=True).stdout
+    text = [dump]
+    for folder in (sessions, os.path.join(WEB, '_private', 'logs'), os.path.join(WEB, '_logs')):
+        for base, _, names in os.walk(folder):
+            for name in names:
+                with open(os.path.join(base, name), errors='replace') as f:
+                    text.append(f.read())
+    for path in (server_log, ERRORS):
+        if os.path.exists(path):
+            with open(path, errors='replace') as f:
+                text.append(f.read())
+    return '\n'.join(text)
+
+SETTINGS = {'compliance.age_gate.enabled': '1', 'captcha.enabled': '0', 'api.registration.enabled': '1', 'oidc.enabled': '1',
+            'oauth.google.client_id': 'age-e2e', 'oauth.google.client_secret': 'age-e2e-secret',
+            'oauth.google.redirect_uri': BASE + '/oauth/callback'}
+
+try:
+    time.sleep(1)
+    for key, value in SETTINGS.items():
+        setting(key, value)
+
+    # ---------------------------------------------------------------- the form
+    s = browser()
+    r = get(s, '/register?redirect=%2Fdashboard')
+    check('/register sends a new person to the age question first', r.headers.get('Location') == '/age-check?redirect=%2Fdashboard', r.headers)
+    r = post(s, '/register', {'email': 'skip-%s@form.example' % RUN, 'username': 'skip' + RUN, 'password': PASSWORD})
+    check('posting straight to /register is sent there too', r.headers.get('Location') == '/age-check' and user('skip-%s@form.example' % RUN) is None, r.headers)
+    page = get(s, '/age-check')
+    check('the question has nothing filled in and names no age',
+          'name="birth_date"' in page.text and not re.search(r'name="birth_date"[^>]*value=', page.text)
+          and not re.search(r'name="birth_date"[^>]*\b(min|max)=', page.text) and '13' not in re.sub(r'<head>.*?</head>|value="[^"]*"', '', page.text, flags=re.S)
+          and page.headers.get('Cache-Control') == 'no-store')
+
+    r = post(s, '/age-check', {'birth_date': born(30), 'csrf_token': 'wrong'})
+    check('a forged post is not accepted', 'had expired' in r.text and 'You entered' not in r.text)
+    form = Forms(page.text).forms[0]
+    for bad in ('', 'yesterday', '2001-02-29', '2090-01-01'):
+        r = post(s, '/age-check', dict(Forms(get(s, '/age-check').text).forms[0], birth_date=bad))
+        check('not a real date: %r' % bad, 'real date of birth' in r.text)
+    r = post(s, '/age-check', {'csrf_token': form['csrf_token'], 'birth_date[]': 'x'})
+    check('a list instead of a date does no harm', r.status_code == 200 and 'real date of birth' in r.text, r.status_code)
+
+    adult = born(31)
+    first, r = age_check(s, adult)
+    check('the date is shown back, and an adult is not asked the country',
+          '%d %s %d' % (int(adult[8:]), datetime.date.fromisoformat(adult).strftime('%B'), int(adult[:4])) in first.text and 'name="country"' not in first.text)
+    check('an adult goes on to the sign-up form', r.headers.get('Location') == '/register', r.headers)
+    r = register(s, 'adult' + RUN)
+    u = user('adult%s@form.example' % RUN)
+    check('the adult account says adult', r.status_code == 200 and u == {'ageStatus': 'adult', 'childUntil': None, 'parentUntil': None, 'dateOfBirth': None}, u)
+    r = get(s, '/register')
+    check('one pass, one account', r.headers.get('Location') == '/age-check', r.headers)
+
+    s = browser()
+    teen = born(14)
+    first, r = age_check(s, teen, 'GB')
+    check('a 14 year old is asked the country, with nothing chosen',
+          'name="country"' in first.text and '<option value="">' in first.text and 'selected' not in first.text
+          and 'Somewhere else' in first.text and first.text.count('<option') == 33)
+    check('in the UK they go on', r.headers.get('Location') == '/register', (r.status_code, r.headers))
+    register(s, 'teen' + RUN)
+    u = user('teen%s@form.example' % RUN)
+    check('the child account keeps only the end of its protection',
+          u == {'ageStatus': 'child', 'childUntil': '%d-12-31' % (int(teen[:4]) + 18), 'parentUntil': None, 'dateOfBirth': None}, u)
+
+    s = browser()
+    first, r = age_check(s, teen)
+    check('no country chosen: asked again', r.status_code == 200 and 'choose where you live' in r.text)
+    before = counts()
+    first, r = age_check(s, teen, 'DE')
+    check('in Germany a parent is needed: not available yet', 'not available yet' in r.text and 'Set-Cookie' not in str(r.headers.get('Set-Cookie', '')), r.text[-400:])
+    check('...and there is still no pass', get(s, '/register').headers.get('Location') == '/age-check')
+    check('...and nothing was stored', counts() == before, {k: (before[k], v) for k, v in counts().items() if before.get(k) != v})
+
+    # ------------------------------------------------------- too young: the form
+    s = browser()
+    get(s, '/age-check')
+    before = counts()
+    young = born(10)
+    first, r = age_check(s, young)
+    cookie = s.cookies.get('SIGNULA_AGE_WAIT', '')
+    check('under 13 is refused without saying why', 'cannot create an account' in r.text and '13' not in re.sub(r'<head>.*?</head>|value="[^"]*"', '', r.text, flags=re.S), r.text[-500:])
+    check('...with a cookie holding only when it runs out',
+          re.fullmatch(r'\d+\.[0-9a-f]{64}', cookie) and abs(int(cookie.split('.')[0]) - time.time() - 86400) < 120, cookie)
+    set_cookie = r.headers.get('Set-Cookie', '')
+    check('...kept from scripts and other sites', 'HttpOnly' in set_cookie and 'SameSite=Lax' in set_cookie, set_cookie)
+    check('...nothing stored, sent or logged in the database', counts() == before, {k: (before[k], v) for k, v in counts().items() if before.get(k) != v})
+    check('...the question is not asked again', 'name="birth_date"' not in get(s, '/age-check').text)
+    r = post(s, '/age-check', dict(form, birth_date=born(30)))
+    check('...a second date is not listened to', 'cannot create an account' in r.text)
+    check('...and /register sends them back', get(s, '/register').headers.get('Location') == '/age-check')
+    check('...a changed cookie is not ours', browser().get(BASE + '/age-check', cookies={'SIGNULA_AGE_WAIT': '9999999999.' + 'a' * 64}).text.count('name="birth_date"') == 1)
+
+    r = social(s, 'blocked' + RUN)
+    check('...social sign-up is refused too', r.headers.get('Location') == '/age-check?provider=google' and user('blocked%s@social.example' % RUN) is None, r.headers)
+    reset_limits()
+    s.get(BASE + '/login')
+    form_in = next(f for f in Forms(get(s, '/login').text).forms if 'password' in f)
+    time.sleep(3.5)
+    php("Database::query(\"UPDATE tblUsers SET accountStatus = 'active', emailVerified = 1 WHERE username = ?\", [$argv[1]], 's'); echo 'ok';", 'adult' + RUN)
+    r = post(s, '/login', dict(form_in, identifier='adult%s@form.example' % RUN, password=PASSWORD))
+    check('...but somebody with an account can still sign in from that browser', r.status_code == 302 and 'login' not in r.headers['Location'], (r.status_code, r.headers))
+
+    # ------------------------------------------------------- too young: from an app
+    client = json.loads(php(
+        "$c = OAuthClientManager::registerClient(null, $argv[1], 'confidential', ['https://rp.example/cb'], ['openid']);"
+        "echo json_encode($c);", 'Age app ' + RUN))
+    client_id = client['clientIdentifier'] if 'clientIdentifier' in client else client['client_id']
+    ask = '/oauth/authorize-idp?' + urlencode(dict(response_type='code', client_id=client_id, redirect_uri='https://rp.example/cb',
+                                                   scope='openid', state='st-' + RUN,
+                                                   code_challenge='a' * 43, code_challenge_method='S256'))
+    a = browser()
+    r = get(a, ask)
+    login = r.headers.get('Location', '')
+    check('an app sends its visitor to /login', login.startswith('/login?redirect='), (r.status_code, login))
+    link = re.search(r'href="(/register\?redirect=[^"]*)"', get(a, login).text)
+    check('...which offers to create an account and come back', link is not None)
+    r = get(a, link.group(1))
+    query = r.headers['Location'][len('/age-check'):]
+    check('...through the age question', r.headers['Location'].startswith('/age-check?redirect='), r.headers)
+    first, r = age_check(a, young, query=query)
+    back = re.search(r'href="(https://rp\.example/cb[^"]*)"', r.text)
+    params = parse_qs(urlparse(back.group(1).replace('&amp;', '&')).query) if back else {}
+    check('"Back to the app" says access_denied and no more', params == {'error': ['access_denied'], 'state': ['st-' + RUN]}, params)
+    forged = '?' + urlencode({'redirect': ask.replace('rp.example', 'evil.example')})
+    r = get(a, '/age-check' + forged)
+    check('a request the app never registered gets no way back', 'cannot create an account' in r.text and 'Back to the app' not in r.text)
+    for other in ('//evil.example/x', 'https://evil.example/', '/dashboard'):
+        r = get(a, '/age-check?' + urlencode({'redirect': other}))
+        check('no "Back to the app" for %s' % other, 'Back to the app' not in r.text and 'evil.example' not in r.text)
+
+    # ----------------------------------------------------------------- social
+    for start, query in (('/register', ''), ('/login', '&redirect=%2Fsettings')):
+        who = 'soc%s%s' % (start[1], RUN)
+        email = who + '@social.example'
+        s = browser()
+        if start == '/login':
+            page = get(s, '/login?redirect=%2Fsettings').text
+            check('/login offers Google', 'provider=google' in page)
+        before = counts()
+        r = social(s, who, query)
+        want = '/age-check?provider=google' + query
+        check('new Google user from %s is asked first' % start, r.headers.get('Location') == want, (r.status_code, r.headers, r.text[-300:]))
+        check('...with nothing about them stored', counts() == before and user(email) is None, {k: (before[k], v) for k, v in counts().items() if before.get(k) != v})
+        check('...or kept in the session', not any(who in open(os.path.join(sessions, f)).read() for f in os.listdir(sessions)))
+        _, r = age_check(s, born(15) if start == '/login' else born(40), 'GB' if start == '/login' else None, want[len('/age-check'):])
+        check('...then starts again at Google', r.headers.get('Location') == '/oauth/authorize?provider=google&purpose=signin' + query, r.headers)
+        r = social(s, who, query)
+        u = user(email)
+        status = 'child' if start == '/login' else 'adult'
+        check('...and gets a %s account' % status, u is not None and u['ageStatus'] == status, (u, r.status_code, r.text[-300:]))
+        check('...signed in', signed_in(s))
+        r = social(browser(), who)
+        check('...and signs in again with no question', r.status_code == 302 and '/age-check' not in r.headers.get('Location', '/age-check'), r.headers)
+
+        s = browser()
+        refused = 'kid%s%s' % (start[1], RUN)
+        social(s, refused, query)
+        before = counts()
+        _, r = age_check(s, born(9), query='?provider=google' + query)
+        check('a child from %s: refused, no row, e-mail or log entry' % start,
+              'cannot create an account' in r.text and counts() == before and user(refused + '@social.example') is None,
+              {k: (before[k], v) for k, v in counts().items() if before.get(k) != v})
+        r = social(s, refused, query)
+        check('...and trying Google again creates nothing', user(refused + '@social.example') is None and r.headers.get('Location', '').startswith('/age-check'))
+
+    # -------------------------------------------------------------------- API
+    body = {'email': 'api%s@form.example' % RUN, 'username': 'api' + RUN, 'password': PASSWORD}
+    reset_limits()
+    r = browser().post(BASE + '/api/v1/auth/register', json=body)
+    check('the API will not register while the rule is on', r.status_code == 403 and user(body['email']) is None, (r.status_code, r.text[:300]))
+
+    # ------------------------------------------- what was written down anywhere
+    everything = stored_text()
+    check('the search does see what is stored, sessions included',
+          'adult%s@form.example' % RUN in everything and len(os.listdir(sessions)) > 0 and 'csrf_token' in everything)
+    for birth in (adult, teen, young, born(15), born(40), born(9)):
+        d = datetime.date.fromisoformat(birth)
+        check('born %s: in no table, session or log' % birth,
+              birth not in everything and '%d %s %d' % (d.day, d.strftime('%B'), d.year) not in everything)
+
+    # ------------------------------------------------------------ switch off
+    setting('compliance.age_gate.enabled', '0')
+    s = browser()
+    s.cookies.set('SIGNULA_AGE_WAIT', cookie)
+    r = get(s, '/register')
+    check('off: /register is the form, even with the cookie', r.status_code == 200 and 'name="password"' in r.text)
+    check('off: /age-check goes to /register', get(s, '/age-check').headers.get('Location') == '/register')
+    register(s, 'off' + RUN)
+    u = user('off%s@form.example' % RUN)
+    check('off: the account is not marked', u is not None and u['ageStatus'] is None and u['childUntil'] is None, u)
+    social(browser(), 'socoff' + RUN)
+    u = user('socoff%s@social.example' % RUN)
+    check('off: social sign-up as before', u is not None and u['ageStatus'] is None, u)
+    reset_limits()
+    body = {'email': 'apioff%s@form.example' % RUN, 'username': 'apioff' + RUN, 'password': PASSWORD}
+    r = browser().post(BASE + '/api/v1/auth/register', json=body)
+    check('off: the API answers as before', r.status_code != 403, (r.status_code, r.text[:300]))
+finally:
+    server.terminate()
+    google.shutdown()
+    try:
+        setting('compliance.age_gate.enabled', '0')
+    finally:
+        if failed: print('logs kept in', work)
+        else: shutil.rmtree(work, ignore_errors=True)
+
+print('\n%d passed, %d failed' % (passed, failed))
+sys.exit(1 if failed else 0)

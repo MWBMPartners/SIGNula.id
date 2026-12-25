@@ -56,6 +56,13 @@ class AuthController extends BaseController
             return;
         }
 
+        // 🎂 The age rule (#170) can only be asked on SIGNula's own pages
+        require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'auth' . DIRECTORY_SEPARATOR . 'AgeRule.php';
+        if (AgeRule::isOn()) {
+            $this->forbidden('Registration through the API is not available. Send people to the SIGNula sign-up page (/register).');
+            return;
+        }
+
         // ✅ Validate input
         $data = $this->validate([
             'email' => 'required|email|unique:tblUsers,email',
