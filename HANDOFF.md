@@ -21,26 +21,34 @@ passwords · minimum age 13 · different user ID per app.
 ## ⏱️ Jobs in flight
 None.
 
-## Just landed on `claude/alpha-wip`: age rule, block 2 of 9 (#170), not yet checked by a second reviewer
-New sign-ups: `web/public_html/age-check.php`, `web/private_html/auth/AgeGate.php`; the sign-up page,
-social sign-up, `Auth::register()` and API registration obey it. The old parental-consent code is deleted.
-The switch `compliance.age_gate.enabled` stays **off** (with it off, sign-up is as before). Plan and the
-owner's answers: comments on #170. **Next: block 3.** Block 1 (in `alpha`): migration 064, `AgeRule.php`.
+## Just landed on `claude/alpha-wip`: age rule, block 3 of 9 (#170), not yet checked by a second reviewer
+Existing accounts are asked once (`Auth::stopIfAgeCheckDue()`, `AgeRule::isDue()`,
+`AgeGate::answerForAccount()`); the higher-age countries are in (migration 065). Block 2 (new sign-ups)
+was checked and passed; its one small fault is fixed. The switch `compliance.age_gate.enabled` stays
+**off**. **Next: block 4.** Plan and the owner's answers: comments on #170.
 
-- **Waiting on the owner:** the country ages. Only UK, EU and EEA countries have their own; every other
-  country currently gets 13, and the owner is being asked. The EU/EEA ages are from the plan and were not
-  checked against each country's law.
-- A new place that creates accounts must ask `AgeGate::forNewAccount()` (`AccountCreationGateTest` fails
-  otherwise). The web installer's first administrator is the one exception.
-- Choices made while building: a date that is not real or is in the future is asked again; a refused
-  browser still signs in to existing accounts; a pass is kept after a failed sign-up and used up by a
-  successful one; `tblParentalConsents`, `tblUsers.dateOfBirth` and the token setting are left unused.
-- Account anonymisation does not clear `ageStatus`, `childUntil`, `parentUntil` yet.
-- Tests, PHP 8.3 + MySQL 8.0: unit 904 with the 12 older errors; integration 722 with 1 older error
-  (`DsarAdminActionsCallSiteTest`); security 12; `app_logout_e2e.py` 174 of 174; `client_library_e2e.py`
-  79 of 79; new `age_check_e2e.py` 70 of 70 (stand-in for Google; needs port 443 and two hosts entries).
-  One unit and two JWT tests failed once on a random-port clash and passed alone (#173). **Not** tried:
-  MariaDB, PHP 8.4, the web installer, DreamHost, a real browser, a real provider.
+- A new page that asks who is signed in another way than `requireLogin()`, `Auth::requireAuth()` or
+  `SessionManager::isLoggedIn()` must call `Auth::stopIfAgeCheckDue()` (`AgeAccessGateTest` fails
+  otherwise). A new place that creates accounts asks `AgeGate::forNewAccount()`.
+- While due, these still work: sign-out, legal pages, export, deletion, data requests, and recording a
+  payment already taken (`checkout/success.php`).
+- Gaps: app access tokens already issued work until they expire (`userinfo`), and a parent-needed
+  account's app sessions are not ended; export and deletion on the privacy page need a password, so a
+  social-only account must ask support; there is no admin screen to undo a closure (support clears
+  `ageStatus` and the deletion fields in the database); the SAML passive-request refusal has no test.
+  Account anonymisation does not clear the three age columns.
+- The country ages have **not** been confirmed by a lawyer (Canada: Quebec's rule applied to all;
+  India and Sri Lanka applied before they start in 2027).
+- Found, not fixed (older faults): 45 pages redirect to `/auth/login.php`, which does not exist (partner
+  and admin pages; also what somebody due for the age check gets there);
+  `EmailQueueProcessor` calls `Database::affectedRows()`, which does not exist; `SIGNula.id/support/*`
+  and `admin/blog-editor.php` load files that do not exist.
+- Tests, PHP 8.3 + MySQL 8.0: unit 927 with the 12 older errors; integration and security, run one file
+  at a time, 753 with 15 errors and 2 failures, all also seen before this work (classes not loaded when
+  a file runs alone, random-port clashes, #173); `app_logout_e2e.py` 174 of 174,
+  `client_library_e2e.py` 79 of 79, `age_check_e2e.py` 70 of 70. **Not** tried: MariaDB, PHP 8.4, the
+  web installer, DreamHost, a real browser, a real provider. Unit and page tests leave `php -S`
+  servers running, so send their output to a file, not a pipe.
 
 ## Earlier: client library and guide (checked, in `alpha` via PR #184)
 - `clients/php/` (library, copy of the JWT files, example app, README), `_docs/IHYMNS_INTEGRATION.md`;
@@ -105,7 +113,7 @@ Emergency recovery (#175, PR #177) is in `alpha` and checked; run migration 062.
 | # | Task |
 |---|---|
 | 1 | Put the client library into iHymns (`_docs/IHYMNS_INTEGRATION.md`); nothing in iHymns is changed yet |
-| 2 | Age rule, 13 and over (#170): blocks 1 and 2 of 9 built; next block 3; needed before new sign-ups go through SIGNula |
+| 2 | Age rule, 13 and over (#170): blocks 1 to 3 of 9 built; next block 4; needed before new sign-ups go through SIGNula |
 | 3 | Partner invitations (#179); Apple sign-in (#178); privacy work (#81, #101); secrets cleanup (#171) |
 | 4 | Admin page faults (#172), tests (#173), MariaDB decision (#174) |
 | 5 | #136 instruction-file audit, #137 polish audit |
@@ -122,4 +130,4 @@ database updates page (PR #176), emergency recovery (#175, PR #177; run migratio
   (read from the code, not tried against Apple): #178, needed before Apple sign-in is enabled.
 - The 5 October request ended "Also find …" (#136): what should it have said?
 - Data controller (with a lawyer). Support MariaDB (#174)?
-- #170: what age should apply outside the UK, EU and EEA (13 at present)?
+- #170: a lawyer to confirm the country ages.
