@@ -145,7 +145,7 @@ class SamlResponseBuilder
         $response->setAttribute('InResponseTo', $inResponseTo);
         $dom->appendChild($response);
 
-        $response->appendChild($dom->createElementNS(self::SAML_NS, 'saml:Issuer', $idpEntityId));
+        $response->appendChild(self::textElement($dom, 'saml:Issuer', $idpEntityId));
 
         $status = self::buildStatus($dom, self::STATUS_SUCCESS, null);
         $response->appendChild($status);
@@ -157,7 +157,7 @@ class SamlResponseBuilder
         $assertion->setAttribute('IssueInstant', self::formatSamlTime($now));
         $response->appendChild($assertion);
 
-        $assertion->appendChild($dom->createElementNS(self::SAML_NS, 'saml:Issuer', $idpEntityId));
+        $assertion->appendChild(self::textElement($dom, 'saml:Issuer', $idpEntityId));
 
         // ---- <saml:Subject> ----
         $nameIdValue    = self::resolveNameId($sp, $userID);
@@ -167,7 +167,7 @@ class SamlResponseBuilder
         $subject = $dom->createElementNS(self::SAML_NS, 'saml:Subject');
         $assertion->appendChild($subject);
 
-        $nameId = $dom->createElementNS(self::SAML_NS, 'saml:NameID', $nameIdValue);
+        $nameId = self::textElement($dom, 'saml:NameID', $nameIdValue);
         $nameId->setAttribute('Format', $nameIdFormatUri);
         $subject->appendChild($nameId);
 
@@ -189,7 +189,7 @@ class SamlResponseBuilder
 
         $audienceRestriction = $dom->createElementNS(self::SAML_NS, 'saml:AudienceRestriction');
         $conditions->appendChild($audienceRestriction);
-        $audienceRestriction->appendChild($dom->createElementNS(self::SAML_NS, 'saml:Audience', (string) $sp['entityID']));
+        $audienceRestriction->appendChild(self::textElement($dom, 'saml:Audience', (string) $sp['entityID']));
 
         // ---- <saml:AuthnStatement> ----
         $authnStatement = $dom->createElementNS(self::SAML_NS, 'saml:AuthnStatement');
@@ -293,7 +293,7 @@ class SamlResponseBuilder
         }
         $dom->appendChild($response);
 
-        $response->appendChild($dom->createElementNS(self::SAML_NS, 'saml:Issuer', $idpEntityId));
+        $response->appendChild(self::textElement($dom, 'saml:Issuer', $idpEntityId));
 
         $status = self::buildStatus($dom, $statusCodeValue, $statusMessage, $secondLevelStatusCodeValue);
         $response->appendChild($status);
@@ -350,6 +350,19 @@ class SamlResponseBuilder
     }
 
     /**
+     * An element in the SAML namespace holding text. createElementNS() does not
+     * escape its value ("Tom & Jerry" came out empty), so the text is added as
+     * a text node.
+     */
+    private static function textElement(DOMDocument $dom, string $name, string $value): DOMElement
+    {
+        $element = $dom->createElementNS(self::SAML_NS, $name);
+        $element->appendChild($dom->createTextNode($value));
+
+        return $element;
+    }
+
+    /**
      * 🧱 Build a `<saml:AttributeStatement>` from the SP's attributeMap,
      * sourcing values via the SAME `tblUsers` claim vocabulary
      * {@see OAuthUserInfoService::addGatedClaims()} already emits for OIDC.
@@ -378,7 +391,7 @@ class SamlResponseBuilder
             $attribute->setAttribute('Name', (string) $samlAttributeName);
             $attribute->setAttribute('NameFormat', 'urn:oasis:names:tc:SAML:2.0:attrname-format:unspecified');
 
-            $attributeValue = $dom->createElementNS(self::SAML_NS, 'saml:AttributeValue', (string) $claims[$claimName]);
+            $attributeValue = self::textElement($dom, 'saml:AttributeValue', (string) $claims[$claimName]);
             $attributeValue->setAttributeNS(self::XSI_NS, 'xsi:type', 'xs:string');
             $attribute->appendChild($attributeValue);
 

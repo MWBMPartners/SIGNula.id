@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fix: SAML services now receive their configured attributes
+- Services that sign people in through SAML received no details at all (no name
+  or e-mail attribute), whatever they were set up to get. They now receive what
+  their `attributeMap` lists, and nothing else. Under-18 filtering applies.
+- **Before going live, check each SAML service's attribute settings.** There is no
+  admin page for them: run `SELECT spID, displayName, entityID, attributeMap,
+  requireConsent, isFirstParty, isActive FROM tblSAMLServiceProviders;`. A
+  service that is first-party or has `requireConsent` off gets them without the
+  person being asked. Others are asked, again if they agreed before. (The
+  NameID is separate: with the e-mail address format it has always held it.)
+- Also fixed: a value holding `&` (a name, an e-mail address, a service's
+  entity ID) was left out or cut short in the answer.
+
 ### Age rule, part 7 of 9 (#170): under-18 defaults and other companies' apps
 - **For everyone, rule on or off:** analytics is now off until somebody turns it
   on (the privacy settings box used to start ticked).
