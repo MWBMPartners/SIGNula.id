@@ -1236,6 +1236,8 @@ function handleGetCustomerUsage(int $partnerID, array $input, Database $db): voi
 
     $records = [];
     while ($row = $result->fetch_assoc()) {
+        // 🧒 A partner is not given an under-18's surname (#170)
+        $row['userName'] = ChildDefaults::partnerName((int) $row['userID'], (string) $row['userName']);
         $records[] = $row;
     }
 
@@ -1324,6 +1326,8 @@ function handleGetCustomerSummaries(int $partnerID, array $input, Database $db):
 
     $summaries = [];
     while ($row = $result->fetch_assoc()) {
+        // 🧒 A partner is not given an under-18's surname (#170)
+        $row['userName'] = ChildDefaults::partnerName((int) $row['userID'], (string) $row['userName']);
         $summaries[] = $row;
     }
 
@@ -1390,6 +1394,9 @@ function handleGetSummaryDetail(int $partnerID, array $input, Database $db): voi
         echo json_encode(['success' => false, 'message' => 'This billing summary does not belong to your organisation']);
         return;
     }
+
+    // 🧒 A partner is not given an under-18's surname (#170)
+    $summary['userName'] = ChildDefaults::partnerName((int) $summary['userID'], (string) $summary['userName']);
 
     // 📋 Decode the lineItems JSON for display
     if (is_string($summary['lineItems'])) {

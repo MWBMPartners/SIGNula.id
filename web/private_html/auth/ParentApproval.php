@@ -47,6 +47,7 @@ if (!defined('SIGNULA_INIT')) {
 }
 
 require_once __DIR__ . DIRECTORY_SEPARATOR . 'AgeRule.php';
+require_once __DIR__ . DIRECTORY_SEPARATOR . 'LogoutService.php';
 
 class ParentApproval
 {
@@ -84,6 +85,62 @@ class ParentApproval
         } catch (\Throwable $e) {
             return false;
         }
+    }
+
+    /** Has migration 070 (the parent's choice about other companies' apps) been run? */
+    public static function otherAppsReady(): bool
+    {
+        try {
+            return Database::fetchOne(
+                "SELECT 1 AS x FROM information_schema.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'tblParentApprovals' AND COLUMN_NAME = 'otherApps'"
+            ) !== null;
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+
+    /** Has a parent allowed this account's child to use other companies' apps? No unless they said so. */
+    public static function allowsOtherApps(int $userID): bool
+    {
+        return self::otherAppsReady() && Database::fetchOne(
+            "SELECT 1 AS x FROM tblParentApprovals WHERE userID = ? AND status = 'used' AND otherApps = 1 LIMIT 1",
+            [$userID],
+            'i'
+        ) !== null;
+    }
+
+    /**
+     * The parent allows other companies' apps, or stops them. Off until they
+     * say otherwise. Stopping also ends what those apps already hold.
+     *
+     * @return string 'ok', 'gone' or 'unavailable'
+     */
+    public static function setOtherApps(#[\SensitiveParameter] string $token, bool $allow): string
+    {
+        $stop = null;
+        $result = self::locked(function () use ($token, $allow, &$stop): string {
+            $row = self::byLink($token);
+            if ($row === null || !self::otherAppsReady()
+                || !in_array($row['status'], ['approved', 'redeemed', 'used'], true)) {
+                return 'gone';
+            }
+            Database::query(
+                "UPDATE tblParentApprovals SET otherApps = ? WHERE approvalID = ?",
+                [$allow ? 1 : 0, $row['approvalID']],
+                'ii'
+            );
+            if (!$allow && $row['userID'] !== null) {
+                $stop = (int) $row['userID'];
+            }
+
+            return 'ok';
+        });
+        if ($stop !== null) {
+            LogoutService::otherAppsEnded($stop, 'parent_other_apps');
+        }
+
+        return $result;
     }
 
     private const CODE_LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -281,6 +338,7 @@ class ParentApproval
             'status' => $row['status'],
             'existingAccount' => $row['userID'] !== null,
             'canUndo' => (bool) $row['canUndo'],
+            'otherApps' => !empty($row['otherApps']),
         ];
     }
 

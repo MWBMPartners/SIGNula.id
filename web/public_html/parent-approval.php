@@ -79,6 +79,8 @@ if ($ready && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $existing = ParentApproval::open($token)['existingAccount'] ?? false;
         $answer = match ($action) {
             'approve' => ParentApproval::approve($token),
+            'allow_apps' => ParentApproval::setOtherApps($token, true),
+            'stop_apps' => ParentApproval::setOtherApps($token, false),
             'decline' => ParentApproval::decline($token),
             'block' => ParentApproval::block($token),
             'new_code' => ParentApproval::newCode($token),
@@ -86,6 +88,10 @@ if ($ready && $_SERVER['REQUEST_METHOD'] === 'POST') {
             'undo' => ParentApproval::undo($token),
             default => 'gone',
         };
+        // The box on the approval form, unticked unless the parent ticks it
+        if ($answer === 'ok' && $action === 'approve' && ($_POST['other_apps'] ?? null) === 'yes') {
+            ParentApproval::setOtherApps($token, true);
+        }
         if ($answer === 'ok') {
             $notice = match ($action) {
                 'approve' => $existing
@@ -97,6 +103,8 @@ if ($ready && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 'new_code' => 'We are e-mailing you a new code. The old one no longer works.',
                 'withdraw' => 'You have taken your approval back.',
                 'undo' => 'Your approval is in place again.',
+                'allow_apps' => 'The child may now use websites and apps run by other companies.',
+                'stop_apps' => 'The child may no longer use websites and apps run by other companies.',
             };
         } else {
             $error = [
@@ -172,6 +180,11 @@ $button = static function (string $action, string $label, string $class) use ($h
                         <p><label><input type="checkbox" name="agree" value="yes" required>
                             I am this child's parent or guardian, I am 18 or over, and I agree to the child having a
                             SIGNula account.</label></p>
+                        <?php if (ParentApproval::otherAppsReady()): ?>
+                            <p><label><input type="checkbox" name="other_apps" value="yes">
+                                Also let them use it with websites and apps run by other companies (optional; you can
+                                change this later with this link).</label></p>
+                        <?php endif; ?>
                         <button type="submit" class="btn btn-primary btn-block">I approve</button>
                     </form>
                     <?php
@@ -203,6 +216,17 @@ $button = static function (string $action, string $label, string $class) use ($h
                         <p>The time for undoing it has passed.</p>
                     <?php endif; ?>
                 <?php endif; ?>
+                <?php if (ParentApproval::otherAppsReady()
+                    && in_array($state['status'], ['approved', 'redeemed', 'used'], true)): ?>
+                    <h2>Websites and apps run by other companies</h2>
+                    <?php if ($state['otherApps']): ?>
+                        <p>You allow the child to use their account with them.</p>
+                        <?php $button('stop_apps', 'Stop other companies\' apps', 'btn-secondary'); ?>
+                    <?php else: ?>
+                        <p>The child cannot use their account with them. SIGNula's own websites and apps work.</p>
+                        <?php $button('allow_apps', 'Allow other companies\' apps', 'btn-secondary'); ?>
+                    <?php endif; ?>
+                <?php endif; ?>
                 <p class="mt-3"><a href="/parent-approval">Send me my links again</a></p>
 
             <?php elseif ($withLink): ?>
@@ -229,10 +253,12 @@ $button = static function (string $action, string $label, string $class) use ($h
                 <?php echo $h($company); ?>. Contact: <a href="mailto:<?php echo $h($support); ?>"><?php echo $h($support); ?></a>.</p>
 
             <h2>What approving means</h2>
-            <p>The child may have a SIGNula account and use it to sign in to websites and apps. A website or app they
-                sign in to is told an identifier for them and can be given details from the account, such as their name
-                and e-mail address. You can take your approval back with your link until the child is old enough to
-                agree for themselves.</p>
+            <p>The child may have a SIGNula account and use it to sign in to SIGNula's own websites and apps. Websites
+                and apps run by other companies work only if you allow it. A website or app they sign in to is told an
+                identifier for them and can be given details from the account, such as their first name and e-mail
+                address. While they are under 18, SIGNula does not give it their surname or photo. You can take your
+                approval back, or change your choice about other companies, with your link until the child is old
+                enough to agree for themselves.</p>
 
             <h2>What we hold, and for how long</h2>
             <ul>

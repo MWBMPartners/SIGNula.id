@@ -1512,7 +1512,10 @@ components:
         always present; `email`/`email_verified` require the `email` scope;
         `name`/`given_name`/`family_name`/`preferred_username`/`picture`
         require the `profile` scope. A token minted with `openid` alone
-        returns `sub` and nothing else.
+        returns `sub` and nothing else. While the age rule is on, an under-18
+        has no `family_name` or `picture`, and `name` is the first name or the
+        username (the same in the id_token). An app not marked first-party is
+        refused for a child approved by a parent who has not allowed it.
       required:
         - sub
       properties:

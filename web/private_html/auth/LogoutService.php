@@ -210,6 +210,49 @@ class LogoutService
         }
     }
 
+    /**
+     * Other companies' apps may no longer be used by this account (#170): take
+     * back their tokens and unused codes, and tell them to end their sessions.
+     * SIGNula's own apps and the person's SIGNula sign-in are left alone.
+     */
+    public static function otherAppsEnded(int $userID, string $reason): void
+    {
+        try {
+            $apps = Database::fetchAll(
+                "SELECT clientID FROM tblOAuthClients WHERE isFirstParty = 0"
+            );
+            foreach ($apps as $app) {
+                $clientID = (int) $app['clientID'];
+                TokenService::revokeClientForUser($userID, $clientID, TokenService::REASON_ADMIN);
+                Database::query(
+                    "UPDATE tblOAuthAuthCodes SET consumedAt = NOW()
+                     WHERE userID = ? AND clientID = ? AND consumedAt IS NULL",
+                    [$userID, $clientID],
+                    'ii'
+                );
+                if (!self::ready()) {
+                    continue;
+                }
+                $subject = Database::fetchOne(
+                    "SELECT subjectHash AS sub FROM tblOAuthSubjects WHERE userID = ? AND clientID = ? LIMIT 1",
+                    [$userID, $clientID],
+                    'ii'
+                );
+                if ($subject !== null) {
+                    self::queue($clientID, $userID, $subject['sub'], null, $reason);
+                    Database::query(
+                        "UPDATE tblOAuthSessions SET endedAt = NOW()
+                         WHERE userID = ? AND clientID = ? AND endedAt IS NULL",
+                        [$userID, $clientID],
+                        'ii'
+                    );
+                }
+            }
+        } catch (\Throwable $e) {
+            error_log('LogoutService::otherAppsEnded: ' . $e->getMessage());
+        }
+    }
+
     /** An account was suspended, locked or deleted: end it everywhere */
     public static function accountClosed(int $userID, string $reason): void
     {

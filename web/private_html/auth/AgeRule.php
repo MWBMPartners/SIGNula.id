@@ -264,6 +264,32 @@ class AgeRule
     }
 
     /**
+     * May this account be given to this app? (#170) SIGNula's own apps
+     * (first party): yes. Another company's app: not for a child who needed a
+     * parent's approval, unless the parent has allowed it. Nobody waiting for
+     * a parent, refused or withdrawn may use any app. An account never asked
+     * its age is not refused here: the age check itself holds it, and what
+     * apps are told is cut down as for a child (ChildDefaults).
+     */
+    public static function mayUseApp(?int $userID, bool $isFirstParty): bool
+    {
+        if ($userID === null || !self::isOn() || !self::ready()) {
+            return true;
+        }
+        $row = Database::fetchOne("SELECT ageStatus, parentUntil FROM tblUsers WHERE userID = ?", [$userID], 'i');
+        $status = (string) ($row['ageStatus'] ?? '');
+        if (in_array($status, ['waiting_parent', 'withdrawn', 'refused'], true)) {
+            return false;
+        }
+        $parentUntil = (string) ($row['parentUntil'] ?? '');
+        if ($isFirstParty || $status !== 'child' || $parentUntil === '' || $parentUntil < date('Y-m-d')) {
+            return true;
+        }
+
+        return ParentApproval::allowsOtherApps($userID);
+    }
+
+    /**
      * Have migrations 064 and 068 been run? Callers ask first, so that sign-in still works
      * between uploading the code and updating the database.
      */

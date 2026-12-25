@@ -110,7 +110,12 @@ function authorizeIdpParam(array $source, string $key, ?string $default = null):
  *                             instead, so a disabled provider does not even
  *                             confirm this endpoint exists.
  */
-function renderAuthorizeIdpErrorPage(string $error, string $description, int $status = 400): never
+function renderAuthorizeIdpErrorPage(
+    string $error,
+    string $description,
+    int $status = 400,
+    ?string $backToApp = null
+): never
 {
     http_response_code($status);
     ?>
@@ -155,6 +160,9 @@ function renderAuthorizeIdpErrorPage(string $error, string $description, int $st
             <h1>Authorization Error</h1>
             <p class="error-code"><?php echo htmlspecialchars($error, ENT_QUOTES, 'UTF-8'); ?></p>
             <p class="error-message"><?php echo htmlspecialchars($description, ENT_QUOTES, 'UTF-8'); ?></p>
+            <?php if ($backToApp !== null): ?>
+                <a href="<?php echo htmlspecialchars($backToApp, ENT_QUOTES, 'UTF-8'); ?>" class="back-link">Back to the app</a>
+            <?php endif; ?>
             <a href="/" class="back-link">&larr; Back to Home</a>
         </div>
     </body>
@@ -493,6 +501,26 @@ if (Auth::requiresEmailVerification()) {
 
 $userID   = Auth::getCurrentUserID();
 $clientID = (int) $client['clientID'];
+
+// 🧒 Another company's app, for a child whose parent has not allowed it (#170):
+//    nothing is shown or issued. The app is told only "access_denied".
+if (!AgeRule::mayUseApp($userID, !empty($client['isFirstParty']))) {
+    $back = OAuthAuthorizeService::buildRedirectUrl((string) $validated['redirectUri'], [
+        'error' => 'access_denied',
+        'state' => $validated['state'],
+    ]);
+    // A silent request must go straight back; otherwise say why
+    if ($prompt === 'none') {
+        redirect($back);
+    }
+    renderAuthorizeIdpErrorPage(
+        'access_denied',
+        'Your parent or guardian has not allowed apps run by other companies for your account. They can change '
+            . 'this with the link SIGNula e-mailed to them.',
+        403,
+        $back
+    );
+}
 
 // ============================================================================
 // 🤝 CONSENT DECISION (POST) / AUTO-SKIP CHECK (GET)

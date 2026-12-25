@@ -94,6 +94,8 @@ if (!defined('SIGNULA_INIT')) {
     die('Direct access not permitted');
 }
 
+require_once __DIR__ . DIRECTORY_SEPARATOR . 'ChildDefaults.php';
+
 // App logout hooks (not every entry point uses the autoloader)
 require_once __DIR__ . '/LogoutService.php';
 
@@ -396,6 +398,11 @@ class OAuthTokenService
         $scopeArray       = $scopeStr !== '' ? preg_split('/\s+/', trim($scopeStr), -1, PREG_SPLIT_NO_EMPTY) : [];
         $scopeArray       = $scopeArray !== false ? $scopeArray : [];
 
+        // 🧒 Another company's app may not be allowed this child (#170)
+        if (!\AgeRule::mayUseApp($userID, !empty($client['isFirstParty']))) {
+            return self::errorResult(400, 'invalid_grant', 'This account may not be used with this application.');
+        }
+
         // 🚪 The sign-in session the code came from; it must still be open
         $userSessionID = null;
         if (LogoutService::ready()) {
@@ -683,13 +690,16 @@ class OAuthTokenService
         }
 
         $user = Database::fetchOne(
-            "SELECT email, emailVerified, displayName, firstName, lastName FROM tblUsers WHERE userID = ? LIMIT 1",
+            "SELECT email, emailVerified, displayName, firstName, lastName, username
+             FROM tblUsers WHERE userID = ? LIMIT 1",
             [$userID],
             'i'
         );
         if ($user === null) {
             return;
         }
+        // 🧒 No surname or photo for under-18s (#170)
+        $user = \ChildDefaults::userForApps($userID, $user);
 
         if ($wantsEmail) {
             $claims['email']          = (string) $user['email'];

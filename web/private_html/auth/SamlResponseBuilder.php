@@ -66,6 +66,8 @@ if (!defined('SIGNULA_INIT')) {
     die('Direct access not permitted');
 }
 
+require_once __DIR__ . DIRECTORY_SEPARATOR . 'ChildDefaults.php';
+
 class SamlResponseBuilder
 {
     /** @var string SAML protocol namespace (samlp:). */
@@ -408,6 +410,8 @@ class SamlResponseBuilder
         if ($user === null) {
             return [];
         }
+        // 🧒 No surname or photo for under-18s (#170)
+        $user = ChildDefaults::userForApps($userID, $user);
 
         $claims = [];
 

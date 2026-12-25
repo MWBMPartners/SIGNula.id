@@ -140,7 +140,9 @@ if ($avatar !== null && $avatar['avatarType'] === 'upload' && !empty($avatar['av
 }
 
 // 🌐 If we have an external URL (OAuth or custom), redirect to it
-if ($avatar !== null && in_array($avatar['avatarType'], ['oauth', 'url'], true) && !empty($avatar['avatarURL'])) {
+// An under-18 is never sent to another company's picture (#170)
+if ($avatar !== null && in_array($avatar['avatarType'], ['oauth', 'url'], true) && !empty($avatar['avatarURL'])
+    && !ChildDefaults::applies($userID)) {
     $proxyExternal = (bool) getSetting('avatar.proxy_external', false);
 
     if ($proxyExternal) {

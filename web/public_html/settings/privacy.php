@@ -62,7 +62,7 @@ $PRIVACY_PREFERENCE_KEYS = [
     'shareActivityStatus'   => ['prefKey' => 'privacy.shareActivityStatus',   'default' => 0],
     'allowThirdPartyAccess' => ['prefKey' => 'privacy.allowThirdPartyAccess', 'default' => 0],
     'marketingEmails'       => ['prefKey' => 'privacy.marketingEmails',       'default' => 0],
-    'analyticsTracking'     => ['prefKey' => 'privacy.analyticsTracking',     'default' => 1],
+    'analyticsTracking'     => ['prefKey' => 'privacy.analyticsTracking',     'default' => 0],
     'showOnlineStatus'      => ['prefKey' => 'privacy.showOnlineStatus',      'default' => 0],
 ];
 
@@ -201,6 +201,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $allowThirdPartyAccess = isset($_POST['allowThirdPartyAccess']) ? 1 : 0;
             $marketingEmails = isset($_POST['marketingEmails']) ? 1 : 0;
             $analyticsTracking = isset($_POST['analyticsTracking']) ? 1 : 0;
+            // 🧒 Both stay off for under-18s (#170)
+            if (ChildDefaults::applies((int) $userID)) {
+                $marketingEmails = 0;
+                $analyticsTracking = 0;
+            }
             $showOnlineStatus = isset($_POST['showOnlineStatus']) ? 1 : 0;
 
             // ✅ Validate profile visibility
@@ -397,6 +402,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (!array_key_exists($consentType, $CONSENT_TYPE_LABELS)) {
                 $message = 'Unrecognised consent type.';
                 $messageType = 'danger';
+            } elseif ($granted && $consentType !== 'cookies.functional' && ChildDefaults::applies((int) $userID)) {
+                $message = 'Analytics and marketing stay off until you are 18.';
+                $messageType = 'info';
             } else {
                 if (!class_exists('ConsentManager')) {
                     require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html'
@@ -504,6 +512,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 // 🔍 Get current privacy preferences (see $PRIVACY_PREFERENCE_KEYS / loadPrivacyPreferences() above)
 $preferences = loadPrivacyPreferences($userID, $PRIVACY_PREFERENCE_KEYS);
+// 🧒 Shown as they are applied: off for under-18s (#170)
+if (ChildDefaults::applies((int) $userID)) {
+    $preferences['analyticsTracking'] = 0;
+    $preferences['marketingEmails'] = 0;
+}
 
 // 🔍 Get third-party apps with access — tblOAuthConsents (per-user, revocable
 // grants to an OAuth CLIENT app), joined to tblOAuthClients for display

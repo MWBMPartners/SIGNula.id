@@ -345,9 +345,13 @@ try {
                     exit;
                 }
 
+                // 🧒 Under-18s (#170): no part of a surname is kept
+                $under18 = ($age['childUntil'] ?? null) !== null;
+
                 // 📝 Generate username from email or name
                 $baseUsername = !empty($userData['first_name'])
-                    ? strtolower($userData['first_name'] . substr($userData['last_name'] ?? '', 0, 1))
+                    ? strtolower($userData['first_name']
+                        . ($under18 ? '' : substr($userData['last_name'] ?? '', 0, 1)))
                     : strtolower(explode('@', $userData['email'])[0]);
 
                 $baseUsername = preg_replace('/[^a-z0-9]/', '', $baseUsername);
@@ -373,6 +377,9 @@ try {
                 // 👤 Create new user account
                 $displayName = $userData['name'] ?: ($userData['first_name'] . ' ' . $userData['last_name']);
                 $displayName = trim($displayName) ?: $username;
+                if ($under18) {
+                    $displayName = trim((string) ($userData['first_name'] ?? '')) ?: $username;
+                }
 
                 $userUUID = bin2hex(random_bytes(16));
 
@@ -404,6 +411,13 @@ try {
                         "UPDATE tblUsers SET ageStatus = ?, childUntil = ? WHERE userID = ?",
                         [$age['ageStatus'], $age['childUntil'], $userID],
                         'ssi'
+                    );
+                }
+                if ($under18 && !empty($userData['first_name'])) {
+                    Database::query(
+                        "UPDATE tblUsers SET firstName = ? WHERE userID = ?",
+                        [mb_substr(trim((string) $userData['first_name']), 0, 100), $userID],
+                        'si'
                     );
                 }
 

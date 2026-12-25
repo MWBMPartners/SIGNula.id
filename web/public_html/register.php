@@ -33,10 +33,13 @@ if (Auth::isAuthenticated()) {
 // 🎂 The age rule (#170) is asked before an e-mail address or a name
 require_once ROOT_DIR . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'auth'
     . DIRECTORY_SEPARATOR . 'AgeGate.php';
-if (AgeGate::forNewAccount() === null) {
+$age = AgeGate::forNewAccount();
+if ($age === null) {
     redirect('/age-check' . $returnQuery);
     exit; // redirect() returns once output has started
 }
+// 🧒 Under-18s are not asked for a last name (#170)
+$askLastName = ($age['childUntil'] ?? null) === null;
 
 // 📝 Handle form submission
 $error = null;
@@ -185,6 +188,7 @@ $pageTitle = 'Create Account - SIGNula';
                             >
                         </div>
                     </div>
+                    <?php if ($askLastName): ?>
                     <div class="col-md-6">
                         <div class="form-group">
                             <label for="last_name" class="form-label">Last Name</label>
@@ -200,6 +204,7 @@ $pageTitle = 'Create Account - SIGNula';
                             >
                         </div>
                     </div>
+                    <?php endif; ?>
                 </div>
 
                 <!-- 📧 Email -->

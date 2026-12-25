@@ -341,6 +341,25 @@ if ($resumeHandle !== '') {
         renderSamlErrorPage('invalid_request', 'Invalid or expired security token — please try again.');
     }
 
+    // 🧒 Another company's service, for a child whose parent has not allowed it
+    //    (#170): the service is told only that the request was denied
+    $pending = SamlAuthnRequestService::peekPendingRequest($resumeHandle);
+    $sp = $pending === null ? null : SamlServiceProviderManager::getBySpID((int) $pending['spID']);
+    if ($sp !== null && !empty($sp['isActive']) && !AgeRule::mayUseApp($userID, !empty($sp['isFirstParty']))) {
+        $consumed = SamlAuthnRequestService::consumePendingRequest($resumeHandle);
+        if ($consumed === null) {
+            renderSamlErrorPage('invalid_request', 'This sign-in request has expired or already been used. Please try again from the application you were signing in to.', 400);
+        }
+        $errResult = SamlResponseBuilder::buildErrorResponse(
+            $sp,
+            (string) $consumed['acsURL'],
+            (string) $consumed['requestID'],
+            SamlResponseBuilder::STATUS_RESPONDER,
+            'This account may not be used with this application.'
+        );
+        renderAutoPostForm((string) $consumed['acsURL'], base64_encode($errResult['xml']), $consumed['relayState'] ?? null);
+    }
+
     // 🔁 ForceAuthn (SAML Core §3.4.1) demands fresh credentials for THIS
     //    request: the sign-in must be newer than the request. SIGNula cannot
     //    re-authenticate without ending the current session, so the person is

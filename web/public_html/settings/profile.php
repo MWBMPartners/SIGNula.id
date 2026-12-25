@@ -349,6 +349,12 @@ if (class_exists('AvatarService')) {
         'robohash'   => ['label' => 'RoboHash',    'icon' => 'fas fa-robot',       'description' => 'Fun robot/monster avatars unique to you'],
     ];
 
+    // 🧒 No pictures from other companies for under-18s (#170)
+    if (ChildDefaults::applies((int) $userID)) {
+        $oauthAccounts = [];
+        $availableFallbackServices = [];
+    }
+
     // 🔍 Check if user has a custom uploaded avatar (to show/hide remove button)
     $hasUploadedAvatar = Database::fetchOne(
         "SELECT avatarID FROM tblUserAvatars WHERE userID = ? AND partnerID IS NULL AND avatarType = 'upload' AND isActive = 1",
@@ -492,6 +498,7 @@ include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATO
                             </div>
                         <?php endif; ?>
 
+                        <?php if (!empty($availableFallbackServices)): ?>
                         <!-- ⚙️ Fallback Avatar Priority -->
                         <div class="mt-4">
                             <h6 class="text-muted mb-2">
@@ -576,6 +583,7 @@ include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATO
                                 </button>
                             </form>
                         </div>
+                        <?php endif; ?>
                     </div>
                     <?php endif; ?>
 
