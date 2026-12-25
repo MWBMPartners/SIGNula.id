@@ -1,0 +1,803 @@
+<?php
+/**
+ * SIGNula - Universal Single Sign-On Authentication System
+ *
+ * Copyright (c) 2025-2026 MWBM Partners Ltd (t/a MWservices). All rights reserved.
+ *
+ * This software is proprietary and confidential. Unauthorized copying,
+ * distribution, or use is strictly prohibited.
+ *
+ * @package SIGNula
+ * @version 2.8.0-beta
+ */
+
+/**
+ * ============================================================================
+ * 👪 A parent's approval (#170). No pages: block 5 adds those.
+ * ============================================================================
+ *
+ * ask() e-mails the parent a link. open() only looks. approve(), decline() and
+ * block() are the parent's answers. For an account that already exists, approve()
+ * opens it at once. For somebody with no account yet, approve() e-mails a code
+ * for the child: redeem() takes the code and gives back a ticket, and use()
+ * ties the approval to the new account. newCode(), withdraw(), undo() and lostLink() come afterwards.
+ *
+ * What is held: the parent's address (encrypted, plus a keyed hash of it),
+ * hashes of the link and code, and the two year-end dates. Nothing about a
+ * child who has no account yet. No e-mail carries anything a child typed, a
+ * name or an app's name, and no parent action goes to ActivityLogger.
+ * (The e-mail queue does hold the address, link and code until it is cleared.)
+ *
+ * 🔒 A page using this must take the parent's address, the link token and the
+ *    code out of $_POST and the address bar's reach of ErrorLogger, and must act
+ *    only on a button press, never on opening a link.
+ *
+ * Every change runs under one database lock, so two at once cannot both pass a
+ * limit or use the same link or code.
+ *
+ * @see _database/migrations/066_parent_approval.sql
+ */
+
+// 🚫 Prevent direct access
+if (!defined('SIGNULA_INIT')) {
+    http_response_code(403);
+    die('Direct access not permitted');
+}
+
+require_once __DIR__ . DIRECTORY_SEPARATOR . 'AgeRule.php';
+
+class ParentApproval
+{
+    public const SETTING_DAILY_CAP = 'compliance.age_gate.parent_daily_cap';
+
+    /** A request, and each code, is good for this long */
+    public const DAYS = 7;
+
+    /** Requests and lost-link e-mails anybody can cause to one address in DAYS */
+    public const EMAILS_PER_ADDRESS = 3;
+    public const REQUESTS_PER_BROWSER = 3;
+    public const REQUESTS_PER_NETWORK = 20;
+    public const CODE_TRIES_PER_HOUR = 10;
+    public const APPROVALS_PER_ADDRESS = 6;
+
+    /** Where block 5's page will be */
+    public const PAGE = '/parent-approval';
+
+    private const CODE_LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+    private const CODE_LENGTH = 10;
+
+    // ========================================================================
+    // ✉️ ASKING
+    // ========================================================================
+
+    /**
+     * Ask a parent. The answer is the same whether the address is known,
+     * unknown, blocked or has had its share of e-mails.
+     *
+     * @param string      $browserKey something random that stays with the browser
+     * @param int|null    $userID     an account waiting for a parent, or null
+     *                                when there is no account yet
+     * @param string|null $childUntil from AgeRule::decide(); read from the
+     *                                account when there is one
+     * @param string|null $childEmail the child's address, if a page has it
+     * @return string 'sent', 'invalid', 'same_address', 'too_many' (this browser
+     *         or network) or 'unavailable'
+     */
+    public static function ask(
+        string $parentEmail,
+        string $browserKey,
+        string $ip,
+        ?int $userID = null,
+        ?string $childUntil = null,
+        ?string $parentUntil = null,
+        ?string $childEmail = null
+    ): string {
+        if (!AgeRule::isOn()) {
+            return 'unavailable';
+        }
+        $parentEmail = trim($parentEmail);
+        if (!self::isAddress($parentEmail)) {
+            return 'invalid';
+        }
+        if ($userID !== null) {
+            $account = Database::fetchOne(
+                "SELECT email, childUntil, parentUntil FROM tblUsers
+                 WHERE userID = ? AND ageStatus = 'waiting_parent' AND deletedAt IS NULL",
+                [$userID],
+                'i'
+            );
+            if ($account === null) {
+                return 'unavailable';
+            }
+            [$childEmail, $childUntil, $parentUntil] = [$account['email'], $account['childUntil'], $account['parentUntil']];
+        }
+        if ($childEmail !== null && self::sameAddress($parentEmail, $childEmail)) {
+            return 'same_address';
+        }
+
+        return self::locked(function () use ($parentEmail, $browserKey, $ip, $userID, $childUntil, $parentUntil): string {
+            $refusal = self::countRequest($browserKey, $ip);
+            if ($refusal !== null) {
+                return $refusal;
+            }
+
+            $hash = self::addressHash($parentEmail);
+            if (self::isAddressBlocked($hash) || !self::mayEmail($hash)) {
+                return 'sent';
+            }
+
+            $token = bin2hex(random_bytes(32));
+            $approvalID = Database::insert(
+                "INSERT INTO tblParentApprovals
+                    (userID, childUntil, parentUntil, parentEmail, parentEmailHash, linkHash, expiresAt)
+                 VALUES (?, ?, ?, ?, ?, ?, DATE_ADD(NOW(), INTERVAL ? DAY))",
+                [$userID, $childUntil, $parentUntil, SecurityUtils::encrypt($parentEmail), $hash,
+                    self::linkHash($token), self::DAYS],
+                'isssssi'
+            );
+            if (!self::send($parentEmail, 'parent_approval_request', ['link' => self::link($token), 'days' => self::DAYS])) {
+                Database::query("DELETE FROM tblParentApprovals WHERE approvalID = ?", [$approvalID], 'i');
+
+                return 'unavailable';
+            }
+
+            return 'sent';
+        });
+    }
+
+    /**
+     * A parent who lost their link: new links for everything still open at that
+     * address. Same answer whatever the address. Old links stop working.
+     *
+     * @return string as ask(), without 'same_address'
+     */
+    public static function lostLink(string $parentEmail, string $browserKey, string $ip): string
+    {
+        $parentEmail = trim($parentEmail);
+        if (!self::isAddress($parentEmail)) {
+            return 'invalid';
+        }
+
+        return self::locked(function () use ($parentEmail, $browserKey, $ip): string {
+            $refusal = self::countRequest($browserKey, $ip);
+            if ($refusal !== null) {
+                return $refusal;
+            }
+
+            $hash = self::addressHash($parentEmail);
+            $open = Database::fetchAll(
+                "SELECT approvalID, parentEmail FROM tblParentApprovals
+                 WHERE parentEmailHash = ? AND ((status = 'pending' AND expiresAt > NOW())
+                    OR status IN ('approved', 'redeemed', 'used')
+                    OR (status = 'withdrawn' AND withdrawnAt > DATE_SUB(NOW(), INTERVAL ? DAY)))
+                 ORDER BY approvalID DESC LIMIT ?",
+                [$hash, self::undoDays(), self::APPROVALS_PER_ADDRESS],
+                'sii'
+            );
+            if ($open === [] || self::isAddressBlocked($hash) || !self::mayEmail($hash)) {
+                return 'sent';
+            }
+
+            $links = [];
+            foreach ($open as $row) {
+                $token = bin2hex(random_bytes(32));
+                Database::query(
+                    "UPDATE tblParentApprovals SET linkHash = ? WHERE approvalID = ?",
+                    [self::linkHash($token), $row['approvalID']],
+                    'si'
+                );
+                $links[] = self::link($token);
+            }
+            // To the address as the parent gave it when asked, not as typed now
+            self::send(
+                SecurityUtils::decrypt($open[0]['parentEmail']),
+                'parent_approval_lost_link',
+                ['links' => implode("\n", $links)]
+            );
+
+            return 'sent';
+        });
+    }
+
+    // ========================================================================
+    // 👪 THE PARENT'S LINK
+    // ========================================================================
+
+    /**
+     * What a link is for. Changes nothing.
+     *
+     * @return array{status:string, existingAccount:bool, canUndo:bool}|null
+     *         null: the link is wrong, expired, or already answered "no"
+     */
+    public static function open(string $token): ?array
+    {
+        $row = self::byLink($token);
+        if ($row === null) {
+            return null;
+        }
+
+        return [
+            'status' => $row['status'],
+            'existingAccount' => $row['userID'] !== null,
+            'canUndo' => (bool) $row['canUndo'],
+        ];
+    }
+
+    /**
+     * The parent says yes. Once only.
+     *
+     * @return string 'ok', 'gone' (nothing left to approve), 'limit' (too many
+     *         approvals at this address), 'same_address' or 'unavailable'
+     */
+    public static function approve(string $token): string
+    {
+        return self::locked(function () use ($token): string {
+            $row = self::byLink($token);
+            if ($row === null || $row['status'] !== 'pending') {
+                return 'gone';
+            }
+            if (self::workingApprovals($row['parentEmailHash']) >= self::APPROVALS_PER_ADDRESS) {
+                return 'limit';
+            }
+            $email = SecurityUtils::decrypt($row['parentEmail']);
+            $link = self::link($token);
+
+            if ($row['userID'] === null) {
+                $code = self::newCodeValue();
+                Database::query(
+                    "UPDATE tblParentApprovals
+                     SET status = 'approved', approvedAt = NOW(), codeHash = ?,
+                         codeExpiresAt = DATE_ADD(NOW(), INTERVAL ? DAY)
+                     WHERE approvalID = ? AND status = 'pending'",
+                    [self::codeHash($code), self::DAYS, $row['approvalID']],
+                    'sii'
+                );
+                if (Database::getAffectedRows() !== 1) {
+                    return 'gone';
+                }
+                self::send($email, 'parent_approval_code', ['code' => $code, 'link' => $link, 'days' => self::DAYS]);
+
+                return 'ok';
+            }
+
+            $account = Database::fetchOne(
+                "SELECT email FROM tblUsers
+                 WHERE userID = ? AND ageStatus = 'waiting_parent' AND deletedAt IS NULL",
+                [$row['userID']],
+                'i'
+            );
+            if ($account === null) {
+                return 'gone';
+            }
+            if (self::sameAddress($email, $account['email'])) {
+                return 'same_address';
+            }
+            Database::query(
+                "UPDATE tblParentApprovals SET status = 'used', approvedAt = NOW()
+                 WHERE approvalID = ? AND status = 'pending'",
+                [$row['approvalID']],
+                'i'
+            );
+            if (Database::getAffectedRows() !== 1) {
+                return 'gone';
+            }
+            Database::query(
+                "UPDATE tblUsers SET ageStatus = 'child' WHERE userID = ? AND ageStatus = 'waiting_parent'",
+                [$row['userID']],
+                'i'
+            );
+            // Any other request for this account has its answer now
+            Database::query(
+                "UPDATE tblParentApprovals SET status = 'cancelled' WHERE userID = ? AND status = 'pending'",
+                [$row['userID']],
+                'i'
+            );
+            self::send($email, 'parent_approval_done', ['link' => $link]);
+
+            return 'ok';
+        });
+    }
+
+    /** The parent says no. @return string 'ok' or 'gone' */
+    public static function decline(string $token): string
+    {
+        return self::locked(function () use ($token): string {
+            Database::query(
+                "UPDATE tblParentApprovals SET status = 'declined'
+                 WHERE linkHash = ? AND status = 'pending' AND expiresAt > NOW()",
+                [self::linkHash($token)],
+                's'
+            );
+
+            return Database::getAffectedRows() === 1 ? 'ok' : 'gone';
+        });
+    }
+
+    /**
+     * "Never e-mail me again": no more requests reach this address, and those
+     * waiting are dropped. Approvals already given stay, to be withdrawn.
+     *
+     * @return string 'ok' or 'gone'
+     */
+    public static function block(string $token): string
+    {
+        return self::locked(function () use ($token): string {
+            $row = self::byLink($token);
+            if ($row === null) {
+                return 'gone';
+            }
+            Database::query(
+                "INSERT IGNORE INTO tblParentAddressBlocks (emailHash) VALUES (?)",
+                [$row['parentEmailHash']],
+                's'
+            );
+            Database::query(
+                "UPDATE tblParentApprovals SET status = 'blocked' WHERE parentEmailHash = ? AND status = 'pending'",
+                [$row['parentEmailHash']],
+                's'
+            );
+
+            return 'ok';
+        });
+    }
+
+    /**
+     * A fresh code, where no account has used the approval yet. The old one
+     * stops working.
+     *
+     * @return string 'ok', 'gone', 'limit' or 'unavailable'
+     */
+    public static function newCode(string $token): string
+    {
+        return self::locked(function () use ($token): string {
+            $row = self::byLink($token);
+            if ($row === null || $row['userID'] !== null || !in_array($row['status'], ['approved', 'redeemed'], true)) {
+                return 'gone';
+            }
+            if (self::workingApprovals($row['parentEmailHash'], (int) $row['approvalID']) >= self::APPROVALS_PER_ADDRESS) {
+                return 'limit';
+            }
+            $code = self::newCodeValue();
+            Database::query(
+                "UPDATE tblParentApprovals
+                 SET status = 'approved', codeHash = ?, codeExpiresAt = DATE_ADD(NOW(), INTERVAL ? DAY)
+                 WHERE approvalID = ?",
+                [self::codeHash($code), self::DAYS, $row['approvalID']],
+                'sii'
+            );
+            self::send(
+                SecurityUtils::decrypt($row['parentEmail']),
+                'parent_approval_code',
+                ['code' => $code, 'link' => self::link($token), 'days' => self::DAYS]
+            );
+
+            return 'ok';
+        });
+    }
+
+    /**
+     * Take an approval back. An account that relies on it stops at once and is
+     * signed out everywhere; it can be undone for a few days (block 6 closes it
+     * after that).
+     *
+     * @return string 'ok', 'gone', 'not_needed' (old enough now) or 'unavailable'
+     */
+    public static function withdraw(string $token): string
+    {
+        $closed = null;
+        $result = self::locked(function () use ($token, &$closed): string {
+            $row = self::byLink($token);
+            if ($row === null || !in_array($row['status'], ['approved', 'redeemed', 'used'], true)) {
+                return 'gone';
+            }
+            if ($row['parentUntil'] !== null && $row['parentUntil'] < date('Y-m-d')) {
+                return 'not_needed';
+            }
+            Database::query(
+                "UPDATE tblParentApprovals
+                 SET status = 'withdrawn', statusBeforeWithdrawal = ?, withdrawnAt = NOW()
+                 WHERE approvalID = ?",
+                [$row['status'], $row['approvalID']],
+                'si'
+            );
+            if ($row['userID'] !== null) {
+                Database::query(
+                    "UPDATE tblUsers SET ageStatus = 'withdrawn' WHERE userID = ? AND ageStatus = 'child'",
+                    [$row['userID']],
+                    'i'
+                );
+                if (Database::getAffectedRows() === 1) {
+                    $closed = (int) $row['userID'];
+                }
+            }
+            self::send(
+                SecurityUtils::decrypt($row['parentEmail']),
+                'parent_approval_withdrawn',
+                ['link' => self::link($token), 'days' => self::undoDays()]
+            );
+
+            return 'ok';
+        });
+        if ($closed !== null) {
+            LogoutService::accountClosed($closed, 'parent_withdrawn');
+        }
+
+        return $result;
+    }
+
+    /** Put a withdrawn approval back. @return string 'ok', 'gone', 'limit' or 'unavailable' */
+    public static function undo(string $token): string
+    {
+        return self::locked(function () use ($token): string {
+            $row = self::byLink($token);
+            if ($row === null || !$row['canUndo']) {
+                return 'gone';
+            }
+            if (self::workingApprovals($row['parentEmailHash']) >= self::APPROVALS_PER_ADDRESS) {
+                return 'limit';
+            }
+            Database::query(
+                "UPDATE tblParentApprovals
+                 SET status = statusBeforeWithdrawal, statusBeforeWithdrawal = NULL, withdrawnAt = NULL
+                 WHERE approvalID = ?",
+                [$row['approvalID']],
+                'i'
+            );
+            if ($row['userID'] !== null) {
+                Database::query(
+                    "UPDATE tblUsers SET ageStatus = 'child' WHERE userID = ? AND ageStatus = 'withdrawn'",
+                    [$row['userID']],
+                    'i'
+                );
+            }
+            self::send(
+                SecurityUtils::decrypt($row['parentEmail']),
+                'parent_approval_restored',
+                ['link' => self::link($token)]
+            );
+
+            return 'ok';
+        });
+    }
+
+    // ========================================================================
+    // 🧒 THE CHILD'S CODE
+    // ========================================================================
+
+    /**
+     * Take the code a parent passed on. It works once. Keep the answer in the
+     * session and hand the ticket to use() when the account is made. A new code
+     * from the parent cancels the ticket.
+     *
+     * @return array{result:string, ticket?:string, childUntil?:?string, parentUntil?:?string}
+     *         result: 'ok', 'wrong', 'too_many' or 'unavailable'
+     */
+    public static function redeem(string $code, string $browserKey, string $ip): array
+    {
+        $answer = ['result' => 'wrong'];
+        $result = self::locked(function () use ($code, $browserKey, $ip, &$answer): string {
+            $who = [self::hash('parent-browser', $browserKey), self::hash('parent-network', $ip)];
+            foreach ($who as $key) {
+                if (self::counted($key, 'parent_code', 3600) >= self::CODE_TRIES_PER_HOUR) {
+                    return 'too_many';
+                }
+            }
+            foreach ($who as $key) {
+                self::count($key, 'parent_code', 3600);
+            }
+
+            $row = Database::fetchOne(
+                "SELECT approvalID, childUntil, parentUntil FROM tblParentApprovals
+                 WHERE codeHash = ? AND status = 'approved' AND userID IS NULL AND codeExpiresAt > NOW()",
+                [self::codeHash($code)],
+                's'
+            );
+            if ($row === null) {
+                return 'wrong';
+            }
+            Database::query(
+                "UPDATE tblParentApprovals SET status = 'redeemed'
+                 WHERE approvalID = ? AND status = 'approved'",
+                [$row['approvalID']],
+                'i'
+            );
+            if (Database::getAffectedRows() !== 1) {
+                return 'wrong';
+            }
+            $answer = ['result' => 'ok', 'ticket' => self::codeHash($code),
+                'childUntil' => $row['childUntil'], 'parentUntil' => $row['parentUntil']];
+
+            return 'ok';
+        });
+
+        return $result === 'ok' ? $answer : ['result' => $result];
+    }
+
+    /**
+     * Tie a redeemed approval to the account just made, and mark the account as
+     * an approved child's.
+     *
+     * @return string 'ok', 'gone', 'same_address' (the account's address is the
+     *         parent's) or 'unavailable'. Anything but 'ok' means the account
+     *         has no approval.
+     */
+    public static function use(string $ticket, int $userID): string
+    {
+        return self::locked(function () use ($ticket, $userID): string {
+            $row = Database::fetchOne(
+                "SELECT approvalID, parentEmail, childUntil, parentUntil FROM tblParentApprovals
+                 WHERE codeHash = ? AND status = 'redeemed' AND userID IS NULL AND codeExpiresAt > NOW()",
+                [$ticket],
+                's'
+            );
+            $account = Database::fetchOne(
+                "SELECT email FROM tblUsers WHERE userID = ? AND deletedAt IS NULL",
+                [$userID],
+                'i'
+            );
+            if ($row === null || $account === null) {
+                return 'gone';
+            }
+            if (self::sameAddress(SecurityUtils::decrypt($row['parentEmail']), $account['email'])) {
+                return 'same_address';
+            }
+            Database::query(
+                "UPDATE tblParentApprovals SET status = 'used', userID = ?
+                 WHERE approvalID = ? AND status = 'redeemed' AND userID IS NULL",
+                [$userID, $row['approvalID']],
+                'ii'
+            );
+            if (Database::getAffectedRows() !== 1) {
+                return 'gone';
+            }
+            Database::query(
+                "UPDATE tblUsers SET ageStatus = 'child', childUntil = ?, parentUntil = ? WHERE userID = ?",
+                [$row['childUntil'], $row['parentUntil'], $userID],
+                'ssi'
+            );
+
+            return 'ok';
+        });
+    }
+
+    // ========================================================================
+    // 🔧 ADDRESSES
+    // ========================================================================
+
+    /** Two spellings of one mailbox: capitals, "+tags" and Gmail's dots are ignored */
+    public static function sameAddress(string $a, string $b): bool
+    {
+        return self::mailbox($a) === self::mailbox($b);
+    }
+
+    private static function mailbox(string $email): string
+    {
+        $email = strtolower(trim($email));
+        $at = strrpos($email, '@');
+        if ($at === false) {
+            return $email;
+        }
+        $name = explode('+', substr($email, 0, $at), 2)[0];
+        $domain = rtrim(substr($email, $at + 1), '.');
+        if ($domain === 'gmail.com' || $domain === 'googlemail.com') {
+            return str_replace('.', '', $name) . '@gmail.com';
+        }
+
+        return $name . '@' . $domain;
+    }
+
+    private static function isAddress(string $email): bool
+    {
+        return strlen($email) <= 255 && filter_var($email, FILTER_VALIDATE_EMAIL) !== false;
+    }
+
+    private static function addressHash(string $email): string
+    {
+        return self::hash('parent-email', self::mailbox($email));
+    }
+
+    private static function isAddressBlocked(string $hash): bool
+    {
+        return Database::fetchOne("SELECT 1 AS x FROM tblParentAddressBlocks WHERE emailHash = ?", [$hash], 's') !== null;
+    }
+
+    // ========================================================================
+    // 🔧 LIMITS (call only while locked)
+    // ========================================================================
+
+    /**
+     * The limits that say nothing about the parent's address. Counts this
+     * request if it is allowed.
+     *
+     * @return string|null why not, or null to carry on
+     */
+    private static function countRequest(string $browserKey, string $ip): ?string
+    {
+        $browser = self::hash('parent-browser', $browserKey);
+        $network = self::hash('parent-network', $ip);
+        if (self::counted($browser, 'parent_request', 86400) >= self::REQUESTS_PER_BROWSER
+            || self::counted($network, 'parent_request', 86400) >= self::REQUESTS_PER_NETWORK) {
+            return 'too_many';
+        }
+        if (self::counted('site', 'parent_daily', 86400) >= max(0, (int) getSetting(self::SETTING_DAILY_CAP, 200))) {
+            self::alertDailyCap();
+
+            return 'unavailable';
+        }
+        self::count($browser, 'parent_request', 86400);
+        self::count($network, 'parent_request', 86400);
+        self::count('site', 'parent_daily', 86400);
+
+        return null;
+    }
+
+    /** May this address be sent one more e-mail? Counts it if so. */
+    private static function mayEmail(string $hash): bool
+    {
+        $window = self::DAYS * 86400;
+        if (self::counted($hash, 'parent_email', $window) >= self::EMAILS_PER_ADDRESS) {
+            return false;
+        }
+        self::count($hash, 'parent_email', $window);
+
+        return true;
+    }
+
+    private static function counted(string $key, string $what, int $seconds): int
+    {
+        return (int) Database::fetchOne(
+            "SELECT COALESCE(SUM(requestCount), 0) AS n FROM tblRateLimits
+             WHERE identifier = ? AND identifierType = 'ip' AND endpoint = ?
+               AND windowStart > DATE_SUB(NOW(), INTERVAL ? SECOND)",
+            [$key, $what, $seconds],
+            'ssi'
+        )['n'];
+    }
+
+    private static function count(string $key, string $what, int $seconds): void
+    {
+        Database::query(
+            "INSERT INTO tblRateLimits (identifier, identifierType, endpoint, requestCount, windowStart, windowEnd)
+             VALUES (?, 'ip', ?, 1, NOW(), DATE_ADD(NOW(), INTERVAL ? SECOND))
+             ON DUPLICATE KEY UPDATE requestCount = requestCount + 1",
+            [$key, $what, $seconds],
+            'ssi'
+        );
+    }
+
+    /** Approvals in force, or with a code still waiting to be used */
+    private static function workingApprovals(string $hash, int $except = 0): int
+    {
+        return (int) Database::fetchOne(
+            "SELECT COUNT(*) AS n FROM tblParentApprovals
+             WHERE parentEmailHash = ? AND approvalID <> ?
+               AND (status = 'used' OR (status IN ('approved', 'redeemed') AND codeExpiresAt > NOW()))",
+            [$hash, $except],
+            'si'
+        )['n'];
+    }
+
+    /** Once a day at most */
+    private static function alertDailyCap(): void
+    {
+        if (self::counted('site', 'parent_cap_alert', 86400) > 0) {
+            return;
+        }
+        self::count('site', 'parent_cap_alert', 86400);
+
+        $message = 'The daily limit on parent approval requests has been reached, so no more are being sent '
+            . 'for now. If this is not real demand, somebody may be misusing the form. The limit is the setting '
+            . self::SETTING_DAILY_CAP . '.';
+        error_log('SIGNula: ' . $message);
+
+        $to = array_column(Database::fetchAll(
+            "SELECT email FROM tblUsers WHERE isSuperAdmin = 1 AND accountStatus = 'active' AND deletedAt IS NULL"
+        ) ?? [], 'email');
+        $to[] = (string) getSetting('admin.email', '');
+        foreach (array_unique(array_filter($to)) as $recipient) {
+            EmailService::queueEmail(
+                recipientEmail: $recipient,
+                subject: 'SIGNula: the daily limit on parent approval requests was reached',
+                bodyHTML: null,
+                bodyText: $message,
+                priority: 2
+            );
+        }
+    }
+
+    // ========================================================================
+    // 🔧 PLUMBING
+    // ========================================================================
+
+    /** @return array<string,mixed>|null a row whose link still works */
+    private static function byLink(string $token): ?array
+    {
+        return Database::fetchOne(
+            "SELECT *, (status = 'withdrawn' AND withdrawnAt > DATE_SUB(NOW(), INTERVAL ? DAY)) AS canUndo
+             FROM tblParentApprovals
+             WHERE linkHash = ? AND status NOT IN ('declined', 'blocked', 'cancelled')
+               AND (status <> 'pending' OR expiresAt > NOW())",
+            [self::undoDays(), self::linkHash($token)],
+            'is'
+        );
+    }
+
+    private static function undoDays(): int
+    {
+        return max(1, (int) getSetting('compliance.age_gate.close_days', 14));
+    }
+
+    private static function newCodeValue(): string
+    {
+        $code = '';
+        for ($i = 0; $i < self::CODE_LENGTH; $i++) {
+            $code .= self::CODE_LETTERS[random_int(0, strlen(self::CODE_LETTERS) - 1)];
+        }
+
+        return $code;
+    }
+
+    /** A code is short, so its hash is keyed; capitals, spaces and dashes do not matter */
+    private static function codeHash(string $code): string
+    {
+        return self::hash('parent-code', strtoupper((string) preg_replace('/[\s-]+/', '', $code)));
+    }
+
+    private static function linkHash(string $token): string
+    {
+        return hash('sha256', $token);
+    }
+
+    private static function hash(string $purpose, string $value): string
+    {
+        $key = defined('ENCRYPTION_KEY') && ENCRYPTION_KEY !== '' ? ENCRYPTION_KEY : (string) getenv('ENCRYPTION_KEY');
+        if ($key === '') {
+            throw new RuntimeException('Encryption key not configured');
+        }
+
+        return hash_hmac('sha256', $purpose . ':' . $value, $key);
+    }
+
+    private static function link(string $token): string
+    {
+        return getSetting('url.base', 'https://SIGNula.id') . self::PAGE . '?token=' . $token;
+    }
+
+    /** @param array<string,int|string> $variables */
+    private static function send(string $email, string $template, array $variables): bool
+    {
+        // No user ID: the parent's message is never tied to the child's account
+        return EmailService::sendTemplateEmail($email, $template, $variables, null, 3);
+    }
+
+    /**
+     * Run one at a time across the whole site.
+     *
+     * @param callable():string $work
+     * @return string what $work returned, or 'unavailable' if the lock or
+     *         migration 066 is missing
+     */
+    private static function locked(callable $work): string
+    {
+        $name = "CONCAT('signula_parent_', LEFT(SHA2(DATABASE(), 256), 32))";
+        try {
+            if ((int) (Database::fetchOne("SELECT GET_LOCK({$name}, 10) AS got")['got'] ?? 0) !== 1) {
+                return 'unavailable';
+            }
+        } catch (\Throwable $e) {
+            error_log('ParentApproval: ' . $e->getMessage());
+
+            return 'unavailable';
+        }
+        try {
+            return $work();
+        } catch (\Throwable $e) {
+            // The type and place only: a message could repeat an address
+            error_log('ParentApproval: ' . get_class($e) . ' at ' . basename($e->getFile()) . ':' . $e->getLine());
+
+            return 'unavailable';
+        } finally {
+            Database::fetchOne("SELECT RELEASE_LOCK({$name}) AS released");
+        }
+    }
+}
