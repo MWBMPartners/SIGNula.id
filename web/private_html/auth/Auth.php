@@ -28,6 +28,8 @@ if (!defined('SIGNULA_INIT')) {
     die('Direct access not permitted');
 }
 
+require_once __DIR__ . DIRECTORY_SEPARATOR . 'AgeGate.php';
+
 // App logout hooks (not every entry point uses the autoloader)
 require_once __DIR__ . '/LogoutService.php';
 
@@ -76,6 +78,14 @@ class Auth
         array $additionalData = []
     ): array {
         try {
+            // 🎂 The age rule (#170), before anything is looked up or stored
+            $age = AgeGate::forNewAccount();
+            if ($age === null) {
+                return ['success' => false, 'userID' => null, 'message' => AgeRule::ready()
+                    ? 'Please start again from the sign-up page.'
+                    : AgeGate::UNAVAILABLE_MESSAGE];
+            }
+
             // 🧹 Sanitize inputs
             $email = SecurityUtils::sanitizeEmail($email);
             $username = SecurityUtils::sanitizeString($username);
@@ -179,6 +189,15 @@ class Auth
 
             $userID = Database::getLastInsertId();
 
+            // 🎂 Where the new account stands under the age rule (empty when it is off)
+            if ($age !== []) {
+                Database::query(
+                    "UPDATE tblUsers SET ageStatus = ?, childUntil = ? WHERE userID = ?",
+                    [$age['ageStatus'], $age['childUntil'], $userID],
+                    'ssi'
+                );
+            }
+
             // 🏢 Add to organization members if auto-enrolled
             if ($organizationID && $autoEnrolled) {
                 Database::query(
@@ -222,6 +241,9 @@ class Auth
 
             // ✅ Commit transaction
             Database::commit();
+
+            // 🎂 One age check, one account
+            AgeGate::clear();
 
             // 📧 Send verification email
             EmailService::sendVerificationEmail($email, $verificationToken, $verificationCode,

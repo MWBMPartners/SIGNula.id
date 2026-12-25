@@ -44,6 +44,8 @@ See `.claude/STANDING_RULES.md` rules 14 and 15 (consent on phone apps; local ac
   legal advice (review still wanted). First-party apps apply 13 to their own local accounts too;
   public content stays usable without an account. Apps are not told ages.
 - Built in 9 blocks (plan on #170); the switch `compliance.age_gate.enabled` stays off until block 9
-  and the owner says so. Rule: `web/private_html/auth/AgeRule.php`. A new place that needs to know if
+  and the owner says so. Rule: `web/private_html/auth/AgeRule.php`;
+  sign-up side: `AgeGate.php` and `/age-check` (block 2). Any new place that creates accounts asks
+  `AgeGate::forNewAccount()`. A new place that needs to know if
   someone is a child asks `AgeRule::isOn()`, `ready()` and `isChild()`.
 - New test users set `ageStatus='adult'`.

@@ -17,8 +17,8 @@
  *    country sets a higher age for a child's own consent.
  * ============================================================================
  *
- * Nothing calls this class yet. The switch (compliance.age_gate.enabled) stays
- * off until the sign-up, sign-in and parent-approval work is built.
+ * New sign-ups use it through AgeGate. The switch (compliance.age_gate.enabled)
+ * stays off until the sign-in and parent-approval work is built.
  *
  * 🔒 A birth date is used once, here, and never kept: decide() returns only an
  *    outcome and two year-end dates. Never store it, log it, put it in an
@@ -62,6 +62,24 @@ class AgeRule
         'AT' => 14, 'BG' => 14, 'CY' => 14, 'IT' => 14, 'ES' => 14,
         'FR' => 15,
         self::ELSEWHERE => 13,
+    ];
+
+    /** The choices offered on the sign-up page: the UK, every EU/EEA country, somewhere else */
+    public const COUNTRIES = [
+        'GB' => 'United Kingdom', 'AT' => 'Austria', 'BE' => 'Belgium', 'BG' => 'Bulgaria',
+        'HR' => 'Croatia', 'CY' => 'Cyprus', 'CZ' => 'Czechia', 'DK' => 'Denmark', 'EE' => 'Estonia',
+        'FI' => 'Finland', 'FR' => 'France', 'DE' => 'Germany', 'GR' => 'Greece', 'HU' => 'Hungary',
+        'IS' => 'Iceland', 'IE' => 'Ireland', 'IT' => 'Italy', 'LV' => 'Latvia', 'LI' => 'Liechtenstein',
+        'LT' => 'Lithuania', 'LU' => 'Luxembourg', 'MT' => 'Malta', 'NL' => 'Netherlands',
+        'NO' => 'Norway', 'PL' => 'Poland', 'PT' => 'Portugal', 'RO' => 'Romania', 'SK' => 'Slovakia',
+        'SI' => 'Slovenia', 'ES' => 'Spain', 'SE' => 'Sweden', self::ELSEWHERE => 'Somewhere else',
+    ];
+
+    /** Codes that mean another country here. The French overseas ones follow France. */
+    private const SAME_AS = [
+        'UK' => 'GB', 'EL' => 'GR',
+        'GF' => 'FR', 'GP' => 'FR', 'MQ' => 'FR', 'RE' => 'FR', 'YT' => 'FR', 'MF' => 'FR',
+        'BL' => 'FR', 'PM' => 'FR', 'NC' => 'FR', 'PF' => 'FR', 'WF' => 'FR', 'TF' => 'FR',
     ];
 
     /** The 27 EU states plus Iceland, Liechtenstein and Norway */
@@ -126,6 +144,25 @@ class AgeRule
         return ['outcome' => self::ACCOUNT, 'childUntil' => $childUntil, 'parentUntil' => null];
     }
 
+    /**
+     * Could the country change the answer for this date? Only then is it asked
+     * (with the shipped ages: 13 to 15 year olds).
+     *
+     * @throws \InvalidArgumentException as decide()
+     */
+    public static function countryMatters(
+        #[\SensitiveParameter] string $birthDate,
+        \DateTimeImmutable $today
+    ): bool {
+        foreach (array_keys(self::COUNTRIES) as $country) {
+            if (self::decide($birthDate, $country, $today)['outcome'] === self::NEEDS_PARENT) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /** The age below which nobody may have an account (13 to 18) */
     public static function minimumAge(): int
     {
@@ -138,7 +175,7 @@ class AgeRule
     public static function consentAge(string $country): int
     {
         $country = strtoupper(trim($country));
-        $country = ['UK' => 'GB', 'EL' => 'GR'][$country] ?? $country;
+        $country = self::SAME_AS[$country] ?? $country;
 
         $ages = getSetting(self::SETTING_COUNTRY_AGES);
         if (is_string($ages)) {

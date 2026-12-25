@@ -12,6 +12,8 @@ namespace SIGNula\Tests\Integration\Config;
 use SIGNula\Tests\DatabaseTestCase;
 
 require_once PROJECT_ROOT . '/web/_backend/SqlScript.php';
+requireSource('_config/database.php');
+requireSource('private_html/auth/AgeRule.php');
 
 class AgeRuleMigrationTest extends DatabaseTestCase
 {
@@ -50,6 +52,28 @@ class AgeRuleMigrationTest extends DatabaseTestCase
     private function migrate(): void
     {
         \SqlScript::run($this->db, file_get_contents(PROJECT_ROOT . '/_database/migrations/064_age_rule.sql'));
+    }
+
+    /** AgeRule::ready() asked afresh, on the application's own connection */
+    private function ready(string $database): bool
+    {
+        \Database::getConnection()->select_db($database);
+        (new \ReflectionProperty(\AgeRule::class, 'ready'))->setValue(null, null);
+        try {
+            return \AgeRule::ready();
+        } finally {
+            \Database::getConnection()->select_db($this->original);
+            (new \ReflectionProperty(\AgeRule::class, 'ready'))->setValue(null, null);
+        }
+    }
+
+    public function testReadyOnlyWithAllThreeColumns(): void
+    {
+        $this->assertFalse($this->ready($this->scratch), 'before 064');
+        $this->migrate();
+        $this->assertTrue($this->ready($this->scratch));
+        $this->db->query('ALTER TABLE tblUsers DROP COLUMN parentUntil');
+        $this->assertFalse($this->ready($this->scratch), 'two of the three');
     }
 
     public function testRunsTwiceAndKeepsWhatIsThere(): void

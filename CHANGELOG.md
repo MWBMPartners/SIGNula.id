@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Age rule, part 2 of 9 (#170): new sign-ups, still switched off
+- With the switch off (`compliance.age_gate.enabled`, as shipped) sign-up works
+  as before. Do not turn it on yet: existing accounts are not asked and parents'
+  approval is not built.
+- When on: `/age-check` asks for a date of birth before an e-mail address or name,
+  shows it back, and asks 13 to 15 year olds which country they live in. Under 13
+  is refused with a neutral message and a cookie that blocks new sign-ups from that
+  browser for 24 hours; an app's visitor can return to it with `access_denied`.
+  Where a parent is needed it says that is not available yet. The date and country
+  are not stored or logged.
+- A pass (30 minutes, one account) is needed by the sign-up page, social sign-up
+  (which starts again at the provider) and `Auth::register()`. API registration is
+  refused while the rule is on. New accounts get `ageStatus` and `childUntil`.
+- French overseas country codes count as France.
+- **Removed:** the older parental-consent code (`compliance/AgeGateService.php`,
+  `/legal/parental-verify`) and the date-of-birth fields on the sign-up page. The
+  database tables and columns it used are left in place.
+
 ### Age rule, part 1 of 9 (#170): columns and the rule itself, switched off
 - Nothing changes for anyone yet: nothing calls the new rule, and the switch
   (`compliance.age_gate.enabled`, the existing one) stays off. Do not turn it on

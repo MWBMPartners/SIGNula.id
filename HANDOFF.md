@@ -21,21 +21,26 @@ passwords · minimum age 13 · different user ID per app.
 ## ⏱️ Jobs in flight
 None.
 
-## Just landed on `claude/alpha-wip`: age rule, block 1 of 9 (#170), not yet checked by a second reviewer
-Migration 064 (also in the install script) and `web/private_html/auth/AgeRule.php`. Nothing calls it;
-the switch `compliance.age_gate.enabled` stays off (turning it on now would only start the old
-register-page check). The 9-block plan and the owner's answers of 25 Dec are comments on #170.
-**Next: block 2** (one neutral `/age-check` page before sign-up, replacing the old parental-consent code).
+## Just landed on `claude/alpha-wip`: age rule, block 2 of 9 (#170), not yet checked by a second reviewer
+New sign-ups: `web/public_html/age-check.php`, `web/private_html/auth/AgeGate.php`; the sign-up page,
+social sign-up, `Auth::register()` and API registration obey it. The old parental-consent code is deleted.
+The switch `compliance.age_gate.enabled` stays **off** (with it off, sign-up is as before). Plan and the
+owner's answers: comments on #170. **Next: block 3.** Block 1 (in `alpha`): migration 064, `AgeRule.php`.
 
-- Choices made while building: the existing switch is reused; new settings `compliance.age_gate.minimum_age`,
-  `.country_ages`, `.close_days`, `.waiting_days`; a date that is not real or is in the future is an error to
-  ask again about, not a refusal; no usable country counts as 16; 29 February birthdays fall on 1 March.
-  The country ages are as given in the plan and were not checked against each country's law.
-- For later blocks: the old `tblUsers.dateOfBirth` column and `AgeGateService` are untouched (account
-  anonymisation does not clear the three new columns yet).
-- Tests, PHP 8.3 + MySQL 8.0: unit 896 with the 12 older errors; integration and security 741 with 1
-  older error (`DsarAdminActionsCallSiteTest`); `app_logout_e2e.py` 174 of 174; `client_library_e2e.py`
-  79 of 79. **Not** tried: MariaDB, PHP 8.4, the web installer, DreamHost.
+- **Waiting on the owner:** the country ages. Only UK, EU and EEA countries have their own; every other
+  country currently gets 13, and the owner is being asked. The EU/EEA ages are from the plan and were not
+  checked against each country's law.
+- A new place that creates accounts must ask `AgeGate::forNewAccount()` (`AccountCreationGateTest` fails
+  otherwise). The web installer's first administrator is the one exception.
+- Choices made while building: a date that is not real or is in the future is asked again; a refused
+  browser still signs in to existing accounts; a pass is kept after a failed sign-up and used up by a
+  successful one; `tblParentalConsents`, `tblUsers.dateOfBirth` and the token setting are left unused.
+- Account anonymisation does not clear `ageStatus`, `childUntil`, `parentUntil` yet.
+- Tests, PHP 8.3 + MySQL 8.0: unit 904 with the 12 older errors; integration 722 with 1 older error
+  (`DsarAdminActionsCallSiteTest`); security 12; `app_logout_e2e.py` 174 of 174; `client_library_e2e.py`
+  79 of 79; new `age_check_e2e.py` 70 of 70 (stand-in for Google; needs port 443 and two hosts entries).
+  One unit and two JWT tests failed once on a random-port clash and passed alone (#173). **Not** tried:
+  MariaDB, PHP 8.4, the web installer, DreamHost, a real browser, a real provider.
 
 ## Earlier: client library and guide (checked, in `alpha` via PR #184)
 - `clients/php/` (library, copy of the JWT files, example app, README), `_docs/IHYMNS_INTEGRATION.md`;
@@ -100,7 +105,7 @@ Emergency recovery (#175, PR #177) is in `alpha` and checked; run migration 062.
 | # | Task |
 |---|---|
 | 1 | Put the client library into iHymns (`_docs/IHYMNS_INTEGRATION.md`); nothing in iHymns is changed yet |
-| 2 | Age rule, 13 and over (#170): block 1 of 9 built; next block 2; needed before new sign-ups go through SIGNula |
+| 2 | Age rule, 13 and over (#170): blocks 1 and 2 of 9 built; next block 3; needed before new sign-ups go through SIGNula |
 | 3 | Partner invitations (#179); Apple sign-in (#178); privacy work (#81, #101); secrets cleanup (#171) |
 | 4 | Admin page faults (#172), tests (#173), MariaDB decision (#174) |
 | 5 | #136 instruction-file audit, #137 polish audit |
@@ -117,3 +122,4 @@ database updates page (PR #176), emergency recovery (#175, PR #177; run migratio
   (read from the code, not tried against Apple): #178, needed before Apple sign-in is enabled.
 - The 5 October request ended "Also find …" (#136): what should it have said?
 - Data controller (with a lawyer). Support MariaDB (#174)?
+- #170: what age should apply outside the UK, EU and EEA (13 at present)?
