@@ -364,6 +364,12 @@ class InvoiceManager
                 $billedToEmail ??= $billedToUser['email'] ?? '';
             }
 
+            // 🧒 A partner sees only the first name of an under-18 (#170)
+            if ($partnerID !== null) {
+                require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'auth' . DIRECTORY_SEPARATOR . 'ChildDefaults.php';
+                $billedToName = \ChildDefaults::partnerName($userID, (string) $billedToName);
+            }
+
             // 🏢 Fold an optional company name into the billed-to name —
             // tblInvoices has no dedicated companyName column.
             if (!empty($companyName)) {

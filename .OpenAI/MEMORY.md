@@ -58,6 +58,9 @@ See `.claude/STANDING_RULES.md` rules 14 and 15 (consent on phone apps; local ac
 - Scheduled work (block 6): `auth/AgeCleanup.php`, run by both cron files; migration 068 keeps a
   waiting account's date in `tblUsers.ageDeadline`. Deletion looks again under a row lock
   (`permanentlyDeleteAccount($id, true)`); lock the account row before writing an approval.
+- Block 8: admins close an under-age account with `AgeGate::closeByAdministrator()` (Admin → Users);
+  it cancels parents' approvals. The Terms, Privacy section 10, parent page and
+  `_docs/DPIA_AGE_RULE_DRAFT.md` state the rule's ages and periods: change them with the code.
 - New test users set `ageStatus='adult'`.
 - Under-18 (block 7): profile details leaving SIGNula go through `auth/ChildDefaults.php` (no surname
   or photo; e-mail still given). A new output of names or photos to apps or partners uses it; a new

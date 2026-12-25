@@ -738,11 +738,11 @@ class SamlServiceProviderManager
     {
         $row['acsUrls'] = self::listAcsUrls((int) $row['spID']);
 
-        $row['attributeMap'] = null;
-        if (!empty($row['attributeMap']) && is_string($row['attributeMap'])) {
-            $decoded = json_decode($row['attributeMap'], true);
-            $row['attributeMap'] = is_array($decoded) ? $decoded : null;
-        }
+        // Read the stored JSON BEFORE replacing it (it was once cleared first,
+        // so no service ever received an attribute)
+        $map = $row['attributeMap'] ?? null;
+        $decoded = is_string($map) ? json_decode($map, true) : null;
+        $row['attributeMap'] = is_array($decoded) ? $decoded : null;
 
         $row['wantAuthnRequestsSigned'] = (bool) ($row['wantAuthnRequestsSigned'] ?? false);
         $row['signAssertion']           = (bool) ($row['signAssertion'] ?? false);

@@ -32,6 +32,11 @@ When SIGNula's age rule is on, plan for these (nothing changes while it is off):
   (`prompt=none`) request, `invalid_grant` at code exchange or refresh (treat it
   as signed out), 401 from userinfo, and an explanation page otherwise.
 
+An account can also be closed because of its owner's age (by the age check, a
+parent, or a SIGNula administrator, with the rule on or off). It ends like any
+closed account: a sign-out notice to apps that registered for one, and refresh
+and userinfo stop working.
+
 ## 1. Register the apps (a SIGNula administrator, on Admin → Our own apps)
 
 | | Website | Phone apps |

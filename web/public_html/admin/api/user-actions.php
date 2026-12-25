@@ -19,6 +19,8 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_S
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'Database.php';
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'SessionManager.php';
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'AccessControl.php';
+require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'auth'
+    . DIRECTORY_SEPARATOR . 'AgeGate.php';
 
 // 📋 Set JSON response header
 header('Content-Type: application/json');
@@ -126,6 +128,10 @@ try {
             handleToggleSuperAdmin($input, $db, $accessControl, $sessionManager);
             break;
 
+        case 'close_under_age':
+            handleCloseUnderAge($input, $accessControl, $sessionManager);
+            break;
+
         case 'unlock_user':
             handleUnlockUser($input, $db, $accessControl, $sessionManager);
             break;
@@ -171,6 +177,19 @@ try {
     ErrorLogger::logError('API_ERROR', $e->getMessage(), $e->getFile(), $e->getLine());
     http_response_code(400);
     echo json_encode(['success' => false, 'message' => 'An error occurred processing your request.']);
+}
+
+/**
+ * A user number as sent in a request, or 0 (refused) unless it is a whole
+ * number. A cast alone made an array into 1 and "39abc" into 39, so an action
+ * could land on an account nobody named.
+ */
+function userIDFrom($value): int
+{
+    if (is_int($value)) {
+        return max(0, $value);
+    }
+    return is_string($value) && ctype_digit($value) ? (int)$value : 0;
 }
 
 /**
@@ -236,6 +255,8 @@ function handleListUsers($db) {
     $totalUsers = $countStmt->get_result()->fetch_assoc()['total'];
 
     // 📋 Get paginated user list
+    // (the column exists only once migration 064 has run)
+    $ageColumn = AgeRule::ready() ? 'u.ageStatus,' : '';
     $listSQL = "
         SELECT
             u.userID,
@@ -250,6 +271,7 @@ function handleListUsers($db) {
             u.accountStatus,
             u.accountTier,
             u.isSuperAdmin,
+            {$ageColumn}
             u.failedLoginAttempts,
             u.lastLoginAt,
             u.lastLoginIP,
@@ -273,7 +295,7 @@ function handleListUsers($db) {
     $users = $listStmt->get_result()->fetch_all(MYSQLI_ASSOC);
 
     // 🔒 Sanitise output — never expose password hashes
-    $users = array_map(function($user) {
+    $users = array_map(function($user) use ($ageColumn) {
         return [
             'userID' => (int)$user['userID'],
             'userUUID' => $user['userUUID'],
@@ -287,6 +309,11 @@ function handleListUsers($db) {
             'accountStatus' => $user['accountStatus'],
             'accountTier' => $user['accountTier'],
             'isSuperAdmin' => (bool)$user['isSuperAdmin'],
+            // null also where the column does not exist yet; the menu item
+            // "Close: under age" needs canCloseUnderAge, not this
+            'ageStatus' => $user['ageStatus'] ?? null,
+            'canCloseUnderAge' => $ageColumn !== '' && !$user['isSuperAdmin']
+                && $user['accountStatus'] !== 'deleted' && ($user['ageStatus'] ?? null) !== 'refused',
             'failedLoginAttempts' => (int)$user['failedLoginAttempts'],
             'lastLoginAt' => $user['lastLoginAt'],
             'lastLoginIP' => $user['lastLoginIP'],
@@ -314,7 +341,7 @@ function handleListUsers($db) {
  * and recent activity for the user detail modal.
  */
 function handleGetUser($userID, $db) {
-    $userID = (int)$userID;
+    $userID = userIDFrom($userID);
 
     if ($userID <= 0) {
         throw new Exception('Invalid user ID');
@@ -394,7 +421,7 @@ function handleGetUser($userID, $db) {
  * All status changes are logged in the admin audit trail.
  */
 function handleUpdateStatus($input, $db, $accessControl, $sessionManager) {
-    $userID = (int)($input['userID'] ?? 0);
+    $userID = userIDFrom($input['userID'] ?? null);
     $newStatus = $input['status'] ?? '';
 
     // ✅ Validate inputs
@@ -454,7 +481,7 @@ function handleUpdateStatus($input, $db, $accessControl, $sessionManager) {
  * Changes accountTier to one of: free, basic, premium, enterprise, admin
  */
 function handleUpdateTier($input, $db, $accessControl, $sessionManager) {
-    $userID = (int)($input['userID'] ?? 0);
+    $userID = userIDFrom($input['userID'] ?? null);
     $newTier = $input['tier'] ?? '';
 
     // ✅ Validate inputs
@@ -505,7 +532,7 @@ function handleUpdateTier($input, $db, $accessControl, $sessionManager) {
  * change their password on next login.
  */
 function handleResetPassword($input, $db, $accessControl, $sessionManager) {
-    $userID = (int)($input['userID'] ?? 0);
+    $userID = userIDFrom($input['userID'] ?? null);
 
     if ($userID <= 0) {
         throw new Exception('Invalid user ID');
@@ -547,7 +574,7 @@ function handleResetPassword($input, $db, $accessControl, $sessionManager) {
  * Extra validation is performed to prevent accidentally removing the last super admin.
  */
 function handleToggleSuperAdmin($input, $db, $accessControl, $sessionManager) {
-    $userID = (int)($input['userID'] ?? 0);
+    $userID = userIDFrom($input['userID'] ?? null);
     $enabled = (bool)($input['enabled'] ?? false);
 
     if ($userID <= 0) {
@@ -605,13 +632,56 @@ function handleToggleSuperAdmin($input, $db, $accessControl, $sessionManager) {
 }
 
 /**
+ * 🚪 Close an account because its owner is under age (#170)
+ *
+ * The account cannot be used from now on, is signed out everywhere, is set to
+ * be deleted, and its owner is e-mailed. See AgeGate::closeByAdministrator().
+ * There is no button to undo it (SECURITY_SETUP.md says what to do).
+ */
+function handleCloseUnderAge($input, $accessControl, $sessionManager) {
+    $userID = userIDFrom($input['userID'] ?? null);
+
+    if ($userID <= 0) {
+        throw new Exception('Invalid user ID');
+    }
+
+    $refuse = static function (string $message): void {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'message' => $message]);
+    };
+
+    if ($userID === (int)$sessionManager->getUserID()) {
+        $refuse('You cannot close your own account here.');
+        return;
+    }
+
+    $result = AgeGate::closeByAdministrator($userID);
+    if ($result !== 'closed') {
+        $refuse([
+            'already' => 'This account is closed already.',
+            'super_admin' => 'A super administrator\'s account cannot be closed here. '
+                . 'Remove that role first.',
+            'not_found' => 'No such account.',
+        ][$result] ?? 'The account could not be closed. Nothing was changed; please try again.');
+        return;
+    }
+
+    $accessControl->logAdminAction('close_under_age', 'user', $userID);
+
+    echo json_encode([
+        'success' => true,
+        'message' => 'The account is closed as under age. Its owner has been e-mailed.'
+    ]);
+}
+
+/**
  * 🔓 Unlock a user account
  *
  * Resets failed login attempts to 0 and sets account status to active.
  * Used when a user has been locked out due to too many failed login attempts.
  */
 function handleUnlockUser($input, $db, $accessControl, $sessionManager) {
-    $userID = (int)($input['userID'] ?? 0);
+    $userID = userIDFrom($input['userID'] ?? null);
 
     if ($userID <= 0) {
         throw new Exception('Invalid user ID');

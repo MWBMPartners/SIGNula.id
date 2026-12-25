@@ -9,6 +9,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Age rule, block 8: close an account as under age; legal pages and help (#170)
+
+- **Admin → Users → "Close: under age"** (super admins). The account stops at once,
+  is signed out everywhere, parents' approvals are cancelled, the owner is
+  e-mailed and it is deleted after the usual grace period by the deletion job.
+  Works on waiting, approved, withdrawn and "adult" accounts, with the rule on or
+  off; never on a super admin or yourself. No button undoes it:
+  `_docs/setup/SECURITY_SETUP.md` has the statement.
+- Admin user actions refuse a user number that is not a whole number (an array
+  used to mean account 1), and the user list no longer logs a warning per user.
+- The support FAQ says parents' approval applies only where the age check is running.
+- Terms and Privacy no longer say "16 in the EEA"; they describe the rule as the
+  code does it. Support FAQ, client guide, API description updated.
+- Draft impact assessment: `_docs/DPIA_AGE_RULE_DRAFT.md` (not legally checked).
+- The switch `compliance.age_gate.enabled` stays off.
+
+### Age rule: fixes before the switch can go on (#170)
+- A partner's invoice names an under-18 by first name only (rule on). Invoices
+  already made are not changed.
+- No last-name box on the account page for an under-18; what is stored stays.
+- For everyone: the data that Ko-fi and Patreon events would send to partners no
+  longer holds a name, e-mail address, message or SIGNula user number. (These
+  events are still not delivered; delivery was not changed.)
+
+### Fix: SAML services now receive their configured attributes
+- Services that sign people in through SAML received no details at all (no name
+  or e-mail attribute), whatever they were set up to get. They now receive what
+  their `attributeMap` lists, and nothing else. Under-18 filtering applies.
+- **Before going live, check each SAML service's attribute settings.** There is no
+  admin page for them: run `SELECT spID, displayName, entityID, attributeMap,
+  requireConsent, isFirstParty, isActive FROM tblSAMLServiceProviders;`. A
+  service that is first-party or has `requireConsent` off gets them without the
+  person being asked. Others are asked, again if they agreed before. (The
+  NameID is separate: with the e-mail address format it has always held it.)
+- Also fixed: a value holding `&` (a name, an e-mail address, a service's
+  entity ID) was left out or cut short in the answer.
+- Also fixed (found by the second check): with attributes in it, the answer did
+  not pass the SAML schema (`xs` was never declared), so a service that checks
+  would have refused the whole sign-in. Control characters, which XML cannot
+  hold, are now left out of values.
+
 ### Age rule, part 7 of 9 (#170): under-18 defaults and other companies' apps
 - **For everyone, rule on or off:** analytics is now off until somebody turns it
   on (the privacy settings box used to start ticked).

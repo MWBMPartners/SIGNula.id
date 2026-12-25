@@ -599,6 +599,11 @@ $currentUserID = $sessionManager->getUserID();
                                         <i class="fas fa-unlock me-2 text-success"></i>Unlock Account
                                     </a></li>
                                     ` : ''}
+                                    ${user.canCloseUnderAge ? `
+                                    <li><a class="dropdown-item text-danger" href="javascript:void(0)" onclick="closeUnderAge(${user.userID})">
+                                        <i class="fas fa-child me-2"></i>Close: under age
+                                    </a></li>
+                                    ` : ''}
                                     <li><hr class="dropdown-divider"></li>
                                     <li><a class="dropdown-item ${user.isSuperAdmin ? 'text-danger' : 'text-warning'}" href="javascript:void(0)" onclick="toggleSuperAdmin(${user.userID}, '${escapeHtml(user.username)}', ${!user.isSuperAdmin})">
                                         <i class="fas fa-shield-alt me-2"></i>${user.isSuperAdmin ? 'Revoke Super Admin' : 'Grant Super Admin'}
@@ -905,6 +910,34 @@ $currentUserID = $sessionManager->getUserID();
                 }
             } catch (error) {
                 showAlert('Error unlocking user', 'danger');
+            }
+        }
+
+        /**
+         * 🚪 Close an account whose owner is under age. The user is named by
+         * number only, so that nothing typed by them is put into a script
+         */
+        async function closeUnderAge(userID) {
+            if (!confirm(`Close account number ${userID} because its owner is under age?\n\nIt stops working at once, is signed out everywhere and is set to be deleted, and its owner is e-mailed. There is no button to undo this.`)) {
+                return;
+            }
+
+            try {
+                const response = await fetch('../api/user-actions.php', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action: 'close_under_age', userID: userID, csrf_token: csrfToken })
+                });
+                const result = await response.json();
+
+                if (result.success) {
+                    showAlert(result.message, 'success');
+                    loadUsers(currentPage);
+                } else {
+                    showAlert(result.message || 'Failed to close the account', 'danger');
+                }
+            } catch (error) {
+                showAlert('Error closing the account', 'danger');
             }
         }
 

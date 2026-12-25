@@ -352,34 +352,133 @@ class AgeGate
         LogoutService::accountClosed($userID, self::DELETION_REASON);
         Auth::logout();
 
+        self::tellClosed($userID, $email, 'Our age check means we have closed your SIGNula account',
+            'If you typed your date of birth wrongly, we can put it right.');
+
+        return true;
+    }
+
+    /**
+     * "Close: under age" on the users page: somebody who runs the site has found
+     * that this account belongs to a person who may not have one. Unlike the
+     * age check's own closure it takes an account in any state (never asked,
+     * waiting for a parent, approved, withdrawn, or one that said it was
+     * adult), and it leaves the administrator signed in. It works whether or
+     * not the age rule is switched on.
+     *
+     * A deletion the person asked for themselves keeps its date and reason.
+     * Any other date is replaced by the usual grace period, so that a mistake
+     * can still be put right. Parents' approvals for the account are cancelled,
+     * so that no old link can open it again.
+     *
+     * Super administrators are never closed. The caller checks who is asking,
+     * and must refuse the administrator's own account.
+     *
+     * @return string 'closed', 'already' (closed before), 'super_admin',
+     *         'not_found' or 'unavailable'
+     */
+    public static function closeByAdministrator(int $userID): string
+    {
+        if (!AgeRule::ready()) {
+            return 'unavailable';
+        }
+        require_once __DIR__ . DIRECTORY_SEPARATOR . 'ParentApproval.php';
+        require_once __DIR__ . DIRECTORY_SEPARATOR . 'LogoutService.php';
+
+        $email = '';
+        // The same lock the parent's links take, so that an approval or an undo
+        // cannot happen half way through
+        $result = ParentApproval::locked(function () use ($userID, &$email): string {
+            Database::beginTransaction();
+            try {
+                $user = Database::fetchOne(
+                    "SELECT email, isSuperAdmin, ageStatus FROM tblUsers
+                     WHERE userID = ? AND deletedAt IS NULL FOR UPDATE",
+                    [$userID],
+                    'i'
+                );
+                $stop = match (true) {
+                    $user === null => 'not_found',
+                    (int) $user['isSuperAdmin'] === 1 => 'super_admin',
+                    $user['ageStatus'] === 'refused' => 'already',
+                    default => null,
+                };
+                if ($stop !== null) {
+                    Database::rollback();
+
+                    return $stop;
+                }
+                $email = (string) $user['email'];
+
+                Database::query(
+                    "UPDATE tblUsers SET ageStatus = 'refused', ageDeadline = NULL WHERE userID = ?",
+                    [$userID],
+                    'i'
+                );
+                $days = max(1, (int) getSetting('gdpr.deletion.grace_period_days', 30));
+                Database::query(
+                    "UPDATE tblUsers
+                     SET deletionRequestedAt = NOW(), deletionScheduledFor = DATE_ADD(NOW(), INTERVAL ? DAY),
+                         deletionReason = ?
+                     WHERE userID = ? AND (deletionRequestedAt IS NULL OR BINARY deletionReason = 'age_rule')",
+                    [$days, self::DELETION_REASON, $userID],
+                    'isi'
+                );
+                if (ParentApproval::ready()) {
+                    Database::query(
+                        "UPDATE tblParentApprovals SET status = 'cancelled' WHERE userID = ?",
+                        [$userID],
+                        'i'
+                    );
+                }
+                Database::commit();
+
+                return 'closed';
+            } catch (\Throwable $e) {
+                Database::rollback();
+                throw $e;
+            }
+        });
+
+        if ($result === 'closed') {
+            ActivityLogger::log($userID, 'age_account_closed', 'security', 'warning',
+                'Account closed as under age by an administrator');
+            LogoutService::accountClosed($userID, self::DELETION_REASON);
+            self::tellClosed($userID, $email, 'We have closed your SIGNula account because of our age rules',
+                'If this is a mistake, we can put it right.');
+        }
+
+        return $result;
+    }
+
+    /** Tell the owner of a closed account: what happens, when, and who to write to */
+    private static function tellClosed(int $userID, string $email, string $why, string $putRight): void
+    {
+        if ($email === '') {
+            return;
+        }
         $deleteOn = Database::fetchOne(
             "SELECT deletionScheduledFor AS d FROM tblUsers WHERE userID = ?",
             [$userID],
             'i'
         )['d'] ?? null;
         $support = getSetting('support.email_address', 'support@signula.id');
-        if ($email !== '') {
-            // They cannot sign in, so the data request form is the public one
-            $dataRequest = getSetting('url.base', 'https://SIGNula.id') . '/legal/data-request';
-            EmailService::queueEmail(
-                recipientEmail: $email,
-                subject: 'Your SIGNula account has been closed',
-                bodyHTML: null,
-                bodyText: "Our age check means we have closed your SIGNula account, and signed you out of it "
-                    . "and of the apps that use it.\n\n"
-                    . ($deleteOn !== null
-                        ? 'It will be deleted on ' . date('j F Y', strtotime($deleteOn)) . ".\n\n"
-                        : '')
-                    . "If you typed your date of birth wrongly, we can put it right. Write to {$support} "
-                    . "from this e-mail address before then.\n\n"
-                    . "To get a copy of your data, or ask anything else about it, use this form:\n"
-                    . "{$dataRequest}\n",
-                userID: $userID,
-                priority: 2
-            );
-        }
-
-        return true;
+        // They cannot sign in, so the data request form is the public one
+        $dataRequest = getSetting('url.base', 'https://SIGNula.id') . '/legal/data-request';
+        EmailService::queueEmail(
+            recipientEmail: $email,
+            subject: 'Your SIGNula account has been closed',
+            bodyHTML: null,
+            bodyText: "{$why}, and signed you out of it and of the apps that use it.\n\n"
+                . ($deleteOn !== null
+                    ? 'It will be deleted on ' . date('j F Y', strtotime($deleteOn)) . ".\n\n"
+                    : '')
+                . "{$putRight} Write to {$support} from this e-mail address before then.\n\n"
+                . "To get a copy of your data, or ask anything else about it, use this form:\n"
+                . "{$dataRequest}\n",
+            userID: $userID,
+            priority: 2
+        );
     }
 
     private static function alertSuperAdministrators(int $userID): void

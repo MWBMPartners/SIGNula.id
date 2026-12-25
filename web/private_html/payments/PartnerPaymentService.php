@@ -2307,6 +2307,12 @@ class PartnerPaymentService
             $billedToName = $user['displayName'] ?? 'Customer';
             $billedToEmail = $user['email'] ?? '';
 
+            // 🧒 A partner sees only the first name of an under-18 (#170)
+            if ($user !== null && !empty($payment['partnerID'])) {
+                require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'auth' . DIRECTORY_SEPARATOR . 'ChildDefaults.php';
+                $billedToName = \ChildDefaults::partnerName((int) $payment['userID'], (string) $billedToName);
+            }
+
             // 📋 Build the line items JSON
             $lineItems = json_encode([
                 [

@@ -37,7 +37,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 case 'update_profile':
                     // 📝 Update profile information
                     $firstName = SecurityUtils::sanitizeString($_POST['first_name'] ?? '');
-                    $lastName = SecurityUtils::sanitizeString($_POST['last_name'] ?? '');
+                    // 🧒 Under-18s have no last-name box: what is stored stays (#170)
+                    $lastName = ChildDefaults::applies((int) $user['userID'])
+                        ? $user['lastName']
+                        : SecurityUtils::sanitizeString($_POST['last_name'] ?? '');
                     $displayName = SecurityUtils::sanitizeString($_POST['display_name'] ?? '');
 
                     Database::query(
@@ -411,6 +414,7 @@ $pageTitle = 'Account Settings - SIGNula';
                             >
                         </div>
                     </div>
+                    <?php if (!ChildDefaults::applies((int) $user['userID'])): ?>
                     <div class="col-md-6">
                         <div class="form-group">
                             <label for="last_name" class="form-label">Last Name</label>
@@ -423,6 +427,7 @@ $pageTitle = 'Account Settings - SIGNula';
                             >
                         </div>
                     </div>
+                    <?php endif; ?>
                 </div>
 
                 <div class="form-group">

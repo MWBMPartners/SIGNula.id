@@ -15,6 +15,7 @@ It starts the servers it needs and stops them. It changes settings and empties
 rate limits. Never run it on a live copy.
 """
 import base64, datetime, hashlib, json, os, re, secrets, shutil, ssl, subprocess, sys, tempfile, threading, time, zlib
+from xml.etree import ElementTree
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlencode, urlparse
@@ -595,6 +596,11 @@ try:
         SamlServiceProviderManager::activate($sp['spID']);
         $out[$who] = [$c['clientIdentifier'], $c['clientSecret'], $c['clientID']];
       }
+      foreach (['some' => ['mail' => 'email', 'first' => 'given_name'], 'none' => null] as $who => $map) {
+        $sp = SamlServiceProviderManager::registerServiceProvider(null, "https://$who{$argv[1]}.example/meta", "SP $who",
+            ["https://$who{$argv[1]}.example/acs"], ['attributeMap' => $map]);
+        SamlServiceProviderManager::activate($sp['spID']);
+      }
       echo json_encode($out);""", RUN, CB, json.dumps(SCOPES), json.dumps(NAMES)))
 
     def set_up(email_name, first_name):
@@ -713,19 +719,23 @@ try:
         m = re.search(r'name="SAMLResponse" value="([^"]+)"', r.text)
         assert m, ('no SAML answer', r.status_code, r.headers, r.text[-700:])
         out = base64.b64decode(m.group(1).replace('&#43;', '+').replace('&#x2B;', '+')).decode()
+        sent.append(out)
         return 'status:Success' in out, out
 
-    def saml_attributes(uid):
-        """
-        The attributes the real response builder puts in an assertion. Called
-        directly: SamlServiceProviderManager::hydrate() empties every
-        attributeMap (older fault), so none reach a service over HTTP yet.
-        """
-        out = php("$id = (int) Database::fetchOne('SELECT spID FROM tblSAMLServiceProviders ORDER BY spID DESC LIMIT 1')['spID'];"
-                  "$sp = SamlServiceProviderManager::getBySpID($id); $n = json_decode($argv[2]); $sp['attributeMap'] = array_combine($n, $n);"
-                  "$r = SamlResponseBuilder::buildSuccessResponse($sp, (int) $argv[1], 'req', 'https://x.example/acs', '1', '127.0.0.1');"
-                  "echo json_encode($r['xml']);", uid, json.dumps(NAMES))
-        return dict(re.findall(r'<saml:Attribute [^>]*?\bName="([^"]+)"[^>]*><saml:AttributeValue[^>]*>([^<]*)<', json.loads(out), re.S))
+    sent = []  # every SAML answer a service was really sent
+
+    def attributes(xml):
+        """The attributes in an answer a service was really sent, {name: value}"""
+        ns = '{urn:oasis:names:tc:SAML:2.0:assertion}'
+        return {a.get('Name'): a.findtext(ns + 'AttributeValue')
+                for a in ElementTree.fromstring(xml.encode()).iter(ns + 'Attribute')}
+
+    def saml_built(uid):
+        """For an account the sign-in pages would stop first: what the builder itself would send"""
+        return attributes(json.loads(php(
+            "$sp = SamlServiceProviderManager::getByEntityID($argv[2]);"
+            "$r = SamlResponseBuilder::buildSuccessResponse($sp, (int) $argv[1], 'req', 'https://x.example/acs', '1', '127.0.0.1');"
+            "echo json_encode($r['xml']);", uid, 'https://theirs%s.example/meta' % RUN)))
 
     user_id = lambda n: rows('SELECT userID FROM tblUsers WHERE username = ?', n + RUN)[0]['userID']
 
@@ -742,7 +752,7 @@ try:
         t = tokens(s, 'theirs')
         idt, info = claims(t['id_token']), userinfo(t['access_token']).json()
         ok, xml = saml(s, 'theirs')
-        attrs = saml_attributes(user_id('u18a' if label == 'adult' else 'u18t'))
+        attrs = attributes(xml)
         outputs = (('ID token', idt), ('userinfo', info), ('SAML', attrs))
         for output, got in outputs:
             if label == 'adult':
@@ -763,6 +773,30 @@ try:
             r = refresh('theirs', t['refresh_token'])
             check('under-18 with no parent needed: another company\'s app can still refresh', r.status_code == 200, r.text)
 
+    # --- only what a service is set up to get, under its own names
+    ok, xml = saml(A, 'theirs')
+    got = attributes(xml)
+    check('SAML: every configured attribute arrives', ok and got == {'email': 'u18a%s@form.example' % RUN,
+          'name': 'Grace ' + SURNAME, 'given_name': 'Grace', 'family_name': SURNAME, 'preferred_username': 'u18a' + RUN,
+          'picture': FACE}, got)
+    ok, xml = saml(A, 'some')
+    check('SAML: nothing that is not configured, and under the configured names',
+          ok and attributes(xml) == {'mail': 'u18a%s@form.example' % RUN, 'first': 'Grace'} and SURNAME not in xml and FACE not in xml,
+          attributes(xml))
+    ok, xml = saml(A, 'none')
+    check('SAML: a service set up with none gets none', ok and 'AttributeStatement' not in xml and SURNAME not in xml, xml[-600:])
+    odd = 'Tom & <Jerry> "R"'
+    rename = lambda v: php("Database::query('UPDATE tblUsers SET displayName = ? WHERE username = ?', [$argv[1], $argv[2]], 'ss'); echo 'ok';", v, 'u18a' + RUN)
+    rename(odd)
+    ok, xml = saml(A, 'theirs')
+    check('SAML: a name with &, < and quotes arrives whole', ok and attributes(xml).get('name') == odd, attributes(xml))
+    rename('Grace ' + SURNAME)
+
+    bad = php("""foreach (json_decode($argv[1]) as $xml) { $d = new DOMDocument(); $d->loadXML($xml);
+          libxml_use_internal_errors(true); if (!$d->schemaValidate($argv[2])) { echo libxml_get_errors()[0]->message; exit; } }
+          echo 'ok';""", json.dumps(sent), ROOT + '/_tests/Fixtures/saml-schema/saml-schema-protocol-2.0.xsd')
+    check('SAML: every answer so far passes the SAML schema', bad == 'ok' and len(sent) >= 6, (len(sent), bad))
+
     # --- another company's app and a parent-approved child
     r, data = authorize(P, 'theirs')
     check('not allowed: no code, and the page says why',
@@ -774,7 +808,7 @@ try:
     check('...SAML: refused, with no assertion', not ok and 'status:Responder' in xml and 'Assertion' not in xml, xml[-500:])
     ours = tokens(P, 'ours')
     ok, xml = saml(P, 'ours')
-    attrs = saml_attributes(user_id('u18p'))
+    attrs = attributes(xml)
     info = userinfo(ours['access_token']).json()
     check('...SIGNula\'s own apps work, still with no surname or photo',
           ok and info.get('name') == 'Pip' and 'family_name' not in info and full not in xml and FACE not in xml, (info, attrs))
@@ -787,7 +821,7 @@ try:
     theirs = tokens(P, 'theirs')
     info = userinfo(theirs['access_token']).json()
     ok, xml = saml(P, 'theirs')
-    attrs = saml_attributes(user_id('u18p'))
+    attrs = attributes(xml)
     check('allowed: the app works, with no surname or photo',
           info.get('name') == 'Pip' and 'family_name' not in info and 'picture' not in info and ok and full not in xml, (info, attrs))
     r = refresh('theirs', theirs['refresh_token'])
@@ -899,6 +933,28 @@ try:
     check('partner list: adult in full, under-18 by first name', partner('u18a') == 'First ' + SURNAME and partner('u18t') == 'Tess',
           (partner('u18a'), partner('u18t')))
 
+    # --- a partner's invoices
+    pid = int(php("echo Database::insert(\"INSERT INTO tblPartners (partnerName, partnerEmail) VALUES (?, ?)\", "
+                  "['P ' . $argv[1], $argv[1] . '@partner.example'], 'ss');", RUN))
+    def invoiced(n, partner):
+        return php("require_once SIGNULA_ROOT . '/private_html/payments/InvoiceManager.php';"
+                   "$r = InvoiceManager::createInvoice((int) $argv[1], 'subscription', [['description' => 'x', 'quantity' => 1, "
+                   "'unitPrice' => 1, 'total' => 1]], ['partnerID' => (int) $argv[2] ?: null]);"
+                   "echo Database::fetchOne('SELECT billedToName FROM tblInvoices WHERE invoiceID = ?', [$r['invoiceID']], 'i')['billedToName'];",
+                   user_id(n), partner)
+    got = (invoiced('u18a', pid), invoiced('u18t', pid), invoiced('u18t', 0))
+    check('partner invoice: adult in full, under-18 by first name; SIGNula\'s own unchanged',
+          got == ('Grace ' + SURNAME, 'Tess', 'Tess ' + SURNAME), got)
+
+    # --- the account page
+    box = 'name="last_name"'
+    check('account page: a last-name box for an adult, none for an under-18',
+          box in get(A, '/account').text and box not in get(T, '/account').text)
+    form = next(f for f in Forms(get(T, '/account').text).forms if f.get('action') == 'update_profile')
+    post(T, '/account', dict(form, first_name='Tess', last_name='Posted'))
+    got = rows('SELECT lastName FROM tblUsers WHERE username = ?', 'u18t' + RUN)[0]['lastName']
+    check('...and a last name posted anyway changes nothing', got == SURNAME, got)
+
     # --- an age SIGNula never asked
     status = lambda v: php("Database::query('UPDATE tblUsers SET ageStatus = NULLIF(?, \"\") WHERE username = ?', [$argv[1], $argv[2]], 'ss'); echo 'ok';", v, 'u18a' + RUN)
     status('')
@@ -908,7 +964,7 @@ try:
     check('unknown age: asked before any code', not data and '/age-check' in r.headers.get('Location', ''), (r.status_code, r.headers))
     r = refresh('theirs', adult_tokens['refresh_token'])
     check('unknown age: no refresh', r.status_code == 400, r.text)
-    saml_attrs = saml_attributes(ids['u18a'])
+    saml_attrs = saml_built(ids['u18a'])
     idt = json.loads(php("$m = new ReflectionMethod('OAuthTokenService', 'addProfileClaims'); $c = [];"
         "$a = [&$c, (int) $argv[1], ['profile','email']]; $m->invokeArgs(null, $a); echo json_encode($c);", ids['u18a']))
     check('unknown age, SAML and ID token: told as for a child', all('family_name' not in g and 'picture' not in g and g.get('name') == 'Grace'
@@ -922,11 +978,147 @@ try:
     theirs = tokens(P, 'theirs')
     info = userinfo(theirs['access_token']).json()
     check('off: the parent-approved child uses the app, with surname and photo',
-          info.get('family_name') == SURNAME and info.get('picture') == FACE and saml(P, 'theirs')[0]
-          and saml_attributes(user_id('u18p')).get('family_name') == SURNAME, info)
+          info.get('family_name') == SURNAME and info.get('picture') == FACE
+          and attributes(saml(P, 'theirs')[1]).get('family_name') == SURNAME, info)
     check('off: pictures as before', picture('u18t').headers.get('Location') == FACE)
     setting('compliance.age_gate.enabled', '1')
     status('adult')
+
+    # ------------------------------------- "Close: under age" by an administrator
+    def make(name, extra=''):
+        setting('compliance.age_gate.enabled', '0')
+        register(browser(), name)
+        setting('compliance.age_gate.enabled', '1')
+        php("Database::query(\"UPDATE tblUsers SET accountStatus = 'active', emailVerified = 1 %s "
+            "WHERE username = ?\", [$argv[1]], 's'); echo 'ok';" % extra, name)
+        return account(name + '@form.example')['userID']
+
+    boss, plain, other = 'boss' + RUN, 'plain' + RUN, 'boss2' + RUN
+    boss_id = make(boss, ", isSuperAdmin = 1, ageStatus = 'adult'")
+    other_id = make(other, ", isSuperAdmin = 1, ageStatus = 'adult'")
+    make(plain, ", ageStatus = 'adult'")
+    admin, nobody, user_session = sign_in(boss), browser(), sign_in(plain)
+
+    def csrf(s, page):
+        return re.search(r"csrfToken = '([^']+)'", get(s, page).text).group(1)
+    form_token = csrf(admin, '/admin/users/index.php')
+
+    def close(s, who, token=None):
+        reset_limits()
+        return s.post(BASE + '/admin/api/user-actions.php', allow_redirects=False,
+                      json={'action': 'close_under_age', 'userID': int(who), 'csrf_token': token or form_token})
+
+    def state(uid):
+        return rows('SELECT ageStatus, ageDeadline, deletionReason, deletionScheduledFor, '
+                    'TIMESTAMPDIFF(HOUR, NOW(), deletionScheduledFor) AS hours FROM tblUsers WHERE userID = ?', uid)[0]
+
+    def days(a):
+        return round(int(a['hours']) / 24)
+
+    def audit(uid):
+        return int(rows("SELECT COUNT(*) AS n FROM tblAdminAuditLog WHERE action = 'close_under_age' "
+                        "AND userID = ? AND targetID = ?", boss_id, uid)[0]['n'])
+
+    victim = 'victim' + RUN
+    victim_id = make(victim, ", ageStatus = 'adult'")
+    victim_session = sign_in(victim)
+    check('close: (the victim is signed in)', get(victim_session, '/settings/privacy').status_code == 200)
+    check('close: not signed in is refused', close(nobody, victim_id).status_code == 401)
+    r = close(user_session, victim_id)
+    check('...and somebody who is not a super admin', r.status_code == 403 and state(victim_id)['ageStatus'] == 'adult', (r.status_code, r.text[:200]))
+    r = close(admin, victim_id, 'wrong')
+    check('...and a wrong form token', r.status_code == 403 and state(victim_id)['ageStatus'] == 'adult', (r.status_code, r.text[:200]))
+    r = admin.get(BASE + '/admin/api/user-actions.php', params={'action': 'close_under_age', 'userID': victim_id}, allow_redirects=False)
+    check('...and a GET', r.status_code == 405 and state(victim_id)['ageStatus'] == 'adult', (r.status_code, r.text[:200]))
+    for who, words in ((boss_id, 'your own account'), (other_id, 'super administrator')):
+        r = close(admin, who)
+        check('close: never ' + words, r.status_code == 400 and words in r.text and state(who)['ageStatus'] == 'adult'
+              and audit(who) == 0, (r.status_code, r.text[:200], state(who)))
+    listed = {int(u['userID']): u for u in admin.get(BASE + '/admin/api/user-actions.php',
+              params={'action': 'list_users', 'perPage': 100, 'search': RUN}).json()['users']}
+    check('user list: no PHP warning', 'ageColumn' not in (open(ERRORS).read() if os.path.exists(ERRORS) else ''))
+    odd_ids = ([int(victim_id)], str(victim_id) + 'abc', int(victim_id) + 0.5, True, -1, None, {'id': 1})
+    for odd_id in odd_ids:
+        reset_limits()
+        r = admin.post(BASE + '/admin/api/user-actions.php', allow_redirects=False,
+                       json={'action': 'close_under_age', 'userID': odd_id, 'csrf_token': form_token})
+        check('close: userID %r is refused' % (odd_id,), r.status_code == 400 and state(victim_id)['ageStatus'] == 'adult'
+              and int(rows("SELECT COUNT(*) AS n FROM tblAdminAuditLog WHERE action = 'close_under_age'")[0]['n']) == 0,
+              (r.status_code, r.text[:200]))
+    check('close: offered for an ordinary account, not for super admins',
+          listed[int(victim_id)]['canCloseUnderAge'] and not listed[int(other_id)]['canCloseUnderAge'], listed.keys())
+
+    r = close(admin, victim_id)
+    a = state(victim_id)
+    check('close: an account that said it was adult is closed, deletion 30 days off',
+          r.json().get('success') and a['ageStatus'] == 'refused' and a['deletionReason'] == 'age_rule'
+          and days(a) == 30, (r.text[:300], a))
+    check('...logged, its owner e-mailed, the admin still signed in',
+          audit(victim_id) == 1 and len([m for m in mail(victim + '@form.example') if 'has been closed' in m['subject']]) == 1
+          and get(admin, '/admin/users/index.php').status_code == 200)
+    r = get(victim_session, '/settings/privacy')
+    check('...the person is signed out', r.status_code == 302 and '/login' in r.headers.get('Location', ''), (r.status_code, r.headers))
+    check('...and cannot sign in again', get(sign_in(victim), '/settings/privacy').status_code == 302)
+    r = close(admin, victim_id)
+    check('...a second close says so and logs nothing', 'closed already' in r.text and audit(victim_id) == 1, r.text[:200])
+
+    # waiting for a parent, with a request open: the link must not open it again
+    waiting, nan = 'waitc' + RUN, 'nan%s@family.example' % RUN
+    waiting_id = make(waiting)
+    s = sign_in(waiting)
+    _, r = age_check(s, born(14), 'DE')
+    step(s, r, 'parent_email', nan)
+    token = link_in(mail(nan)[0])
+    keeper = browser()
+    page = parent_page(keeper, token)
+    approve = next(f for f in Forms(page.text).forms if f.get('action') == 'approve')
+    php("Database::query('UPDATE tblUsers SET deletionScheduledFor = DATE_ADD(NOW(), INTERVAL 2 DAY), "
+        "ageDeadline = DATE_ADD(NOW(), INTERVAL 2 DAY) WHERE userID = ?', [$argv[1]], 's'); echo 'ok';", waiting_id)
+    r = close(admin, waiting_id)
+    a = state(waiting_id)
+    check('close: a waiting account, with a fresh 30 days to put a mistake right',
+          a['ageStatus'] == 'refused' and a['ageDeadline'] is None and days(a) == 30, (r.text[:200], a))
+    post(keeper, '/parent-approval', dict(approve, agree='yes'))
+    a = state(waiting_id)
+    check("...the parent's approval no longer opens it",
+          a['ageStatus'] == 'refused' and a['deletionScheduledFor'] is not None, a)
+
+    # withdrawn: the parent's undo must not reopen it
+    dad2 = 'dadc%s@family.example' % RUN
+    gone = 'withc' + RUN
+    gone_id = make(gone)
+    s = sign_in(gone)
+    _, r = age_check(s, born(14), 'DE')
+    step(s, r, 'parent_email', dad2)
+    token = link_in(mail(dad2)[0])
+    press(browser(), token, 'approve', agree='yes')
+    keeper = browser()
+    press(keeper, token, 'withdraw')
+    undo = next(f for f in Forms(parent_page(keeper, token).text).forms if f.get('action') == 'undo')
+    check('close: (a withdrawn account, which the parent could undo)', state(gone_id)['ageStatus'] == 'withdrawn', state(gone_id))
+    close(admin, gone_id)
+    post(keeper, '/parent-approval', undo)
+    check('close: a withdrawn approval cannot be undone afterwards', state(gone_id)['ageStatus'] == 'refused', state(gone_id))
+
+    # a deletion the person asked for keeps its date and reason
+    asked = 'asked' + RUN
+    asked_id = make(asked, ", deletionRequestedAt = NOW(), deletionScheduledFor = DATE_ADD(NOW(), INTERVAL 5 DAY), "
+                    "deletionReason = 'my own reason'")
+    setting('compliance.age_gate.enabled', '0')
+    r = close(admin, asked_id)
+    setting('compliance.age_gate.enabled', '1')
+    a = state(asked_id)
+    check('close: works with the rule switched off; their own deletion date stays',
+          a['ageStatus'] == 'refused' and a['deletionReason'] == 'my own reason' and days(a) == 5, (r.text[:200], a))
+
+    # putting a mistake right, with the statement in SECURITY_SETUP.md
+    with open(os.path.join(ROOT, '_docs', 'setup', 'SECURITY_SETUP.md')) as f:
+        undo_sql = re.search(r'```sql\n(-- reopen an account closed as under age.*?)```', f.read(), re.S).group(1)
+    undo_sql = ' '.join(l for l in undo_sql.splitlines() if not l.startswith('--')).strip().rstrip(';')
+    php("Database::query($argv[1], [$argv[2]], 's'); echo 'ok';", undo_sql.replace('123', '?'), victim_id)
+    a = state(victim_id)
+    check('close: the written way to reopen works', a['ageStatus'] == 'adult' and a['deletionScheduledFor'] is None
+          and get(sign_in(victim), '/settings/privacy').status_code == 200, a)
 
     # ------------------------------------------------------------ switch off
     setting('compliance.age_gate.enabled', '0')

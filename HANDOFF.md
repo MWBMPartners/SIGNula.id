@@ -21,6 +21,29 @@ passwords · minimum age 13 · different user ID per app.
 ## ⏱️ Jobs in flight
 None.
 
+## Just landed on `claude/alpha-wip`: SAML fix, before-switch fixes and block 8 of 9 (#170)
+Checked once by a second reviewer; its five findings are fixed (not re-checked). The switch `compliance.age_gate.enabled` stays **off**.
+**Next: block 9** (switch on, with an
+end-to-end test and another check).
+
+- **SAML attributes now arrive** (136ee31). Before going live, check what each SAML service is
+  set to receive (no admin page: SQL in `CHANGELOG.md`).
+- **Before-switch fixes** (eb0ea92): under-18 partner invoices show the first name; Ko-fi and
+  Patreon partner webhooks carry no name, e-mail or user number (still not delivered); no
+  last-name box on the account page.
+- **Block 8** (27f7481): Admin → Users → "Close: under age"; Terms, Privacy, support FAQ, client
+  guide, API description; `_docs/DPIA_AGE_RULE_DRAFT.md` (not legally checked, controller not
+  named). No button undoes a closure: SQL in `_docs/setup/SECURITY_SETUP.md`.
+- **Found, not fixed (older):** "View Details" on the users page cannot work (`get_user` asks for
+  `tblPartners.companyName`; the column is `partnerName`). The `SIGNula.com` pages' footer uses
+  `ROOT_DIR`, which only `config.php` defines: run directly, Terms and Privacy stop with a fatal
+  error at the footer. Check they load in full on the live site.
+- Tests (PHP 8.3 + MySQL 8.0): unit 928 with the 12 older errors; integration and security file
+  by file 835 with 15 errors and 2 failures (older kinds); `age_check_e2e.py` 187 of 187,
+  `app_logout_e2e.py` 174 of 174, `client_library_e2e.py` 79 of 79. **Not** tried: MariaDB,
+  PHP 8.4, the web installer, DreamHost, a real browser (the new menu item was not clicked),
+  real e-mail or providers.
+
 ## Just landed on `claude/alpha-wip`: queued e-mail is sent (#192)
 Not checked by a second reviewer yet. **Deploying needs migration 069** (notes:
 `_docs/setup/SECURITY_SETUP.md`), a mail provider, and cron running
@@ -32,7 +55,7 @@ Not checked by a second reviewer yet. **Deploying needs migration 069** (notes:
 
 ## Just landed on `claude/alpha-wip`: block 7 of 9, under-18 defaults and other companies' apps (#170)
 Not checked by a second reviewer. The switch `compliance.age_gate.enabled` stays **off**.
-**Next: block 8** (see the plan on #170). **Deploying needs migration 070.**
+**Deploying needs migration 070.**
 With the switch off, one change: analytics is off until somebody turns it on (everyone).
 
 - `auth/ChildDefaults.php`: no surname or photo to apps (ID token, userinfo, SAML, partner usage),
@@ -44,9 +67,7 @@ With the switch off, one change: analytics is off until somebody turns it on (ev
   parent stops; organisation admin pages still show members' names and photos; what PayPal is sent
   was not checked; an age that was never asked is filtered as a child, but `mayUseApp()` leaves
   refusing it to the age check.
-- **Found, not fixed (older):** `SamlServiceProviderManager::hydrate()` empties every `attributeMap`,
-  so **SAML services receive no attributes at all** (one-line fix; it changes what services get,
-  so it wants its own change and test). The e2e test calls the response builder directly for this.
+- The SAML fault found here (services got no attributes) is fixed above.
 - Tests (PHP 8.3 + MySQL 8.0): unit 927 with the 12 older errors (one wrong-key decryption test
   failed once by chance, then passed 3 times); integration and security file by file 835 with 15
   errors and 5 failures: the older ones, plus `JwtAuthEndpointsTest` failing on and off, which the
