@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Age rule, part 1 of 9 (#170): columns and the rule itself, switched off
+- Nothing changes for anyone yet: nothing calls the new rule, and the switch
+  (`compliance.age_gate.enabled`, the existing one) stays off. Do not turn it on
+  before the work is finished; today it would only start the older sign-up check.
+- Migration `064_age_rule.sql` (mirrored in the install script) adds
+  `ageStatus`, `childUntil` and `parentUntil` to accounts, and the settings:
+  minimum age 13, the age a child can agree for themselves by country (an EU or
+  EEA country not listed counts as 16), 14 days to undo a parent's withdrawal,
+  30 days' wait before an unapproved account is deleted.
+- `web/private_html/auth/AgeRule.php` decides: refused, account, or needs a
+  parent. It keeps no date of birth, only two 31 December dates. Someone born on
+  29 February has their birthday on 1 March in other years.
+
 ### Client library for our own apps
 - `clients/php/`: a PHP library and small example app for signing in with
   SIGNula.id (website, phone app via the app's server, sign-out, back-channel
@@ -27,6 +40,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Removed the old `web/public_html/docs/examples/ihymns/` example. It was
   publicly served and created accounts by itself; do not use a copy of it.
 - The native app guide's samples now check `state` when the app is called back.
+- Follow-ups (#183): the server guide's PHP examples now run on PHP 8 (they
+  called a function it does not have), start their session and give a new
+  session ID at sign-in; failed steps in them and in the quickstart no longer
+  answer "200 OK". In the example app an unconfirmed connection is removed when
+  it expires (at the next request) or at sign-out, and if SIGNula ends that
+  sign-in while the confirm page is open, Connect does nothing. The library says
+  so when its key folder is on a disk that cannot lock files. The end-to-end
+  test now runs the two guides' examples.
 
 ### Ready for the first app
 - Where a confirmed e-mail address is required to sign in, an unconfirmed

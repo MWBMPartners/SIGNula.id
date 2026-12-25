@@ -55,6 +55,9 @@ class AgeGateServiceTest extends TestCase
      */
     public function testIsEnabledDefaultsToFalseWhenNoSettingIsConfigured(): void
     {
+        // The shared fixture stores the switch as off (#170); this test is about it being absent.
+        unset($GLOBALS['test_settings']['compliance.age_gate.enabled']);
+
         $this->assertFalse(AgeGateService::isEnabled());
     }
 

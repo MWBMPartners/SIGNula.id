@@ -162,8 +162,8 @@ class TokenServiceTest extends DatabaseTestCase
 
         return \Database::insert(
             "INSERT INTO tblUsers
-                (userUUID, username, email, passwordHash, displayName, accountStatus, emailVerified, mfaEnabled, createdAt)
-             VALUES (?, ?, ?, ?, 'TS User', 'active', 1, 0, NOW())",
+                (userUUID, username, email, passwordHash, displayName, accountStatus, emailVerified, mfaEnabled, createdAt, ageStatus)
+             VALUES (?, ?, ?, ?, 'TS User', 'active', 1, 0, NOW(), 'adult')",
             [$uuid, $username, $email, password_hash('x', PASSWORD_ARGON2ID)],
             'ssss'
         );

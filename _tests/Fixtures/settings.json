@@ -26,6 +26,8 @@
     "rate_limiting.default_limit": 100,
     "rate_limiting.default_window": 3600,
 
+    "compliance.age_gate.enabled": "0",
+
     "captcha.enabled": false,
     "captcha.provider": "none",
     "captcha.turnstile.site_key": "",

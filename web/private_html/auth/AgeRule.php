@@ -1,0 +1,218 @@
+<?php
+/**
+ * SIGNula - Universal Single Sign-On Authentication System
+ *
+ * Copyright (c) 2025-2026 MWBM Partners Ltd (t/a MWservices). All rights reserved.
+ *
+ * This software is proprietary and confidential. Unauthorized copying,
+ * distribution, or use is strictly prohibited.
+ *
+ * @package SIGNula
+ * @version 2.8.0-beta
+ */
+
+/**
+ * ============================================================================
+ * 🎂 The age rule (#170): minimum age 13, and a parent's approval where a
+ *    country sets a higher age for a child's own consent.
+ * ============================================================================
+ *
+ * Nothing calls this class yet. The switch (compliance.age_gate.enabled) stays
+ * off until the sign-up, sign-in and parent-approval work is built.
+ *
+ * 🔒 A birth date is used once, here, and never kept: decide() returns only an
+ *    outcome and two year-end dates. Never store it, log it, put it in an
+ *    exception message or pass it on. #[\SensitiveParameter] keeps it out of
+ *    stack traces.
+ *
+ * Both dates are 31 December of the year the age is reached, so protection
+ * never ends early and the date of birth cannot be read back from them.
+ *
+ * @see _database/migrations/064_age_rule.sql
+ */
+
+// 🚫 Prevent direct access
+if (!defined('SIGNULA_INIT')) {
+    http_response_code(403);
+    die('Direct access not permitted');
+}
+
+class AgeRule
+{
+    public const SETTING_ENABLED = 'compliance.age_gate.enabled';
+    public const SETTING_MINIMUM_AGE = 'compliance.age_gate.minimum_age';
+    public const SETTING_COUNTRY_AGES = 'compliance.age_gate.country_ages';
+
+    public const REFUSED = 'refused';
+    public const ACCOUNT = 'account';
+    public const NEEDS_PARENT = 'needs-parent';
+
+    /** Country choice for "somewhere else" */
+    public const ELSEWHERE = 'OTHER';
+
+    /** Refused everywhere below this; no setting can lower it */
+    private const LOWEST_AGE = 13;
+    private const ADULT_AGE = 18;
+    /** An EU/EEA country with no age of its own, or no country at all */
+    private const PROTECTIVE_AGE = 16;
+
+    /** Used when the setting is missing or unreadable (same list as migration 064) */
+    private const DEFAULT_COUNTRY_AGES = [
+        'GB' => 13, 'FI' => 13, 'LV' => 13, 'PT' => 13,
+        'AT' => 14, 'BG' => 14, 'CY' => 14, 'IT' => 14, 'ES' => 14,
+        'FR' => 15,
+        self::ELSEWHERE => 13,
+    ];
+
+    /** The 27 EU states plus Iceland, Liechtenstein and Norway */
+    private const EU_EEA = [
+        'AT', 'BE', 'BG', 'HR', 'CY', 'CZ', 'DK', 'EE', 'FI', 'FR', 'DE', 'GR', 'HU', 'IE', 'IT',
+        'LV', 'LT', 'LU', 'MT', 'NL', 'PL', 'PT', 'RO', 'SK', 'SI', 'ES', 'SE',
+        'IS', 'LI', 'NO',
+    ];
+
+    private static ?bool $ready = null;
+
+    /**
+     * What may happen for someone born on this date, living in this country.
+     *
+     * @param string             $birthDate 'Y-m-d'
+     * @param string             $country   two-letter code, or 'OTHER' for somewhere else
+     * @param \DateTimeImmutable $today     the day to measure against
+     * @return array{outcome:string, childUntil:?string, parentUntil:?string}
+     *         childUntil is null for an adult; parentUntil is null unless a
+     *         parent is needed; both are null when refused.
+     * @throws \InvalidArgumentException if the date is not a real, past (or
+     *         today's) date from 1900 on. A typing mistake is not a refusal:
+     *         ask again.
+     */
+    public static function decide(
+        #[\SensitiveParameter] string $birthDate,
+        string $country,
+        \DateTimeImmutable $today
+    ): array {
+        $now = $today->format('Y-m-d');
+
+        if (preg_match('/^(\d{4})-(\d{2})-(\d{2})\z/', $birthDate, $m) !== 1
+            || (int) $m[1] < 1900
+            || !checkdate((int) $m[2], (int) $m[3], (int) $m[1])
+            || $birthDate > $now) {
+            throw new \InvalidArgumentException('Not a usable date of birth');
+        }
+
+        // Compare month and day as text: someone born on 29 February has their
+        // birthday on 1 March in other years (the later, protective choice).
+        $birthYear = (int) $m[1];
+        $age = (int) substr($now, 0, 4) - $birthYear;
+        if (substr($now, 5) < substr($birthDate, 5)) {
+            $age--;
+        }
+
+        if ($age < self::minimumAge()) {
+            return ['outcome' => self::REFUSED, 'childUntil' => null, 'parentUntil' => null];
+        }
+
+        $childUntil = $age < self::ADULT_AGE ? sprintf('%04d-12-31', $birthYear + self::ADULT_AGE) : null;
+        $consentAge = self::consentAge($country);
+
+        if ($age < $consentAge) {
+            return [
+                'outcome' => self::NEEDS_PARENT,
+                'childUntil' => $childUntil,
+                'parentUntil' => sprintf('%04d-12-31', $birthYear + $consentAge),
+            ];
+        }
+
+        return ['outcome' => self::ACCOUNT, 'childUntil' => $childUntil, 'parentUntil' => null];
+    }
+
+    /** The age below which nobody may have an account (13 to 18) */
+    public static function minimumAge(): int
+    {
+        $age = (int) getSetting(self::SETTING_MINIMUM_AGE, self::LOWEST_AGE);
+
+        return min(self::ADULT_AGE, max(self::LOWEST_AGE, $age));
+    }
+
+    /** The age from which a child in this country may agree for themselves */
+    public static function consentAge(string $country): int
+    {
+        $country = strtoupper(trim($country));
+        $country = ['UK' => 'GB', 'EL' => 'GR'][$country] ?? $country;
+
+        $ages = getSetting(self::SETTING_COUNTRY_AGES);
+        if (is_string($ages)) {
+            $ages = json_decode($ages, true);
+        }
+        if (!is_array($ages) || $ages === []) {
+            $ages = self::DEFAULT_COUNTRY_AGES;
+        }
+
+        if (isset($ages[$country]) && is_numeric($ages[$country])) {
+            $age = (int) $ages[$country];
+        } elseif (in_array($country, self::EU_EEA, true)
+            || ($country !== self::ELSEWHERE && preg_match('/^[A-Z]{2}\z/', $country) !== 1)) {
+            $age = self::PROTECTIVE_AGE;
+        } else {
+            $age = (int) ($ages[self::ELSEWHERE] ?? self::LOWEST_AGE);
+        }
+
+        return min(self::ADULT_AGE, max(self::minimumAge(), $age));
+    }
+
+    /**
+     * Is the rule switched on? A missing setting means on; only a clear "off"
+     * switches it off. Migration 064 stores it as off.
+     */
+    public static function isOn(): bool
+    {
+        $value = getSetting(self::SETTING_ENABLED);
+        if ($value === null || is_bool($value)) {
+            return $value ?? true;
+        }
+
+        return !in_array(strtolower(trim((string) $value)), ['0', 'false', 'no', 'off'], true);
+    }
+
+    /**
+     * Should this account be treated as a child's? Says nothing about whether
+     * the rule is on: ask isOn() first. An account never asked (ageStatus
+     * empty) counts as a child, as does any state other than 'adult', or
+     * 'child' after its childUntil day.
+     *
+     * @param array<string,mixed> $user a tblUsers row (ageStatus, childUntil)
+     */
+    public static function isChild(array $user, \DateTimeImmutable $today): bool
+    {
+        $status = (string) ($user['ageStatus'] ?? '');
+        if ($status === 'adult') {
+            return false;
+        }
+
+        $until = (string) ($user['childUntil'] ?? '');
+
+        return !($status === 'child' && $until !== '' && $until < $today->format('Y-m-d'));
+    }
+
+    /**
+     * Has migration 064 been run? Callers ask first, so that sign-in still works
+     * between uploading the code and updating the database.
+     */
+    public static function ready(): bool
+    {
+        if (self::$ready === null) {
+            try {
+                $row = Database::fetchOne(
+                    "SELECT COUNT(*) AS n FROM information_schema.COLUMNS
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'tblUsers'
+                       AND COLUMN_NAME IN ('ageStatus', 'childUntil', 'parentUntil')"
+                );
+                self::$ready = (int) ($row['n'] ?? 0) === 3;
+            } catch (\Throwable $e) {
+                return false;
+            }
+        }
+
+        return self::$ready;
+    }
+}

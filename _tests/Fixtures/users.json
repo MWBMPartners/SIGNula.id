@@ -6,6 +6,7 @@
       "firstName": "Admin",
       "lastName": "User",
       "accountStatus": "active",
+      "ageStatus": "adult",
       "emailVerified": true,
       "mfaEnabled": true,
       "isGlobalAdmin": true
@@ -16,6 +17,7 @@
       "firstName": "Regular",
       "lastName": "User1",
       "accountStatus": "active",
+      "ageStatus": "adult",
       "emailVerified": true,
       "mfaEnabled": false,
       "isGlobalAdmin": false
@@ -26,6 +28,7 @@
       "firstName": "Regular",
       "lastName": "User2",
       "accountStatus": "active",
+      "ageStatus": "adult",
       "emailVerified": false,
       "mfaEnabled": false,
       "isGlobalAdmin": false
@@ -36,6 +39,7 @@
       "firstName": "Suspended",
       "lastName": "User",
       "accountStatus": "suspended",
+      "ageStatus": "adult",
       "emailVerified": true,
       "mfaEnabled": false,
       "isGlobalAdmin": false

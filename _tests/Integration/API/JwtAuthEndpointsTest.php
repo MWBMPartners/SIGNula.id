@@ -189,8 +189,8 @@ class JwtAuthEndpointsTest extends DatabaseTestCase
         // of tblUsers (which also cascades tblRefreshTokens).
         $stmt = $this->db->prepare(
             "INSERT INTO tblUsers
-                (userUUID, username, email, passwordHash, displayName, accountStatus, emailVerified, mfaEnabled, createdAt)
-             VALUES (?, ?, ?, ?, 'JWT User', 'active', 1, 0, NOW())"
+                (userUUID, username, email, passwordHash, displayName, accountStatus, emailVerified, mfaEnabled, createdAt, ageStatus)
+             VALUES (?, ?, ?, ?, 'JWT User', 'active', 1, 0, NOW(), 'adult')"
         );
         $stmt->bind_param('ssss', $uuid, $user, $email, $hash);
         $stmt->execute();

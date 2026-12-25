@@ -167,8 +167,8 @@ class ActivityLoggerTest extends DatabaseTestCase
         return \Database::insert(
             'INSERT INTO tblUsers
                 (userUUID, username, email, passwordHash, displayName,
-                 accountStatus, emailVerified, mfaEnabled, createdAt)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())',
+                 accountStatus, emailVerified, mfaEnabled, createdAt, ageStatus)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW(), \'adult\')',
             [
                 $uuid,
                 $username,

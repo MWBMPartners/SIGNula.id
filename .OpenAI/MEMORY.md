@@ -3,7 +3,8 @@
 This mirrors `.claude/MEMORY.md` (kept in sync; if they differ, the more recent one wins
 and the other should be updated).
 
-- Last synced: 2026-09-24 — added standing rule 11 "Watchdog" (issue #129); handoff kept at `HANDOFF.md` (top of the project) so any AI tool can use it.
+- Last synced: 2026-12-25 — working branch is `claude/alpha-wip` (the branch lines just below are old). Added the age rule decisions at the end.
+- Earlier sync: 2026-09-24 — added standing rule 11 "Watchdog" (issue #129); handoff kept at `HANDOFF.md` (top of the project) so any AI tool can use it.
 - Working branch: `claude/review-merge-branches-main-ckh2sr`, built on `alpha` (cloud sessions can only push to their own branch; owner question Q1 still open).
 - **Watchdog (rule 11):** at the start of every session run `bash .claude/hooks/session-watchdog.sh`
   and confirm every row in HANDOFF.md "⏱️ Jobs in flight". Log each background job there when
@@ -36,3 +37,13 @@ and the other should be updated).
 
 ## Sign-in decisions (owner, 2026-12-24)
 See `.claude/STANDING_RULES.md` rules 14 and 15 (consent on phone apps; local accounts stay).
+
+## Age rule (#170, owner decisions 2026-12-25)
+- Everyone, existing accounts included (asked once). Date of birth checked, never kept. Minimum 13;
+  where a country sets a higher consent age, 13 to 15 needs a parent. Open to 13+ without waiting for
+  legal advice (review still wanted). First-party apps apply 13 to their own local accounts too;
+  public content stays usable without an account. Apps are not told ages.
+- Built in 9 blocks (plan on #170); the switch `compliance.age_gate.enabled` stays off until block 9
+  and the owner says so. Rule: `web/private_html/auth/AgeRule.php`. A new place that needs to know if
+  someone is a child asks `AgeRule::isOn()`, `ready()` and `isChild()`.
+- New test users set `ageStatus='adult'`.

@@ -1,0 +1,83 @@
+<?php
+/**
+ * 🧪 Migration 064 (age rule, #170): run twice on a database that lacks it.
+ *
+ * Needs a database user that may create databases.
+ *
+ * @package SIGNula\Tests\Integration\Config
+ */
+
+namespace SIGNula\Tests\Integration\Config;
+
+use SIGNula\Tests\DatabaseTestCase;
+
+require_once PROJECT_ROOT . '/web/_backend/SqlScript.php';
+
+class AgeRuleMigrationTest extends DatabaseTestCase
+{
+    protected bool $useTransactions = false;
+
+    private string $original = '';
+    private string $scratch = '';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->original = $this->db->query('SELECT DATABASE()')->fetch_row()[0];
+        $this->scratch = $this->original . '_age_' . bin2hex(random_bytes(3));
+        try {
+            $this->db->query("CREATE DATABASE `{$this->scratch}`");
+        } catch (\mysqli_sql_exception $e) {
+            $this->scratch = '';
+            $this->markTestSkipped('The test database user cannot create databases.');
+        }
+        // As the two tables stand before 064
+        $this->db->query("CREATE TABLE `{$this->scratch}`.tblSettings LIKE `{$this->original}`.tblSettings");
+        $this->db->query("CREATE TABLE `{$this->scratch}`.tblUsers (userID INT PRIMARY KEY)");
+        $this->db->query("INSERT INTO `{$this->scratch}`.tblUsers VALUES (1)");
+        $this->db->select_db($this->scratch);
+    }
+
+    protected function tearDown(): void
+    {
+        if ($this->scratch !== '') {
+            $this->db->select_db($this->original);
+            $this->db->query("DROP DATABASE `{$this->scratch}`");
+        }
+        parent::tearDown();
+    }
+
+    private function migrate(): void
+    {
+        \SqlScript::run($this->db, file_get_contents(PROJECT_ROOT . '/_database/migrations/064_age_rule.sql'));
+    }
+
+    public function testRunsTwiceAndKeepsWhatIsThere(): void
+    {
+        $this->migrate();
+
+        $user = $this->db->query('SELECT * FROM tblUsers')->fetch_assoc();
+        $this->assertSame(['userID', 'ageStatus', 'childUntil', 'parentUntil'], array_keys($user));
+        $this->assertNull($user['ageStatus'], 'existing accounts have not been asked');
+
+        $settings = fn (): array => array_column($this->db->query(
+            "SELECT settingKey, settingValue FROM tblSettings WHERE settingKey LIKE 'compliance.age_gate.%'"
+        )->fetch_all(MYSQLI_ASSOC), 'settingValue', 'settingKey');
+
+        $stored = $settings();
+        $this->assertSame('0', $stored['compliance.age_gate.enabled']);
+        $this->assertSame('13', $stored['compliance.age_gate.minimum_age']);
+        $this->assertSame('14', $stored['compliance.age_gate.close_days']);
+        $this->assertSame('30', $stored['compliance.age_gate.waiting_days']);
+        $this->assertSame(15, json_decode($stored['compliance.age_gate.country_ages'], true)['FR']);
+
+        $this->db->query("UPDATE tblSettings SET settingValue = '45' WHERE settingKey = 'compliance.age_gate.waiting_days'");
+        $this->db->query("UPDATE tblUsers SET ageStatus = 'child', childUntil = '2030-12-31'");
+
+        $this->migrate();
+
+        $this->assertSame('45', $settings()['compliance.age_gate.waiting_days']);
+        $this->assertCount(5, $settings());
+        $this->assertSame('child', $this->db->query('SELECT ageStatus FROM tblUsers')->fetch_row()[0]);
+    }
+}

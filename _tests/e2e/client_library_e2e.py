@@ -13,11 +13,12 @@ Needs, all on a throwaway machine:
   * Python "requests";
   * Node with Playwright and its Chromium, for the real-browser test (NODE_PATH
     is found with "npm root -g"; SKIP_BROWSER=1 leaves that test out).
-It starts both PHP servers itself (ports 8199 and 8200), with TLS in front of
+It also runs the PHP examples printed in the quickstart and server-side guides.
+It starts the PHP servers itself (ports 8199 to 8201), with TLS in front of
 them, and stops them. It adds users and apps to the database. Never run it on a
 live copy.
 """
-import base64, hashlib, http.client, json, os, re, secrets, shutil, ssl, subprocess, sys, tempfile, threading, time
+import base64, hashlib, html, http.client, json, os, re, secrets, shutil, ssl, subprocess, sys, tempfile, threading, time
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlencode, urlparse
@@ -58,10 +59,10 @@ if (is_file($f . '.php')) { require $f . '.php'; return true; }
 return false;
 """ % json.dumps(WEB + '/public_html')
 
-def start_php(port, docroot, router=None, env=None):
+def start_php(port, docroot, router=None, env=None, ini=()):
     log = open(os.path.join(work, 'php-%d.log' % port), 'w')
     command = ['php', '-d', 'curl.cainfo=' + CERT, '-d', 'sendmail_path=/bin/true', '-d', 'display_errors=0',
-               '-d', 'log_errors=1', '-S', '127.0.0.1:%d' % port, '-t', docroot] + ([router] if router else [])
+               '-d', 'log_errors=1', *(x for i in ini for x in ('-d', i)), '-S', '127.0.0.1:%d' % port, '-t', docroot] + ([router] if router else [])
     processes.append(subprocess.Popen(command, stdout=log, stderr=log, start_new_session=True,
                                       env=dict(os.environ, PHP_CLI_SERVER_WORKERS='4', **(env or {}))))
 
@@ -237,13 +238,13 @@ def main():
     ALICE, BOB, ADMIN, CAROL = (f'{n}{RUN}@example.test' for n in ('alice', 'bob', 'admin', 'carol'))
 
     setup = json.loads(php("""
-    foreach (['oidc.enabled'=>'1','oidc.issuer'=>$argv[1],'jwt.issuer'=>$argv[1],'url.base'=>$argv[1],'site.url'=>$argv[1]] as $k=>$v)
+    foreach (['oidc.enabled'=>'1','oidc.issuer'=>$argv[1],'jwt.issuer'=>$argv[1],'url.base'=>$argv[1],'site.url'=>$argv[1],'compliance.age_gate.enabled'=>'0'] as $k=>$v)
       Database::query("INSERT INTO tblSettings (settingKey, settingValue, settingType, isSensitive, settingCategory) VALUES (?, ?, 'string', 0, 'oidc') ON DUPLICATE KEY UPDATE settingValue=VALUES(settingValue)", [$k,$v], 'ss');
     Database::query("DELETE FROM tblRateLimits");
     try { KeyManager::getActiveKey(); } catch (RuntimeException $e) { KeyManager::generateKey(true); }
     foreach ([$argv[2], $argv[3], $argv[4], $argv[9]] as $i => $email) {
       Auth::register($email, strstr($email, '@', true), $argv[5], ['firstName'=>'T','lastName'=>'User']);
-      Database::query("UPDATE tblUsers SET emailVerified=1, accountStatus='active', isSuperAdmin=? WHERE email=?", [$i === 2 ? 1 : 0, $email], 'is');
+      Database::query("UPDATE tblUsers SET emailVerified=1, accountStatus='active', ageStatus='adult', isSuperAdmin=? WHERE email=?", [$i === 2 ? 1 : 0, $email], 'is');
     }
     $admin = (int) Database::fetchOne("SELECT userID FROM tblUsers WHERE email=?", [$argv[4]], 's')['userID'];
     $scopes = ['openid','profile','email'];
@@ -470,6 +471,52 @@ def main():
     r = browser().post(APP + '/signula-backchannel.php', data=dict(logout_token=claims_token()))
     check('an ID token is not a logout token', r.status_code == 400 and me(bob_token).status_code == 200)
 
+    # ---------------------------------------- unconfirmed connection attempts
+    post(s, '/login.php', dict(user='demo', password=LOCAL_PASSWORD))
+    post(s, '/signula-link.php', dict(password=LOCAL_PASSWORD, disconnect='1'))
+
+    def held():
+        # demo, signed in to alice's SIGNula.id, on the confirmation page
+        data = store()
+        data['pending'] = {}  # nothing left over from the check before
+        with open(os.path.join(work, 'data', 'store.json'), 'w') as f: json.dump(data, f)
+        t = signula_login(ALICE)
+        post(t, '/login.php', dict(user='demo', password=LOCAL_PASSWORD))
+        back, _ = at_signula(t, post(t, '/signula-link.php', dict(password=LOCAL_PASSWORD)).headers['Location'])
+        page = confirm_page(t, back)[1]
+        assert ALICE in page and len(store()['pending']) == 1, page[-500:]
+        return t, page, next(iter(store()['pending'].values()))['signin']
+
+    def not_connected(t, page):
+        r = confirm(t, page)
+        ok = r.headers.get('Location') == '/' and 'demo' not in store()['links'].values() and 'your password' in page_of(t)
+        post(t, '/signula-link.php', dict(password=LOCAL_PASSWORD, disconnect='1'))
+        return ok
+
+    t, page, _ = held()
+    post(t, '/logout.php', {})
+    check('signing out of the app clears the unconfirmed attempt', not store()['pending'], store()['pending'])
+
+    t, page, _ = held()
+    data = store()
+    for p in data['pending'].values(): p['expires'] = int(time.time()) - 1
+    with open(os.path.join(work, 'data', 'store.json'), 'w') as f: json.dump(data, f)
+    get(browser_with(t), '/signula-link.php'); page_of(t)  # any ordinary visit
+    check('an expired attempt and its ID token are removed from the file', not store()['pending'], store()['pending'])
+
+    t, page, signin = held()
+    logout = php("echo LogoutService::logoutToken($argv[1], $argv[2], $argv[3]);", web_id, signin['sub'], signin['sid'])
+    r = browser().post(APP + '/signula-backchannel.php', data=dict(logout_token=logout))
+    check('SIGNula ends that sign-in while the confirm page is open: Connect starts nothing',
+          r.status_code == 200 and not_connected(t, page), (r.status_code, store()['links']))
+
+    t, page, _ = held()
+    php("LogoutService::everythingEnded((int) Database::fetchOne('SELECT userID FROM tblUsers WHERE email=?', [$argv[1]], 's')['userID'], 'test'); echo 'ok';", ALICE)
+    deliver()
+    check('...the same for "end everything"', not_connected(t, page), store()['links'])
+
+    published_samples()
+
     # ------------------------------------------------------------ real browser
     if not os.environ.get('SKIP_BROWSER'):
         php("Database::query('DELETE FROM tblRateLimits'); echo 'ok';")
@@ -500,6 +547,77 @@ def main():
           not re.search(r'PHP (Warning|Fatal|Notice|Deprecated|Parse).*clients', logs), re.findall(r'PHP .*clients.*', logs)[:3])
     check('no code or token in what the example app logged',
           not re.search(r'SIGNula (sign-in|logout|app sign-in): .*(eyJ|[A-Za-z0-9_-]{30})', logs))
+
+def samples(page):
+    """The PHP examples printed on a public docs page, without their tags"""
+    with open(os.path.join(WEB, 'public_html', 'SIGNula.com', 'docs', page + '.php')) as f:
+        found = re.findall(r'<code>(&lt;\?php.*?)</code>', f.read(), re.S)
+    return [re.sub(r'^<\?php|\?>\s*$', '', html.unescape(x)) for x in found]
+
+def published_samples():
+    """Run the quickstart and server-side guides' examples as printed (test addresses put in)"""
+    base = 'https://rp.test.example:8445'
+    docroot = os.path.join(work, 'samples')
+    os.mkdir(docroot)
+    client_id, secret = json.loads(php("""
+    $c = OAuthClientManager::registerClient(null, 'Docs samples ' . $argv[2], 'confidential',
+        [$argv[1] . '/quick-callback.php', $argv[1] . '/server-callback.php'], ['openid','profile','email','offline_access'], ['isFirstParty'=>true]);
+    echo json_encode([$c['clientIdentifier'], $c['clientSecret']]);
+    """, base, RUN))
+    q, v = samples('oidc-quickstart'), samples('oidc-server')
+    # server guide: 0 start, 1 exchange, 2 verify, 3 refresh, 4 and 5 storage, 6 logout
+    assert len(q) == 4 and len(v) == 7, (len(q), len(v))
+    pages = {'quick-start': q[0], 'quick-callback': ''.join(q[1:]).replace('/auth/callback', '/quick-callback.php'),
+             'server-start': v[0], 'server-callback': v[1] + v[2], 'server-refresh': v[3], 'server-logout': v[6]}
+    for name, code in pages.items():
+        code = (code.replace('https://app.example.com/auth/callback', base + '/' + name.split('-')[0] + '-callback.php')
+                    .replace('https://app.example.com', base).replace('https://signula.id', ID))
+        if name == 'server-callback':  # the storage example keeps the refresh token
+            code = code.replace("unset($_SESSION['oauth']);", "unset($_SESSION['oauth']); $_SESSION['refresh_token'] = $tokens['refresh_token'];")
+        with open(os.path.join(docroot, name + '.php'), 'w') as f: f.write('<?php' + code)
+    prepend = os.path.join(work, 'prepend.php')
+    with open(prepend, 'w') as f:
+        f.write("<?php foreach (['JWTExceptionWithPayloadInterface','BeforeValidException','ExpiredException',"
+                "'SignatureInvalidException','Key','JWT','JWK'] as $n) require_once %s . $n . '.php';"
+                "function findOrCreateUser(string $issuer, string $sub): string { return 'local-1'; }"
+                % json.dumps(os.path.join(ROOT, 'clients', 'php', 'jwt') + '/'))
+    start_php(8201, docroot, env={'SIGNULA_CLIENT_ID': client_id, 'SIGNULA_CLIENT_SECRET': secret},
+              ini=['openssl.cafile=' + CERT, 'auto_prepend_file=' + prepend])
+    serve('93.184.216.34', 8445, Proxy, 8201)
+    time.sleep(1)
+
+    def begin(s, guide, **change):
+        url = s.get(base + '/%s-start.php' % guide, allow_redirects=False).headers['Location']
+        for name, value in change.items():
+            url = re.sub(r'(?<=[?&]%s=)[^&]*' % name, value, url)
+        return at_signula(s, url)[0]
+
+    for guide in ('quick', 'server'):
+        s = signula_login('alice%s@example.test' % RUN)
+        back = begin(s, guide)
+        before = next((c.value for c in s.cookies if c.name == 'PHPSESSID' and 'rp.' in c.domain), None)
+        r = s.get(back, allow_redirects=False)
+        after = r.cookies.get('PHPSESSID')
+        check(guide + ' guide example signs in', r.status_code == 302 and r.headers.get('Location') == '/dashboard', (r.status_code, r.text[-400:]))
+        check(guide + ' guide example gives a new session ID at sign-in', None not in (before, after) and before != after, (before, after))
+        if guide == 'server':
+            r = s.get(base + '/server-refresh.php', allow_redirects=False)
+            check('server guide refresh example runs', r.status_code == 200 and r.text.strip() == '', (r.status_code, r.headers.get('Location'), r.text[-400:]))
+            r = s.get(base + '/server-logout.php', allow_redirects=False)
+            check('server guide sign-out example runs', r.status_code == 302 and r.headers['Location'] == '/' and r.text == '', (r.status_code, r.text[-400:]))
+
+    s = signula_login('alice%s@example.test' % RUN)
+    r = s.get(base + '/quick-callback.php?code=x&state=y', allow_redirects=False)
+    check('quickstart: a reply with no attempt is not answered 200', r.status_code == 400, r.status_code)
+    for guide in ('quick', 'server'):
+        back = begin(s, guide)
+        r = s.get(re.sub(r'(?<=[?&]code=)[^&]*', 'rubbish', back), allow_redirects=False)
+        check(guide + ' guide: a refused code is not answered 200', r.status_code == 400, (r.status_code, r.text[-200:]))
+        r = s.get(begin(s, guide, nonce='another-nonce-0123456789'), allow_redirects=False)
+        check(guide + ' guide: a token that fails the checks is not answered 200', r.status_code == 400, (r.status_code, r.text[-200:]))
+    logs = open(os.path.join(work, 'php-8201.log')).read()
+    check('no PHP errors or warnings from the printed examples', not re.search(r'PHP (Warning|Fatal|Notice|Deprecated|Parse)', logs),
+          re.findall(r'PHP .*', logs)[:3])
 
 def claims_token():
     return next(x['idToken'] for x in store()['sessions'].values() if x['idToken'])

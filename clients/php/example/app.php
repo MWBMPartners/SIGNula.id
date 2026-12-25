@@ -37,6 +37,8 @@ function store(callable $change): mixed
     chmod($config['dataDir'] . '/store.json', 0600); // it holds ID tokens
     $data = json_decode((string) stream_get_contents($handle), true) ?: [];
     $data += ['links' => [], 'sessions' => [], 'seen' => [], 'pending' => []];
+    // An unconfirmed connection holds an ID token: gone as soon as it expires.
+    $data['pending'] = array_filter($data['pending'], static fn ($p) => $p['expires'] > time());
     $result = $change($data);
     ftruncate($handle, 0);
     rewind($handle);
@@ -49,20 +51,24 @@ function store(callable $change): mixed
 /** A local session. $signin is the SIGNula result, when that is how they came. */
 function newSession(string $user, ?array $signin = null): string
 {
+    return store(static fn (array &$data) => addSession($data, $user, $signin));
+}
+
+/** The same, for a caller that already holds the store's lock */
+function addSession(array &$data, string $user, ?array $signin): string
+{
     $token = bin2hex(random_bytes(32));
-    store(static function (array &$data) use ($token, $user, $signin): void {
-        $data['sessions'] = array_filter($data['sessions'], static fn ($s) => $s['expires'] > time());
-        // Only a hash of the token is stored.
-        $data['sessions'][hash('sha256', $token)] = [
-            'user'     => $user,
-            'expires'  => time() + SESSION_SECONDS,
-            'provider' => $signin['provider'] ?? null,
-            'sub'      => $signin['sub'] ?? null,
-            'clientId' => $signin['client_id'] ?? null, // website or phone app
-            'sid'      => $signin['sid'] ?? null,
-            'idToken'  => $signin['id_token'] ?? null, // for signing out of SIGNula
-        ];
-    });
+    $data['sessions'] = array_filter($data['sessions'], static fn ($s) => $s['expires'] > time());
+    // Only a hash of the token is stored.
+    $data['sessions'][hash('sha256', $token)] = [
+        'user'     => $user,
+        'expires'  => time() + SESSION_SECONDS,
+        'provider' => $signin['provider'] ?? null,
+        'sub'      => $signin['sub'] ?? null,
+        'clientId' => $signin['client_id'] ?? null, // website or phone app
+        'sid'      => $signin['sid'] ?? null,
+        'idToken'  => $signin['id_token'] ?? null, // for signing out of SIGNula
+    ];
 
     return $token;
 }
@@ -79,7 +85,8 @@ function findSession(string $token): ?array
 function endSession(string $token): void
 {
     store(static function (array &$data) use ($token): void {
-        unset($data['sessions'][hash('sha256', $token)]);
+        // ...and anything it was still waiting to confirm.
+        unset($data['sessions'][hash('sha256', $token)], $data['pending'][hash('sha256', $token)]);
     });
 }
 
@@ -91,10 +98,16 @@ function currentSession(): ?array
 
 function signInBrowser(string $user, ?array $signin = null): void
 {
+    useSession(newSession($user, $signin));
+}
+
+/** Give this browser the session, ending the one it had */
+function useSession(string $token): void
+{
     if (isset($_COOKIE[SESSION_COOKIE])) {
         endSession((string) $_COOKIE[SESSION_COOKIE]); // never reuse the old one
     }
-    setcookie(SESSION_COOKIE, newSession($user, $signin), [
+    setcookie(SESSION_COOKIE, $token, [
         'path' => '/', 'secure' => true, 'httponly' => true, 'samesite' => 'Lax',
     ]);
 }
@@ -119,14 +132,45 @@ function localUserFor(string $provider, string $sub): ?string
 /** False when that SIGNula person already belongs to another local account */
 function connectAccount(string $provider, string $sub, string $user): bool
 {
-    return store(static function (array &$data) use ($provider, $sub, $user): bool {
-        $current = $data['links'][$provider . '|' . $sub] ?? null;
-        if ($current !== null && $current !== $user) {
+    return store(static fn (array &$data): bool => linkIn($data, $provider, $sub, $user));
+}
+
+/** The same, for a caller that already holds the store's lock */
+function linkIn(array &$data, string $provider, string $sub, string $user): bool
+{
+    if (($data['links'][$provider . '|' . $sub] ?? $user) !== $user) {
+        return false;
+    }
+    $data['links'][$provider . '|' . $sub] = $user;
+
+    return true;
+}
+
+/**
+ * Connect what is held for confirmation and start its session, in ONE locked
+ * step: a logout notice then arrives either before (nothing is held any more)
+ * or after (it ends the new session), never in between.
+ *
+ * @return string|false|null the new session's token; false when that SIGNula
+ *                           person already belongs to another local account;
+ *                           null when nothing is held any more
+ */
+function connectHeld(string $user, string $ref): string|false|null
+{
+    $key = hash('sha256', (string) ($_COOKIE[SESSION_COOKIE] ?? ''));
+
+    return store(static function (array &$data) use ($key, $user, $ref): string|false|null {
+        $held = $data['pending'][$key] ?? null;
+        if ($held === null || $held['user'] !== $user || $held['ref'] !== $ref) {
+            return null;
+        }
+        unset($data['pending'][$key]); // one use
+        $signin = $held['signin'];
+        if (!linkIn($data, $signin['provider'], $signin['sub'], $user)) {
             return false;
         }
-        $data['links'][$provider . '|' . $sub] = $user;
 
-        return true;
+        return addSession($data, $user, $signin);
     });
 }
 
@@ -152,7 +196,6 @@ function holdForConfirmation(string $user, array $signin): void
 {
     $key = hash('sha256', (string) ($_COOKIE[SESSION_COOKIE] ?? ''));
     store(static function (array &$data) use ($key, $user, $signin): void {
-        $data['pending'] = array_filter($data['pending'], static fn ($p) => $p['expires'] > time());
         $data['pending'][$key] = [
             'ref'     => bin2hex(random_bytes(16)), // so the button confirms what was shown
             'user'    => $user,
@@ -169,11 +212,7 @@ function heldConfirmation(): ?array
 {
     $key = hash('sha256', (string) ($_COOKIE[SESSION_COOKIE] ?? ''));
 
-    return store(static function (array &$data) use ($key): ?array {
-        $held = $data['pending'][$key] ?? null;
-
-        return $held !== null && $held['expires'] > time() ? $held : null;
-    });
+    return store(static fn (array &$data): ?array => $data['pending'][$key] ?? null);
 }
 
 function dropConfirmation(): void

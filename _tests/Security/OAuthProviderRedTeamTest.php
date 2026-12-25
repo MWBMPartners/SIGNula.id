@@ -119,8 +119,8 @@ class OAuthProviderRedTeamTest extends DatabaseTestCase
         $uuid = self::generateTestUuid();
         return \Database::insert(
             "INSERT INTO tblUsers
-                (userUUID, username, email, passwordHash, displayName, firstName, lastName, accountStatus, emailVerified, mfaEnabled, createdAt)
-             VALUES (?, ?, ?, ?, 'RT User', 'RT', 'User', 'active', 1, 0, NOW())",
+                (userUUID, username, email, passwordHash, displayName, firstName, lastName, accountStatus, emailVerified, mfaEnabled, createdAt, ageStatus)
+             VALUES (?, ?, ?, ?, 'RT User', 'RT', 'User', 'active', 1, 0, NOW(), 'adult')",
             [$uuid, 'rt_' . bin2hex(random_bytes(4)), 'rt_' . bin2hex(random_bytes(4)) . '@example.com', password_hash('x', PASSWORD_ARGON2ID)],
             'ssss'
         );

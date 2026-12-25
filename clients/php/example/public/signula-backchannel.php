@@ -21,18 +21,21 @@ store(static function (array &$data) use ($notice): void {
         return; // already done
     }
     $data['seen'][$notice['jti']] = $notice['expires'];
-    // Only sessions SIGNula started. Password sessions are the app's own.
-    $data['sessions'] = array_filter($data['sessions'], static function (array $session) use ($notice): bool {
-        if ($session['provider'] !== $notice['provider']) {
-            return true;
+    // Only what SIGNula started. Password sessions are the app's own.
+    $ends = static function (array $signin, ?string $clientId) use ($notice): bool {
+        if (($signin['provider'] ?? null) !== $notice['provider']) {
+            return false;
         }
-        $ends = $notice['sid'] !== null
-            ? $session['sid'] === $notice['sid'] && ($notice['sub'] === null || $session['sub'] === $notice['sub'])
+
+        return $notice['sid'] !== null
+            ? ($signin['sid'] ?? null) === $notice['sid'] && ($notice['sub'] === null || $signin['sub'] === $notice['sub'])
             // No "sid": everything of theirs through THAT client only. The
             // website and the phone app each get a notice of their own.
-            : $session['sub'] === $notice['sub'] && $session['clientId'] === $notice['clientId'];
-
-        return !$ends;
-    });
+            : $signin['sub'] === $notice['sub'] && $clientId === $notice['clientId'];
+    };
+    $data['sessions'] = array_filter($data['sessions'], static fn (array $s): bool => !$ends($s, $s['clientId']));
+    // A sign-in still waiting for "Connect" ends too, or pressing it would start
+    // a session that no later notice could end.
+    $data['pending'] = array_filter($data['pending'], static fn (array $p): bool => !$ends($p['signin'], $p['signin']['client_id']));
 });
 http_response_code(200);

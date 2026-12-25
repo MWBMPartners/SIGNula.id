@@ -3,7 +3,7 @@
 > **For every AI tool.** Read `.claude/STANDING_RULES.md`, then this file.
 > Older history: `.claude/archive/`.
 
-_Last updated: 2026-12-24 · working branch `claude/alpha-wip` (from `alpha`)_
+_Last updated: 2026-12-25 · working branch `claude/alpha-wip` (from `alpha`)_
 
 ## Where we are
 - `alpha` has the first batch of roll-out fixes (PR #169) on top of the old-branch work (#160).
@@ -21,18 +21,38 @@ passwords · minimum age 13 · different user ID per app.
 ## ⏱️ Jobs in flight
 None.
 
-## Just landed: client library and guide (checked by a separate agent)
+## Just landed on `claude/alpha-wip`: age rule, block 1 of 9 (#170), not yet checked by a second reviewer
+Migration 064 (also in the install script) and `web/private_html/auth/AgeRule.php`. Nothing calls it;
+the switch `compliance.age_gate.enabled` stays off (turning it on now would only start the old
+register-page check). The 9-block plan and the owner's answers of 25 Dec are comments on #170.
+**Next: block 2** (one neutral `/age-check` page before sign-up, replacing the old parental-consent code).
+
+- Choices made while building: the existing switch is reused; new settings `compliance.age_gate.minimum_age`,
+  `.country_ages`, `.close_days`, `.waiting_days`; a date that is not real or is in the future is an error to
+  ask again about, not a refusal; no usable country counts as 16; 29 February birthdays fall on 1 March.
+  The country ages are as given in the plan and were not checked against each country's law.
+- For later blocks: the old `tblUsers.dateOfBirth` column and `AgeGateService` are untouched (account
+  anonymisation does not clear the three new columns yet).
+- Tests, PHP 8.3 + MySQL 8.0: unit 896 with the 12 older errors; integration and security 741 with 1
+  older error (`DsarAdminActionsCallSiteTest`); `app_logout_e2e.py` 174 of 174; `client_library_e2e.py`
+  79 of 79. **Not** tried: MariaDB, PHP 8.4, the web installer, DreamHost.
+
+## Earlier: client library and guide (checked, in `alpha` via PR #184)
 - `clients/php/` (library, copy of the JWT files, example app, README), `_docs/IHYMNS_INTEGRATION.md`;
   the old public iHymns example is removed; `docs/oidc-native.php` samples check `state`.
 - An independent check found faults in the example app, one small one in the library and four in the
   older public guides; all are fixed in the next commit (see `CHANGELOG.md`). That fix was re-checked and
-  passed; small follow-ups are #183.
+  passed; small follow-ups were #183 (below).
 - Checked on PHP 8.3 + MariaDB: 86 client unit tests; `_tests/e2e/client_library_e2e.py` 63 of 63
   against a real local SIGNula over TLS, including one Chromium run (needs Node + Playwright). The
   new tests were seen to fail with each fix removed. **Not** tried: PHP 8.1, Apache/DreamHost,
   Firefox, Safari, a phone (the Swift and Kotlin are not compiled). The changed public guide samples
   were not run.
 - Still open: CI does not run PHPUnit.
+
+## Follow-ups #183: done on `claude/alpha-wip`, not yet checked by a second reviewer
+All five items (see `CHANGELOG.md`). PHP 8.3 + MySQL 8: 87 client unit tests;
+`client_library_e2e.py` 79 of 79, which now also runs the quickstart and server guides' examples.
 
 ## Earlier: ready for the first app (PR #182, in `alpha`, checked by a separate agent)
 - "Same app as..." on Admin → Our own apps gives a web and a phone client one user ID. Set it when
@@ -80,8 +100,8 @@ Emergency recovery (#175, PR #177) is in `alpha` and checked; run migration 062.
 | # | Task |
 |---|---|
 | 1 | Put the client library into iHymns (`_docs/IHYMNS_INTEGRATION.md`); nothing in iHymns is changed yet |
-| 2 | Partner invitations: send, withdraw, remove, dashboard (#179); Apple sign-in (#178) |
-| 3 | Age rule (#170), privacy work (#81, #101), secrets cleanup (#171) |
+| 2 | Age rule, 13 and over (#170): block 1 of 9 built; next block 2; needed before new sign-ups go through SIGNula |
+| 3 | Partner invitations (#179); Apple sign-in (#178); privacy work (#81, #101); secrets cleanup (#171) |
 | 4 | Admin page faults (#172), tests (#173), MariaDB decision (#174) |
 | 5 | #136 instruction-file audit, #137 polish audit |
 

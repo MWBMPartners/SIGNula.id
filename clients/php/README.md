@@ -35,7 +35,7 @@ $signula = new SignulaClient([
 ]);
 ```
 
-`cacheDir` holds SIGNula's public keys. Anybody who can write there can forge a
+`cacheDir` must be on a disk that supports file locks. It holds SIGNula's public keys. Anybody who can write there can forge a
 sign-in, so it must not be shared with other users of the server.
 
 ## Use

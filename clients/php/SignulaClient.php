@@ -404,6 +404,11 @@ final class SignulaClient
             $usable = isset($cache['keys'][$kid]) && time() - $cache['fetched'] < self::KEYS_STALE;
             if (flock($lock, $usable ? LOCK_EX | LOCK_NB : LOCK_EX)) {
                 $cache = $this->refresh($file, $kid, $fromSignula, $started);
+            } elseif (!$usable) {
+                // A waiting lock only fails when the disk cannot lock at all. Say
+                // so: otherwise every sign-in reads as "no key matches".
+                fclose($lock);
+                throw new SignulaException('config', 'Cannot lock a file in cacheDir: use a folder on a disk that supports file locks');
             }
             fclose($lock); // also releases the lock
         }
