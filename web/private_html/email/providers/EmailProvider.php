@@ -54,6 +54,10 @@ abstract class EmailProvider
      */
     protected bool $isConfigured = false;
 
+    /** Seconds allowed to reach a mail provider, and for one whole request (#192) */
+    public const CONNECT_TIMEOUT = 10;
+    public const REQUEST_TIMEOUT = 30;
+
     // ========================================================================
     // 🏗️ CONSTRUCTOR
     // ========================================================================
@@ -220,6 +224,17 @@ abstract class EmailProvider
     }
 
     /**
+     * ⏱️ Give a request a time limit. Every provider request must have one: a
+     * provider that goes silent would otherwise hold the sender's lock, and so
+     * the whole queue, for ever (#192).
+     */
+    protected function limitRequest(\CurlHandle $ch): void
+    {
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, self::CONNECT_TIMEOUT);
+        curl_setopt($ch, CURLOPT_TIMEOUT, self::REQUEST_TIMEOUT);
+    }
+
+    /**
      * 🌐 Make HTTP Request
      *
      * Makes HTTP request to email provider API.
@@ -245,7 +260,7 @@ abstract class EmailProvider
             curl_setopt($ch, CURLOPT_URL, $url);
             curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
             curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
-            curl_setopt($ch, CURLOPT_TIMEOUT, 30);
+            $this->limitRequest($ch);
 
             // 📝 Set method and data
             if ($method !== 'GET') {

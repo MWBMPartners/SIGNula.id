@@ -14,7 +14,8 @@
  *   - cleanup_old      — Clean up old sent/failed emails
  *
  * Authentication: Super admin required
- * Method: POST (except get_queue_stats which accepts GET)
+ * Method: POST with a form token (csrf_token, or the X-CSRF-Token header);
+ *         only get_queue_stats also accepts GET, and needs no token
  *
  * PHP Version: 8.3+
  *
@@ -73,6 +74,20 @@ if (empty($action)) {
     http_response_code(400);
     echo json_encode(['success' => false, 'error' => 'Missing action parameter.']);
     exit;
+}
+
+// ============================================================================
+// 🛡️ Everything that changes something needs POST and the form token
+// ============================================================================
+if ($action !== 'get_queue_stats') {
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+        header('Allow: POST');
+        jsonResponse(false, 'This action needs a POST request.', null, 405);
+    }
+    $csrfToken = $input['csrf_token'] ?? $_POST['csrf_token'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
+    if (!is_string($csrfToken) || !SecurityUtils::verifyCSRFToken($csrfToken)) {
+        jsonResponse(false, 'Invalid or expired CSRF token. Please refresh the page.', null, 403);
+    }
 }
 
 // ============================================================================

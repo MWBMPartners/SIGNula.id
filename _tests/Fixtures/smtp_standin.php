@@ -3,8 +3,9 @@
  * Test-only: a mail server on 127.0.0.1 that records what it is given.
  *
  * Arguments: certificate+key file, file to write the port to, delivery log.
- * A recipient containing "refuse" is turned away; one containing "slow" is
- * accepted two seconds late. It serves one connection at a time.
+ * A recipient containing "refuse" is turned away ("latin1" adds a reply that is
+ * not UTF-8); one containing "slow" is accepted two seconds late; one containing
+ * "dribble" gets a reply that never ends, a little at a time. It serves one connection at a time.
  */
 
 [, $certificate, $portFile, $log] = $argv;
@@ -36,7 +37,15 @@ while (true) {
             $say('235 ok');
         } elseif ($command === 'RCPT') {
             $to = preg_match('/<(.*)>/', $line, $m) ? $m[1] : '';
-            $say(str_contains($to, 'refuse') ? '550 no' : '250 ok');
+            if (str_contains($to, 'dribble')) {
+                while (@fwrite($client, '2') !== false && !feof($client)) {
+                    usleep(200000);
+                }
+                break;
+            }
+            $say(str_contains($to, 'refuse')
+                ? (str_contains($to, 'latin1') ? "550 Bo\xEEte pleine " . str_repeat('x', 400) : '550 no')
+                : '250 ok');
         } elseif ($command === 'DATA') {
             $say('354 go');
             while (($data = fgets($client)) !== false && $data !== ".\r\n") {

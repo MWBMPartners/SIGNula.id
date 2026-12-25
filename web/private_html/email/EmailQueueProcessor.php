@@ -80,6 +80,15 @@ class EmailQueueProcessor
     /** SQL for this database's sender lock name (lock names are server-wide) */
     private const LOCK_NAME = "CONCAT('signula_mail_', MD5(DATABASE()))";
 
+    /** Setting that says when the running sender last started on a message */
+    private const HEARTBEAT = 'email.queue.sender_heartbeat';
+
+    /** Seconds without progress after which a running sender counts as stuck */
+    private const STUCK_AFTER = 900;
+
+    /** Longest error text kept, in characters */
+    private const ERROR_LENGTH = 1000;
+
     /**
      * @var int Batch size for processing
      */
@@ -184,7 +193,8 @@ class EmailQueueProcessor
      *
      * @param int|null $limit Maximum number of emails to process (null = use batch size)
      * @return array Processing statistics. 'busy' is true when another sender
-     *               was running; 'error' says why the queue could not be worked.
+     *               was running; 'error' says why the queue could not be worked,
+     *               including a running sender that has stopped making progress.
      */
     public function process(?int $limit = null): array
     {
@@ -219,6 +229,7 @@ class EmailQueueProcessor
             if (!$locked) {
                 $this->log("⏳ Another sender is running; nothing done.");
                 $stats['busy'] = true;
+                $stats['error'] = $this->stuckSender();
                 return $stats;
             }
 
@@ -231,59 +242,28 @@ class EmailQueueProcessor
 
             // 📧 Process each email
             foreach ($pendingEmails as $queueItem) {
-                // An administrator may have cancelled it since the list was read
-                $now = Database::fetchOne(
-                    'SELECT status FROM tblEmailQueue WHERE emailID = ?',
-                    [$queueItem['emailID']],
-                    'i'
-                );
-                if (($now['status'] ?? null) !== 'pending') {
-                    continue;
-                }
+                $this->beat();
 
-                $stats['processed']++;
-
-                $this->log("\n" . str_repeat('-', 60));
-                $this->log("📧 Processing Email ID: {$queueItem['emailID']}");
-                $this->log("   To: {$queueItem['recipientEmail']}");
-                $this->log("   Subject: {$queueItem['subject']}");
-                $this->log("   Attempts: {$queueItem['attemptCount']}");
-
-                // 📤 Attempt to send email
-                $result = $this->sendEmail($queueItem);
-
-                if ($result['success']) {
-                    // ✅ Email sent successfully
-                    $this->markAsSent($queueItem['emailID'], $result['provider'], $result['messageId']);
-                    $stats['sent']++;
-                    $this->log("   ✅ Sent via {$result['provider']}");
-                } else {
-                    // ❌ Email failed
-                    $attemptCount = $queueItem['attemptCount'] + 1;
-
-                    if ($attemptCount >= $queueItem['maxAttempts']) {
-                        // 💀 Move to dead letter queue
-                        $this->moveToDeadLetter($queueItem['emailID'], $attemptCount, $result['error']);
-                        $stats['dead_letter']++;
-                        $this->log("   💀 Moved to dead letter queue (max retries exceeded)");
-                    } else {
-                        // 🔄 Schedule retry
-                        $this->scheduleRetry($queueItem['emailID'], $attemptCount, $result['error']);
-                        $stats['retried']++;
-                        $this->log("   🔄 Scheduled for retry (attempt {$attemptCount}/{$queueItem['maxAttempts']})");
-                    }
-
+                // One message must never end the batch (#192)
+                try {
+                    $this->processOne($queueItem, $stats);
+                } catch (Throwable $e) {
+                    $this->recordBrokenMessage((int) $queueItem['emailID'], $e);
                     $stats['failed']++;
-                    $this->log("   ❌ Error: {$result['error']}");
                 }
             }
 
-        } catch (Exception $e) {
+        } catch (Throwable $e) {
             $stats['error'] = $e->getMessage();
             $this->log("\n❌ FATAL ERROR: " . $e->getMessage());
             error_log("Email queue processor error: " . $e->getMessage());
         } finally {
             if ($locked) {
+                try {
+                    Database::query('DELETE FROM tblSettings WHERE settingKey = ?', [self::HEARTBEAT], 's');
+                } catch (Throwable $e) {
+                    error_log("Email queue processor could not clear its heartbeat: " . $e->getMessage());
+                }
                 try {
                     Database::query('SELECT RELEASE_LOCK(' . self::LOCK_NAME . ')');
                 } catch (Exception $e) {
@@ -309,6 +289,133 @@ class EmailQueueProcessor
         $this->log(str_repeat('=', 60) . "\n");
 
         return $stats;
+    }
+
+    /**
+     * 📧 Send one queued message and record what happened
+     *
+     * @param array $queueItem Queue row
+     * @param array $stats Processing statistics, updated here
+     */
+    private function processOne(array $queueItem, array &$stats): void
+    {
+        // An administrator may have cancelled it since the list was read
+        $now = Database::fetchOne(
+            'SELECT status FROM tblEmailQueue WHERE emailID = ?',
+            [$queueItem['emailID']],
+            'i'
+        );
+        if (($now['status'] ?? null) !== 'pending') {
+            return;
+        }
+
+        $stats['processed']++;
+
+        $this->log("\n" . str_repeat('-', 60));
+        $this->log("📧 Processing Email ID: {$queueItem['emailID']}");
+        $this->log("   To: {$queueItem['recipientEmail']}");
+        $this->log("   Subject: {$queueItem['subject']}");
+        $this->log("   Attempts: {$queueItem['attemptCount']}");
+
+        // 📤 Attempt to send email
+        $result = $this->sendEmail($queueItem);
+
+        if ($result['success']) {
+            // ✅ Email sent successfully
+            try {
+                $this->markAsSent($queueItem['emailID'], $result['provider'], $result['messageId']);
+            } catch (Throwable $e) {
+                // It has gone: record at least that, so it is not sent again
+                error_log("Email queue: message {$queueItem['emailID']} sent, details not recorded ("
+                    . get_class($e) . ' ' . $e->getCode() . ')');
+                Database::query("UPDATE tblEmailQueue SET status = 'sent', sentAt = NOW() WHERE emailID = ?",
+                    [$queueItem['emailID']], 'i');
+            }
+            $stats['sent']++;
+            $this->log("   ✅ Sent via {$result['provider']}");
+            return;
+        }
+
+        // ❌ Email failed
+        $attemptCount = $queueItem['attemptCount'] + 1;
+        $error = self::cleanError($result['error']);
+
+        if ($attemptCount >= $queueItem['maxAttempts']) {
+            // 💀 Move to dead letter queue
+            $this->moveToDeadLetter($queueItem['emailID'], $attemptCount, $error);
+            $stats['dead_letter']++;
+            $this->log("   💀 Moved to dead letter queue (max retries exceeded)");
+        } else {
+            // 🔄 Schedule retry
+            $this->scheduleRetry($queueItem['emailID'], $attemptCount, $error);
+            $stats['retried']++;
+            $this->log("   🔄 Scheduled for retry (attempt {$attemptCount}/{$queueItem['maxAttempts']})");
+        }
+
+        $stats['failed']++;
+        $this->log("   ❌ Error: {$error}");
+    }
+
+    /**
+     * 🩹 A message could not be handled: count the try, with no text that could
+     * itself be refused, so it cannot stay first in line for ever. If even this
+     * fails the database is at fault, not the message, and the batch stops.
+     */
+    private function recordBrokenMessage(int $emailID, Throwable $e): void
+    {
+        // No message text: it can quote an address
+        error_log("Email queue: message {$emailID} could not be handled (" . get_class($e) . ' ' . $e->getCode() . ')');
+
+        Database::query(
+            "UPDATE tblEmailQueue
+             SET status = IF(attemptCount + 1 >= maxAttempts, 'failed', 'pending'),
+                 scheduledAt = DATE_ADD(NOW(), INTERVAL 5 MINUTE),
+                 lastAttemptAt = NOW(),
+                 lastError = 'The result could not be recorded. See the error log.',
+                 attemptCount = attemptCount + 1
+             WHERE emailID = ? AND status = 'pending'",
+            [$emailID],
+            'i'
+        );
+    }
+
+    /** Provider error text, made safe to store: valid UTF-8, one line, short */
+    private static function cleanError(?string $error): string
+    {
+        $text = mb_scrub((string) $error, 'UTF-8');
+        $text = trim(preg_replace('/[\x00-\x1F\x7F]+/', ' ', $text));
+
+        return mb_substr($text, 0, self::ERROR_LENGTH, 'UTF-8');
+    }
+
+    /** 💓 Say that this sender is still getting somewhere */
+    private function beat(): void
+    {
+        Database::query(
+            "INSERT INTO tblSettings (settingKey, settingValue, settingCategory, isSensitive)
+             VALUES (?, UNIX_TIMESTAMP(), 'email', 0)
+             ON DUPLICATE KEY UPDATE settingValue = VALUES(settingValue)",
+            [self::HEARTBEAT],
+            's'
+        );
+    }
+
+    /** @return string|null Why the running sender counts as stuck, or null */
+    private function stuckSender(): ?string
+    {
+        $row = Database::fetchOne(
+            'SELECT UNIX_TIMESTAMP() - settingValue AS age FROM tblSettings WHERE settingKey = ?',
+            [self::HEARTBEAT],
+            's'
+        );
+        $age = (int) ($row['age'] ?? 0);
+
+        if ($age < self::STUCK_AFTER) {
+            return null;
+        }
+
+        return 'Another sender has made no progress for ' . intdiv($age, 60)
+            . ' minutes and is holding the queue. End that process.';
     }
 
     /**
@@ -407,7 +514,7 @@ class EmailQueueProcessor
                 $lastError = $result['error'];
                 $this->log("      ❌ Failed: {$lastError}");
 
-            } catch (Exception $e) {
+            } catch (Throwable $e) {
                 $lastError = $e->getMessage();
                 $this->log("      ❌ Exception: {$lastError}");
             }
@@ -449,7 +556,8 @@ class EmailQueueProcessor
 
         Database::query(
             $query,
-            [$provider, $messageId, $emailID],
+            // A message ID too long for its column must not leave a sent message pending
+            [$provider, $messageId === null ? null : mb_substr(mb_scrub($messageId, 'UTF-8'), 0, 255, 'UTF-8'), $emailID],
             'ssi'
         );
     }

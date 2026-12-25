@@ -1894,5 +1894,6 @@ Before 069 no install file gave a working sender (on MySQL **and** MariaDB).
 - Set up a mail provider **before** the cron job: with none, each message fails
   three times and is marked `failed` (admin "Retry failed" re-queues it).
 - The sender exits `0` when well, `1` when a message failed, `2` when it cannot
-  work the queue at all. Alert on anything but `0`.
+  work the queue at all, or another sender has made no progress for 15 minutes
+  (end that process). Alert on anything but `0`.
 

@@ -38,6 +38,8 @@ class EmailQueueSenderTest extends DatabaseTestCase
     private string $work = '';
     /** @var resource|null */
     private $mail = null;
+    /** @var resource|null */
+    private $silent = null;
 
     protected function setUp(): void
     {
@@ -63,9 +65,11 @@ class EmailQueueSenderTest extends DatabaseTestCase
 
     protected function tearDown(): void
     {
-        if ($this->mail) {
-            proc_terminate($this->mail);
-            proc_close($this->mail);
+        foreach ([$this->mail, $this->silent] as $server) {
+            if ($server) {
+                proc_terminate($server);
+                proc_close($server);
+            }
         }
         if ($this->work !== '') {
             array_map('unlink', glob($this->work . '/*'));
@@ -134,9 +138,9 @@ class EmailQueueSenderTest extends DatabaseTestCase
     }
 
     /** @return array{0:resource, 1:array} */
-    private function start(): array
+    private function start(array $extraEnv = []): array
     {
-        $env = getenv();
+        $env = $extraEnv + getenv();
         $env['ENVIRONMENT'] = 'development';
         $env['DB_NAME'] = $this->scratch;
         $env['DB_PORT'] = getenv('DB_PORT') ?: (ini_get('mysqli.default_port') ?: '3306');
@@ -321,6 +325,121 @@ class EmailQueueSenderTest extends DatabaseTestCase
         $this->assertSame(1, $this->send()['code']);
         $row = $this->row('refuse');
         $this->assertSame([1, 'pending'], [(int) $row['attemptCount'], $row['status']]);
+    }
+
+    private function setting(string $key, string $value): void
+    {
+        $value = $this->db->real_escape_string($value);
+        $this->db->query("INSERT INTO tblSettings (settingKey, settingValue, settingCategory, isSensitive)
+            VALUES ('{$key}', '{$value}', 'email', 0)
+            ON DUPLICATE KEY UPDATE settingValue = VALUES(settingValue), isSensitive = 0, settingType = 'string'");
+    }
+
+    /**
+     * Every API provider that can be configured is sent, by proxy, to a server
+     * that says nothing. Without a time limit the first request never ends.
+     */
+    public function testSilentProvidersAreGivenUpOn(): void
+    {
+        openssl_pkey_export(openssl_pkey_new(['private_key_bits' => 2048]), $key);
+        $from = 'noreply@example.org';
+        foreach ([
+            'microsoft.tenant_id' => 't', 'microsoft.client_id' => 'c', 'microsoft.client_secret' => 's',
+            'microsoft.from_email' => $from, 'gmail.from_email' => $from,
+            'gmail.service_account_json' => json_encode(['private_key' => $key, 'client_email' => $from]),
+            'mailgun.api_key' => 'k', 'mailgun.domain' => 'example.org', 'mailgun.from_email' => $from,
+            'ses.access_key' => 'a', 'ses.secret_key' => 's', 'ses.from_email' => $from,
+        ] as $name => $value) {
+            $this->setting("email.{$name}", $value);
+        }
+        $this->silent = proc_open(
+            [PHP_BINARY, TESTS_ROOT . '/Fixtures/silent_server.php', "{$this->work}/silent.port",
+                "{$this->work}/silent.log"],
+            [1 => ['file', "{$this->work}/silent.out", 'w'], 2 => ['file', "{$this->work}/silent.err", 'w']], $pipes
+        );
+        for ($i = 0; $i < 100 && !is_file("{$this->work}/silent.port"); $i++) {
+            usleep(100000);
+        }
+        $this->queue('one');
+
+        $proxy = 'http://127.0.0.1:' . file_get_contents("{$this->work}/silent.port");
+        $running = $this->start(['https_proxy' => $proxy, 'HTTPS_PROXY' => $proxy, 'no_proxy' => '',
+            'NO_PROXY' => '']);
+        // Four requests of at most 30 s each
+        for ($i = 0; $i < 1500 && proc_get_status($running[0])['running']; $i++) {
+            usleep(100000);
+        }
+        if (proc_get_status($running[0])['running']) {
+            proc_terminate($running[0], 9);
+            $this->finish($running);
+            $this->fail('The sender was still waiting on a silent provider after 150 s');
+        }
+        $result = $this->finish($running);
+
+        $this->assertCount(4, file("{$this->work}/silent.log"));
+        $this->assertSame(['one@example.org'], $this->delivered(), $result['out'] . $result['err']);
+        $this->assertSame('sent', $this->statusOf('one'));
+    }
+
+    public function testMailServerThatDribblesIsGivenUpOn(): void
+    {
+        $this->setting('email.smtp.timeout', '2');
+        $this->queue('dribble');
+        $running = $this->start();
+        for ($i = 0; $i < 200 && proc_get_status($running[0])['running']; $i++) {
+            usleep(100000);
+        }
+        if (proc_get_status($running[0])['running']) {
+            proc_terminate($running[0], 9);
+            $this->finish($running);
+            $this->fail('The sender was still reading a reply after 20 s');
+        }
+        $this->assertSame(1, $this->finish($running)['code']);
+        $this->assertStringContainsString('too long', $this->row('dribble')['lastError']);
+    }
+
+    public function testRefusalThatIsNotUtf8IsRecordedAndTheRestStillGo(): void
+    {
+        $this->queue('refuse-latin1', 1);
+        $this->queue('next');
+        $result = $this->send();
+
+        $this->assertSame(1, $result['code'], $result['out'] . $result['err']);
+        $this->assertSame(['next@example.org'], $this->delivered());
+        $row = $this->row('refuse-latin1');
+        $this->assertSame([1, 'pending'], [(int) $row['attemptCount'], $row['status']]);
+        $this->assertStringContainsString('550 Bo?te pleine', $row['lastError']);
+    }
+
+    /** A message whose result cannot be saved is set aside, not left to stop the rest */
+    public function testOneBrokenMessageDoesNotEndTheBatch(): void
+    {
+        $this->db->query("CREATE TRIGGER refuse_text BEFORE UPDATE ON tblEmailQueue FOR EACH ROW
+            BEGIN IF NEW.lastError LIKE '%550%' THEN SIGNAL SQLSTATE '45000'; END IF; END");
+        $this->queue('refuse', 1);
+        $this->queue('next');
+        $result = $this->send();
+
+        $this->assertSame(1, $result['code'], $result['out'] . $result['err']);
+        $this->assertSame(['next@example.org'], $this->delivered());
+        $row = $this->row('refuse');
+        $this->assertSame([1, 'pending'], [(int) $row['attemptCount'], $row['status']]);
+    }
+
+    public function testBusyForALongTimeIsAFailure(): void
+    {
+        $this->queue('waiting');
+        $this->db->query("SELECT GET_LOCK(CONCAT('signula_mail_', MD5(DATABASE())), 0)");
+
+        $this->setting('email.queue.sender_heartbeat', (string) (time() - 60));
+        $recent = $this->send();
+        $this->assertSame(0, $recent['code'], $recent['out'] . $recent['err']);
+
+        $this->setting('email.queue.sender_heartbeat', (string) (time() - 3600));
+        $stuck = $this->send();
+        $this->assertSame(2, $stuck['code'], $stuck['out']);
+        $this->assertStringContainsString('no progress for 60 minutes', $stuck['err']);
+        $this->assertSame([], $this->delivered());
     }
 
     public function testCancel(): void

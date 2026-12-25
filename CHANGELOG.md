@@ -20,6 +20,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ends with exit code 2 and a message.
 - Priority 1 now goes first. Admin "Retry failed" and "Cancel" work. Each message
   gets `maxAttempts` tries. The dashboard figures no longer fail on an empty day.
+- A mail provider that stops answering is given up on (10 s to connect, 30 s for
+  a request; for SMTP, `email.smtp.timeout` per reply, 1 to 120 s). A sender that
+  has made no progress for 15 minutes makes later runs exit 2.
+- A provider's error text is cleaned and shortened before it is saved, and a
+  message whose result cannot be saved no longer stops the ones behind it.
+- Admin queue actions, other than the statistics, now need POST and the form
+  token (`csrf_token` or the `X-CSRF-Token` header).
 
 ### Age rule, part 6 of 9 (#170): the scheduled work (switch still off)
 - `cron/maintenance.php` and `cron/compliance.php` now: close an account whose

@@ -11,13 +11,15 @@ require_once __DIR__ . '/PageTestCase.php';
 
 class EmailQueueAdminTest extends PageTestCase
 {
-    private function action(array $fields): array
+    private function action(array $fields, ?string $token = null): array
     {
         // The endpoint takes JSON
-        $response = $this->http('POST', '/admin/api/email-queue-actions', json_encode($fields),
-            ['Content-Type: application/json']);
+        $token ??= $this->http('GET', '/__csrf')['body'];
+        $response = $this->http('POST', '/admin/api/email-queue-actions',
+            json_encode($fields + ['csrf_token' => $token]), ['Content-Type: application/json']);
 
-        return json_decode($response['body'], true) ?? ['success' => false, 'message' => $response['body']];
+        return ['status' => $response['status']]
+            + (json_decode($response['body'], true) ?? ['success' => false, 'message' => $response['body']]);
     }
 
     private function queued(string $status): int
@@ -46,6 +48,20 @@ class EmailQueueAdminTest extends PageTestCase
 
         $failed = $this->queued('failed');
         $pending = $this->queued('pending');
+
+        // Neither a link nor a form without the token changes anything
+        foreach (['retry_failed', "cancel_email&queue_id={$pending}", 'cleanup_old', 'process_queue'] as $query) {
+            $link = $this->http('GET', "/admin/api/email-queue-actions?action={$query}");
+            $this->assertSame(405, $link['status'], "{$query}: {$link['body']}");
+        }
+        foreach (['retry_failed', 'cancel_email', 'cleanup_old', 'process_queue'] as $action) {
+            foreach (['', 'wrong'] as $token) {
+                $forged = $this->action(['action' => $action, 'queue_id' => $pending], $token);
+                $this->assertSame(403, $forged['status'], $action);
+            }
+        }
+        $this->assertSame(['failed', 'pending'], [$this->row($failed)['status'], $this->row($pending)['status']]);
+        $this->assertSame(200, $this->http('GET', '/admin/api/email-queue-actions?action=get_queue_stats')['status']);
 
         $retry = $this->action(['action' => 'retry_failed']);
         $this->assertTrue($retry['success'], $retry['message']);

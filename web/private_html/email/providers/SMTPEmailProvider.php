@@ -97,7 +97,8 @@ class SMTPEmailProvider extends EmailProvider
 
             $this->config['send_from_email'] = getSetting('email.smtp.from_email', '');
             $this->config['send_from_name'] = getSetting('email.smtp.from_name', 'SIGNula');
-            $this->config['smtp_timeout'] = (int)getSetting('email.smtp.timeout', 30);
+            // ⏱️ Never none and never unbounded: 1 to 120 seconds (#192)
+            $this->config['smtp_timeout'] = max(1, min(120, (int)getSetting('email.smtp.timeout', 30)));
 
             // 🐛 Debug mode
             $this->debug = (bool)getSetting('email.smtp.debug', false);
@@ -558,13 +559,40 @@ class SMTPEmailProvider extends EmailProvider
     {
         $response = '';
 
-        while ($line = fgets($this->connection, 515)) {
-            $response .= $line;
+        // ⏱️ One limit for the whole reply (#192). The stream's own timeout starts
+        //    again with every byte, so a server that dribbles would never end.
+        $deadline = microtime(true) + $this->config['smtp_timeout'];
+        $line = '';
+        stream_set_blocking($this->connection, false);
 
-            // ✅ Check if this is the last line (code followed by space, not hyphen)
-            if (preg_match('/^[0-9]{3} /', $line)) {
-                break;
+        try {
+            while (true) {
+                if (microtime(true) > $deadline) {
+                    throw new RuntimeException('SMTP server took too long to reply');
+                }
+
+                $chunk = fgets($this->connection, 515);
+                if ($chunk === false || $chunk === '') {
+                    if (feof($this->connection)) {
+                        break;
+                    }
+                    usleep(20000);
+                    continue;
+                }
+
+                $response .= $chunk;
+                $line .= $chunk;
+
+                // ✅ Check if this is the last line (code followed by space, not hyphen)
+                if (str_ends_with($line, "\n")) {
+                    if (preg_match('/^[0-9]{3} /', $line)) {
+                        break;
+                    }
+                    $line = '';
+                }
             }
+        } finally {
+            stream_set_blocking($this->connection, true);
         }
 
         if (empty($response)) {
