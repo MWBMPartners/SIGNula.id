@@ -26,13 +26,17 @@ None.
   the old public iHymns example is removed; `docs/oidc-native.php` samples check `state`.
 - An independent check found faults in the example app, one small one in the library and four in the
   older public guides; all are fixed in the next commit (see `CHANGELOG.md`). That fix was re-checked and
-  passed; small follow-ups are #183.
+  passed; small follow-ups were #183 (below).
 - Checked on PHP 8.3 + MariaDB: 86 client unit tests; `_tests/e2e/client_library_e2e.py` 63 of 63
   against a real local SIGNula over TLS, including one Chromium run (needs Node + Playwright). The
   new tests were seen to fail with each fix removed. **Not** tried: PHP 8.1, Apache/DreamHost,
   Firefox, Safari, a phone (the Swift and Kotlin are not compiled). The changed public guide samples
   were not run.
 - Still open: CI does not run PHPUnit.
+
+## Follow-ups #183: done on `claude/alpha-wip`, not yet checked by a second reviewer
+All five items (see `CHANGELOG.md`). PHP 8.3 + MySQL 8: 87 client unit tests;
+`client_library_e2e.py` 79 of 79, which now also runs the quickstart and server guides' examples.
 
 ## Earlier: ready for the first app (PR #182, in `alpha`, checked by a separate agent)
 - "Same app as..." on Admin → Our own apps gives a web and a phone client one user ID. Set it when

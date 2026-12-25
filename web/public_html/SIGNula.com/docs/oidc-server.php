@@ -93,6 +93,9 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
 
                 <h3 class="h5 mt-4">Option B — Server-side flow generation (PHP example)</h3>
                 <pre class="bg-dark text-white p-3 rounded"><code>&lt;?php
+// SameSite must be Lax: the browser has to send this cookie on the way back.
+session_start(['cookie_secure' =&gt; true, 'cookie_httponly' =&gt; true, 'cookie_samesite' =&gt; 'Lax']);
+
 // Generate PKCE
 $codeVerifier = bin2hex(random_bytes(32));  // 64 hex = 128 bits
 $codeChallenge = rtrim(
@@ -136,16 +139,19 @@ header('Location: ' . $authorizeUrl);
                 </p>
                 <pre class="bg-dark text-white p-3 rounded"><code>&lt;?php
 // /auth/callback
+session_start(['cookie_secure' =&gt; true, 'cookie_httponly' =&gt; true, 'cookie_samesite' =&gt; 'Lax']);
 
 $code = $_GET['code'] ?? null;
 $state = $_GET['state'] ?? null;
 
 if (!$code || !$state) {
+    http_response_code(400);
     die('Missing code or state');
 }
 
 // Verify state (CSRF protection)
 if ($state !== ($_SESSION['oauth']['state'] ?? null)) {
+    http_response_code(400);
     die('State mismatch — CSRF check failed');
 }
 
@@ -156,7 +162,6 @@ $expectedNonce = $_SESSION['oauth']['nonce'];
 // Exchange the code for tokens using HTTP Basic auth
 $clientId = getenv('SIGNULA_CLIENT_ID');
 $clientSecret = getenv('SIGNULA_CLIENT_SECRET');
-$basicAuth = base64_encode(&quot;{$clientId}:{$clientSecret}&quot;);
 
 $tokenRequest = [
     'grant_type'    =&gt; 'authorization_code',
@@ -165,16 +170,18 @@ $tokenRequest = [
     'code_verifier' =&gt; $codeVerifier,
 ];
 
-$response = http_post_fields('https://signula.id/oauth/token', $tokenRequest, [
-    'Authorization' =&gt; &quot;Basic {$basicAuth}&quot;,
-    'Content-Type'  =&gt; 'application/x-www-form-urlencoded',
+$request = curl_init('https://signula.id/oauth/token');
+curl_setopt_array($request, [
+    CURLOPT_RETURNTRANSFER =&gt; true,
+    CURLOPT_USERPWD        =&gt; &quot;{$clientId}:{$clientSecret}&quot;,  // HTTP Basic auth
+    CURLOPT_POSTFIELDS     =&gt; http_build_query($tokenRequest),
 ]);
+$tokens = json_decode((string) curl_exec($request), true);
 
-if (!$response) {
+if (curl_getinfo($request, CURLINFO_RESPONSE_CODE) !== 200 || !isset($tokens['id_token'])) {
+    http_response_code(400);
     die('Token exchange failed');
 }
-
-$tokens = json_decode($response, true);
 
 // $tokens = [
 //   'access_token'  =&gt; '...',
@@ -236,11 +243,13 @@ try {
     $email = $decoded-&gt;email ?? null;
     $name = $decoded-&gt;name ?? null;
 
-    // Log the user in
+    // Log the user in, with a new session ID
+    session_regenerate_id(true);
     $_SESSION['user_id'] = $userId;
     $_SESSION['email'] = $email;
 
 } catch (Exception $e) {
+    http_response_code(400);
     die('Token verification failed: ' . $e-&gt;getMessage());
 }
 
@@ -260,28 +269,27 @@ header('Location: /dashboard');
                 </p>
                 <pre class="bg-dark text-white p-3 rounded"><code>&lt;?php
 // Refresh the access token
+session_start(['cookie_secure' =&gt; true, 'cookie_httponly' =&gt; true, 'cookie_samesite' =&gt; 'Lax']);
 $clientId = getenv('SIGNULA_CLIENT_ID');
 $clientSecret = getenv('SIGNULA_CLIENT_SECRET');
-$basicAuth = base64_encode(&quot;{$clientId}:{$clientSecret}&quot;);
 
-$refreshRequest = [
-    'grant_type'    =&gt; 'refresh_token',
-    'refresh_token' =&gt; $_SESSION['refresh_token'],
-];
-
-$response = http_post_fields('https://signula.id/oauth/token', $refreshRequest, [
-    'Authorization' =&gt; &quot;Basic {$basicAuth}&quot;,
-    'Content-Type'  =&gt; 'application/x-www-form-urlencoded',
+$request = curl_init('https://signula.id/oauth/token');
+curl_setopt_array($request, [
+    CURLOPT_RETURNTRANSFER =&gt; true,
+    CURLOPT_USERPWD        =&gt; &quot;{$clientId}:{$clientSecret}&quot;,
+    CURLOPT_POSTFIELDS     =&gt; http_build_query([
+        'grant_type'    =&gt; 'refresh_token',
+        'refresh_token' =&gt; $_SESSION['refresh_token'],
+    ]),
 ]);
+$newTokens = json_decode((string) curl_exec($request), true);
 
-if (!$response) {
+if (curl_getinfo($request, CURLINFO_RESPONSE_CODE) !== 200 || !isset($newTokens['access_token'])) {
     // Refresh failed — user must sign in again
     unset($_SESSION['user_id']);
     header('Location: /login?reason=session_expired');
     exit;
 }
-
-$newTokens = json_decode($response, true);
 
 // Update session with new tokens
 $_SESSION['access_token'] = $newTokens['access_token'];
@@ -378,24 +386,25 @@ $stmt-&gt;execute();
                 </p>
                 <pre class="bg-dark text-white p-3 rounded"><code>&lt;?php
 // /logout handler
+session_start(['cookie_secure' =&gt; true, 'cookie_httponly' =&gt; true, 'cookie_samesite' =&gt; 'Lax']);
 
 $refreshToken = $_SESSION['refresh_token'] ?? null;
 
 if ($refreshToken) {
     $clientId = getenv('SIGNULA_CLIENT_ID');
     $clientSecret = getenv('SIGNULA_CLIENT_SECRET');
-    $basicAuth = base64_encode(&quot;{$clientId}:{$clientSecret}&quot;);
-
-    $revokeRequest = [
-        'token'           =&gt; $refreshToken,
-        'token_type_hint' =&gt; 'refresh_token',
-    ];
 
     // POST to revoke endpoint
-    http_post_fields('https://signula.id/oauth/revoke', $revokeRequest, [
-        'Authorization' =&gt; &quot;Basic {$basicAuth}&quot;,
-        'Content-Type'  =&gt; 'application/x-www-form-urlencoded',
+    $request = curl_init('https://signula.id/oauth/revoke');
+    curl_setopt_array($request, [
+        CURLOPT_RETURNTRANSFER =&gt; true,  // print nothing: header() follows
+        CURLOPT_USERPWD        =&gt; &quot;{$clientId}:{$clientSecret}&quot;,
+        CURLOPT_POSTFIELDS     =&gt; http_build_query([
+            'token'           =&gt; $refreshToken,
+            'token_type_hint' =&gt; 'refresh_token',
+        ]),
     ]);
+    curl_exec($request);
     // Note: /oauth/revoke always returns 200 (even for unknown tokens).
     // This is intentional per RFC 7009 — no information about token validity
     // is leaked to an attacker.

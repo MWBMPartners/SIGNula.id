@@ -564,6 +564,17 @@ final class SignulaClientTest extends TestCase
         }
     }
 
+    public function testADiskThatCannotLockFilesSaysSo(): void
+    {
+        stream_wrapper_register('nolock', NoLockDisk::class);
+        try {
+            $this->assertRefused('config', fn () => $this->signIn($this->client(['cacheDir' => 'nolock://cache'])));
+            $this->assertSame(0, $this->keyCalls());
+        } finally {
+            stream_wrapper_unregister('nolock');
+        }
+    }
+
     // ------------------------------------------------------------- phone app
 
     public function testAPhoneCodeIsExchangedForThePhoneClientWithoutASecret(): void
@@ -682,5 +693,45 @@ final class SignulaClientTest extends TestCase
     public function testAnUnsafeSetupIsRefused(array $config): void
     {
         $this->assertRefused('config', fn () => $this->client($config));
+    }
+}
+
+/** A disk on which files can be opened but never locked */
+final class NoLockDisk
+{
+    public $context;
+
+    public function url_stat(): array
+    {
+        return ['mode' => 0040700]; // any path is a folder
+    }
+
+    public function stream_open(): bool
+    {
+        return true;
+    }
+
+    public function stream_lock(): bool
+    {
+        return false;
+    }
+
+    public function stream_metadata(): bool
+    {
+        return true;
+    }
+
+    public function stream_read(): string
+    {
+        return '';
+    }
+
+    public function stream_eof(): bool
+    {
+        return true;
+    }
+
+    public function stream_close(): void
+    {
     }
 }

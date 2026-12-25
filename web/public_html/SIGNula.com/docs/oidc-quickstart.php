@@ -145,6 +145,7 @@ curl_setopt_array($request, [
 ]);
 $tokens = json_decode((string) curl_exec($request), true);
 if (curl_getinfo($request, CURLINFO_RESPONSE_CODE) !== 200 || !isset($tokens['id_token'])) {
+    http_response_code(400);
     exit('Sign-in failed. Please try again.');
 }
 // $tokens['id_token']       — JWT (verify it in Step 5)
@@ -156,20 +157,25 @@ if (curl_getinfo($request, CURLINFO_RESPONSE_CODE) !== 200 || !isset($tokens['id
                 <!-- ============================================================ -->
                 <h2 class="h3 mt-5 mb-3">Step 5: Verify the token &amp; log the user in (1 min)</h2>
                 <pre class="bg-dark text-white p-3 rounded"><code>&lt;?php
-// Fetch SIGNula&#39;s public keys
-$jwks = json_decode(
-    file_get_contents('https://signula.id/.well-known/jwks.json'),
-    true
-);
-
-$keySet = Firebase\JWT\JWK::parseKeySet($jwks);
-$claims = Firebase\JWT\JWT::decode($tokens['id_token'], $keySet);
+// Fetch SIGNula&#39;s public keys and check the signature and expiry
+try {
+    $jwks = json_decode(
+        (string) file_get_contents('https://signula.id/.well-known/jwks.json'),
+        true
+    );
+    $keySet = Firebase\JWT\JWK::parseKeySet((array) $jwks);
+    $claims = Firebase\JWT\JWT::decode($tokens['id_token'], $keySet);
+} catch (Throwable $e) {
+    http_response_code(400);
+    exit('Sign-in failed. Please try again.');
+}
 
 // ✅ Verify the essentials
 // Real "if"s: PHP's assert() does nothing with the usual live-server settings.
 if ($claims-&gt;iss !== 'https://signula.id'
     || $claims-&gt;aud !== $clientId
     || !hash_equals($attempt['nonce'], $claims-&gt;nonce ?? '')) {
+    http_response_code(400);
     exit('Sign-in failed. Please try again.');
 }
 

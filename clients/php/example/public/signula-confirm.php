@@ -32,16 +32,16 @@ requireSameSitePost();
 if (($_POST['ref'] ?? '') !== $held['ref']) {
     page('<p>Something changed. Please check again.</p><p><a href="/signula-confirm.php">Back</a></p>', 409);
 }
-dropConfirmation(); // one use, whatever was pressed
 $decision = $_POST['decision'] ?? '';
-if ($decision === 'other') {
-    sendTo($signula->signOutUrl($signin['id_token']));
-}
 if ($decision !== 'connect') {
-    sendTo('/');
+    dropConfirmation(); // one use, whatever was pressed
+    sendTo($decision === 'other' ? $signula->signOutUrl($signin['id_token']) : '/');
 }
-if (!connectAccount($signin['provider'], $signin['sub'], $session['user'])) {
+$token = connectHeld($session['user'], $held['ref']);
+if ($token === false) {
     page('<p>That SIGNula.id is already connected to another account here.</p><p><a href="/">Back</a></p>', 409);
 }
-signInBrowser($session['user'], $signin);
+if ($token !== null) { // null: SIGNula ended that sign-in a moment ago
+    useSession($token);
+}
 sendTo('/');

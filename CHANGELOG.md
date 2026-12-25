@@ -27,6 +27,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Removed the old `web/public_html/docs/examples/ihymns/` example. It was
   publicly served and created accounts by itself; do not use a copy of it.
 - The native app guide's samples now check `state` when the app is called back.
+- Follow-ups (#183): the server guide's PHP examples now run on PHP 8 (they
+  called a function it does not have), start their session and give a new
+  session ID at sign-in; failed steps in them and in the quickstart no longer
+  answer "200 OK". In the example app an unconfirmed connection is removed when
+  it expires (at the next request) or at sign-out, and if SIGNula ends that
+  sign-in while the confirm page is open, Connect does nothing. The library says
+  so when its key folder is on a disk that cannot lock files. The end-to-end
+  test now runs the two guides' examples.
 
 ### Ready for the first app
 - Where a confirmed e-mail address is required to sign in, an unconfirmed
