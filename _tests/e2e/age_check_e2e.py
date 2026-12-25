@@ -411,7 +411,7 @@ try:
           and not re.search(r'(src|href)="(https?:)?//', r.text), r.headers)
     check('...says who, what is held, how long, the year of birth, and what approving means',
           all(t in r.text for t in ('Who this is', 'MWBM Partners', 'What approving means', 'What we hold, and for how long',
-                                    'year the child was born', 'not yet deleted automatically', '/legal/data-request')))
+                                    'year the child was born', 'are deleted too', '/legal/data-request')))
     form = next(f for f in Forms(r.text).forms if f.get('action') == 'approve')
     r = post(parent, '/parent-approval', form)
     check('approving needs the box ticked', 'tick the box' in r.text and len(mail(mum)) == 1)

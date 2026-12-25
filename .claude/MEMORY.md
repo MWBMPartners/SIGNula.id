@@ -94,4 +94,7 @@
 - Pages (block 5): `/parent-approval` and the parent steps on `/age-check`. After inserting an account
   call `AgeGate::accountCreated()`. Parent links and codes must stay out of logs and sessions
   (only a redeemed ticket goes in the session).
+- Scheduled work (block 6): `auth/AgeCleanup.php`, run by both cron files; migration 068 keeps a
+  waiting account's date in `tblUsers.ageDeadline`. Deletion looks again under a row lock
+  (`permanentlyDeleteAccount($id, true)`); lock the account row before writing an approval.
 - New test users set `ageStatus='adult'`.

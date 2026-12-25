@@ -213,7 +213,9 @@ class ParentApproval
             $hash = self::addressHash($parentEmail);
             $open = Database::fetchAll(
                 "SELECT approvalID, parentEmail FROM tblParentApprovals
-                 WHERE parentEmailHash = ? AND ((status = 'pending' AND expiresAt > NOW())
+                 WHERE parentEmailHash = ? AND NOT EXISTS (SELECT 1 FROM tblUsers u
+                   WHERE u.userID = tblParentApprovals.userID AND u.deletedAt IS NOT NULL)
+                   AND ((status = 'pending' AND expiresAt > NOW())
                     OR status IN ('approved', 'redeemed', 'used')
                     OR (status = 'withdrawn' AND withdrawnAt > DATE_SUB(NOW(), INTERVAL ? DAY)))
                  ORDER BY (status = 'pending'), approvalID DESC LIMIT 20",
@@ -544,6 +546,7 @@ class ParentApproval
                     [$row['userID']],
                     'i'
                 );
+                self::cancelWaitingDeletion((int) $row['userID']);
             }
             self::send(
                 SecurityUtils::decrypt($row['parentEmail']),
@@ -902,6 +905,8 @@ class ParentApproval
             "SELECT *, (status = 'withdrawn' AND withdrawnAt > DATE_SUB(NOW(), INTERVAL ? DAY)) AS canUndo
              FROM tblParentApprovals
              WHERE linkHash = ? AND status NOT IN ('declined', 'blocked', 'cancelled')
+               AND NOT EXISTS (SELECT 1 FROM tblUsers u
+                   WHERE u.userID = tblParentApprovals.userID AND u.deletedAt IS NOT NULL)
                AND (status <> 'pending' OR expiresAt > NOW())",
             [self::undoDays(), self::linkHash($token)],
             'is'
@@ -957,13 +962,13 @@ class ParentApproval
     }
 
     /**
-     * Run one at a time across the whole site.
+     * Run one at a time across the whole site (the scheduled work too).
      *
      * @param callable():string $work
      * @return string what $work returned, or 'unavailable' if the lock or
      *         migration 066 is missing
      */
-    private static function locked(callable $work): string
+    public static function locked(callable $work): string
     {
         $name = "CONCAT('signula_parent_', LEFT(SHA2(DATABASE(), 256), 32))";
         try {

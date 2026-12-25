@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Age rule, part 6 of 9 (#170): the scheduled work (switch still off)
+- `cron/maintenance.php` and `cron/compliance.php` now: close an account whose
+  approval was withdrawn more than 14 days ago (the parent can undo until then);
+  end parent approval when the child is old enough (and tell them; a waiting
+  account is opened); move children past 18 to adult.
+- They also remove lapsed, refused, never-used and finished approval records,
+  parents' e-mails once sent or failed (and any unsent for a week), and "never
+  e-mail me again" entries after **5 years** (the parent's page now says so).
+- Deleting an account removes its approval records and age columns. The data
+  export shows the approval date, never the parent's address.
+
 ### Fixed: the deletion job now looks again before deleting (live fault, #170)
 - `processScheduledDeletions()` deleted every account on the list it had read,
   even if the person cancelled (or a parent approved) before it reached them.

@@ -394,6 +394,18 @@ class AccountManager
                 Database::query("DELETE FROM tblDataExportRequests WHERE userID = ?", [$userID], 'i');
             }
 
+            // 🎂 The age rule (#170): a parent's approval of this account, with
+            //    their address, and where the account stood
+            require_once __DIR__ . DIRECTORY_SEPARATOR . 'ParentApproval.php';
+            if (ParentApproval::ready()) {
+                Database::query("DELETE FROM tblParentApprovals WHERE userID = ?", [$userID], 'i');
+            }
+            foreach (['ageStatus', 'childUntil', 'parentUntil', 'ageDeadline'] as $column) {
+                if (array_key_exists($column, $row ?? [])) {
+                    Database::query("UPDATE tblUsers SET {$column} = NULL WHERE userID = ?", [$userID], 'i');
+                }
+            }
+
             // 🔒 Anonymise activity log (don't delete — needed for audit)
             Database::query(
                 "UPDATE tblActivityLog SET userID = NULL, ipAddress = 'REDACTED', userAgent = 'REDACTED'
@@ -638,6 +650,27 @@ class AccountManager
                 'last_login'    => $user['lastLoginAt'] ?? null,
             ],
         ];
+
+        // 🎂 The age rule (#170). Never the parent's address: it is theirs
+        if (($user['ageStatus'] ?? null) !== null) {
+            $data['age_rule'] = [
+                'status'                         => $user['ageStatus'],
+                'under_18_protections_until'     => $user['childUntil'] ?? null,
+                'parent_approval_needed_until'   => $user['parentUntil'] ?? null,
+            ];
+        }
+        require_once __DIR__ . DIRECTORY_SEPARATOR . 'ParentApproval.php';
+        if (ParentApproval::ready()) {
+            $approvals = Database::fetchAll(
+                "SELECT approvedAt AS approved_at, withdrawnAt AS withdrawn_at FROM tblParentApprovals
+                 WHERE userID = ? AND approvedAt IS NOT NULL ORDER BY approvalID",
+                [$userID],
+                'i'
+            );
+            if (!empty($approvals)) {
+                $data['parent_approval'] = $approvals;
+            }
+        }
 
         // 📝 Activity log (last 1000 entries)
         // 🐛 B-066-class fix: tblActivityLog has NO `activityResult`/

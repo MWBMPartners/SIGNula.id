@@ -21,29 +21,29 @@ passwords · minimum age 13 · different user ID per app.
 ## ⏱️ Jobs in flight
 None.
 
-## Just landed on `claude/alpha-wip`: age rule, gap fixes for block 4, then block 5 of 9 (#170)
-Neither is checked by a second reviewer yet. The switch `compliance.age_gate.enabled` stays **off**.
-**Next: block 6** (clean-up jobs). Plan and the owner's answers: comments on #170. Needs migrations
-066 and 067.
+## Just landed on `claude/alpha-wip`: fixes from the block 5 check, then block 6 of 9 (#170)
+Not checked by a second reviewer yet. The switch `compliance.age_gate.enabled` stays **off**.
+**Next: block 7** (under-18 defaults). Plan and the owner's answers: comments on #170. Needs
+migrations 066, 067 and 068.
 
-**Block 5:** `/parent-approval` (all the parent's buttons, including withdraw, undo and lost link),
-the ask and code steps on `/age-check`, deletion date for waiting accounts, second e-mail to the parent.
-- A new sign-up with a code is made as `waiting_parent`; `AgeGate::accountCreated()` ties the approval
-  to it. A new place that creates accounts calls it after `forNewAccount()` and the insert.
-- **Open:** who the data controller is (the page names the company from
-  `payment.invoice.company_name` and the contact from `support.email_address`; a lawyer should read
-  the page wording). `/legal/privacy` and `/legal/terms` still do not exist on the main site.
-
-**Block 6 must:** clear out lapsed, declined, cancelled and withdrawn rows (the parent page says this
-is not automatic yet); close accounts withdrawn more than `compliance.age_gate.close_days` ago; check
-the deletion job handles waiting accounts (they carry `deletionReason = 'age_rule'`).
-- Also block 6: approvals whose code was never used; rows of deleted accounts (they keep the parent's
-  encrypted address and still count towards the six).
-- The e-mail queue holds the parent's address and a working link until it is cleared (30 days, or for
-  ever if the queue clean-up is not run).
-- If the switch is turned off again, accounts already waiting keep their deletion date.
-- The web server's access log records the parent's link.
-- A parent can only be matched by address: the child can still give a second address of their own.
+- **Check 20 fixes:** the approval row carries the account's dates (the parent can always withdraw);
+  delete-and-cancel cannot push a waiting account's date back (`tblUsers.ageDeadline`).
+- **Deletion job (was a live fault):** each account is read again under a row lock before deletion.
+- **Block 6:** `auth/AgeCleanup.php`, run by `cron/maintenance.php` and `cron/compliance.php`;
+  account deletion clears approvals and age columns; the export shows the approval date.
+  What must be scheduled: `_docs/setup/SECURITY_SETUP.md`.
+- **Choices for the owner:** "never e-mail me again" now lasts 5 years (it was for ever); a
+  never-used approval is kept 7 days after its code lapses, so a new code can be asked for; an
+  account withdrawn just before the child comes of age is still closed.
+- **Found, not fixed:** on MySQL the e-mail queue sender expects columns that migration 001 adds
+  only on MariaDB, so queued e-mail (every parent link and code) may never leave. Check before
+  switching on.
+- **Still open:** who the data controller is; `/legal/privacy` and `/legal/terms` do not exist on
+  the main site; if the switch is turned off again, waiting accounts keep their deletion date; the
+  web server's access log records the parent's link; a child can give a second address of their
+  own as the parent's.
+- A new sign-up with a code is made as `waiting_parent`; `AgeGate::accountCreated()` ties the
+  approval to it. A new place that creates accounts calls it after `forNewAccount()` and the insert.
 
 Also still true:
 - A new page that asks who is signed in another way than `requireLogin()`, `Auth::requireAuth()` or
@@ -53,7 +53,7 @@ Also still true:
   payment already taken (`checkout/success.php`).
 - Gaps: app access tokens already issued work until they expire (`userinfo`); there is no admin screen
   to undo a closure (support clears `ageStatus` and the deletion fields in the database); the SAML
-  passive-request refusal has no test. Account anonymisation does not clear the three age columns.
+  passive-request refusal has no test.
 - The country ages have **not** been confirmed by a lawyer (Canada: Quebec's rule applied to all;
   India and Sri Lanka applied before they start in 2027).
 - Found, not fixed (older faults): 45 pages redirect to `/auth/login.php`, which does not exist (partner

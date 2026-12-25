@@ -36,6 +36,8 @@ require_once ROOT_DIR . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARAT
     . DIRECTORY_SEPARATOR . 'AgeGate.php';
 require_once ROOT_DIR . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'auth'
     . DIRECTORY_SEPARATOR . 'ParentApproval.php';
+require_once ROOT_DIR . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'auth'
+    . DIRECTORY_SEPARATOR . 'AgeCleanup.php';
 
 header('Cache-Control: no-store');
 header('Referrer-Policy: no-referrer');
@@ -90,8 +92,8 @@ if ($ready && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     ? 'Thank you. The child can now use their account.'
                     : 'Thank you. We are e-mailing you a code to give to the child.',
                 'decline' => 'You said no. Nothing more is needed.',
-                'block' => 'We will send no more requests to this address. Approvals you already gave stay until '
-                    . 'you take them back.',
+                'block' => 'We will send no more requests to this address for ' . AgeCleanup::BLOCK_YEARS
+                    . ' years. Approvals you already gave stay until you take them back.',
                 'new_code' => 'We are e-mailing you a new code. The old one no longer works.',
                 'withdraw' => 'You have taken your approval back.',
                 'undo' => 'Your approval is in place again.',
@@ -241,14 +243,17 @@ $button = static function (string $action, string $label, string $class) use ($h
                     themselves. These show the year the child was born.</li>
                 <li>Nothing else about the child. Once there is an account, the record of your approval is tied to
                     it.</li>
-                <li>The messages we send you, which contain your address, link and code, until our sending queue is
-                    cleared.</li>
+                <li>The messages we send you, which contain your address, link and code, until shortly after they
+                    are sent (at most <?php echo (int) AgeCleanup::UNSENT_DAYS; ?> days if they cannot be sent).</li>
+                <li>If you choose "never e-mail me again", the fingerprint of your address, for
+                    <?php echo (int) AgeCleanup::BLOCK_YEARS; ?> years.</li>
                 <li>Counts of requests, kept against a scrambled form of the browser and network address.</li>
             </ul>
             <p>A request nobody answers runs out after <?php echo (int) ParentApproval::DAYS; ?> days, and so does a
-                code. We keep the record of an approval so that you can take it back. Finished and run-out records are
-                not yet deleted automatically: write to the address above and we will delete them. To see or delete
-                data, you can also use our <a href="/legal/data-request">data request form</a>.</p>
+                code. We keep the record of an approval so that you can take it back, and delete it once the child is
+                old enough to agree for themselves or the account is deleted. Records that were refused or ran out
+                are deleted too. To see or delete data, you can also use our
+                <a href="/legal/data-request">data request form</a>.</p>
         </div>
     </main>
 </div>
