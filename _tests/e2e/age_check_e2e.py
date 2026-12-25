@@ -925,6 +925,28 @@ try:
     check('partner list: adult in full, under-18 by first name', partner('u18a') == 'First ' + SURNAME and partner('u18t') == 'Tess',
           (partner('u18a'), partner('u18t')))
 
+    # --- a partner's invoices
+    pid = int(php("echo Database::insert(\"INSERT INTO tblPartners (partnerName, partnerEmail) VALUES (?, ?)\", "
+                  "['P ' . $argv[1], $argv[1] . '@partner.example'], 'ss');", RUN))
+    def invoiced(n, partner):
+        return php("require_once SIGNULA_ROOT . '/private_html/payments/InvoiceManager.php';"
+                   "$r = InvoiceManager::createInvoice((int) $argv[1], 'subscription', [['description' => 'x', 'quantity' => 1, "
+                   "'unitPrice' => 1, 'total' => 1]], ['partnerID' => (int) $argv[2] ?: null]);"
+                   "echo Database::fetchOne('SELECT billedToName FROM tblInvoices WHERE invoiceID = ?', [$r['invoiceID']], 'i')['billedToName'];",
+                   user_id(n), partner)
+    got = (invoiced('u18a', pid), invoiced('u18t', pid), invoiced('u18t', 0))
+    check('partner invoice: adult in full, under-18 by first name; SIGNula\'s own unchanged',
+          got == ('Grace ' + SURNAME, 'Tess', 'Tess ' + SURNAME), got)
+
+    # --- the account page
+    box = 'name="last_name"'
+    check('account page: a last-name box for an adult, none for an under-18',
+          box in get(A, '/account').text and box not in get(T, '/account').text)
+    form = next(f for f in Forms(get(T, '/account').text).forms if f.get('action') == 'update_profile')
+    post(T, '/account', dict(form, first_name='Tess', last_name='Posted'))
+    got = rows('SELECT lastName FROM tblUsers WHERE username = ?', 'u18t' + RUN)[0]['lastName']
+    check('...and a last name posted anyway changes nothing', got == SURNAME, got)
+
     # --- an age SIGNula never asked
     status = lambda v: php("Database::query('UPDATE tblUsers SET ageStatus = NULLIF(?, \"\") WHERE username = ?', [$argv[1], $argv[2]], 'ss'); echo 'ok';", v, 'u18a' + RUN)
     status('')

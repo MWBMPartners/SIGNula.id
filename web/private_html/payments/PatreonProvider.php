@@ -756,11 +756,11 @@ class PatreonProvider
 
                     // 🔗 Dispatch webhook event for integrating services
                     if (class_exists('WebhookManager')) {
+                        // No name, e-mail address, message or SIGNula user number: every
+                        // subscribed partner gets this, whoever the payer is (#170)
                         WebhookManager::dispatch('payment.patreon.pledge_created', [
                             'paymentID'    => $paymentID,
-                            'userID'       => $userID,
                             'memberId'     => $memberId,
-                            'fullName'     => $fullName,
                             'pledgeAmount' => $pledgeAmount,
                             'tiers'        => $currentTiers,
                         ]);
@@ -797,10 +797,10 @@ class PatreonProvider
 
                     // 🔗 Dispatch webhook event for integrating services
                     if (class_exists('WebhookManager')) {
+                        // No name, e-mail address, message or SIGNula user number: every
+                        // subscribed partner gets this, whoever the payer is (#170)
                         WebhookManager::dispatch('payment.patreon.pledge_updated', [
-                            'userID'       => $userID,
                             'memberId'     => $memberId,
-                            'fullName'     => $fullName,
                             'pledgeAmount' => $pledgeAmount,
                             'patronStatus' => $patronStatus,
                             'tiers'        => $currentTiers,
@@ -835,11 +835,10 @@ class PatreonProvider
 
                     // 🔗 Dispatch webhook event for integrating services
                     if (class_exists('WebhookManager')) {
+                        // No name, e-mail address, message or SIGNula user number: every
+                        // subscribed partner gets this, whoever the payer is (#170)
                         WebhookManager::dispatch('payment.patreon.pledge_deleted', [
-                            'userID'      => $userID,
                             'memberId'    => $memberId,
-                            'fullName'    => $fullName,
-                            'patronEmail' => $patronEmail,
                         ]);
                     }
 
@@ -922,11 +921,10 @@ class PatreonProvider
 
                     // 🔗 Dispatch webhook event for integrating services
                     if (class_exists('WebhookManager')) {
+                        // No name, e-mail address, message or SIGNula user number: every
+                        // subscribed partner gets this, whoever the payer is (#170)
                         WebhookManager::dispatch('payment.patreon.member_deleted', [
-                            'userID'      => $userID,
                             'memberId'    => $memberId,
-                            'fullName'    => $fullName,
-                            'patronEmail' => $patronEmail,
                         ]);
                     }
 

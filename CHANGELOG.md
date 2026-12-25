@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Age rule: fixes before the switch can go on (#170)
+- A partner's invoice names an under-18 by first name only (rule on). Invoices
+  already made are not changed.
+- No last-name box on the account page for an under-18; what is stored stays.
+- For everyone: the data that Ko-fi and Patreon events would send to partners no
+  longer holds a name, e-mail address, message or SIGNula user number. (These
+  events are still not delivered; delivery was not changed.)
+
 ### Fix: SAML services now receive their configured attributes
 - Services that sign people in through SAML received no details at all (no name
   or e-mail attribute), whatever they were set up to get. They now receive what

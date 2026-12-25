@@ -664,15 +664,13 @@ class KofiProvider
 
                     // 🔗 Dispatch webhook event for integrating services
                     if (class_exists('WebhookManager')) {
+                        // No name, e-mail address, message or SIGNula user number: every
+                        // subscribed partner gets this, whoever the payer is (#170)
                         WebhookManager::dispatch('payment.kofi.donation', [
                             'paymentID'         => $paymentID,
-                            'userID'            => $userID,
                             'kofiTransactionId' => $kofiTransactionId,
                             'amount'            => $amount,
                             'currency'          => $currency,
-                            'fromName'          => $fromName,
-                            'email'             => $email,
-                            'message'           => $message,
                         ]);
                     }
 
@@ -786,16 +784,14 @@ class KofiProvider
 
                     // 🔗 Dispatch webhook event for integrating services
                     if (class_exists('WebhookManager')) {
+                        // No name, e-mail address, message or SIGNula user number: every
+                        // subscribed partner gets this, whoever the payer is (#170)
                         WebhookManager::dispatch('payment.kofi.subscription', [
                             'paymentID'              => $paymentID,
-                            'userID'                 => $userID,
                             'kofiTransactionId'      => $kofiTransactionId,
                             'amount'                 => $amount,
                             'currency'               => $currency,
-                            'fromName'               => $fromName,
-                            'email'                  => $email,
                             'isFirstSubscription'    => $isFirstSubscription,
-                            'message'                => $message,
                         ]);
                     }
 
@@ -873,16 +869,14 @@ class KofiProvider
 
                     // 🔗 Dispatch webhook event for integrating services
                     if (class_exists('WebhookManager')) {
+                        // No name, e-mail address, message or SIGNula user number: every
+                        // subscribed partner gets this, whoever the payer is (#170)
                         WebhookManager::dispatch('payment.kofi.shop_order', [
                             'paymentID'         => $paymentID,
-                            'userID'            => $userID,
                             'kofiTransactionId' => $kofiTransactionId,
                             'amount'            => $amount,
                             'currency'          => $currency,
-                            'fromName'          => $fromName,
-                            'email'             => $email,
                             'shopItems'         => $eventData['shop_items'] ?? null,
-                            'message'           => $message,
                         ]);
                     }
 
