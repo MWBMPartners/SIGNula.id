@@ -25,6 +25,15 @@ Auth::requireAuth('', $ageDue, true);
 $pageTitle = 'Privacy Settings';
 $user = getCurrentUser();
 $userID = $_SESSION['userID'];
+// Export and deletion below ask for a password; an account that only ever
+// signs in another way has none, and is pointed to the public form instead
+$hasPassword = (int) (Database::fetchOne(
+    "SELECT (COALESCE(passwordHash, '') <> '') AS has FROM tblUsers WHERE userID = ?",
+    [$userID],
+    'i'
+)['has'] ?? 0) === 1;
+$noPasswordNote = $hasPassword ? '' : '<div class="alert alert-info small">Your account has no password, '
+    . 'so you cannot use this form. Ask through our <a href="/legal/data-request">data request form</a> instead.</div>';
 
 $message = null;
 $messageType = null;
@@ -862,6 +871,7 @@ include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATO
                         This includes your profile, activity log, linked accounts, payments, preferences, and more.
                         <br><small>Per GDPR Article 20 (Right to Data Portability).</small>
                     </p>
+                    <?php echo $noPasswordNote; ?>
 
                     <form method="POST" action="">
                         <input type="hidden" name="action" value="export_data">
@@ -951,6 +961,7 @@ include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATO
                             after a <?php echo htmlspecialchars(getSetting('gdpr.deletion.grace_period_days', '30')); ?>-day grace period.
                             This cannot be undone.
                         </div>
+                        <?php echo $noPasswordNote; ?>
 
                         <form method="POST" action="" id="deletionForm">
                             <input type="hidden" name="action" value="request_deletion">

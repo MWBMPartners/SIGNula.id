@@ -151,8 +151,10 @@ class AgeGate
      * Record a signed-in, never-asked account's answer.
      *
      * @param array{outcome:string, childUntil:?string, parentUntil:?string} $result from AgeRule::decide()
-     * @return string 'account', 'waiting', 'closed', or 'review' for a super
-     *         administrator under age, whose account is left as it was
+     * @return string 'account' (nothing stops it, or it was answered already,
+     *         for example from a second browser), 'waiting', 'closed', or
+     *         'review' for a super administrator under age, whose account is
+     *         left as it was
      */
     public static function answerForAccount(int $userID, array $result): string
     {
@@ -183,28 +185,38 @@ class AgeGate
                 [$result['childUntil'], $result['parentUntil'], $userID],
                 'ssi'
             );
+            if (Database::getAffectedRows() !== 1) {
+                return 'account';
+            }
             ActivityLogger::log($userID, 'age_needs_parent', 'security', 'info', 'Parent approval needed');
+            // Apps end this child's sessions and tokens; SIGNula itself stays
+            // signed in, so the data can still be exported or deleted
+            LogoutService::everythingEnded($userID, self::DELETION_REASON);
 
             return 'waiting';
         }
 
-        self::closeAccount($userID, (string) ($user['email'] ?? ''));
-
-        return 'closed';
+        return self::closeAccount($userID, (string) ($user['email'] ?? '')) ? 'closed' : 'account';
     }
 
     /**
      * Too young: stop the account now, delete it after the usual grace period,
      * sign it out everywhere and say how to correct a mistake. A deletion the
      * person already asked for keeps its own date and reason.
+     *
+     * @return bool false, having done nothing, if the account was answered
+     *         already
      */
-    private static function closeAccount(int $userID, string $email): void
+    private static function closeAccount(int $userID, string $email): bool
     {
         Database::query(
             "UPDATE tblUsers SET ageStatus = 'refused' WHERE userID = ? AND ageStatus IS NULL",
             [$userID],
             'i'
         );
+        if (Database::getAffectedRows() !== 1) {
+            return false;
+        }
         $days = max(1, (int) getSetting('gdpr.deletion.grace_period_days', 30));
         Database::query(
             "UPDATE tblUsers
@@ -227,6 +239,8 @@ class AgeGate
         )['d'] ?? null;
         $support = getSetting('support.email_address', 'support@signula.id');
         if ($email !== '') {
+            // They cannot sign in, so the data request form is the public one
+            $dataRequest = getSetting('url.base', 'https://SIGNula.id') . '/legal/data-request';
             EmailService::queueEmail(
                 recipientEmail: $email,
                 subject: 'Your SIGNula account has been closed',
@@ -237,11 +251,15 @@ class AgeGate
                         ? 'It will be deleted on ' . date('j F Y', strtotime($deleteOn)) . ".\n\n"
                         : '')
                     . "If you typed your date of birth wrongly, we can put it right. Write to {$support} "
-                    . "from this e-mail address before then.\n",
+                    . "from this e-mail address before then.\n\n"
+                    . "To get a copy of your data, or ask anything else about it, use this form:\n"
+                    . "{$dataRequest}\n",
                 userID: $userID,
                 priority: 2
             );
         }
+
+        return true;
     }
 
     private static function alertSuperAdministrators(int $userID): void

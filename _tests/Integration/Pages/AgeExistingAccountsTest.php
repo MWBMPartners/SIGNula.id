@@ -12,6 +12,7 @@ require_once __DIR__ . '/PageTestCase.php';
 require_once PROJECT_ROOT . '/web/_backend/SqlScript.php';
 requireSource('private_html/auth/OAuthClientManager.php');
 requireSource('private_html/auth/AccountManager.php');
+requireSource('private_html/security/KeyManager.php');
 
 class AgeExistingAccountsTest extends PageTestCase
 {
@@ -27,6 +28,10 @@ class AgeExistingAccountsTest extends PageTestCase
         $this->setting('compliance.age_gate.enabled', '1');
         $this->setting('security.form_protection.enabled', '0');
         $this->setting('security.captcha.provider', 'none');
+        // API tokens need a signing key; a fresh database has none
+        if (\KeyManager::getActiveKid() === '') {
+            \KeyManager::generateKey(true);
+        }
     }
 
     // ------------------------------------------------------------- helpers
@@ -290,6 +295,70 @@ class AgeExistingAccountsTest extends PageTestCase
         $this->assertStringContainsString('Sign out', $this->http('GET', '/logout')['body']);
     }
 
+    public function testParentNeededEndsAppAccessButNotTheSignIn(): void
+    {
+        $user = $this->user();
+        $this->login((int) $user['userID']);
+        $app = $this->app();
+        $client = ['client_id' => $app['query']['client_id']];
+        $code = function () use ($app): string {
+            $back = $this->http('GET', '/oauth/authorize-idp?' . http_build_query($app['query']))['location'];
+            parse_str((string) parse_url($back, PHP_URL_QUERY), $sent);
+            return $sent['code'] ?? '';
+        };
+        $exchange = fn (string $value): array => $this->http('POST', '/oauth/token', $client + [
+            'grant_type' => 'authorization_code', 'code' => $value,
+            'redirect_uri' => $app['query']['redirect_uri'], 'code_verifier' => $app['verifier'],
+        ]);
+        $tokens = json_decode($exchange($code())['body'], true);
+        $bearer = ['Authorization: Bearer ' . ($tokens['access_token'] ?? '')];
+        $this->assertSame(200, $this->http('GET', '/oauth/userinfo', null, $bearer, 'app')['status']);
+        $unspent = $code();
+        $this->assertNotSame('', $unspent);
+
+        $this->sql("UPDATE tblUsers SET ageStatus = NULL WHERE userID = ?", [$user['userID']]);
+        sleep(1); // tokens are cut off to the second
+        $this->answer($this->born(14), 'DE');
+        $this->assertSame('waiting_parent', $this->account($user)['ageStatus']);
+
+        $this->assertSame(401, $this->http('GET', '/oauth/userinfo', null, $bearer, 'app')['status']);
+        $this->assertSame(400, $exchange($unspent)['status']);
+        // Still signed in to SIGNula, so export and deletion still work
+        $this->assertSame(200, $this->http('GET', '/settings/privacy')['status']);
+        $this->assertSentToAgeCheck('/dashboard');
+    }
+
+    public function testALateAnswerCannotCloseOrHoldAnAccountAlreadyAnswered(): void
+    {
+        $user = $this->user();
+        $this->login((int) $user['userID']);
+        foreach (['refused', 'needs-parent'] as $outcome) {
+            $this->assertSame('account',
+                $this->http('GET', "/__age_answer?uid={$user['userID']}&outcome={$outcome}", browser: 'late')['body']);
+        }
+        $row = $this->account($user);
+        $this->assertSame(['adult', null, null], [$row['ageStatus'], $row['deletionRequestedAt'], $row['deletionReason']]);
+        $this->assertTrue($this->signedIn());
+        $this->assertSame(0, (int) $this->value('SELECT COUNT(*) FROM tblEmailQueue'));
+        $this->assertSame(0, (int) $this->value("SELECT COUNT(*) FROM tblActivityLog WHERE activityType LIKE 'age\\_%'"));
+    }
+
+    public function testAnAccountWithNoPasswordIsPointedToThePublicForm(): void
+    {
+        $note = 'href="/legal/data-request"';
+        foreach (['' => 2, self::PASSWORD => 0] as $password => $notes) {
+            $user = $this->user(['ageStatus' => 'waiting_parent'], (string) $password);
+            $this->login((int) $user['userID'], "b{$notes}");
+            $body = $this->http('GET', '/settings/privacy', browser: "b{$notes}")['body'];
+            $this->assertSame($notes, substr_count($body, $note));
+        }
+        $form = $this->http('GET', '/legal/data-request', browser: 'visitor');
+        $this->assertSame(200, $form['status']);
+        $this->assertStringContainsString('name="requestType"', $form['body']);
+        $verify = $this->http('GET', '/legal/data-request/verify', browser: 'visitor');
+        $this->assertSame(200, $verify['status']);
+    }
+
     // ------------------------------------------------------------- under age
 
     public function testUnderAgeClosesTheAccountEverywhere(): void
@@ -325,6 +394,8 @@ class AgeExistingAccountsTest extends PageTestCase
         $mail = $this->sql("SELECT recipientEmail, bodyText FROM tblEmailQueue");
         $this->assertSame([$user['email']], array_column($mail, 'recipientEmail'));
         $this->assertStringContainsString('typed your date of birth wrongly', $mail[0]['bodyText']);
+        // They cannot sign in, so it says where to ask for their data
+        $this->assertStringContainsString('/legal/data-request', $mail[0]['bodyText']);
         $this->assertStringNotContainsString($birth, json_encode([
             $row, $mail, $this->sql('SELECT * FROM tblActivityLog'),
         ]));

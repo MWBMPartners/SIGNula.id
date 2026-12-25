@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: gaps found by the check of the age rule, part 3 (#170)
+- An account that needs a parent now has its apps' sessions and tokens ended; it
+  stays signed in to SIGNula.
+- A late under-age answer (a second browser) can no longer close an account that
+  was already answered.
+- An account with no password is pointed to the public data request form, on the
+  privacy page; the closure e-mail gives that form's address too.
+- The public data request form is now also served at `/legal/data-request` on the
+  main site, where the existing e-mails already pointed.
+- Setting a first password through "forgot password" answered with an error for
+  an account that only signs in another way.
+
 ### Age rule, part 3 of 9 (#170): existing accounts, still switched off
 - With the switch off nothing changes. Do not turn it on yet: parents' approval is
   not built.

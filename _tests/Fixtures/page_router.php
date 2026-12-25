@@ -19,6 +19,11 @@ if (str_starts_with($path, '/__')) {
     } elseif ($path === '/__oauth_state') {
         $_SESSION['oauth_state'] = ['token' => 'st', 'provider' => $_GET['p'], 'expires' => time() + 300];
         echo 'ok';
+    } elseif ($path === '/__age_answer') {
+        // An answer arriving late, as from a second browser
+        require_once $web . '/private_html/auth/AgeGate.php';
+        echo AgeGate::answerForAccount((int) $_GET['uid'],
+            ['outcome' => $_GET['outcome'], 'childUntil' => null, 'parentUntil' => null]);
     } else {
         header('Content-Type: application/json');
         echo json_encode($_SESSION);
