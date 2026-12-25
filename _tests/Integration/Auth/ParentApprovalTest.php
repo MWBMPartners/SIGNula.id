@@ -18,8 +18,10 @@ requireSource('private_html/security/TokenService.php');
 requireSource('private_html/utils/ErrorLogger.php');
 requireSource('private_html/utils/ActivityLogger.php');
 requireSource('private_html/email/EmailService.php');
+requireSource('private_html/auth/Auth.php');
 requireSource('private_html/auth/LogoutService.php');
 requireSource('private_html/auth/ParentApproval.php');
+require_once PROJECT_ROOT . '/web/_backend/SqlScript.php';
 
 class ParentApprovalTest extends DatabaseTestCase
 {
@@ -28,6 +30,7 @@ class ParentApprovalTest extends DatabaseTestCase
 
     protected array $truncateTables = [
         'tblParentApprovals', 'tblParentAddressBlocks', 'tblRateLimits', 'tblEmailQueue', 'tblUsers', 'tblActivityLog',
+        'tblUserSessions',
     ];
 
     private const PARENT = 'parent@family.example';
@@ -37,6 +40,8 @@ class ParentApprovalTest extends DatabaseTestCase
     {
         parent::setUp();
         setTestSetting('compliance.age_gate.enabled', '1');
+        // Other tests empty the template table; 066 is safe to run again
+        \SqlScript::run($this->db, file_get_contents(PROJECT_ROOT . '/_database/migrations/066_parent_approval.sql'));
     }
 
     // ------------------------------------------------------------- helpers
@@ -217,7 +222,15 @@ class ParentApprovalTest extends DatabaseTestCase
             $this->assertSame('sent', $this->ask("p{$i}@family.example"));
         }
         $this->assertSame('too_many', $this->ask('p4@family.example'));
+        // Lost links are counted apart: three a browser, twenty a network
+        foreach (range(1, 3) as $i) {
+            $this->assertSame('sent', \ParentApproval::lostLink('p4@family.example', 'b1', '192.0.2.1'));
+        }
         $this->assertSame('too_many', \ParentApproval::lostLink('p4@family.example', 'b1', '192.0.2.1'));
+        foreach (range(2, 18) as $i) {
+            $this->assertSame('sent', \ParentApproval::lostLink('p4@family.example', "l{$i}", '192.0.2.1'), (string) $i);
+        }
+        $this->assertSame('too_many', \ParentApproval::lostLink('p4@family.example', 'l99', '192.0.2.1'));
         foreach (range(4, 20) as $i) {
             $this->assertSame('sent', $this->ask("p{$i}@family.example", "c{$i}"), (string) $i);
         }
@@ -253,6 +266,7 @@ class ParentApprovalTest extends DatabaseTestCase
         $this->assertSame('ok', \ParentApproval::approve($first));
         $this->assertSame('child', $this->account($child)['ageStatus']);
         $this->assertSame('used', $this->row($first)['status']);
+        $this->assertSame('cancelled', $this->row($second)['status'], 'the other request is cancelled');
         $mail = $this->mail();
         $this->assertStringContainsString($first, end($mail)['bodyText']);
         $this->assertSame('gone', \ParentApproval::approve($first), 'once only');
@@ -275,6 +289,7 @@ class ParentApprovalTest extends DatabaseTestCase
         $this->db->query("UPDATE tblParentApprovals SET expiresAt = NOW() - INTERVAL 1 MINUTE WHERE status = 'pending'");
         $this->assertNull(\ParentApproval::open($token));
         $this->assertSame('gone', \ParentApproval::approve($token));
+        $this->assertSame('gone', \ParentApproval::decline($token), 'too late to say no');
     }
 
     public function testSixWorkingApprovalsPerParent(): void
@@ -414,11 +429,102 @@ class ParentApprovalTest extends DatabaseTestCase
         $this->assertNotSame($token, $new);
         $this->assertNull(\ParentApproval::open($token));
         $this->assertSame('approved', \ParentApproval::open($new)['status']);
-        // Within the three e-mails an address may be sent
+        // Three lost-link e-mails to an address in seven days
         \ParentApproval::lostLink(self::PARENT, 'l3', '192.0.2.3');
         \ParentApproval::lostLink(self::PARENT, 'l4', '192.0.2.3');
         \ParentApproval::lostLink(self::PARENT, 'l5', '192.0.2.3');
         $this->assertCount(3, $this->mail());
+    }
+
+    public function testRequestsCannotStopAParentGettingTheirLinks(): void
+    {
+        [$token] = $this->approved();
+        // A child uses up the address's requests, and strangers the day's
+        foreach (range(1, 3) as $i) {
+            $this->ask(self::PARENT, "c{$i}");
+        }
+        setTestSetting('compliance.age_gate.parent_daily_cap', 4);
+        $this->assertSame('unavailable', $this->ask('x@family.example', 'c9'));
+        $this->db->query('DELETE FROM tblEmailQueue');
+        $this->assertSame('sent', \ParentApproval::lostLink(self::PARENT, 'p', '192.0.2.1'));
+        $this->assertCount(1, $this->mail());
+        $this->assertNull(\ParentApproval::open($token));
+    }
+
+    public function testLostLinkStillWorksAfterNeverAgain(): void
+    {
+        [$token] = $this->approved();
+        \ParentApproval::block($token);
+        $this->db->query('DELETE FROM tblEmailQueue');
+        $this->assertSame('sent', \ParentApproval::lostLink(self::PARENT, 'p', '192.0.2.3'));
+        $new = $this->lastLink();
+        $this->assertSame('ok', \ParentApproval::withdraw($new));
+    }
+
+    public function testOldLinksStayWhenTheNewOnesCannotBeQueued(): void
+    {
+        [$token] = $this->approved();
+        $this->db->query("DELETE FROM tblEmailTemplates WHERE templateKey = 'parent_approval_lost_link'");
+        $this->assertSame('unavailable', \ParentApproval::lostLink(self::PARENT, 'p', '192.0.2.3'));
+        $this->assertNotNull(\ParentApproval::open($token));
+    }
+
+    public function testQuotedAddressesAreNotAccepted(): void
+    {
+        foreach (['"mum"@family.example', '"\\mum"@family.example', '"m\\um"@family.example',
+            'mum@[192.0.2.1]'] as $address) {
+            $this->assertSame('invalid', $this->ask($address), $address);
+            $this->assertSame('invalid', \ParentApproval::lostLink($address, 'b1', '192.0.2.1'), $address);
+        }
+        $this->assertSame([], $this->mail());
+    }
+
+    public function testOnlyAnAccountStillWithoutAnAnswerCanUseACode(): void
+    {
+        [, $code] = $this->approved();
+        $ticket = \ParentApproval::redeem($code, 'kid', '192.0.2.9')['ticket'];
+        foreach (['adult', 'refused', 'withdrawn'] as $status) {
+            $user = $this->createTestUser(['ageStatus' => $status]);
+            $this->assertSame('gone', \ParentApproval::use($ticket, (int) $user['userID']), $status);
+            $this->assertSame($status, $this->account($user)['ageStatus']);
+        }
+        // Nor one a parent has already answered for, whatever its state says
+        foreach (['used', 'withdrawn'] as $state) {
+            $user = $this->child();
+            $this->db->query("INSERT INTO tblParentApprovals (status, userID, parentEmail, parentEmailHash,
+                linkHash, expiresAt) VALUES ('{$state}', {$user['userID']}, 'x', 'x', '{$state}', NOW())");
+            $this->assertSame('gone', \ParentApproval::use($ticket, (int) $user['userID']), $state);
+        }
+        $this->assertSame('ok', \ParentApproval::use($ticket, (int) $this->child()['userID']));
+    }
+
+    public function testACodeThatLapsedCannotBeUsed(): void
+    {
+        [, $code] = $this->approved();
+        $ticket = \ParentApproval::redeem($code, 'kid', '192.0.2.9')['ticket'];
+        $this->db->query("UPDATE tblParentApprovals SET codeExpiresAt = NOW() - INTERVAL 1 MINUTE");
+        $user = $this->createTestUser(['ageStatus' => null]);
+        $this->assertSame('gone', \ParentApproval::use($ticket, (int) $user['userID']));
+    }
+
+    public function testApprovingChecksTheAccountsAddressAgain(): void
+    {
+        $child = $this->child();
+        $this->ask(userID: (int) $child['userID']);
+        $token = $this->lastLink();
+        $this->db->query("UPDATE tblUsers SET email = '" . self::PARENT . "' WHERE userID = {$child['userID']}");
+        $this->assertSame('same_address', \ParentApproval::approve($token));
+        $this->assertSame('waiting_parent', $this->account($child)['ageStatus']);
+    }
+
+    public function testUndoCannotPassSixApprovals(): void
+    {
+        [$token] = $this->approved();
+        \ParentApproval::withdraw($token);
+        foreach (range(2, 7) as $i) {
+            $this->approved(browser: "b{$i}");
+        }
+        $this->assertSame('limit', \ParentApproval::undo($token));
     }
 
     public function testNoEmailCarriesAChildsDetails(): void

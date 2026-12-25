@@ -53,10 +53,15 @@ class ParentApproval
     /** A request, and each code, is good for this long */
     public const DAYS = 7;
 
-    /** Requests and lost-link e-mails anybody can cause to one address in DAYS */
+    /**
+     * Requests to one address in DAYS, and, counted apart, lost-link e-mails to
+     * it, so that asking cannot stop a parent getting their links back
+     */
     public const EMAILS_PER_ADDRESS = 3;
     public const REQUESTS_PER_BROWSER = 3;
     public const REQUESTS_PER_NETWORK = 20;
+    public const LOST_LINKS_PER_BROWSER = 3;
+    public const LOST_LINKS_PER_NETWORK = 20;
     public const CODE_TRIES_PER_HOUR = 10;
     public const APPROVALS_PER_ADDRESS = 6;
 
@@ -147,22 +152,41 @@ class ParentApproval
 
     /**
      * A parent who lost their link: new links for everything still open at that
-     * address. Same answer whatever the address. Old links stop working.
+     * address. Same answer whatever the address. Old links stop working, but
+     * only once the new ones are queued.
+     *
+     * It has its own limits: requests (which a child or a stranger can make)
+     * must not use up what a parent needs to withdraw. "Never e-mail me again"
+     * does not stop it, because approvals given before stay in force.
      *
      * @return string as ask(), without 'same_address'
      */
-    public static function lostLink(string $parentEmail, string $browserKey, string $ip): string
-    {
+    public static function lostLink(
+        #[\SensitiveParameter] string $parentEmail,
+        string $browserKey,
+        string $ip
+    ): string {
         $parentEmail = trim($parentEmail);
         if (!self::isAddress($parentEmail)) {
             return 'invalid';
         }
 
         return self::locked(function () use ($parentEmail, $browserKey, $ip): string {
-            $refusal = self::countRequest($browserKey, $ip);
-            if ($refusal !== null) {
-                return $refusal;
+            $browser = self::hash('parent-browser', $browserKey);
+            $network = self::hash('parent-network', $ip);
+            if (self::counted($browser, 'parent_lost', 86400) >= self::LOST_LINKS_PER_BROWSER
+                || self::counted($network, 'parent_lost', 86400) >= self::LOST_LINKS_PER_NETWORK) {
+                return 'too_many';
             }
+            // Asked before the address is looked up, so the answer says nothing
+            // about it; only e-mails really sent are counted towards it
+            if (self::counted('site', 'parent_lost_daily', 86400) >= self::dailyCap()) {
+                self::alertDailyCap();
+
+                return 'unavailable';
+            }
+            self::count($browser, 'parent_lost', 86400);
+            self::count($network, 'parent_lost', 86400);
 
             $hash = self::addressHash($parentEmail);
             $open = Database::fetchAll(
@@ -170,30 +194,37 @@ class ParentApproval
                  WHERE parentEmailHash = ? AND ((status = 'pending' AND expiresAt > NOW())
                     OR status IN ('approved', 'redeemed', 'used')
                     OR (status = 'withdrawn' AND withdrawnAt > DATE_SUB(NOW(), INTERVAL ? DAY)))
-                 ORDER BY approvalID DESC LIMIT ?",
-                [$hash, self::undoDays(), self::APPROVALS_PER_ADDRESS],
-                'sii'
+                 ORDER BY (status = 'pending'), approvalID DESC LIMIT 20",
+                [$hash, self::undoDays()],
+                'si'
             );
-            if ($open === [] || self::isAddressBlocked($hash) || !self::mayEmail($hash)) {
+            $window = self::DAYS * 86400;
+            if ($open === [] || self::counted($hash, 'parent_lost_email', $window) >= self::EMAILS_PER_ADDRESS) {
                 return 'sent';
             }
 
-            $links = [];
+            $tokens = [];
             foreach ($open as $row) {
-                $token = bin2hex(random_bytes(32));
-                Database::query(
-                    "UPDATE tblParentApprovals SET linkHash = ? WHERE approvalID = ?",
-                    [self::linkHash($token), $row['approvalID']],
-                    'si'
-                );
-                $links[] = self::link($token);
+                $tokens[(int) $row['approvalID']] = bin2hex(random_bytes(32));
             }
             // To the address as the parent gave it when asked, not as typed now
-            self::send(
+            $queued = self::send(
                 SecurityUtils::decrypt($open[0]['parentEmail']),
                 'parent_approval_lost_link',
-                ['links' => implode("\n", $links)]
+                ['links' => implode("\n", array_map([self::class, 'link'], $tokens))]
             );
+            if (!$queued) {
+                return 'unavailable';
+            }
+            foreach ($tokens as $approvalID => $token) {
+                Database::query(
+                    "UPDATE tblParentApprovals SET linkHash = ? WHERE approvalID = ?",
+                    [self::linkHash($token), $approvalID],
+                    'si'
+                );
+            }
+            self::count($hash, 'parent_lost_email', $window);
+            self::count('site', 'parent_lost_daily', 86400);
 
             return 'sent';
         });
@@ -531,11 +562,21 @@ class ParentApproval
                 's'
             );
             $account = Database::fetchOne(
-                "SELECT email FROM tblUsers WHERE userID = ? AND deletedAt IS NULL",
+                "SELECT email, ageStatus FROM tblUsers WHERE userID = ? AND deletedAt IS NULL",
                 [$userID],
                 'i'
             );
-            if ($row === null || $account === null) {
+            if ($row === null || $account === null
+                || in_array($account['ageStatus'], ['adult', 'refused', 'withdrawn'], true)) {
+                return 'gone';
+            }
+            // One approval each: a second one must not undo a parent's "no"
+            $answered = Database::fetchOne(
+                "SELECT 1 AS x FROM tblParentApprovals WHERE userID = ? AND status IN ('used', 'withdrawn') LIMIT 1",
+                [$userID],
+                'i'
+            );
+            if ($answered !== null) {
                 return 'gone';
             }
             if (self::sameAddress(SecurityUtils::decrypt($row['parentEmail']), $account['email'])) {
@@ -588,7 +629,10 @@ class ParentApproval
 
     private static function isAddress(string $email): bool
     {
-        return strlen($email) <= 255 && filter_var($email, FILTER_VALIDATE_EMAIL) !== false;
+        // No quoted names or address literals: "mum"@x and "m\um"@x are one
+        // mailbox with mum@x, but would be counted and blocked separately
+        return strlen($email) <= 255 && strpbrk($email, '"\\[') === false
+            && filter_var($email, FILTER_VALIDATE_EMAIL) !== false;
     }
 
     private static function addressHash(string $email): string
@@ -619,7 +663,7 @@ class ParentApproval
             || self::counted($network, 'parent_request', 86400) >= self::REQUESTS_PER_NETWORK) {
             return 'too_many';
         }
-        if (self::counted('site', 'parent_daily', 86400) >= max(0, (int) getSetting(self::SETTING_DAILY_CAP, 200))) {
+        if (self::counted('site', 'parent_daily', 86400) >= self::dailyCap()) {
             self::alertDailyCap();
 
             return 'unavailable';
@@ -629,6 +673,11 @@ class ParentApproval
         self::count('site', 'parent_daily', 86400);
 
         return null;
+    }
+
+    private static function dailyCap(): int
+    {
+        return max(0, (int) getSetting(self::SETTING_DAILY_CAP, 200));
     }
 
     /** May this address be sent one more e-mail? Counts it if so. */

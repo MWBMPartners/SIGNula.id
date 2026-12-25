@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: gaps in parent approval found by its check (#170; nothing called it yet)
+- A code can no longer be used on an account that is adult, refused or withdrawn,
+  or that a parent has already approved or withdrawn approval for.
+- Parent addresses with quotes, backslashes or `[` are refused: they spelled one
+  mailbox several ways and got round "never e-mail me again" and the limits.
+- A lost link has its own limits, so requests cannot use them up; it works after
+  "never e-mail me again"; old links stop only once the new ones are queued.
+
 ### Age rule, part 4 of 9 (#170): parents' approval, no pages yet
 - New `ParentApproval` class (ask, look, approve, decline, "never e-mail me
   again", new code, redeem and use the code, withdraw, undo, lost link). Nothing
