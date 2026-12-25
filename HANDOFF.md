@@ -25,8 +25,8 @@ None.
 - `clients/php/` (library, copy of the JWT files, example app, README), `_docs/IHYMNS_INTEGRATION.md`;
   the old public iHymns example is removed; `docs/oidc-native.php` samples check `state`.
 - An independent check found faults in the example app, one small one in the library and four in the
-  older public guides; all are fixed in the next commit (see `CHANGELOG.md`). That fix is **not yet
-  re-checked** by anybody else.
+  older public guides; all are fixed in the next commit (see `CHANGELOG.md`). That fix was re-checked and
+  passed; small follow-ups are #183.
 - Checked on PHP 8.3 + MariaDB: 86 client unit tests; `_tests/e2e/client_library_e2e.py` 63 of 63
   against a real local SIGNula over TLS, including one Chromium run (needs Node + Playwright). The
   new tests were seen to fail with each fix removed. **Not** tried: PHP 8.1, Apache/DreamHost,
