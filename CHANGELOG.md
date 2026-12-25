@@ -9,6 +9,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Age rule, part 3 of 9 (#170): existing accounts, still switched off
+- With the switch off nothing changes. Do not turn it on yet: parents' approval is
+  not built.
+- When on, an account never asked is sent to `/age-check` after signing in. Until
+  it answers, its pages, app sign-in (OpenID Connect and SAML), app and API tokens
+  (a refresh token is refused without being used up), the REST API and checkout
+  wait. Signing out, legal pages, data export and account deletion still work.
+- An under-age answer closes the account: it cannot sign in, is signed out of
+  SIGNula and every app, is deleted after the deletion grace period (30 days) and
+  is e-mailed how to correct a mistake. A deletion the person had already asked
+  for keeps its own date. The person cannot cancel an age-rule deletion.
+- An account that needs a parent is told that is not available yet; it can only
+  sign out, export or delete.
+- A super administrator is never closed or restricted by an answer; the super
+  administrators are e-mailed and the log gets a critical entry.
+
+### Age rule: more countries (#170)
+- Migration `065_age_rule_countries.sql` (mirrored in the install script) adds the
+  countries outside the UK and EU with a higher age: 14 in South Korea, China,
+  Canada, Peru, North Macedonia; 15 in Serbia, Egypt; 16 in Georgia, Armenia,
+  Mauritius, Rwanda, Vietnam, Sri Lanka; 18 in Indonesia, India, South Africa,
+  Kenya, Nigeria, Malaysia, Saudi Arabia, Colombia, Zimbabwe. `/age-check` offers
+  each of them. An age already stored is kept. Not yet confirmed by a lawyer.
+
+### Fixed
+- A redirect to the age check now ends the request even when output has already
+  started (social sign-up could otherwise create an account without an answer).
+- Cancelling an account deletion failed with an error.
+
 ### Age rule, part 2 of 9 (#170): new sign-ups, still switched off
 - With the switch off (`compliance.age_gate.enabled`, as shipped) sign-up works
   as before. Do not turn it on yet: existing accounts are not asked and parents'

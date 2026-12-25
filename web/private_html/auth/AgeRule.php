@@ -17,8 +17,9 @@
  *    country sets a higher age for a child's own consent.
  * ============================================================================
  *
- * New sign-ups use it through AgeGate. The switch (compliance.age_gate.enabled)
- * stays off until the sign-in and parent-approval work is built.
+ * New sign-ups use it through AgeGate; existing accounts are asked once, when
+ * they next sign in (isDue()). The switch (compliance.age_gate.enabled) stays
+ * off until the parent-approval work is built.
  *
  * 🔒 A birth date is used once, here, and never kept: decide() returns only an
  *    outcome and two year-end dates. Never store it, log it, put it in an
@@ -56,23 +57,39 @@ class AgeRule
     /** An EU/EEA country with no age of its own, or no country at all */
     private const PROTECTIVE_AGE = 16;
 
-    /** Used when the setting is missing or unreadable (same list as migration 064) */
+    /** Used when the setting is missing or unreadable (the lists of migrations 064 and 065) */
     private const DEFAULT_COUNTRY_AGES = [
         'GB' => 13, 'FI' => 13, 'LV' => 13, 'PT' => 13,
         'AT' => 14, 'BG' => 14, 'CY' => 14, 'IT' => 14, 'ES' => 14,
         'FR' => 15,
+        // Outside the UK and EU (#170, migration 065). Researched from search
+        // summaries only: a lawyer still has to confirm them. Canada's is
+        // Quebec's rule applied to all of it; India's and Sri Lanka's start in
+        // 2027 and are applied early.
+        'KR' => 14, 'CN' => 14, 'CA' => 14, 'PE' => 14, 'MK' => 14, 'RS' => 15, 'EG' => 15,
+        'GE' => 16, 'AM' => 16, 'MU' => 16, 'RW' => 16, 'VN' => 16, 'LK' => 16,
+        'ID' => 18, 'IN' => 18, 'ZA' => 18, 'KE' => 18, 'NG' => 18, 'MY' => 18, 'SA' => 18,
+        'CO' => 18, 'ZW' => 18,
         self::ELSEWHERE => 13,
     ];
 
-    /** The choices offered on the sign-up page: the UK, every EU/EEA country, somewhere else */
+    /**
+     * The choices offered on the age page: the UK, every EU/EEA country, the
+     * other countries with a higher age, then somewhere else
+     */
     public const COUNTRIES = [
-        'GB' => 'United Kingdom', 'AT' => 'Austria', 'BE' => 'Belgium', 'BG' => 'Bulgaria',
-        'HR' => 'Croatia', 'CY' => 'Cyprus', 'CZ' => 'Czechia', 'DK' => 'Denmark', 'EE' => 'Estonia',
-        'FI' => 'Finland', 'FR' => 'France', 'DE' => 'Germany', 'GR' => 'Greece', 'HU' => 'Hungary',
-        'IS' => 'Iceland', 'IE' => 'Ireland', 'IT' => 'Italy', 'LV' => 'Latvia', 'LI' => 'Liechtenstein',
-        'LT' => 'Lithuania', 'LU' => 'Luxembourg', 'MT' => 'Malta', 'NL' => 'Netherlands',
-        'NO' => 'Norway', 'PL' => 'Poland', 'PT' => 'Portugal', 'RO' => 'Romania', 'SK' => 'Slovakia',
-        'SI' => 'Slovenia', 'ES' => 'Spain', 'SE' => 'Sweden', self::ELSEWHERE => 'Somewhere else',
+        'GB' => 'United Kingdom', 'AM' => 'Armenia', 'AT' => 'Austria', 'BE' => 'Belgium',
+        'BG' => 'Bulgaria', 'CA' => 'Canada', 'CN' => 'China', 'CO' => 'Colombia', 'HR' => 'Croatia',
+        'CY' => 'Cyprus', 'CZ' => 'Czechia', 'DK' => 'Denmark', 'EG' => 'Egypt', 'EE' => 'Estonia',
+        'FI' => 'Finland', 'FR' => 'France', 'GE' => 'Georgia', 'DE' => 'Germany', 'GR' => 'Greece',
+        'HU' => 'Hungary', 'IS' => 'Iceland', 'IN' => 'India', 'ID' => 'Indonesia', 'IE' => 'Ireland',
+        'IT' => 'Italy', 'KE' => 'Kenya', 'LV' => 'Latvia', 'LI' => 'Liechtenstein', 'LT' => 'Lithuania',
+        'LU' => 'Luxembourg', 'MY' => 'Malaysia', 'MT' => 'Malta', 'MU' => 'Mauritius',
+        'NL' => 'Netherlands', 'NG' => 'Nigeria', 'MK' => 'North Macedonia', 'NO' => 'Norway',
+        'PE' => 'Peru', 'PL' => 'Poland', 'PT' => 'Portugal', 'RO' => 'Romania', 'RW' => 'Rwanda',
+        'SA' => 'Saudi Arabia', 'RS' => 'Serbia', 'SK' => 'Slovakia', 'SI' => 'Slovenia',
+        'ZA' => 'South Africa', 'KR' => 'South Korea', 'ES' => 'Spain', 'LK' => 'Sri Lanka',
+        'SE' => 'Sweden', 'VN' => 'Vietnam', 'ZW' => 'Zimbabwe', self::ELSEWHERE => 'Somewhere else',
     ];
 
     /** Codes that mean another country here. The French overseas ones follow France. */
@@ -229,6 +246,21 @@ class AgeRule
         $until = (string) ($user['childUntil'] ?? '');
 
         return !($status === 'child' && $until !== '' && $until < $today->format('Y-m-d'));
+    }
+
+    /**
+     * Does this account still owe an answer before it may be used? True while
+     * the rule is on for an account never asked, waiting for a parent, or
+     * refused or withdrawn. False when the rule is off or 064 has not been run.
+     */
+    public static function isDue(?int $userID): bool
+    {
+        if ($userID === null || !self::isOn() || !self::ready()) {
+            return false;
+        }
+        $row = Database::fetchOne("SELECT ageStatus FROM tblUsers WHERE userID = ?", [$userID], 'i');
+
+        return $row !== null && !in_array($row['ageStatus'], ['adult', 'child'], true);
     }
 
     /**

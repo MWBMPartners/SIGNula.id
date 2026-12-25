@@ -85,6 +85,8 @@
 - Built in 9 blocks (plan on #170); the switch `compliance.age_gate.enabled` stays off until block 9
   and the owner says so. Rule: `web/private_html/auth/AgeRule.php`;
   sign-up side: `AgeGate.php` and `/age-check` (block 2). Any new place that creates accounts asks
-  `AgeGate::forNewAccount()`. A new place that needs to know if
+  `AgeGate::forNewAccount()`. Existing accounts (block 3): a new page that finds the signed-in person
+  without `requireLogin()`, `Auth::requireAuth()` or `SessionManager` calls `Auth::stopIfAgeCheckDue()`.
+- Outside the UK and EU: 13 except the countries listed on #170 (migration 065; lawyer to confirm). A new place that needs to know if
   someone is a child asks `AgeRule::isOn()`, `ready()` and `isChild()`.
 - New test users set `ageStatus='adult'`.

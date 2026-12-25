@@ -23,6 +23,11 @@ $returnQuery = $returnTo !== '' ? '?redirect=' . urlencode($returnTo) : '';
 // 🔄 Redirect if already logged in
 if (Auth::isAuthenticated()) {
     $redirectTo = sanitizeRedirectUrl($_GET['redirect'] ?? '/dashboard');
+    // 🎂 The age check (#170) comes before going anywhere
+    if (Auth::requiresAgeCheck()) {
+        redirect('/age-check?redirect=' . urlencode($redirectTo));
+        exit;
+    }
     redirect($redirectTo);
 }
 
@@ -71,6 +76,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 // Redirect to MFA verification page
                 redirect('/mfa/verify');
             } else {
+                // 🎂 An account never asked its age is asked now (#170)
+                if (Auth::requiresAgeCheck()) {
+                    redirect('/age-check?redirect=' . urlencode(
+                        sanitizeRedirectUrl($_GET['redirect'] ?? '/dashboard')));
+                    exit;
+                }
                 // Successful login - check if email verification is required
                 if (Auth::requiresEmailVerification()) {
                     // Redirect to verification required page

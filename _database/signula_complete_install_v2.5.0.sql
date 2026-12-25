@@ -5021,7 +5021,7 @@ CREATE TABLE IF NOT EXISTS `tblOAuthLogoutDeliveries` (
     KEY `idx_due` (`deliveredAt`, `failedAt`, `nextAttemptAt`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Back-channel logout queue';
 
--- 🎂 Age rule settings (also migration 064; the columns are in tblUsers above)
+-- 🎂 Age rule settings (also migrations 064 and 065; the columns are in tblUsers above)
 INSERT IGNORE INTO `tblSettings`
     (`settingKey`, `settingValue`, `settingType`, `settingCategory`, `isSensitive`, `description`)
 VALUES
@@ -5029,7 +5029,7 @@ VALUES
      'Master switch for the age rule (#170). Off until the sign-up, sign-in and parent-approval steps are built and checked.'),
     ('compliance.age_gate.minimum_age', '13', 'integer', 'privacy', FALSE,
      'Nobody younger may have an account, in any country. Cannot be set below 13.'),
-    ('compliance.age_gate.country_ages', '{"GB":13,"FI":13,"LV":13,"PT":13,"AT":14,"BG":14,"CY":14,"IT":14,"ES":14,"FR":15,"OTHER":13}', 'json', 'privacy', FALSE,
+    ('compliance.age_gate.country_ages', '{"GB":13,"FI":13,"LV":13,"PT":13,"AT":14,"BG":14,"CY":14,"IT":14,"ES":14,"FR":15,"KR":14,"CN":14,"CA":14,"PE":14,"MK":14,"RS":15,"EG":15,"GE":16,"AM":16,"MU":16,"RW":16,"VN":16,"LK":16,"ID":18,"IN":18,"ZA":18,"KE":18,"NG":18,"MY":18,"SA":18,"CO":18,"ZW":18,"OTHER":13}', 'json', 'privacy', FALSE,
      'Age from which a child may agree for themselves, by two-letter country; OTHER is somewhere else. An EU or EEA country not listed counts as 16.'),
     ('compliance.age_gate.close_days', '14', 'integer', 'privacy', FALSE,
      'Days during which a parent can undo a withdrawal of approval, before the account is closed.'),

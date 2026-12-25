@@ -242,7 +242,7 @@ try:
     first, r = age_check(s, teen, 'GB')
     check('a 14 year old is asked the country, with nothing chosen',
           'name="country"' in first.text and '<option value="">' in first.text and 'selected' not in first.text
-          and 'Somewhere else' in first.text and first.text.count('<option') == 33)
+          and 'Somewhere else' in first.text and first.text.count('<option') == 55)
     check('in the UK they go on', r.headers.get('Location') == '/register', (r.status_code, r.headers))
     register(s, 'teen' + RUN)
     u = user('teen%s@form.example' % RUN)

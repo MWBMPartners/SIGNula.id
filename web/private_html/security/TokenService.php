@@ -67,6 +67,7 @@ if (!defined('SIGNULA_INIT')) {
 
 // App logout hooks (not every entry point uses the autoloader)
 require_once __DIR__ . '/../auth/LogoutService.php';
+require_once __DIR__ . '/../auth/AgeRule.php';
 
 /**
  * 🎟️ Stateful JWT token lifecycle: issuance, rotation, reuse-detection, revocation.
@@ -351,6 +352,12 @@ class TokenService
         );
         if ($stillValid === null || (int) $stillValid['live'] !== 1) {
             throw new JwtException('Refresh token expired');
+        }
+
+        // 🎂 The age check (#170). Refused before the token is spent, so it
+        //    works again once the question has been answered.
+        if (AgeRule::isDue($userID)) {
+            throw new JwtException('Age check needed');
         }
 
         // 🔒 4. ATOMIC SINGLE-USE SPEND. The guard (rotatedAt IS NULL AND

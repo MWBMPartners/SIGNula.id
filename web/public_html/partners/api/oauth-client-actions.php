@@ -148,6 +148,7 @@ if (!Auth::isAuthenticated()) {
     echo json_encode(['success' => false, 'message' => 'Unauthorized — please log in to continue']);
     exit;
 }
+Auth::stopIfAgeCheckDue(true); // 🎂 #170
 
 $currentUserID = Auth::getCurrentUserID();
 

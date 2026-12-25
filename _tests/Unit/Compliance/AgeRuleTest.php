@@ -94,11 +94,13 @@ class AgeRuleTest extends TestCase
     {
         $ages = [
             13 => ['GB', 'UK', 'gb', 'FI', 'LV', 'PT', 'OTHER', 'US', 'CH'],
-            14 => ['AT', 'BG', 'CY', 'IT', 'ES'],
-            15 => ['FR', 'GF', 'GP', 'MQ', 'RE', 'YT', 'MF', 'BL', 'PM', 'NC', 'PF', 'WF', 'TF', 're'],
+            14 => ['AT', 'BG', 'CY', 'IT', 'ES', 'KR', 'CN', 'CA', 'PE', 'MK'],
+            15 => ['FR', 'GF', 'GP', 'MQ', 'RE', 'YT', 'MF', 'BL', 'PM', 'NC', 'PF', 'WF', 'TF', 're', 'RS', 'EG'],
+            18 => ['ID', 'IN', 'ZA', 'KE', 'NG', 'MY', 'SA', 'CO', 'ZW'],
             // every other EU/EEA country, and no usable country at all
             16 => ['BE', 'HR', 'CZ', 'DK', 'EE', 'DE', 'GR', 'EL', 'HU', 'IE', 'LT', 'LU', 'MT', 'NL',
-                'PL', 'RO', 'SK', 'SI', 'SE', 'IS', 'LI', 'NO', '', 'France'],
+                'PL', 'RO', 'SK', 'SI', 'SE', 'IS', 'LI', 'NO', '', 'France',
+                'GE', 'AM', 'MU', 'RW', 'VN', 'LK'],
         ];
         $cases = [];
         foreach ($ages as $age => $codes) {
@@ -112,11 +114,28 @@ class AgeRuleTest extends TestCase
     #[\PHPUnit\Framework\Attributes\DataProvider('countries')]
     public function testEveryCountry(string $country, int $age): void
     {
-        // The same answers with no setting and with the one migration 064 stores
-        $sql = file_get_contents(PROJECT_ROOT . '/_database/migrations/064_age_rule.sql');
-        $this->assertSame(1, preg_match("/'compliance\\.age_gate\\.country_ages', '([^']+)'/", $sql, $m));
+        // The same answers with no setting, with what a fresh install stores and
+        // with what migrations 064 then 065 leave
+        $migrations = PROJECT_ROOT . '/_database/migrations/';
+        $this->assertSame(1, preg_match(
+            "/'compliance\\.age_gate\\.country_ages', '([^']+)'/",
+            file_get_contents($migrations . '064_age_rule.sql'),
+            $first
+        ));
+        $this->assertSame(1, preg_match(
+            "/'(\\{\"KR[^']+)'/",
+            file_get_contents($migrations . '065_age_rule_countries.sql'),
+            $second
+        ));
+        $this->assertSame(1, preg_match(
+            "/'compliance\\.age_gate\\.country_ages', '([^']+)'/",
+            file_get_contents(PROJECT_ROOT . '/_database/signula_complete_install_v2.5.0.sql'),
+            $full
+        ));
+        $upgraded = array_merge(json_decode($second[1], true), json_decode($first[1], true));
+        $this->assertEqualsCanonicalizing($upgraded, json_decode($full[1], true));
 
-        foreach ([null, $m[1], json_decode($m[1], true)] as $stored) {
+        foreach ([null, $full[1], $upgraded] as $stored) {
             if ($stored !== null) {
                 setTestSetting('compliance.age_gate.country_ages', $stored);
             }
@@ -174,17 +193,22 @@ class AgeRuleTest extends TestCase
     public function testTheCountriesOffered(): void
     {
         $offered = array_keys(\AgeRule::COUNTRIES);
-        $this->assertCount(32, $offered, 'the UK, 27 EU states, 3 more in the EEA, somewhere else');
+        $this->assertCount(54, $offered, 'the UK, 30 EU/EEA states, 22 others with a higher age, somewhere else');
         $this->assertSame('GB', $offered[0]);
         $this->assertSame('OTHER', end($offered));
         $euEea = (new \ReflectionClassConstant(\AgeRule::class, 'EU_EEA'))->getValue();
-        $this->assertEqualsCanonicalizing($euEea, array_values(array_diff($offered, ['GB', 'OTHER'])));
+        $higher = ['KR', 'CN', 'CA', 'PE', 'MK', 'RS', 'EG', 'GE', 'AM', 'MU', 'RW', 'VN', 'LK',
+            'ID', 'IN', 'ZA', 'KE', 'NG', 'MY', 'SA', 'CO', 'ZW'];
+        $this->assertEqualsCanonicalizing(
+            array_merge($euEea, $higher),
+            array_values(array_diff($offered, ['GB', 'OTHER']))
+        );
     }
 
     public function testTheCountryIsAskedOnlyWhereItMatters(): void
     {
         $today = new \DateTimeImmutable('2026-06-15');
-        foreach ([12 => false, 13 => true, 15 => true, 16 => false, 40 => false] as $age => $matters) {
+        foreach ([12 => false, 13 => true, 15 => true, 17 => true, 18 => false, 40 => false] as $age => $matters) {
             $born = $today->modify("-{$age} years")->format('Y-m-d');
             $this->assertSame($matters, \AgeRule::countryMatters($born, $today), (string) $age);
         }

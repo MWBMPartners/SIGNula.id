@@ -109,12 +109,16 @@ class SessionManager
      * STATIC so both SessionManager::isLoggedIn() (3 call sites) and
      * $sessionManager->isLoggedIn() (73 call sites) work.
      *
-     * @return bool True if a valid session/cookie resolves to a user
+     * False too while the age check (#170) is due, so these pages send the
+     * person to /login, which sends them on to /age-check.
+     *
+     * @return bool True if a valid session/cookie resolves to a user who may
+     *              use the site
      * @see Auth::isAuthenticated()
      */
     public static function isLoggedIn(): bool
     {
-        return Auth::isAuthenticated();
+        return Auth::isAuthenticated() && !Auth::requiresAgeCheck();
     }
 
     /**

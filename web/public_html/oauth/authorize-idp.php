@@ -479,6 +479,12 @@ if (!Auth::isAuthenticated()) {
     redirect('/login?redirect=' . urlencode($returnTo));
 }
 
+// 🎂 No app is given anything before the age check is answered (#170)
+if (Auth::requiresAgeCheck()) {
+    redirect('/age-check?redirect=' . urlencode($returnTo));
+    exit;
+}
+
 // 📧 Signing in to an app is still signing in: where the operator requires a
 //    confirmed address first, no code is issued without one.
 if (Auth::requiresEmailVerification()) {

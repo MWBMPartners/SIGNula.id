@@ -22,6 +22,11 @@ $returnQuery = $returnTo !== '' ? '?redirect=' . urlencode($returnTo) : '';
 
 // 🔄 Redirect if already logged in
 if (Auth::isAuthenticated()) {
+    // 🎂 The age check (#170) comes before going anywhere
+    if (Auth::requiresAgeCheck()) {
+        redirect('/age-check?redirect=' . urlencode($returnTo !== '' ? $returnTo : '/dashboard'));
+        exit;
+    }
     redirect($returnTo !== '' ? $returnTo : '/dashboard');
 }
 
@@ -30,6 +35,7 @@ require_once ROOT_DIR . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARAT
     . DIRECTORY_SEPARATOR . 'AgeGate.php';
 if (AgeGate::forNewAccount() === null) {
     redirect('/age-check' . $returnQuery);
+    exit; // redirect() returns once output has started
 }
 
 // 📝 Handle form submission

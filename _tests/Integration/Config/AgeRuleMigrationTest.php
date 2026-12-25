@@ -49,9 +49,48 @@ class AgeRuleMigrationTest extends DatabaseTestCase
         parent::tearDown();
     }
 
-    private function migrate(): void
+    private function migrate(string $file = '064_age_rule.sql'): void
     {
-        \SqlScript::run($this->db, file_get_contents(PROJECT_ROOT . '/_database/migrations/064_age_rule.sql'));
+        \SqlScript::run($this->db, file_get_contents(PROJECT_ROOT . '/_database/migrations/' . $file));
+    }
+
+    private function countryAges(): array
+    {
+        return json_decode($this->db->query(
+            "SELECT settingValue FROM tblSettings WHERE settingKey = 'compliance.age_gate.country_ages'"
+        )->fetch_row()[0], true);
+    }
+
+    /** A database that already ran 064, with an age somebody changed */
+    public function testMigration065AddsTheCountriesAndKeepsWhatIsThere(): void
+    {
+        $this->migrate();
+        $this->db->query("UPDATE tblSettings SET settingValue = '{\"GB\":14,\"IN\":16,\"OTHER\":13}'
+            WHERE settingKey = 'compliance.age_gate.country_ages'");
+
+        foreach ([1, 2] as $run) {
+            $this->migrate('065_age_rule_countries.sql');
+            $ages = $this->countryAges();
+            $this->assertSame(14, $ages['GB'], "run {$run}");
+            $this->assertSame(16, $ages['IN'], 'an edited age is kept');
+            $this->assertSame(14, $ages['KR']);
+            $this->assertSame(18, $ages['ZW']);
+            $this->assertCount(24, $ages);
+        }
+    }
+
+    /** An unreadable or emptied value is not touched: the code's own list applies */
+    public function testMigration065LeavesAnUnusableValueAlone(): void
+    {
+        $this->migrate();
+        foreach (['', 'not json', '{}', '[13]'] as $value) {
+            $this->db->query("UPDATE tblSettings SET settingValue = '{$value}'
+                WHERE settingKey = 'compliance.age_gate.country_ages'");
+            $this->migrate('065_age_rule_countries.sql');
+            $this->assertSame($value, $this->db->query(
+                "SELECT settingValue FROM tblSettings WHERE settingKey = 'compliance.age_gate.country_ages'"
+            )->fetch_row()[0], $value);
+        }
     }
 
     /** AgeRule::ready() asked afresh, on the application's own connection */

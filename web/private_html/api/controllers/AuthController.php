@@ -206,7 +206,7 @@ class AuthController extends BaseController
      */
     public function logout(array $params): void
     {
-        $user = $this->requireAuth();
+        $user = $this->requireAuth(true);
 
         try {
             // Removes this session's row, the PHP session and the cookie
