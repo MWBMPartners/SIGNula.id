@@ -18,7 +18,7 @@
  * ============================================================================
  */
 $pageTitle = 'OIDC Quickstart (5 min) - SIGNula Documentation';
-$metaDescription = 'Get "Sign in with SIGNula.id" working in 5 simple steps — register, embed, redirect, exchange, verify.';
+$metaDescription = 'Get "Sign in with SIGNula.id" working in 5 simple steps — register, start, redirect, exchange, verify.';
 $currentPage = 'docs';
 $currentDoc = 'oidc-quickstart';
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'layout' . DIRECTORY_SEPARATOR . 'public-header.php';
@@ -70,71 +70,85 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                 </ol>
 
                 <!-- ============================================================ -->
-                <!-- STEP 2: EMBED BUTTON -->
+                <!-- STEP 2: START THE SIGN-IN -->
                 <!-- ============================================================ -->
-                <h2 class="h3 mt-5 mb-3">Step 2: Add the button to your login page (1 min)</h2>
-                <pre class="bg-dark text-white p-3 rounded"><code>&lt;link rel="stylesheet" href="https://signula.id/assets/signin-button/signula-signin.css"&gt;
-
-&lt;button type="button" class="signula-btn signula-btn--light"
-        data-client-id="YOUR_CLIENT_ID"
-        data-redirect-uri="https://app.example.com/auth/callback"&gt;
-  &lt;!-- Icon markup from /assets/signin-button/README.md --&gt;
-  &lt;span class="signula-btn__label"&gt;Sign in with SIGNula.id&lt;/span&gt;
-&lt;/button&gt;
-
-&lt;script src="https://signula.id/assets/signin-button/signula-signin.js"&gt;&lt;/script&gt;</code></pre>
-                <p class="small text-secondary">
-                    The script auto-wires any button with <code>data-client-id</code>.
-                    Full snippets + variants at
-                    <a href="/assets/signin-button/">/assets/signin-button/README.md</a>.
+                <h2 class="h3 mt-5 mb-3">Step 2: Start the sign-in from your server (1 min)</h2>
+                <p>
+                    Your login page links to <code>/auth/start</code>. Your server
+                    makes the three one-time values and remembers them in the
+                    visitor&#39;s session.
                 </p>
+                <pre class="bg-dark text-white p-3 rounded"><code>&lt;?php
+// /auth/start
+// SameSite must be Lax, not Strict: the browser has to send this cookie when
+// it arrives back from SIGNula.
+session_start(['cookie_secure' =&gt; true, 'cookie_httponly' =&gt; true, 'cookie_samesite' =&gt; 'Lax']);
+
+$random = static fn () =&gt; rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
+$_SESSION['oauth'] = ['state' =&gt; $random(), 'nonce' =&gt; $random(), 'verifier' =&gt; $random()];
+
+header('Location: https://signula.id/oauth/authorize-idp?' . http_build_query([
+    'response_type'         =&gt; 'code',
+    'client_id'             =&gt; getenv('SIGNULA_CLIENT_ID'),
+    'redirect_uri'          =&gt; 'https://app.example.com/auth/callback',
+    'scope'                 =&gt; 'openid profile email',
+    'state'                 =&gt; $_SESSION['oauth']['state'],
+    'nonce'                 =&gt; $_SESSION['oauth']['nonce'],
+    'code_challenge'        =&gt; rtrim(strtr(base64_encode(
+        hash('sha256', $_SESSION['oauth']['verifier'], true)), '+/', '-_'), '='),
+    'code_challenge_method' =&gt; 'S256',
+]));
+?&gt;</code></pre>
 
                 <!-- ============================================================ -->
                 <!-- STEP 3: HANDLE REDIRECT -->
                 <!-- ============================================================ -->
                 <h2 class="h3 mt-5 mb-3">Step 3: Implement your redirect handler (1 min)</h2>
                 <p>
-                    When the user clicks the button and signs in, SIGNula redirects
-                    back to your <code>redirect_uri</code> with <code>?code=...&amp;state=...</code>.
-                    Your app at that URL needs to:
+                    SIGNula redirects back to your <code>redirect_uri</code> with
+                    <code>?code=...&amp;state=...</code>. <strong>Compare
+                    <code>state</code> first</strong>: without this, somebody else
+                    can sign your visitor in as themselves.
                 </p>
                 <pre class="bg-dark text-white p-3 rounded"><code>&lt;?php
 // /auth/callback
+session_start(['cookie_secure' =&gt; true, 'cookie_httponly' =&gt; true, 'cookie_samesite' =&gt; 'Lax']);
 
-if (empty($_GET['code']) || empty($_GET['state'])) {
-    die('Missing code or state');
+$attempt = $_SESSION['oauth'] ?? null;
+unset($_SESSION['oauth']);   // one use
+$state = $_GET['state'] ?? null;
+$code  = $_GET['code'] ?? null;
+
+if ($attempt === null || !is_string($state) || !hash_equals($attempt['state'], $state) || !is_string($code)) {
+    http_response_code(400);
+    exit('Sign-in failed. Please try again.');
 }
-
-// Read the state/nonce from sessionStorage (see Step 5 for details)
-$state = $_GET['state'];
-$code = $_GET['code'];
-
-// ... get codeVerifier + nonce from session ...
-// (see Step 5 for the full flow)
-
-// Hand off to Step 4 (exchange the code)
 ?&gt;</code></pre>
 
                 <!-- ============================================================ -->
                 <!-- STEP 4: EXCHANGE THE CODE -->
                 <!-- ============================================================ -->
                 <h2 class="h3 mt-5 mb-3">Step 4: Exchange the code for tokens (1 min)</h2>
-                <p>Server-side (never expose <code>code_verifier</code> to the browser):</p>
+                <p>Server-side (never put your client secret in a page or an app):</p>
                 <pre class="bg-dark text-white p-3 rounded"><code>&lt;?php
-// POST /oauth/token
-$response = http_post_fields('https://signula.id/oauth/token', [
-    'grant_type'   =&gt; 'authorization_code',
-    'code'         =&gt; $code,
-    'redirect_uri' =&gt; 'https://app.example.com/auth/callback',
-    'code_verifier'=&gt; $codeVerifier,  // from sessionStorage step
-], [
-    'Authorization' =&gt; 'Basic ' . base64_encode($clientId . ':' . $clientSecret),
+$clientId = getenv('SIGNULA_CLIENT_ID');
+$request = curl_init('https://signula.id/oauth/token');
+curl_setopt_array($request, [
+    CURLOPT_RETURNTRANSFER =&gt; true,
+    CURLOPT_USERPWD        =&gt; $clientId . ':' . getenv('SIGNULA_CLIENT_SECRET'),
+    CURLOPT_POSTFIELDS     =&gt; http_build_query([
+        'grant_type'    =&gt; 'authorization_code',
+        'code'          =&gt; $code,
+        'redirect_uri'  =&gt; 'https://app.example.com/auth/callback',
+        'code_verifier' =&gt; $attempt['verifier'],
+    ]),
 ]);
-
-$tokens = json_decode($response, true);
+$tokens = json_decode((string) curl_exec($request), true);
+if (curl_getinfo($request, CURLINFO_RESPONSE_CODE) !== 200 || !isset($tokens['id_token'])) {
+    exit('Sign-in failed. Please try again.');
+}
 // $tokens['id_token']       — JWT (verify it in Step 5)
 // $tokens['access_token']   — short-lived API token
-// $tokens['refresh_token']  — (if you requested offline_access)
 ?&gt;</code></pre>
 
                 <!-- ============================================================ -->
@@ -152,18 +166,26 @@ $keySet = Firebase\JWT\JWK::parseKeySet($jwks);
 $claims = Firebase\JWT\JWT::decode($tokens['id_token'], $keySet);
 
 // ✅ Verify the essentials
-assert($claims-&gt;iss === 'https://signula.id',  'bad issuer');
-assert($claims-&gt;aud === $clientId,            'bad aud');
-assert($claims-&gt;nonce === $expectedNonce,    'bad nonce');  // from sessionStorage
+// Real "if"s: PHP's assert() does nothing with the usual live-server settings.
+if ($claims-&gt;iss !== 'https://signula.id'
+    || $claims-&gt;aud !== $clientId
+    || !hash_equals($attempt['nonce'], $claims-&gt;nonce ?? '')) {
+    exit('Sign-in failed. Please try again.');
+}
 
-$userId = $claims-&gt;sub;  // stable, per-app user ID
-$email  = $claims-&gt;email ?? null;
-$name   = $claims-&gt;name ?? null;
+// Find YOUR account by issuer + sub (never by e-mail), or create a new one
+$userId = findOrCreateUser('https://signula.id', $claims-&gt;sub);
 
-// Log the user in / create account if needed
+// Log them in with a new session ID
+session_regenerate_id(true);
 $_SESSION['user_id'] = $userId;
 header('Location: /dashboard');
 ?&gt;</code></pre>
+
+                <p class="mt-3">
+                    For PHP apps there is a ready-made library that does steps 2 to 5:
+                    <code>clients/php/</code> in the SIGNula.id repository.
+                </p>
 
                 <div class="alert alert-success mt-4">
                     <strong>That&#39;s it!</strong> Your user is now logged in. For

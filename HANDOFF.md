@@ -21,7 +21,20 @@ passwords · minimum age 13 · different user ID per app.
 ## ⏱️ Jobs in flight
 None.
 
-## Just landed: ready for the first app (on `claude/alpha-wip`, not merged, not independently checked)
+## Just landed: client library and guide (checked by a separate agent)
+- `clients/php/` (library, copy of the JWT files, example app, README), `_docs/IHYMNS_INTEGRATION.md`;
+  the old public iHymns example is removed; `docs/oidc-native.php` samples check `state`.
+- An independent check found faults in the example app, one small one in the library and four in the
+  older public guides; all are fixed in the next commit (see `CHANGELOG.md`). That fix was re-checked and
+  passed; small follow-ups are #183.
+- Checked on PHP 8.3 + MariaDB: 86 client unit tests; `_tests/e2e/client_library_e2e.py` 63 of 63
+  against a real local SIGNula over TLS, including one Chromium run (needs Node + Playwright). The
+  new tests were seen to fail with each fix removed. **Not** tried: PHP 8.1, Apache/DreamHost,
+  Firefox, Safari, a phone (the Swift and Kotlin are not compiled). The changed public guide samples
+  were not run.
+- Still open: CI does not run PHPUnit.
+
+## Earlier: ready for the first app (PR #182, in `alpha`, checked by a separate agent)
 - "Same app as..." on Admin → Our own apps gives a web and a phone client one user ID. Set it when
   registering the second one; it cannot be changed later.
 - Partner admins cannot choose a sector or the "public" ID type; new apps no longer share IDs by host.
@@ -66,7 +79,7 @@ Emergency recovery (#175, PR #177) is in `alpha` and checked; run migration 062.
 ## Next steps (tracked in #162)
 | # | Task |
 |---|---|
-| 1 | iHymns client library and setup guide |
+| 1 | Put the client library into iHymns (`_docs/IHYMNS_INTEGRATION.md`); nothing in iHymns is changed yet |
 | 2 | Partner invitations: send, withdraw, remove, dashboard (#179); Apple sign-in (#178) |
 | 3 | Age rule (#170), privacy work (#81, #101), secrets cleanup (#171) |
 | 4 | Admin page faults (#172), tests (#173), MariaDB decision (#174) |

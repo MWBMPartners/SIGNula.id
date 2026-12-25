@@ -115,18 +115,6 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                     The button stored it in <code>sessionStorage</code> under the key
                     <code>signula:pkce:&lt;state&gt;</code>.
                 </p>
-                <pre class="bg-dark text-white p-3 rounded"><code>&lt;?php
-// At /auth/callback
-$returnedState = $_GET['state'] ?? null;
-if (!$returnedState) {
-    die('Missing state parameter — CSRF check failed');
-}
-
-// Retrieve the stored state + nonce + codeVerifier from sessionStorage
-// (The button stores: sessionStorage["signula:pkce:&lt;state&gt;"] = JSON {...})
-// You&#39;ll read this JavaScript-side and pass it to your backend.
-?&gt;</code></pre>
-
                 <p>
                     <strong>For SPAs / browser-only apps:</strong> The state/nonce/verifier
                     live in <code>sessionStorage</code> — read them on the client and
@@ -134,44 +122,32 @@ if (!$returnedState) {
                 </p>
 
                 <pre class="bg-dark text-white p-3 rounded"><code>// JavaScript at /auth/callback (or wherever you land after the redirect)
-const urlParams = new URLSearchParams(window.location.search);
-const code  = urlParams.get('code');
-const state = urlParams.get('state');
+async function finishSignIn() {
+    const params = new URLSearchParams(window.location.search);
+    const code  = params.get('code');
+    const state = params.get('state');
+    history.replaceState(null, '', window.location.pathname); // drop the code
 
-if (!code || !state) {
-    alert('Missing code or state');
-    window.location = '/';
+    // Only a sign-in THIS browser tab started has a record under its state.
+    const key = `signula:pkce:${state}`;
+    const stored = state &amp;&amp; JSON.parse(sessionStorage.getItem(key));
+    if (!code || !stored) {
+        window.location = '/';   // not ours: stop
+        return;
+    }
+    sessionStorage.removeItem(key);   // use once
+
+    // POST the code + verifier to your own backend, same origin, as JSON
+    const response = await fetch('/api/auth/exchange', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            code, codeVerifier: stored.codeVerifier, nonce: stored.nonce
+        })
+    });
+    window.location = response.ok ? '/dashboard' : '/auth/error';
 }
-
-const stored = JSON.parse(
-    sessionStorage.getItem(`signula:pkce:${state}`)
-);
-
-if (!stored) {
-    alert('State mismatch — CSRF check failed');
-    window.location = '/';
-}
-
-const { codeVerifier, nonce, redirectUri, clientId } = stored;
-
-// POST the code + verifier to your backend for exchange
-fetch('/api/auth/exchange', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-        code, codeVerifier, nonce, redirectUri, clientId
-    })
-})
-.then(r =&gt; r.json())
-.then(({ accessToken, idToken }) =&gt; {
-    // Store tokens securely (see next section)
-    sessionStorage.removeItem(`signula:pkce:${state}`);  // clean up
-    window.location = '/dashboard';
-})
-.catch(err =&gt; {
-    console.error(err);
-    window.location = '/auth/error';
-});</code></pre>
+finishSignIn();</code></pre>
 
                 <!-- ============================================================ -->
                 <!-- TOKEN STORAGE -->
@@ -182,6 +158,11 @@ fetch('/api/auth/exchange', {
                     It&#39;s vulnerable to XSS (any script on the page can read it).
                     Instead, use one of these patterns:
                 </div>
+
+                <p>
+                    For PHP apps there is a ready-made library with all of these
+                    checks: <code>clients/php/</code> in the SIGNula.id repository.
+                </p>
 
                 <h3 class="h5 mt-4">Option A: httpOnly cookie (recommended for most apps)</h3>
                 <p>
@@ -194,12 +175,32 @@ fetch('/api/auth/exchange', {
                 <pre class="bg-dark text-white p-3 rounded"><code>&lt;?php
 // Backend token-exchange endpoint (/api/auth/exchange)
 
-$code        = $_POST['code'] ?? $_GET['code'];
-$codeVerifier = $_POST['code_verifier'] ?? $_GET['code_verifier'];
-$nonce       = $_POST['nonce'];
+// This endpoint signs somebody in, so another website must not be able to make
+// a visitor's browser call it (with the other site's own code, signing the
+// visitor in as a stranger). Accept only a JSON POST from your own pages.
+if ($_SERVER['REQUEST_METHOD'] !== 'POST'
+    || ($_SERVER['HTTP_ORIGIN'] ?? '') !== 'https://app.example.com'
+    || !str_starts_with($_SERVER['CONTENT_TYPE'] ?? '', 'application/json')) {
+    http_response_code(403);
+    exit;
+}
 
-// Exchange code for tokens (see /docs/signin-with-signula section 3)
+$body = json_decode(file_get_contents('php://input'), true);
+$code         = $body['code'] ?? null;
+$codeVerifier = $body['codeVerifier'] ?? null;
+$nonce        = $body['nonce'] ?? null;
+if (!is_string($code) || !is_string($codeVerifier) || !is_string($nonce) || $nonce === '') {
+    http_response_code(400);
+    exit;
+}
+
+// Exchange code for tokens (see /docs/signin-with-signula section 3).
+// The client ID and redirect_uri come from YOUR settings, not the request.
 $tokens = exchangeCode($code, $codeVerifier);
+
+// Before trusting anything: signature, issuer, audience, expiry and nonce
+// (see /docs/oidc-server section 3). Throw if any of them is wrong.
+verifyIdToken($tokens['id_token'], $nonce);
 
 // Set httpOnly cookie (inaccessible to JavaScript)
 setcookie(

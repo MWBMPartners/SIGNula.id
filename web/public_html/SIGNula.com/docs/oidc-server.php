@@ -311,13 +311,16 @@ $_SESSION['token_expiry'] = time() + $newTokens['expires_in'];
                 <h3 class="h5 mt-4">Option A: Server-side session</h3>
                 <p>
                     Store tokens in the PHP session (or equivalent in your framework).
-                    The session cookie itself is httpOnly, Secure, and SameSite=Strict.
+                    The session cookie itself is httpOnly, Secure, and SameSite=Lax.
+                    Do not use Strict: the browser then leaves the cookie behind on
+                    the way back from SIGNula, the stored <code>state</code> is
+                    missing and every sign-in fails.
                 </p>
                 <pre class="bg-dark text-white p-3 rounded"><code>&lt;?php
 session_start([
     'cookie_secure'   =&gt; true,     // HTTPS only
     'cookie_httponly' =&gt; true,     // No JavaScript access
-    'cookie_samesite' =&gt; 'Strict', // CSRF protection
+    'cookie_samesite' =&gt; 'Lax',    // Strict would break the return from SIGNula
 ]);
 
 $_SESSION['access_token'] = $tokens['access_token'];

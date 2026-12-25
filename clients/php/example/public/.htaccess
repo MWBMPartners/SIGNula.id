@@ -1,0 +1,3 @@
+# Apache with PHP over FastCGI drops the Authorization header unless told not to
+# (the phone app's endpoints need it).
+CGIPassAuth On

@@ -1,0 +1,47 @@
+<?php
+/**
+ * The last step of connecting: show WHICH SIGNula.id was answered and wait for a
+ * press. Without this, whoever happened to be signed in to SIGNula on this
+ * browser (a shared computer) would be connected, and could then open this
+ * account from their own.
+ */
+declare(strict_types=1);
+require dirname(__DIR__) . '/app.php';
+
+$session = currentSession();
+$held = $session === null ? null : heldConfirmation();
+if ($held === null || $held['user'] !== $session['user']) {
+    sendTo('/');
+}
+$signin = $held['signin'];
+
+if ($_SERVER['REQUEST_METHOD'] === 'GET') {
+    $name = trim(($signin['name'] ?? '') . (($signin['email'] ?? null) === null ? '' : ' <' . $signin['email'] . '>'));
+    page('<h1>Connect this SIGNula.id?</h1>
+        <p>SIGNula.id: <strong>' . e($name !== '' ? $name : $signin['sub']) . '</strong></p>
+        <p>Account here: <strong>' . e($session['user']) . '</strong></p>
+        <p>Whoever can use that SIGNula.id will be able to open this account.</p>
+        <form method="post" action="/signula-confirm.php">
+            <input type="hidden" name="ref" value="' . e($held['ref']) . '">
+            <button name="decision" value="connect">Connect</button>
+            <button name="decision" value="cancel">Cancel</button>
+            <button name="decision" value="other">That is not me: sign that person out of SIGNula.id</button>
+        </form>');
+}
+requireSameSitePost();
+if (($_POST['ref'] ?? '') !== $held['ref']) {
+    page('<p>Something changed. Please check again.</p><p><a href="/signula-confirm.php">Back</a></p>', 409);
+}
+dropConfirmation(); // one use, whatever was pressed
+$decision = $_POST['decision'] ?? '';
+if ($decision === 'other') {
+    sendTo($signula->signOutUrl($signin['id_token']));
+}
+if ($decision !== 'connect') {
+    sendTo('/');
+}
+if (!connectAccount($signin['provider'], $signin['sub'], $session['user'])) {
+    page('<p>That SIGNula.id is already connected to another account here.</p><p><a href="/">Back</a></p>', 409);
+}
+signInBrowser($session['user'], $signin);
+sendTo('/');
