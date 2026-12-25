@@ -21,25 +21,29 @@ passwords · minimum age 13 · different user ID per app.
 ## ⏱️ Jobs in flight
 None.
 
-## Just landed on `claude/alpha-wip`: age rule, blocks 3 (checked; gaps fixed) and 4 of 9 (#170)
-Block 4 and the gap fixes are **not** yet checked by a second reviewer. The switch
-`compliance.age_gate.enabled` stays **off**. **Next: block 5 (parent approval pages).** Plan and the
-owner's answers: comments on #170.
+## Just landed on `claude/alpha-wip`: fixes from the block 5 check, then block 6 of 9 (#170)
+Not checked by a second reviewer yet. The switch `compliance.age_gate.enabled` stays **off**.
+**Next: block 7** (under-18 defaults). Plan and the owner's answers: comments on #170. Needs
+migrations 066, 067 and 068.
 
-**Block 4** is `web/private_html/auth/ParentApproval.php` and migration 066; nothing calls it yet.
-For block 5:
-- Act only on a button press, never on opening a link (`open()` changes nothing). Take CSRF into account.
-- Keep the parent's address, the link token and the code away from `ErrorLogger` and server logs where
-  possible (the link token is in the address bar).
-- `ask()` needs a random per-browser key and the network address. For a new sign-up pass `childUntil`
-  and `parentUntil` from `AgeRule::decide()`; for a waiting account pass its `userID`.
-- `redeem()` gives a ticket: keep it in the session and call `use($ticket, $userID)` once the account
-  exists. The account must be made through `AgeGate::forNewAccount()`; anything but `ok` from `use()`
-  means it has no approval, so it must not be left as a child's account.
-- Block 6 must clear out lapsed, declined and withdrawn rows, close accounts withdrawn more than
-  `compliance.age_gate.close_days` ago, and delete accounts left waiting.
-- The e-mail queue holds the parent's address, link and code until it is cleared.
-- A parent can only be matched by address: the child can still give a second address of their own.
+- **Check 20 fixes:** the approval row carries the account's dates (the parent can always withdraw);
+  delete-and-cancel cannot push a waiting account's date back (`tblUsers.ageDeadline`).
+- **Deletion job (was a live fault):** each account is read again under a row lock before deletion.
+- **Block 6:** `auth/AgeCleanup.php`, run by `cron/maintenance.php` and `cron/compliance.php`;
+  account deletion clears approvals and age columns; the export shows the approval date.
+  What must be scheduled: `_docs/setup/SECURITY_SETUP.md`.
+- **Choices for the owner:** "never e-mail me again" now lasts 5 years (it was for ever); a
+  never-used approval is kept 7 days after its code lapses, so a new code can be asked for; an
+  account withdrawn just before the child comes of age is still closed.
+- **Found, not fixed:** on MySQL the e-mail queue sender expects columns that migration 001 adds
+  only on MariaDB, so queued e-mail (every parent link and code) may never leave. Check before
+  switching on.
+- **Still open:** who the data controller is; `/legal/privacy` and `/legal/terms` do not exist on
+  the main site; if the switch is turned off again, waiting accounts keep their deletion date; the
+  web server's access log records the parent's link; a child can give a second address of their
+  own as the parent's.
+- A new sign-up with a code is made as `waiting_parent`; `AgeGate::accountCreated()` ties the
+  approval to it. A new place that creates accounts calls it after `forNewAccount()` and the insert.
 
 Also still true:
 - A new page that asks who is signed in another way than `requireLogin()`, `Auth::requireAuth()` or
@@ -49,17 +53,18 @@ Also still true:
   payment already taken (`checkout/success.php`).
 - Gaps: app access tokens already issued work until they expire (`userinfo`); there is no admin screen
   to undo a closure (support clears `ageStatus` and the deletion fields in the database); the SAML
-  passive-request refusal has no test. Account anonymisation does not clear the three age columns.
+  passive-request refusal has no test.
 - The country ages have **not** been confirmed by a lawyer (Canada: Quebec's rule applied to all;
   India and Sri Lanka applied before they start in 2027).
 - Found, not fixed (older faults): 45 pages redirect to `/auth/login.php`, which does not exist (partner
   and admin pages; also what somebody due for the age check gets there);
   `EmailQueueProcessor` calls `Database::affectedRows()`, which does not exist; `SIGNula.id/support/*`
   and `admin/blog-editor.php` load files that do not exist.
-- Tests, PHP 8.3 + MySQL 8.0: unit 927 with the 12 older errors; integration and security, run one file
-  at a time, 780 with 15 errors and 1 failure, the same kinds as before this work (classes not loaded
-  when a file runs alone, #173); `app_logout_e2e.py` 174 of 174, `client_library_e2e.py` 79 of 79,
-  `age_check_e2e.py` 70 of 70. **Not** tried: MariaDB, PHP 8.4, the web installer, DreamHost, a real
+- Tests, PHP 8.3 + MySQL 8.0 (25 December 2026): unit 927 with the 12 older errors; integration and
+  security, run one file at a time, 818 with 15 errors and 2 failures (older kinds, classes not loaded
+  when a file runs alone, #173; plus one JWT test that failed once beside leftover test servers and
+  passed alone twice); `app_logout_e2e.py` 174 of 174, `client_library_e2e.py` 79 of 79,
+  `age_check_e2e.py` 105 of 105. **Not** tried: MariaDB, PHP 8.4, the web installer, DreamHost, a real
   browser, real e-mail.
 - Unit and page tests leave `php -S` servers running, so send their output to a file, not a pipe.
 
@@ -126,7 +131,7 @@ Emergency recovery (#175, PR #177) is in `alpha` and checked; run migration 062.
 | # | Task |
 |---|---|
 | 1 | Put the client library into iHymns (`_docs/IHYMNS_INTEGRATION.md`); nothing in iHymns is changed yet |
-| 2 | Age rule, 13 and over (#170): blocks 1 to 4 of 9 built; next block 5; needed before new sign-ups go through SIGNula |
+| 2 | Age rule, 13 and over (#170): blocks 1 to 5 of 9 built; next block 6; needed before new sign-ups go through SIGNula |
 | 3 | Partner invitations (#179); Apple sign-in (#178); privacy work (#81, #101); secrets cleanup (#171) |
 | 4 | Admin page faults (#172), tests (#173), MariaDB decision (#174) |
 | 5 | #136 instruction-file audit, #137 polish audit |

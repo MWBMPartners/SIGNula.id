@@ -59,8 +59,7 @@ class AccountManager
         try {
             // 🔍 Fetch user data
             $user = Database::fetchOne(
-                "SELECT userID, email, displayName, passwordHash, deletionRequestedAt
-                 FROM tblUsers WHERE userID = ? AND deletedAt IS NULL",
+                "SELECT * FROM tblUsers WHERE userID = ? AND deletedAt IS NULL",
                 [$userID],
                 'i'
             );
@@ -87,7 +86,11 @@ class AccountManager
             }
 
             // 🔍 Check if deletion already requested
-            if (!empty($user['deletionRequestedAt'])) {
+            // (The date the age rule sets on a waiting account is not a request
+            // of theirs: theirs replaces it, so that an approval cannot undo it)
+            $waiting = ($user['ageStatus'] ?? null) === 'waiting_parent' && $user['deletionReason'] === 'age_rule'
+                && !empty($user['deletionScheduledFor']);
+            if (!empty($user['deletionRequestedAt']) && !$waiting) {
                 return ['success' => false, 'message' => 'Account deletion already requested.', 'scheduled_for' => null];
             }
 
@@ -95,7 +98,13 @@ class AccountManager
             $graceDays = (int) getSetting('gdpr.deletion.grace_period_days', 30);
             $deletionDate = new DateTime();
             $deletionDate->modify("+{$graceDays} days");
+            if ($waiting) {
+                // Never later than the date already set
+                $deletionDate = min($deletionDate, new DateTime((string) $user['deletionScheduledFor']));
+            }
             $deletionDateStr = $deletionDate->format('Y-m-d H:i:s');
+            // The date may be sooner than the usual period (a waiting account)
+            $daysLeft = $waiting ? max(0, (int) ceil(($deletionDate->getTimestamp() - time()) / 86400)) : $graceDays;
 
             // 💾 Update user record
             $sanitizedReason = SecurityUtils::sanitizeString($reason);
@@ -105,7 +114,10 @@ class AccountManager
                      deletionScheduledFor = ?,
                      deletionReason = ?
                  WHERE userID = ?",
-                [$deletionDateStr, $sanitizedReason ?: null, $userID],
+                // Their own "age_rule" must not look like the age rule's. Only
+                // the exact text does: the comparisons are made byte for byte
+                [$deletionDateStr, $sanitizedReason === 'age_rule' || $sanitizedReason === '' ? null : $sanitizedReason,
+                    $userID],
                 'ssi'
             );
 
@@ -126,7 +138,7 @@ class AccountManager
                 EmailService::sendTemplateEmail($user['email'], 'account_deletion_requested', [
                     'displayName'  => $user['displayName'] ?? 'User',
                     'deletionDate' => $deletionDate->format('j F Y'),
-                    'gracePeriod'  => (string) $graceDays,
+                    'gracePeriod'  => (string) $daysLeft,
                     'loginUrl'     => $baseURL . '/login',
                 ]);
             }
@@ -147,7 +159,9 @@ class AccountManager
 
             return [
                 'success'       => true,
-                'message'       => "Account deletion scheduled. You have {$graceDays} days to cancel.",
+                'message'       => $waiting
+                    ? 'Account deletion scheduled for ' . $deletionDate->format('j F Y') . '. You can cancel before then.'
+                    : "Account deletion scheduled. You have {$graceDays} days to cancel.",
                 'scheduled_for' => $deletionDateStr,
             ];
 
@@ -176,7 +190,7 @@ class AccountManager
                      deletionScheduledFor = NULL,
                      deletionReason = NULL
                  WHERE userID = ? AND deletionRequestedAt IS NOT NULL AND deletedAt IS NULL
-                 AND (deletionReason IS NULL OR deletionReason <> ?)",
+                 AND (deletionReason IS NULL OR BINARY deletionReason <> ?)",
                 // A closure by the age rule (#170) is not the person's to cancel
                 [$userID, 'age_rule'],
                 'is'
@@ -184,6 +198,23 @@ class AccountManager
 
             if (Database::getAffectedRows() === 0) {
                 return ['success' => false, 'message' => 'No pending deletion request found.'];
+            }
+
+            // 🎂 Still waiting for a parent: that date applies again (#170)
+            $message = 'Account deletion cancelled successfully.';
+            require_once __DIR__ . DIRECTORY_SEPARATOR . 'AgeGate.php';
+            if (AgeRule::ready()) {
+                AgeGate::scheduleWaitingDeletion($userID);
+                $still = Database::fetchOne(
+                    "SELECT deletionScheduledFor AS d FROM tblUsers
+                     WHERE userID = ? AND ageStatus = 'waiting_parent'",
+                    [$userID],
+                    'i'
+                )['d'] ?? null;
+                if ($still !== null) {
+                    $message = 'Your request is cancelled. Unless a parent or guardian approves it, this account '
+                        . 'will still be deleted on ' . date('j F Y', strtotime($still)) . '.';
+                }
             }
 
             // 🐛 B-066: mapped to $description — see requestAccountDeletion()'s
@@ -196,7 +227,7 @@ class AccountManager
                 );
             }
 
-            return ['success' => true, 'message' => 'Account deletion cancelled successfully.'];
+            return ['success' => true, 'message' => $message];
 
         } catch (Exception $e) {
             if (class_exists('ErrorLogger')) {
@@ -234,7 +265,11 @@ class AccountManager
                 $result['processed']++;
 
                 try {
-                    self::permanentlyDeleteAccount($user['userID']);
+                    // Looked at again under a row lock: it may have been
+                    // cancelled, approved or deleted since the list was made
+                    if (!self::permanentlyDeleteAccount($user['userID'], true)) {
+                        continue;
+                    }
 
                     // 📧 Send deletion completion email
                     if (class_exists('EmailService') && !empty($user['email'])) {
@@ -268,18 +303,33 @@ class AccountManager
      * tblActivityLog (anonymised), tblUserMFA, tblWebAuthnCredentials,
      * tblOAuthAccounts, tblUserAvatars, tblUserPreferences, tblPasswordHistory.
      *
-     * @param int $userID The user's ID
-     * @return void
+     * @param int  $userID    The user's ID
+     * @param bool $onlyIfDue delete only if the scheduled date is still set and
+     *                        has passed
+     * @return bool false, having changed nothing, if $onlyIfDue and it is not
      * @throws RuntimeException If deletion fails
      */
-    public static function permanentlyDeleteAccount(int $userID): void
+    public static function permanentlyDeleteAccount(int $userID, bool $onlyIfDue = false): bool
     {
-        // 🚪 While the apps' records still exist, tell them
-        LogoutService::accountClosed($userID, 'account_deleted');
-
         Database::beginTransaction();
 
         try {
+            // 🔒 Held until the end, so that a cancellation, an approval or a
+            //    second run of the job waits for this one
+            $row = Database::fetchOne(
+                "SELECT *, (deletionScheduledFor <= NOW()) AS isDue FROM tblUsers WHERE userID = ? FOR UPDATE",
+                [$userID],
+                'i'
+            );
+            if ($onlyIfDue && !self::isStillDue($row)) {
+                Database::rollback();
+
+                return false;
+            }
+
+            // 🚪 While the apps' records still exist, tell them
+            LogoutService::accountClosed($userID, 'account_deleted');
+
             // 🗑️ Delete sessions
             Database::query("DELETE FROM tblUserSessions WHERE userID = ?", [$userID], 'i');
             if (LogoutService::ready()) {
@@ -342,6 +392,18 @@ class AccountManager
                     }
                 }
                 Database::query("DELETE FROM tblDataExportRequests WHERE userID = ?", [$userID], 'i');
+            }
+
+            // 🎂 The age rule (#170): a parent's approval of this account, with
+            //    their address, and where the account stood
+            require_once __DIR__ . DIRECTORY_SEPARATOR . 'ParentApproval.php';
+            if (ParentApproval::ready()) {
+                Database::query("DELETE FROM tblParentApprovals WHERE userID = ?", [$userID], 'i');
+            }
+            foreach (['ageStatus', 'childUntil', 'parentUntil', 'ageDeadline'] as $column) {
+                if (array_key_exists($column, $row ?? [])) {
+                    Database::query("UPDATE tblUsers SET {$column} = NULL WHERE userID = ?", [$userID], 'i');
+                }
             }
 
             // 🔒 Anonymise activity log (don't delete — needed for audit)
@@ -407,10 +469,25 @@ class AccountManager
                 );
             }
 
+            return true;
+
         } catch (Exception $e) {
             Database::rollback();
             throw new RuntimeException('Account deletion failed: ' . $e->getMessage(), 0, $e);
         }
+    }
+
+    /** @param array<string,mixed>|null $row the account, read under the lock */
+    private static function isStillDue(?array $row): bool
+    {
+        if ($row === null || $row['deletedAt'] !== null || !(int) $row['isDue']) {
+            return false;
+        }
+
+        // The age rule's own date counts only while the account is still shut
+        // out by it: not once approved (#170)
+        return $row['deletionReason'] !== 'age_rule' || !array_key_exists('ageStatus', $row)
+            || in_array($row['ageStatus'], ['waiting_parent', 'refused', 'withdrawn'], true);
     }
 
     // ========================================================================
@@ -573,6 +650,27 @@ class AccountManager
                 'last_login'    => $user['lastLoginAt'] ?? null,
             ],
         ];
+
+        // 🎂 The age rule (#170). Never the parent's address: it is theirs
+        if (($user['ageStatus'] ?? null) !== null) {
+            $data['age_rule'] = [
+                'status'                         => $user['ageStatus'],
+                'under_18_protections_until'     => $user['childUntil'] ?? null,
+                'parent_approval_needed_until'   => $user['parentUntil'] ?? null,
+            ];
+        }
+        require_once __DIR__ . DIRECTORY_SEPARATOR . 'ParentApproval.php';
+        if (ParentApproval::ready()) {
+            $approvals = Database::fetchAll(
+                "SELECT approvedAt AS approved_at, withdrawnAt AS withdrawn_at FROM tblParentApprovals
+                 WHERE userID = ? AND approvedAt IS NOT NULL ORDER BY approvalID",
+                [$userID],
+                'i'
+            );
+            if (!empty($approvals)) {
+                $data['parent_approval'] = $approvals;
+            }
+        }
 
         // 📝 Activity log (last 1000 entries)
         // 🐛 B-066-class fix: tblActivityLog has NO `activityResult`/

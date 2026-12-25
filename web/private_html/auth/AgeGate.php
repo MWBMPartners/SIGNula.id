@@ -20,7 +20,11 @@
  *   - a pass in the session, good for 30 minutes and one new account, holding
  *     only childUntil and when it runs out; or
  *   - for somebody too young, a signed cookie holding only when it runs out,
- *     which stops new sign-ups from that browser for 24 hours.
+ *     which stops new sign-ups from that browser for 24 hours; or
+ *   - for somebody who needs a parent, the two year-end dates for 30 minutes,
+ *     so that they can ask one or type a parent's code. A code that is taken
+ *     turns into a pass holding its ticket: the account is made as
+ *     'waiting_parent' and only ParentApproval::use() opens it.
  *
  * Neither holds the date of birth or the country.
  *
@@ -42,6 +46,9 @@ require_once __DIR__ . DIRECTORY_SEPARATOR . 'AgeRule.php';
 class AgeGate
 {
     public const SESSION_KEY = 'age_pass';
+    public const PARENT_KEY = 'age_parent';
+    /** A random value that stays with the browser, for the parent limits */
+    public const BROWSER_COOKIE = 'SIGNULA_PARENT_ASK';
     public const PASS_SECONDS = 1800;
     public const BLOCK_COOKIE = 'SIGNULA_AGE_WAIT';
     public const BLOCK_SECONDS = 86400;
@@ -55,7 +62,8 @@ class AgeGate
      *
      * @return array<string,?string>|null null: no. An empty array: yes, the rule
      *         is off and nothing extra is stored. Otherwise: yes, and the new
-     *         row must be given these columns (ageStatus, childUntil).
+     *         row must be given these columns (ageStatus, childUntil). After the
+     *         row exists, call accountCreated().
      */
     public static function forNewAccount(): ?array
     {
@@ -74,6 +82,10 @@ class AgeGate
         }
 
         $childUntil = $pass['childUntil'] ?? null;
+        // With a parent's code the account waits until the approval is tied to it
+        if (isset($pass['ticket'])) {
+            return ['ageStatus' => 'waiting_parent', 'childUntil' => $childUntil];
+        }
 
         return ['ageStatus' => $childUntil === null ? 'adult' : 'child', 'childUntil' => $childUntil];
     }
@@ -87,7 +99,114 @@ class AgeGate
     /** Forget the pass: it has been used, or a later answer replaces it */
     public static function clear(): void
     {
-        unset($_SESSION[self::SESSION_KEY]);
+        unset($_SESSION[self::SESSION_KEY], $_SESSION[self::PARENT_KEY]);
+    }
+
+    /** This browser's own answer needs a parent: remember only the two dates */
+    public static function needsParent(?string $childUntil, ?string $parentUntil): void
+    {
+        self::clear();
+        $_SESSION[self::PARENT_KEY] = [
+            'childUntil' => $childUntil, 'parentUntil' => $parentUntil, 'expires' => time() + self::PASS_SECONDS,
+        ];
+    }
+
+    /** @return array{childUntil:?string, parentUntil:?string}|null */
+    public static function parentPending(): ?array
+    {
+        $pending = $_SESSION[self::PARENT_KEY] ?? null;
+
+        return is_array($pending) && (int) ($pending['expires'] ?? 0) > time() ? $pending : null;
+    }
+
+    /**
+     * A parent's code has been taken: one account may be made. The dates are
+     * the later of the child's own and the code's.
+     */
+    public static function grantWithApproval(
+        #[\SensitiveParameter] string $ticket,
+        ?string $childUntil,
+        ?string $parentUntil
+    ): void {
+        self::clear();
+        $_SESSION[self::SESSION_KEY] = [
+            'childUntil' => $childUntil, 'parentUntil' => $parentUntil, 'ticket' => $ticket,
+            'expires' => time() + self::PASS_SECONDS,
+        ];
+    }
+
+    /**
+     * Call once the new account is stored (and committed): ties a parent's
+     * approval to it and forgets the pass.
+     *
+     * @return bool false if the account needed an approval and did not get one:
+     *         it is left waiting for a parent, with a deletion date
+     */
+    public static function accountCreated(int $userID): bool
+    {
+        $pass = $_SESSION[self::SESSION_KEY] ?? null;
+        self::clear();
+        if (!is_array($pass) || !isset($pass['ticket'])) {
+            return true;
+        }
+        try {
+            Database::query(
+                "UPDATE tblUsers SET parentUntil = ? WHERE userID = ? AND ageStatus = 'waiting_parent'",
+                [$pass['parentUntil'], $userID],
+                'si'
+            );
+            self::scheduleWaitingDeletion($userID);
+            require_once __DIR__ . DIRECTORY_SEPARATOR . 'ParentApproval.php';
+
+            return ParentApproval::use((string) $pass['ticket'], $userID) === 'ok';
+        } catch (\Throwable $e) {
+            // The account exists and stays closed to use
+            error_log('AgeGate::accountCreated: ' . get_class($e));
+
+            return false;
+        }
+    }
+
+    /**
+     * An account waiting for a parent is deleted if none approves in time. The
+     * date is set once, so that asking for deletion and cancelling cannot push
+     * it back. A deletion the person already asked for keeps its own date.
+     */
+    public static function scheduleWaitingDeletion(int $userID): void
+    {
+        $days = max(1, (int) getSetting('compliance.age_gate.waiting_days', 30));
+        Database::query(
+            "UPDATE tblUsers SET ageDeadline = DATE_ADD(NOW(), INTERVAL ? DAY)
+             WHERE userID = ? AND ageStatus = 'waiting_parent' AND ageDeadline IS NULL",
+            [$days, $userID],
+            'ii'
+        );
+        Database::query(
+            "UPDATE tblUsers
+             SET deletionRequestedAt = NOW(), deletionScheduledFor = ageDeadline, deletionReason = ?
+             WHERE userID = ? AND ageStatus = 'waiting_parent' AND deletionRequestedAt IS NULL",
+            [self::DELETION_REASON, $userID],
+            'si'
+        );
+    }
+
+    /** The key the parent limits count this browser by; sets the cookie if new */
+    public static function browserKey(): string
+    {
+        $key = $_COOKIE[self::BROWSER_COOKIE] ?? null;
+        if (!is_string($key) || preg_match('/^[0-9a-f]{32}\z/', $key) !== 1) {
+            $key = bin2hex(random_bytes(16));
+            setcookie(self::BROWSER_COOKIE, $key, [
+                'expires' => time() + 30 * 86400,
+                'path' => '/',
+                'secure' => defined('ENVIRONMENT') && ENVIRONMENT === 'production',
+                'httponly' => true,
+                'samesite' => 'Lax',
+            ]);
+            $_COOKIE[self::BROWSER_COOKIE] = $key;
+        }
+
+        return $key;
     }
 
     /** Too young: no new sign-up from this browser for 24 hours */
@@ -188,6 +307,7 @@ class AgeGate
             if (Database::getAffectedRows() !== 1) {
                 return 'account';
             }
+            self::scheduleWaitingDeletion($userID);
             ActivityLogger::log($userID, 'age_needs_parent', 'security', 'info', 'Parent approval needed');
             // Apps end this child's sessions and tokens; SIGNula itself stays
             // signed in, so the data can still be exported or deleted

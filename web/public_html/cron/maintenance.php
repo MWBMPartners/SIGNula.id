@@ -99,5 +99,18 @@ try {
     fwrite(STDERR, 'app_logout: ' . $e->getMessage() . PHP_EOL);
 }
 
+// The age rule (#170): close withdrawn accounts, end approvals that are no
+// longer needed, and drop parents' records and e-mails that are finished with
+try {
+    $jobs['age_rule'] = '';
+    if (AgeCleanup::run()['errors'] > 0) {
+        $failed++;
+        fwrite(STDERR, 'age_rule: a step failed (see the error log)' . PHP_EOL);
+    }
+} catch (\Throwable $e) {
+    $failed++;
+    fwrite(STDERR, 'age_rule: ' . $e->getMessage() . PHP_EOL);
+}
+
 echo (count($jobs) - $failed) . ' of ' . count($jobs) . ' jobs done' . PHP_EOL;
 exit($failed === 0 ? 0 : 1);

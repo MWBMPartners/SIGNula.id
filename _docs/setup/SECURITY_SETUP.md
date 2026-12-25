@@ -1850,8 +1850,10 @@ fails open.
 - **The age rule (#170) is OFF and not finished: do not turn it on.** It is being
   built in 9 blocks. So far: the decision (`auth/AgeRule.php`) and new sign-ups
   (`/age-check` before `/register` and before a first social sign-in;
-  `auth/AgeGate.php`). Sign-in for existing accounts and parents' approval are not
-  built. With `compliance.age_gate.enabled` at `'0'` sign-up works as before.
+  `auth/AgeGate.php`), existing accounts, and parents' approval
+  (`/parent-approval`, `auth/ParentApproval.php`; migrations 066 and 067),
+  and the scheduled work (`auth/AgeCleanup.php`; migration 068). The under-18
+  defaults, admin screens and legal text are not built. With `compliance.age_gate.enabled` at `'0'` sign-up works as before.
   When on, the date of birth and country are used for one request and not kept;
   a refusal under 13 leaves a signed cookie that blocks sign-up from that browser
   for 24 hours. The older parental-consent page and `AgeGateService` are gone;
@@ -1861,5 +1863,19 @@ fails open.
 ### Settings added (Layer 4b, `privacy` category, non-sensitive unless noted)
 
 `compliance.age_gate.enabled` (`'0'`/OFF by default); migration 064 adds
-`compliance.age_gate.minimum_age`, `.country_ages`, `.close_days`, `.waiting_days`.
+`compliance.age_gate.minimum_age`, `.country_ages`, `.close_days`, `.waiting_days`;
+migration 066 adds `.parent_daily_cap`. The web server's access log records the
+parent's link (`/parent-approval?token=...`), so keep those logs private and short.
+
+#### What must be scheduled before the age rule is turned on
+
+| Run | How often | Without it |
+|---|---|---|
+| `php web/public_html/cron/maintenance.php` | hourly | withdrawn accounts are not closed, approvals never end, parents' records and sent e-mails (address and working link) are kept |
+| `/cron/compliance.php?token=…` (needs `compliance.cron.secret_token`) | at least daily | **no account is ever deleted**, although people are told a date; it also does the work in the row above |
+| `php web/_scripts/process_email_queue.php` | every few minutes | no parent ever gets a link or code |
+
+Known fault, not fixed: on **MySQL** the queue sender expects columns that
+migration 001 only adds on MariaDB (`attemptCount`, `provider` and others), so
+check that e-mail really leaves before relying on the third row.
 

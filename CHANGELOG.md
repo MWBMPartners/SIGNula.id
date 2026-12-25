@@ -9,6 +9,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Age rule, part 6 of 9 (#170): the scheduled work (switch still off)
+- `cron/maintenance.php` and `cron/compliance.php` now: close an account whose
+  approval was withdrawn more than 14 days ago (the parent can undo until then);
+  end parent approval when the child is old enough (and tell them; a waiting
+  account is opened); move children past 18 to adult.
+- They also remove lapsed, refused, never-used and finished approval records,
+  parents' e-mails once sent or failed (and any unsent for a week), and "never
+  e-mail me again" entries after **5 years** (the parent's page now says so).
+- Deleting an account removes its approval records and age columns. The data
+  export shows the approval date, never the parent's address.
+
+### Fixed: the deletion job now looks again before deleting (live fault, #170)
+- `processScheduledDeletions()` deleted every account on the list it had read,
+  even if the person cancelled (or a parent approved) before it reached them.
+  Each account is now read again under a row lock and deleted only if still due;
+  two runs at once delete once. A parent's approval is written all or nothing.
+
+### Fixed: what the check of block 5 found (#170; the switch is still off)
+- A parent could lose the right to withdraw while the child still needed them: a
+  code asked for an older child and used by a younger one left the approval with
+  the earlier date. The approval now carries the account's dates.
+- Asking for deletion and cancelling no longer pushes back a waiting account's
+  deletion date (migration 068, `tblUsers.ageDeadline`), and the messages give
+  the real date.
+- A typed reason such as "AGE_RULE" is no longer taken for the age rule's own.
+
+### Age rule, part 5 of 9 (#170): the parent approval pages (switch still off)
+- New page `/parent-approval`: approve (tick box and button), say no, "never
+  e-mail me again", get a new code, take approval back, undo that, and have lost
+  links sent again. Opening a link changes nothing.
+- `/age-check`: where a parent is needed, ask them by e-mail or type their code.
+  The form, social sign-up and existing accounts all work.
+- An existing account that needs a parent now gets a deletion date (30 days),
+  cancelled when approved. It can still ask for deletion itself.
+- A second e-mail tells the parent when the account is created (migration 067);
+  its link replaces the earlier ones.
+- A code never brings a child's dates forward. New codes and undos: 3 a day.
+  IPv6 addresses are counted by /64.
+
+### Fixed: gaps in parent approval found by its check (#170; nothing called it yet)
+- A code can no longer be used on an account that is adult, refused or withdrawn,
+  or that a parent has already approved or withdrawn approval for.
+- Parent addresses with quotes, backslashes or `[` are refused: they spelled one
+  mailbox several ways and got round "never e-mail me again" and the limits.
+- A lost link has its own limits, so requests cannot use them up; it works after
+  "never e-mail me again"; old links stop only once the new ones are queued.
+
 ### Age rule, part 4 of 9 (#170): parents' approval, no pages yet
 - New `ParentApproval` class (ask, look, approve, decline, "never e-mail me
   again", new code, redeem and use the code, withdraw, undo, lost link). Nothing

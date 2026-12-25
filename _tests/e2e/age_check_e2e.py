@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-The age rule on new sign-ups (#170): the pages, the API and social sign-up over
-real HTTP, against a real database, with a stand-in for Google.
+The age rule (#170): the pages, the API, social sign-up and a parent's approval
+over real HTTP, against a real database, with a stand-in for Google.
 
 Needs, all on a throwaway machine:
   * a database holding every migration, reachable through the DB_* environment
@@ -254,7 +254,8 @@ try:
     check('no country chosen: asked again', r.status_code == 200 and 'choose where you live' in r.text)
     before = counts()
     first, r = age_check(s, teen, 'DE')
-    check('in Germany a parent is needed: not available yet', 'not available yet' in r.text and 'Set-Cookie' not in str(r.headers.get('Set-Cookie', '')), r.text[-400:])
+    check('in Germany a parent is needed: they are offered to ask one, or type a code',
+          'name="parent_email"' in r.text and 'name="parent_code"' in r.text and not r.headers.get('Set-Cookie'), r.text[-900:])
     check('...and there is still no pass', get(s, '/register').headers.get('Location') == '/age-check')
     check('...and nothing was stored', counts() == before, {k: (before[k], v) for k, v in counts().items() if before.get(k) != v})
 
@@ -349,6 +350,212 @@ try:
               {k: (before[k], v) for k, v in counts().items() if before.get(k) != v})
         r = social(s, refused, query)
         check('...and trying Google again creates nothing', user(refused + '@social.example') is None and r.headers.get('Location', '').startswith('/age-check'))
+
+
+    # ------------------------------------------------------- parents' approval
+    def mail(to=None):
+        found = rows('SELECT recipientEmail, subject, bodyText, bodyHTML FROM tblEmailQueue ORDER BY emailID')
+        return [m for m in found if to is None or m['recipientEmail'] == to]
+
+    def link_in(m):
+        return re.search(r'token=([0-9a-f]{64})', m['bodyText']).group(1)
+
+    def code_in(m):
+        return re.search(r'^([A-Z2-9]{10})$', m['bodyText'], re.M).group(1)
+
+    def step(s, page, name, value, query=''):
+        """Fill in the form on an age-check page that holds the field `name`"""
+        form = next(f for f in Forms(page.text).forms if name in f)
+        return post(s, '/age-check' + query, dict(form, **{name: value}))
+
+    def teenager(country='DE', query=''):
+        s = browser()
+        _, r = age_check(s, born(14), country, query)
+        return s, r
+
+    def parent_page(s, token):
+        return s.get(BASE + '/parent-approval?token=' + token, allow_redirects=False)
+
+    def press(s, token, action, **extra):
+        page = parent_page(s, token)
+        form = next(f for f in Forms(page.text).forms if f.get('action') == action)
+        return post(s, '/parent-approval', dict(form, **extra))
+
+    def account(email):
+        return rows('SELECT userID, ageStatus, parentUntil, childUntil, deletionReason, deletionScheduledFor '
+                    'FROM tblUsers WHERE email = ?', email)[0]
+
+    reset_limits()
+    php("Database::query('DELETE FROM tblEmailQueue'); echo 'ok';")
+    children = []
+
+    # --- by the sign-up form
+    mum = 'mum%s@family.example' % RUN
+    s, r = teenager()
+    r = step(s, r, 'parent_email', mum)
+    check('asking a parent: one message, the same words whatever the address',
+          'If that address can be sent a message' in r.text and len(mail(mum)) == 1 and 'name="parent_code"' in r.text, r.text[-900:])
+    check('...the browser key is kept from scripts', 'HttpOnly' in r.headers.get('Set-Cookie', ''), r.headers)
+    token = link_in(mail(mum)[0])
+
+    parent = browser()
+    before = counts()
+    r = parent_page(parent, token)
+    head = parent.head(BASE + '/parent-approval?token=' + token, allow_redirects=False)
+    parent_page(parent, token)
+    check('opening the link (GET, HEAD, twice) changes nothing', counts() == before and head.status_code == 200,
+          {k: (before[k], v) for k, v in counts().items() if before.get(k) != v})
+    check('...no referrer, not stored, nothing from anywhere else',
+          r.headers.get('Referrer-Policy') == 'no-referrer' and r.headers.get('Cache-Control') == 'no-store'
+          and "default-src 'none'" in r.headers.get('Content-Security-Policy', '')
+          and not re.search(r'(src|href)="(https?:)?//', r.text), r.headers)
+    check('...says who, what is held, how long, the year of birth, and what approving means',
+          all(t in r.text for t in ('Who this is', 'MWBM Partners', 'What approving means', 'What we hold, and for how long',
+                                    'year the child was born', 'are deleted too', '/legal/data-request')))
+    form = next(f for f in Forms(r.text).forms if f.get('action') == 'approve')
+    r = post(parent, '/parent-approval', form)
+    check('approving needs the box ticked', 'tick the box' in r.text and len(mail(mum)) == 1)
+    r = post(parent, '/parent-approval', dict(form, agree='yes', csrf_token='x'))
+    check('...and the form token', 'had expired' in r.text and len(mail(mum)) == 1)
+    r = press(parent, token, 'approve', agree='yes')
+    check('approved: the code goes to the parent', 'code to give to the child' in r.text and len(mail(mum)) == 2, r.text[-900:])
+    first_code = code_in(mail(mum)[1])
+
+    # the child closed the page: they answer their age again, then type the code
+    s, r = teenager()
+    r = step(s, r, 'parent_code', 'WRONGCODE2')
+    check('a wrong code is refused', 'does not work' in r.text)
+    r = step(s, r, 'parent_code', first_code.lower())
+    check('the code leads to the sign-up form', r.headers.get('Location') == '/register', (r.status_code, r.headers, r.text[-600:]))
+    check('...and nothing about the child is stored yet', user('pform%s@form.example' % RUN) is None)
+
+    # that page is closed before signing up: the parent sends a new code
+    r = press(parent, token, 'new_code')
+    check('the parent can send a new code', 'new code' in r.text and len(mail(mum)) == 3, r.text[-600:])
+    s2, r = teenager()
+    check('...the used one is dead', 'does not work' in step(s2, r, 'parent_code', first_code).text)
+    r = step(s2, r, 'parent_code', code_in(mail(mum)[2]))
+    register(s2, 'pform' + RUN)
+    children.append('pform' + RUN)
+    a = account('pform%s@form.example' % RUN)
+    check('the account is an approved child, with both dates and no deletion',
+          a['ageStatus'] == 'child' and a['childUntil'] and a['parentUntil'] and a['deletionScheduledFor'] is None, a)
+    check('the parent is told again, once the account exists',
+          len(mail(mum)) == 4 and 'now been created' in mail(mum)[3]['bodyText'])
+    newer = link_in(mail(mum)[3])
+    check('...with a link that replaces the old one',
+          newer != token and 'does not work now' in parent_page(parent, token).text
+          and 'the child has an account' in parent_page(parent, newer).text)
+    r = press(parent, newer, 'withdraw')
+    check('the parent takes it back: the account is withdrawn', account('pform%s@form.example' % RUN)['ageStatus'] == 'withdrawn', r.text[-600:])
+    r = press(parent, newer, 'undo')
+    check('...and undoes that', account('pform%s@form.example' % RUN)['ageStatus'] == 'child', r.text[-600:])
+
+    # lost link
+    page = parent_page(parent, 'f' * 64)
+    check('a wrong link offers to send links again', 'does not work now' in page.text and 'href="/parent-approval"' in page.text)
+    form = Forms(get(parent, '/parent-approval').text).forms[0]
+    r = post(parent, '/parent-approval', dict(form, parent_email='nobody%s@family.example' % RUN))
+    r2 = post(parent, '/parent-approval', dict(form, parent_email=mum))
+    check('lost link: the same words, and mail only where there is something',
+          'If we hold an approval' in r.text and 'If we hold an approval' in r2.text and len(mail(mum)) == 7
+          and not mail('nobody%s@family.example' % RUN), (len(mail(mum)), r2.text[-600:]))
+    newest = link_in(mail(mum)[-1])
+    r = press(parent, newest, 'block')
+    check('"never e-mail me again": no more requests reach them', 'no more requests' in r.text, r.text[-600:])
+    s, r = teenager()
+    count = len(mail(mum))
+    r = step(s, r, 'parent_email', mum)
+    check('...though the child is told the same', 'If that address can be sent' in r.text and len(mail(mum)) == count)
+
+    # --- by social sign-up
+    dad = 'dad%s@family.example' % RUN
+    who = 'psoc' + RUN
+    s = browser()
+    social(s, who)
+    _, r = age_check(s, born(14), 'DE', '?provider=google')
+    step(s, r, 'parent_email', dad, '?provider=google')
+    token = link_in(mail(dad)[0])
+    press(browser(), token, 'approve', agree='yes')
+    s = browser()
+    social(s, who)
+    _, r = age_check(s, born(14), 'DE', '?provider=google')
+    r = step(s, r, 'parent_code', code_in(mail(dad)[1]), '?provider=google')
+    check('social: the code goes back to Google', r.headers.get('Location') == '/oauth/authorize?provider=google&purpose=signin', (r.headers, r.text[-600:]))
+    social(s, who)
+    children.append(who)
+    a = account(who + '@social.example')
+    check('social: an approved child, signed in, and the parent told',
+          a['ageStatus'] == 'child' and a['parentUntil'] and signed_in(s) and len(mail(dad)) == 3, a)
+
+    # --- no code without an age answer that needs a parent
+    s = browser()
+    social(s, 'under' + RUN)
+    _, r = age_check(s, born(9), query='?provider=google')
+    r = post(s, '/age-check?provider=google', {'step': 'code', 'parent_code': first_code})
+    check('under 13 gets no code box, and a posted code is not looked at',
+          r.status_code == 200 and 'name="parent_code"' not in r.text and 'does not work' not in r.text)
+    r = post(browser(), '/age-check', {'step': 'ask', 'parent_email': 'x%s@family.example' % RUN})
+    check('without an age answer nobody can be asked', not mail('x%s@family.example' % RUN) and 'name="parent_email"' not in r.text)
+
+    # --- an existing account
+    gran = 'gran%s@family.example' % RUN
+    who = 'old' + RUN
+    setting('compliance.age_gate.enabled', '0')
+    register(browser(), who)
+    setting('compliance.age_gate.enabled', '1')
+    php("Database::query(\"UPDATE tblUsers SET accountStatus = 'active', emailVerified = 1 WHERE username = ?\", [$argv[1]], 's'); echo 'ok';", who)
+    children.append(who)
+    email = who + '@form.example'
+    def sign_in(name):
+        reset_limits()
+        s = browser()
+        form = next(f for f in Forms(get(s, '/login').text).forms if 'password' in f)
+        time.sleep(3.5)
+        post(s, '/login', dict(form, identifier=name + '@form.example', password=PASSWORD))
+        return s
+    s = sign_in(who)
+    _, r = age_check(s, born(14), 'DE')
+    a = account(email)
+    due = datetime.date.fromisoformat(a['deletionScheduledFor'][:10])
+    check('an existing account waits, with a deletion date 30 days off',
+          a['ageStatus'] == 'waiting_parent' and a['deletionReason'] == 'age_rule' and 29 <= (due - today).days <= 30
+          and '%d %s %d' % (due.day, due.strftime('%B'), due.year) in r.text and 'name="parent_email"' in r.text
+          and 'name="parent_code"' not in r.text, (a, r.text[-900:]))
+    r = step(s, r, 'parent_email', email)
+    check('...its own address is not a parent', 'your own address' in r.text and not mail(email)[1:], r.text[-900:])
+    r = get(s, '/settings/privacy')
+    check('...it may still ask for deletion', r.status_code == 200 and 'name="action" value="request_deletion"' in r.text
+          and 'Cancel Deletion' not in r.text, r.status_code)
+    r = step(s, get(s, '/age-check'), 'parent_email', gran)
+    token = link_in(mail(gran)[0])
+    r = press(browser(), token, 'approve', agree='yes')
+    a = account(email)
+    check('approval opens it and cancels the deletion',
+          a['ageStatus'] == 'child' and a['deletionScheduledFor'] is None and a['deletionReason'] is None, a)
+    check('...and the child gets on', get(s, '/settings/privacy').status_code == 200 and get(s, '/age-check').status_code == 302)
+
+    # --- what was written down
+    logged = lambda: json.dumps(rows('SELECT requestURL, requestData, requestHeaders, errorMessage, errorTrace FROM tblErrorLog'))
+    php("Database::query(\"UPDATE tblEmailTemplates SET isActive = 0 WHERE templateKey LIKE 'parent_approval_%'\"); echo 'ok';")
+    s, r = teenager()
+    failed_to = 'unsent%s@family.example' % RUN
+    r = step(s, r, 'parent_email', failed_to)
+    check('when the message cannot be queued the child is told', 'cannot send that' in r.text, r.text[-600:])
+    reset_limits()
+    form = Forms(get(parent, '/parent-approval').text).forms[0]
+    post(parent, '/parent-approval', dict(form, parent_email=dad))
+    token = link_in(mail(dad)[-1])
+    press(browser(), token, 'withdraw')
+    text = logged()
+    check('the error log saw the failures', 'Template not found' in text)
+    check('...but no parent address, link or code', failed_to not in text and dad not in text and token not in text
+          and first_code not in text, text[:600])
+    php("Database::query(\"UPDATE tblEmailTemplates SET isActive = 1 WHERE templateKey LIKE 'parent_approval_%'\"); echo 'ok';")
+    parents = [m for m in mail() if m['recipientEmail'].endswith('@family.example')]
+    check('no message to a parent holds anything about a child', len(parents) > 8 and not any(
+        c.lower() in (m['subject'] + m['bodyText'] + (m['bodyHTML'] or '')).lower() for m in parents for c in children),
+          len(parents))
 
     # -------------------------------------------------------------------- API
     body = {'email': 'api%s@form.example' % RUN, 'username': 'api' + RUN, 'password': PASSWORD}

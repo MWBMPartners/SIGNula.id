@@ -90,6 +90,7 @@ CREATE TABLE IF NOT EXISTS `tblUsers` (
     `ageStatus` ENUM('adult','child','waiting_parent','withdrawn','refused') NULL COMMENT 'Age rule state; NULL = not asked yet',
     `childUntil` DATE NULL COMMENT 'Under-18 protections apply up to and including this day',
     `parentUntil` DATE NULL COMMENT 'Parent approval needed up to and including this day',
+    `ageDeadline` DATETIME NULL COMMENT 'A waiting account is deleted on this date unless a parent approves',
     `lastLoginAt` DATETIME NULL COMMENT 'Timestamp of last successful login',
     `lastLoginIP` VARCHAR(45) NULL COMMENT 'IP address of last login (IPv4 or IPv6)',
     `lastLoginUserAgent` TEXT NULL COMMENT 'User agent string of last login',
@@ -5173,6 +5174,28 @@ You can take it back on this page:
 
 Nothing happens until you press a button on a page. If you did not ask for this, you can ignore this message.
 ', '["links"]', 'Sent to a parent who asks for their links again', 'en_US');
+
+-- 👪 Age rule (#170): migration 067
+INSERT IGNORE INTO `tblEmailTemplates`
+    (`templateKey`, `templateName`, `subject`, `bodyHTML`, `bodyText`, `variables`, `description`, `locale`)
+VALUES
+('parent_approval_account_created', 'Parent approval: account created', 'SIGNula: an account was created with your approval', '<!DOCTYPE html>
+<html>
+<body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
+    <h2>an account has been created</h2>
+    <p>An account has now been created with your approval.</p>
+    <p>Keep this message. On this page you can take your approval back:</p>
+    <p><a href="{{link}}">{{link}}</a></p>
+    <p>This link replaces the links in our earlier messages. If you did not expect this, open the page and take the approval back.</p>
+</body>
+</html>', 'An account has now been created with your approval.
+
+Keep this message. On this page you can take your approval back:
+
+{{link}}
+
+This link replaces the links in our earlier messages. If you did not expect this, open the page and take the approval back.
+', '["link"]', 'Sent to a parent once an account has been made with their code', 'en_US');
 
 -- ============================================================================
 -- ✅ INSTALLATION COMPLETE (v2.5.0-beta)

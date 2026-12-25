@@ -217,6 +217,8 @@ if (!class_exists('AccountManager')) {
     }
 }
 
+require_once $authDir . DIRECTORY_SEPARATOR . 'AgeCleanup.php';
+
 if (!class_exists('InvalidDSARTransitionException')) {
     $exceptionPath = $complianceDir . DIRECTORY_SEPARATOR . 'InvalidDSARTransitionException.php';
     if (file_exists($exceptionPath)) {
@@ -256,6 +258,19 @@ $exportsCleaned = 0;
 $dsarTokensExpired = 0;
 $retention = [];
 $adminsNotified = 0;
+
+// ── 0. The age rule (#170). Before the deletions, so that an account which no
+//       longer needs a parent is opened rather than deleted
+$ageRule = [];
+try {
+    if (class_exists('AgeCleanup')) {
+        $ageRule = AgeCleanup::run();
+    }
+} catch (\Throwable $e) {
+    if (class_exists('ErrorLogger')) {
+        ErrorLogger::logError('Exception', 'Compliance cron: AgeCleanup::run() failed: ' . $e->getMessage(), $e->getFile(), $e->getLine());
+    }
+}
 
 // ── 1. Scheduled account deletions — THE GAP-CLOSER ────────────────────────
 try {
@@ -398,6 +413,7 @@ echo json_encode([
         'exportsCleaned'    => $exportsCleaned,
         'dsarTokensExpired' => $dsarTokensExpired,
         'retention'         => $retention,
+        'ageRule'           => $ageRule,
     ],
     'adminsNotified' => $adminsNotified,
     'executionMs'    => $executionTime,
