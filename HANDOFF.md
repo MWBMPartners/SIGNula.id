@@ -21,7 +21,7 @@ passwords · minimum age 13 · different user ID per app.
 ## ⏱️ Jobs in flight
 None.
 
-## Just landed: client library and guide (on `claude/alpha-wip`, not yet in `alpha`)
+## Just landed: client library and guide (checked by a separate agent)
 - `clients/php/` (library, copy of the JWT files, example app, README), `_docs/IHYMNS_INTEGRATION.md`;
   the old public iHymns example is removed; `docs/oidc-native.php` samples check `state`.
 - An independent check found faults in the example app, one small one in the library and four in the
