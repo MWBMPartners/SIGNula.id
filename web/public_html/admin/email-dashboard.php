@@ -57,11 +57,12 @@ $templateCount = Database::fetchOne(
 )['count'] ?? 0;
 
 // 📊 Get today's statistics
+// COALESCE: with nothing sent today SUM() is NULL, which number_format() refuses
 $todayStats = Database::fetchOne("
     SELECT
         COUNT(*) as sent_today,
-        SUM(openCount) as opens_today,
-        SUM(clickCount) as clicks_today
+        COALESCE(SUM(openCount), 0) as opens_today,
+        COALESCE(SUM(clickCount), 0) as clicks_today
     FROM tblEmailQueue
     WHERE DATE(sentAt) = CURDATE()
 ") ?: ['sent_today' => 0, 'opens_today' => 0, 'clicks_today' => 0];

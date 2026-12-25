@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: queued e-mail was never sent (#192; run migration 069)
+- No install created the columns the sender uses. Migration 069 and the full
+  install file now do. Old tables keyed `queueID` are renamed; older layouts are
+  refused with a clear error.
+- **All e-mail waiting when the fix is installed is dropped** (marked cancelled,
+  not sent, including mail set for later). This happens once, on the run of 069
+  that repairs the table.
+- Only one sender runs at a time (database lock). A queue that cannot be worked
+  ends with exit code 2 and a message.
+- Priority 1 now goes first. Admin "Retry failed" and "Cancel" work. Each message
+  gets `maxAttempts` tries. The dashboard figures no longer fail on an empty day.
+- A mail provider that stops answering is given up on (10 s to connect, 30 s for
+  a request; for SMTP, `email.smtp.timeout` per reply, 1 to 120 s). A sender that
+  has made no progress for 15 minutes makes later runs exit 2.
+- A provider's error text is cleaned and shortened before it is saved, and a
+  message whose result cannot be saved no longer stops the ones behind it.
+- Admin queue actions, other than the statistics, now need POST and the form
+  token (`csrf_token` or the `X-CSRF-Token` header).
+
 ### Age rule, part 6 of 9 (#170): the scheduled work (switch still off)
 - `cron/maintenance.php` and `cron/compliance.php` now: close an account whose
   approval was withdrawn more than 14 days ago (the parent can undo until then);

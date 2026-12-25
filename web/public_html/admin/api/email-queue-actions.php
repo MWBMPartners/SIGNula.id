@@ -14,7 +14,8 @@
  *   - cleanup_old      — Clean up old sent/failed emails
  *
  * Authentication: Super admin required
- * Method: POST (except get_queue_stats which accepts GET)
+ * Method: POST with a form token (csrf_token, or the X-CSRF-Token header);
+ *         only get_queue_stats also accepts GET, and needs no token
  *
  * PHP Version: 8.3+
  *
@@ -76,6 +77,20 @@ if (empty($action)) {
 }
 
 // ============================================================================
+// 🛡️ Everything that changes something needs POST and the form token
+// ============================================================================
+if ($action !== 'get_queue_stats') {
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+        header('Allow: POST');
+        jsonResponse(false, 'This action needs a POST request.', null, 405);
+    }
+    $csrfToken = $input['csrf_token'] ?? $_POST['csrf_token'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
+    if (!is_string($csrfToken) || !SecurityUtils::verifyCSRFToken($csrfToken)) {
+        jsonResponse(false, 'Invalid or expired CSRF token. Please refresh the page.', null, 403);
+    }
+}
+
+// ============================================================================
 // 📂 LOAD EMAIL QUEUE PROCESSOR
 // ============================================================================
 if (!class_exists('EmailQueueProcessor')) {
@@ -109,7 +124,13 @@ try {
             $processor = new EmailQueueProcessor(verbose: false);
             $stats = $processor->process($batchSize);
 
-            jsonResponse(true, 'Queue processed successfully.', $stats);
+            if ($stats['error'] !== null) {
+                jsonResponse(false, 'The queue could not be processed. See the error log.', $stats, 500);
+            } elseif ($stats['busy']) {
+                jsonResponse(true, 'Another sender is already running.', $stats);
+            } else {
+                jsonResponse(true, 'Queue processed successfully.', $stats);
+            }
             break;
 
         // =====================================================================
@@ -120,6 +141,11 @@ try {
             $maxRetries = max(1, min($maxRetries, 10)); // 🔒 Clamp to 1–10
 
             $result = EmailQueueProcessor::retryFailed($maxRetries);
+
+            if (isset($result['error'])) {
+                jsonResponse(false, 'Failed emails could not be re-queued. See the error log.', null, 500);
+                break;
+            }
 
             jsonResponse(true, "Re-queued {$result['requeued']} failed email(s).", $result);
             break;

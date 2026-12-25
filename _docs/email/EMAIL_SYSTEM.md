@@ -136,7 +136,7 @@ EmailService::queueEmail(
 
 ```bash
 # Via CLI (recommended for cron)
-php /path/to/EmailQueueProcessor.php -v --limit=50
+php /path/to/web/_scripts/process_email_queue.php --limit=50
 
 # Via PHP
 $stats = EmailService::processQueue(50, verbose: true);
@@ -146,8 +146,14 @@ $stats = EmailService::processQueue(50, verbose: true);
 
 ```bash
 # Process email queue every 5 minutes
-*/5 * * * * php /path/to/EmailQueueProcessor.php -v >> /var/log/email-queue.log 2>&1
+*/5 * * * * php /path/to/web/_scripts/process_email_queue.php >> /var/log/email-queue.log 2>&1
 ```
+
+Do not add `-v` to a command whose output is kept: it prints each recipient's
+address and the subject, which then sit in the log file.
+
+The sender exits `0` when well, `1` when a message failed, and `2` when it cannot
+work the queue, including when another sender has made no progress for 15 minutes.
 
 ---
 

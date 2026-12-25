@@ -98,3 +98,10 @@
   waiting account's date in `tblUsers.ageDeadline`. Deletion looks again under a row lock
   (`permanentlyDeleteAccount($id, true)`); lock the account row before writing an approval.
 - New test users set `ageStatus='adult'`.
+
+## E-mail queue (#192, fixed 2026-12-25)
+- Sender: `web/_scripts/process_email_queue.php` (not `EmailQueueProcessor.php`). Needs migration 069.
+  Exit 0 well, 1 a message failed, 2 queue unusable. A database lock allows one sender at a time.
+- Owner decision: all mail waiting at the fix is dropped. 069 cancels every waiting or half-sent row,
+  only on the run that repairs the table.
+- Tests: `_tests/Integration/Email/EmailQueueSenderTest.php` runs the real sender against a mail stand-in.
