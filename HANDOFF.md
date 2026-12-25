@@ -21,7 +21,7 @@ passwords · minimum age 13 · different user ID per app.
 ## ⏱️ Jobs in flight
 None.
 
-## Just landed: client library and guide (checked by a separate agent)
+## Just landed: client library and guide (checked, in `alpha` via PR #184)
 - `clients/php/` (library, copy of the JWT files, example app, README), `_docs/IHYMNS_INTEGRATION.md`;
   the old public iHymns example is removed; `docs/oidc-native.php` samples check `state`.
 - An independent check found faults in the example app, one small one in the library and four in the
@@ -80,8 +80,8 @@ Emergency recovery (#175, PR #177) is in `alpha` and checked; run migration 062.
 | # | Task |
 |---|---|
 | 1 | Put the client library into iHymns (`_docs/IHYMNS_INTEGRATION.md`); nothing in iHymns is changed yet |
-| 2 | Partner invitations: send, withdraw, remove, dashboard (#179); Apple sign-in (#178) |
-| 3 | Age rule (#170), privacy work (#81, #101), secrets cleanup (#171) |
+| 2 | Age rule, 13 and over (#170): being planned; needed before new sign-ups go through SIGNula |
+| 3 | Partner invitations (#179); Apple sign-in (#178); privacy work (#81, #101); secrets cleanup (#171) |
 | 4 | Admin page faults (#172), tests (#173), MariaDB decision (#174) |
 | 5 | #136 instruction-file audit, #137 polish audit |
 
