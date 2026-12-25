@@ -109,7 +109,13 @@ try {
             $processor = new EmailQueueProcessor(verbose: false);
             $stats = $processor->process($batchSize);
 
-            jsonResponse(true, 'Queue processed successfully.', $stats);
+            if ($stats['error'] !== null) {
+                jsonResponse(false, 'The queue could not be processed. See the error log.', $stats, 500);
+            } elseif ($stats['busy']) {
+                jsonResponse(true, 'Another sender is already running.', $stats);
+            } else {
+                jsonResponse(true, 'Queue processed successfully.', $stats);
+            }
             break;
 
         // =====================================================================
@@ -120,6 +126,11 @@ try {
             $maxRetries = max(1, min($maxRetries, 10)); // 🔒 Clamp to 1–10
 
             $result = EmailQueueProcessor::retryFailed($maxRetries);
+
+            if (isset($result['error'])) {
+                jsonResponse(false, 'Failed emails could not be re-queued. See the error log.', null, 500);
+                break;
+            }
 
             jsonResponse(true, "Re-queued {$result['requeued']} failed email(s).", $result);
             break;

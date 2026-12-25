@@ -82,6 +82,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                     if ($stats['sent'] > 0) {
                         $message = "✅ Test email sent successfully to {$testEmail}!";
+                    } elseif (!empty($stats['busy'])) {
+                        $message = "⏳ Test email queued. Another sender is running and will send it.";
                     } else {
                         $error = "❌ Test email queued but failed to send: " . ($stats['error'] ?? 'Unknown error');
                     }
@@ -100,7 +102,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $batchSize = (int)($_POST['batch_size'] ?? 10);
                 $stats = EmailService::processQueue($batchSize, false);
 
-                $message = "📊 Queue processed: {$stats['sent']} sent, {$stats['failed']} failed, {$stats['retried']} retried";
+                if (!empty($stats['error'])) {
+                    $error = "❌ The queue could not be processed: " . $stats['error'];
+                } elseif (!empty($stats['busy'])) {
+                    $message = "⏳ Another sender is already running.";
+                } else {
+                    $message = "📊 Queue processed: {$stats['sent']} sent, {$stats['failed']} failed, {$stats['retried']} retried";
+                }
 
             } catch (Exception $e) {
                 $error = "❌ Error: " . $e->getMessage();

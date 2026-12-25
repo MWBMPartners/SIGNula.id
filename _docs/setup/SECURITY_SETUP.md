@@ -1875,7 +1875,24 @@ parent's link (`/parent-approval?token=...`), so keep those logs private and sho
 | `/cron/compliance.php?token=…` (needs `compliance.cron.secret_token`) | at least daily | **no account is ever deleted**, although people are told a date; it also does the work in the row above |
 | `php web/_scripts/process_email_queue.php` | every few minutes | no parent ever gets a link or code |
 
-Known fault, not fixed: on **MySQL** the queue sender expects columns that
-migration 001 only adds on MariaDB (`attemptCount`, `provider` and others), so
-check that e-mail really leaves before relying on the third row.
+#### The e-mail queue sender (#192): run migration 069
+
+Before 069 no install file gave a working sender (on MySQL **and** MariaDB).
+
+- Run `_database/migrations/069_email_queue_columns.sql` (database updates page,
+  or `mysql … < 069_email_queue_columns.sql`). Safe to run again.
+- **All mail waiting at the time is dropped** (owner's decision): the run that
+  repairs the table marks every waiting or half-sent message `cancelled`,
+  including mail set for a later date. Nothing is deleted. People who were
+  waiting for a link or code must ask again. Running 069 again never touches
+  mail queued since.
+- Old installs keyed `queueID` (v2.1.0 e-mail add-on) are renamed to `emailID`.
+  Those installs may have been sending the same mail on every run.
+- A queue table that is missing, or older still (no `replyToEmail`,
+  `scheduledAt`, `sendAsEmail`, …), stops the migration with an error naming
+  `STOP_069_email_queue_table_missing_or_too_old_see_192`; nothing is changed.
+- Set up a mail provider **before** the cron job: with none, each message fails
+  three times and is marked `failed` (admin "Retry failed" re-queues it).
+- The sender exits `0` when well, `1` when a message failed, `2` when it cannot
+  work the queue at all. Alert on anything but `0`.
 

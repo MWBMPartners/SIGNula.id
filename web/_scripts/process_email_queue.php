@@ -102,7 +102,12 @@ require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'private_html'
 // 📊 STATS MODE
 // ============================================================================
 if ($showStats) {
-    $stats = EmailQueueProcessor::getQueueStatistics();
+    try {
+        $stats = EmailQueueProcessor::getQueueStatistics();
+    } catch (Exception $e) {
+        fwrite(STDERR, "❌ The e-mail queue could not be read: {$e->getMessage()}\n");
+        exit(2);
+    }
     echo "📊 Email Queue Statistics\n";
     echo str_repeat('─', 40) . "\n";
     echo "  Total:        {$stats['total']}\n";
@@ -140,7 +145,7 @@ if ($retryFailed) {
     if (isset($result['error'])) {
         echo "❌ Error: {$result['error']}\n";
     }
-    exit($result['requeued'] >= 0 ? 0 : 1);
+    exit(isset($result['error']) ? 1 : 0);
 }
 
 // ============================================================================
@@ -151,10 +156,21 @@ echo "📧 SIGNula Email Queue Processor — " . date('Y-m-d H:i:s') . "\n";
 $processor = new EmailQueueProcessor($verbose);
 $stats = $processor->process($limit);
 
+// 🛑 The queue could not be worked: say so where cron will notice
+if ($stats['error'] !== null) {
+    fwrite(STDERR, "❌ E-mail queue not processed: {$stats['error']}\n");
+    exit(2);
+}
+
+if ($stats['busy']) {
+    echo "⏳ Another sender is running; nothing to do.\n";
+    exit(0);
+}
+
 // 📊 Summary output
 if (!$verbose) {
     echo "Processed: {$stats['processed']}, Sent: {$stats['sent']}, Failed: {$stats['failed']}, Duration: {$stats['duration']}s\n";
 }
 
-// 🚪 Exit with appropriate code (non-zero if failures occurred)
+// 🚪 Exit with appropriate code: 0 all well, 1 a message failed, 2 (above) queue unusable
 exit($stats['failed'] > 0 ? 1 : 0);

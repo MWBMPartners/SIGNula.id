@@ -21,6 +21,15 @@ passwords · minimum age 13 · different user ID per app.
 ## ⏱️ Jobs in flight
 None.
 
+## Just landed on `claude/alpha-wip`: queued e-mail is sent (#192)
+Not checked by a second reviewer yet. **Deploying needs migration 069** (notes:
+`_docs/setup/SECURITY_SETUP.md`), a mail provider, and cron running
+`web/_scripts/process_email_queue.php` (exit 2 = queue unusable).
+- **Owner decided:** drop all waiting mail. 069 marks every waiting or half-sent row cancelled
+  (also mail set for later), only on the run that repairs the table.
+- Very old queue layouts (no `replyToEmail`, `scheduledAt`, …) are refused, not repaired.
+- Not tried: the live database, PHP 8.4, DreamHost, a real mail provider.
+
 ## Just landed on `claude/alpha-wip`: fixes from the block 5 check, then block 6 of 9 (#170)
 Not checked by a second reviewer yet. The switch `compliance.age_gate.enabled` stays **off**.
 **Next: block 7** (under-18 defaults). Plan and the owner's answers: comments on #170. Needs
@@ -35,9 +44,6 @@ migrations 066, 067 and 068.
 - **Choices for the owner:** "never e-mail me again" now lasts 5 years (it was for ever); a
   never-used approval is kept 7 days after its code lapses, so a new code can be asked for; an
   account withdrawn just before the child comes of age is still closed.
-- **Found, not fixed:** on MySQL the e-mail queue sender expects columns that migration 001 adds
-  only on MariaDB, so queued e-mail (every parent link and code) may never leave. Check before
-  switching on.
 - **Still open:** who the data controller is; `/legal/privacy` and `/legal/terms` do not exist on
   the main site; if the switch is turned off again, waiting accounts keep their deletion date; the
   web server's access log records the parent's link; a child can give a second address of their

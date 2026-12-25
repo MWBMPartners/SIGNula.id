@@ -146,7 +146,7 @@ $stats = EmailService::processQueue(50, verbose: true);
 
 ```bash
 # Process email queue every 5 minutes
-*/5 * * * * php /path/to/EmailQueueProcessor.php -v >> /var/log/email-queue.log 2>&1
+*/5 * * * * php /path/to/web/_scripts/process_email_queue.php -v >> /var/log/email-queue.log 2>&1
 ```
 
 ---
