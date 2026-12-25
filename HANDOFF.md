@@ -60,10 +60,11 @@ Also still true:
   and admin pages; also what somebody due for the age check gets there);
   `EmailQueueProcessor` calls `Database::affectedRows()`, which does not exist; `SIGNula.id/support/*`
   and `admin/blog-editor.php` load files that do not exist.
-- Tests, PHP 8.3 + MySQL 8.0: unit 927 with the 12 older errors; integration and security, run one file
-  at a time, 780 with 15 errors and 1 failure, the same kinds as before this work (classes not loaded
-  when a file runs alone, #173); `app_logout_e2e.py` 174 of 174, `client_library_e2e.py` 79 of 79,
-  `age_check_e2e.py` 70 of 70. **Not** tried: MariaDB, PHP 8.4, the web installer, DreamHost, a real
+- Tests, PHP 8.3 + MySQL 8.0 (25 December 2026): unit 927 with the 12 older errors; integration and
+  security, run one file at a time, 818 with 15 errors and 2 failures (older kinds, classes not loaded
+  when a file runs alone, #173; plus one JWT test that failed once beside leftover test servers and
+  passed alone twice); `app_logout_e2e.py` 174 of 174, `client_library_e2e.py` 79 of 79,
+  `age_check_e2e.py` 105 of 105. **Not** tried: MariaDB, PHP 8.4, the web installer, DreamHost, a real
   browser, real e-mail.
 - Unit and page tests leave `php -S` servers running, so send their output to a file, not a pipe.
 
