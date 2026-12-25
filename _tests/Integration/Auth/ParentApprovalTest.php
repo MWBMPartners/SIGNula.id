@@ -20,6 +20,8 @@ requireSource('private_html/utils/ActivityLogger.php');
 requireSource('private_html/email/EmailService.php');
 requireSource('private_html/auth/Auth.php');
 requireSource('private_html/auth/LogoutService.php');
+requireSource('private_html/auth/AgeGate.php');
+requireSource('private_html/auth/AccountManager.php');
 requireSource('private_html/auth/ParentApproval.php');
 require_once PROJECT_ROOT . '/web/_backend/SqlScript.php';
 
@@ -42,6 +44,7 @@ class ParentApprovalTest extends DatabaseTestCase
         setTestSetting('compliance.age_gate.enabled', '1');
         // Other tests empty the template table; 066 is safe to run again
         \SqlScript::run($this->db, file_get_contents(PROJECT_ROOT . '/_database/migrations/066_parent_approval.sql'));
+        \SqlScript::run($this->db, file_get_contents(PROJECT_ROOT . '/_database/migrations/067_parent_account_created.sql'));
     }
 
     // ------------------------------------------------------------- helpers
@@ -434,6 +437,82 @@ class ParentApprovalTest extends DatabaseTestCase
         \ParentApproval::lostLink(self::PARENT, 'l4', '192.0.2.3');
         \ParentApproval::lostLink(self::PARENT, 'l5', '192.0.2.3');
         $this->assertCount(3, $this->mail());
+    }
+
+    private function waiting(int $days = 30): array
+    {
+        $child = $this->child();
+        \AgeGate::scheduleWaitingDeletion((int) $child['userID']);
+
+        return $child;
+    }
+
+    public function testUsingACodeTellsTheParentAndEndsTheWaitingDeletion(): void
+    {
+        [$token, $code] = $this->approved();
+        $ticket = \ParentApproval::redeem($code, 'kid', '192.0.2.9')['ticket'];
+        $user = $this->waiting();
+        $this->assertNotNull($this->account($user)['deletionScheduledFor']);
+        $this->db->query('DELETE FROM tblEmailQueue');
+        $this->assertSame('ok', \ParentApproval::use($ticket, (int) $user['userID']));
+        $this->assertNull($this->account($user)['deletionScheduledFor']);
+        $this->assertCount(1, $this->mail());
+        $this->assertNull(\ParentApproval::open($token), 'the old link is replaced');
+        $this->assertSame('used', \ParentApproval::open($this->lastLink())['status']);
+    }
+
+    public function testACodeNeverBringsTheChildsDatesForward(): void
+    {
+        [, $code] = $this->approved();
+        $ticket = \ParentApproval::redeem($code, 'kid', '192.0.2.9')['ticket'];
+        $user = $this->createTestUser(['ageStatus' => 'waiting_parent', 'childUntil' => '2090-12-31']);
+        $this->assertSame('ok', \ParentApproval::use($ticket, (int) $user['userID']));
+        $this->assertSame('2090-12-31', $this->account($user)['childUntil']);
+    }
+
+    public function testApprovalLeavesAPersonsOwnDeletionRequestAlone(): void
+    {
+        $child = $this->waiting();
+        $id = (int) $child['userID'];
+        $this->assertTrue(\AccountManager::requestAccountDeletion($id, 'password123', 'mine')['success']);
+        $this->assertSame('mine', $this->account($child)['deletionReason']);
+        $this->ask(userID: $id);
+        $this->assertSame('ok', \ParentApproval::approve($this->lastLink()));
+        $this->assertSame('mine', $this->account($child)['deletionReason']);
+    }
+
+    public function testCancellingTheirOwnRequestPutsTheWaitingDateBack(): void
+    {
+        $child = $this->waiting();
+        $id = (int) $child['userID'];
+        \AccountManager::requestAccountDeletion($id, 'password123', 'age_rule');
+        $this->assertNotSame('age_rule', $this->account($child)['deletionReason'], 'their words are not the rule');
+        $this->assertTrue(\AccountManager::cancelAccountDeletion($id)['success']);
+        $this->assertSame('age_rule', $this->account($child)['deletionReason']);
+    }
+
+    public function testNewCodesAndUndosAreLimitedADay(): void
+    {
+        [$token] = $this->approved();
+        foreach (range(1, 3) as $i) {
+            $this->assertSame('ok', \ParentApproval::newCode($token));
+        }
+        $this->assertSame('too_many', \ParentApproval::newCode($token));
+        foreach (range(1, 3) as $i) {
+            \ParentApproval::withdraw($token);
+            $this->assertSame('ok', \ParentApproval::undo($token));
+        }
+        \ParentApproval::withdraw($token);
+        $this->assertSame('too_many', \ParentApproval::undo($token));
+    }
+
+    public function testAnIpv6NetworkIsCountedAsOne(): void
+    {
+        foreach (range(1, 20) as $i) {
+            $this->ask("p{$i}@family.example", "b{$i}", "2001:db8:1:2::{$i}");
+        }
+        $this->assertSame('too_many', $this->ask('q@family.example', 'b99', '2001:db8:1:2:ffff::1'));
+        $this->assertSame('sent', $this->ask('q@family.example', 'b99', '2001:db8:1:3::1'));
     }
 
     public function testRequestsCannotStopAParentGettingTheirLinks(): void

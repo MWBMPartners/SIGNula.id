@@ -141,6 +141,11 @@ ErrorDocument 500 /error/500.php
     # Referrer policy
     Header always set Referrer-Policy "strict-origin-when-cross-origin"
 
+    # The parent's page carries its link in the address (#170): send no referrer
+    <FilesMatch "^parent-approval\.php$">
+        Header always set Referrer-Policy "no-referrer"
+    </FilesMatch>
+
     # Content Security Policy (adjust as needed)
     # Header always set Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; font-src 'self' https://cdnjs.cloudflare.com; img-src 'self' data: https:; connect-src 'self'"
 

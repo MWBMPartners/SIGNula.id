@@ -59,8 +59,7 @@ class AccountManager
         try {
             // 🔍 Fetch user data
             $user = Database::fetchOne(
-                "SELECT userID, email, displayName, passwordHash, deletionRequestedAt
-                 FROM tblUsers WHERE userID = ? AND deletedAt IS NULL",
+                "SELECT * FROM tblUsers WHERE userID = ? AND deletedAt IS NULL",
                 [$userID],
                 'i'
             );
@@ -87,7 +86,10 @@ class AccountManager
             }
 
             // 🔍 Check if deletion already requested
-            if (!empty($user['deletionRequestedAt'])) {
+            // (The date the age rule sets on a waiting account is not a request
+            // of theirs: theirs replaces it, so that an approval cannot undo it)
+            $waiting = ($user['ageStatus'] ?? null) === 'waiting_parent' && $user['deletionReason'] === 'age_rule';
+            if (!empty($user['deletionRequestedAt']) && !$waiting) {
                 return ['success' => false, 'message' => 'Account deletion already requested.', 'scheduled_for' => null];
             }
 
@@ -95,6 +97,10 @@ class AccountManager
             $graceDays = (int) getSetting('gdpr.deletion.grace_period_days', 30);
             $deletionDate = new DateTime();
             $deletionDate->modify("+{$graceDays} days");
+            if ($waiting) {
+                // Never later than the date already set
+                $deletionDate = min($deletionDate, new DateTime((string) $user['deletionScheduledFor']));
+            }
             $deletionDateStr = $deletionDate->format('Y-m-d H:i:s');
 
             // 💾 Update user record
@@ -105,7 +111,9 @@ class AccountManager
                      deletionScheduledFor = ?,
                      deletionReason = ?
                  WHERE userID = ?",
-                [$deletionDateStr, $sanitizedReason ?: null, $userID],
+                // Their own "age_rule" must not look like the age rule's
+                [$deletionDateStr, $sanitizedReason === 'age_rule' || $sanitizedReason === '' ? null : $sanitizedReason,
+                    $userID],
                 'ssi'
             );
 
@@ -184,6 +192,12 @@ class AccountManager
 
             if (Database::getAffectedRows() === 0) {
                 return ['success' => false, 'message' => 'No pending deletion request found.'];
+            }
+
+            // 🎂 Still waiting for a parent: that date applies again (#170)
+            require_once __DIR__ . DIRECTORY_SEPARATOR . 'AgeGate.php';
+            if (AgeRule::ready()) {
+                AgeGate::scheduleWaitingDeletion($userID);
             }
 
             // 🐛 B-066: mapped to $description — see requestAccountDeletion()'s

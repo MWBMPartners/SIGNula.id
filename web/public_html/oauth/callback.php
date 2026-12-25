@@ -405,11 +405,14 @@ try {
                         [$age['ageStatus'], $age['childUntil'], $userID],
                         'ssi'
                     );
-                    AgeGate::clear();
                 }
 
                 // 🔗 Link OAuth account
                 $oauth->linkAccount($userID, $userData, $tokenData);
+
+                // 🎂 A parent's code is tied to the account before it is used.
+                //    Without that it stays waiting, and the age gate holds it
+                AgeGate::accountCreated((int) $userID);
 
                 // 📝 Log activity
                 ActivityLogger::log($userID, 'oauth_registration', 'auth', 'info',

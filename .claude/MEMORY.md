@@ -91,4 +91,7 @@
   someone is a child asks `AgeRule::isOn()`, `ready()` and `isChild()`.
 - Parents' approval (block 4): `ParentApproval.php`, migration 066. No ActivityLogger for parent
   actions; no child-typed text or names in its e-mails.
+- Pages (block 5): `/parent-approval` and the parent steps on `/age-check`. After inserting an account
+  call `AgeGate::accountCreated()`. Parent links and codes must stay out of logs and sessions
+  (only a redeemed ticket goes in the session).
 - New test users set `ageStatus='adult'`.

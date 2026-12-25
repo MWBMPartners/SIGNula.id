@@ -264,18 +264,19 @@ class AgeExistingAccountsTest extends PageTestCase
         $returnTo = '/oauth/authorize-idp?' . http_build_query($app['query']);
         $birth = $this->born(14);
         $page = $this->answer($birth, 'DE', '?redirect=' . urlencode($returnTo));
-        $this->assertStringContainsString('not available yet', $page['body']);
+        $this->assertStringContainsString('name="parent_email"', $page['body']);
         $this->assertStringContainsString('/logout?csrf_token=', $page['body']);
         $this->assertStringContainsString('error=access_denied', $page['body']);
         $row = $this->account($user);
         $this->assertSame('waiting_parent', $row['ageStatus']);
         $year = (int) substr($birth, 0, 4);
         $this->assertSame([($year + 18) . '-12-31', ($year + 16) . '-12-31'], [$row['childUntil'], $row['parentUntil']]);
-        $this->assertNull($row['deletionRequestedAt']);
+        // Deleted in 30 days unless a parent approves (block 5)
+        $this->assertSame('age_rule', $row['deletionReason']);
 
         // A second answer changes nothing: the date is not asked again
         $again = $this->answer($this->born(40));
-        $this->assertStringContainsString('not available yet', $again['body']);
+        $this->assertStringContainsString('name="parent_email"', $again['body']);
         $this->assertSame('waiting_parent', $this->account($user)['ageStatus']);
         $this->assertSentToAgeCheck('/dashboard');
 
@@ -290,7 +291,9 @@ class AgeExistingAccountsTest extends PageTestCase
             "SELECT COUNT(*) FROM tblDataExportRequests WHERE userID = ?", [$user['userID']]));
 
         $this->post('/settings/privacy', ['action' => 'request_deletion', 'deletion_password' => self::PASSWORD, 'confirm_deletion' => 'DELETE MY ACCOUNT']);
+        // Their own request replaces the age rule's date
         $this->assertNotNull($this->account($user)['deletionRequestedAt']);
+        $this->assertNull($this->account($user)['deletionReason']);
 
         $this->assertStringContainsString('Sign out', $this->http('GET', '/logout')['body']);
     }

@@ -21,24 +21,28 @@ passwords · minimum age 13 · different user ID per app.
 ## ⏱️ Jobs in flight
 None.
 
-## Just landed on `claude/alpha-wip`: age rule, blocks 3 (checked; gaps fixed) and 4 of 9 (#170)
-Block 4 and the gap fixes are **not** yet checked by a second reviewer. The switch
-`compliance.age_gate.enabled` stays **off**. **Next: block 5 (parent approval pages).** Plan and the
-owner's answers: comments on #170.
+## Just landed on `claude/alpha-wip`: age rule, gap fixes for block 4, then block 5 of 9 (#170)
+Neither is checked by a second reviewer yet. The switch `compliance.age_gate.enabled` stays **off**.
+**Next: block 6** (clean-up jobs). Plan and the owner's answers: comments on #170. Needs migrations
+066 and 067.
 
-**Block 4** is `web/private_html/auth/ParentApproval.php` and migration 066; nothing calls it yet.
-For block 5:
-- Act only on a button press, never on opening a link (`open()` changes nothing). Take CSRF into account.
-- Keep the parent's address, the link token and the code away from `ErrorLogger` and server logs where
-  possible (the link token is in the address bar).
-- `ask()` needs a random per-browser key and the network address. For a new sign-up pass `childUntil`
-  and `parentUntil` from `AgeRule::decide()`; for a waiting account pass its `userID`.
-- `redeem()` gives a ticket: keep it in the session and call `use($ticket, $userID)` once the account
-  exists. The account must be made through `AgeGate::forNewAccount()`; anything but `ok` from `use()`
-  means it has no approval, so it must not be left as a child's account.
-- Block 6 must clear out lapsed, declined and withdrawn rows, close accounts withdrawn more than
-  `compliance.age_gate.close_days` ago, and delete accounts left waiting.
-- The e-mail queue holds the parent's address, link and code until it is cleared.
+**Block 5:** `/parent-approval` (all the parent's buttons, including withdraw, undo and lost link),
+the ask and code steps on `/age-check`, deletion date for waiting accounts, second e-mail to the parent.
+- A new sign-up with a code is made as `waiting_parent`; `AgeGate::accountCreated()` ties the approval
+  to it. A new place that creates accounts calls it after `forNewAccount()` and the insert.
+- **Open:** who the data controller is (the page names the company from
+  `payment.invoice.company_name` and the contact from `support.email_address`; a lawyer should read
+  the page wording). `/legal/privacy` and `/legal/terms` still do not exist on the main site.
+
+**Block 6 must:** clear out lapsed, declined, cancelled and withdrawn rows (the parent page says this
+is not automatic yet); close accounts withdrawn more than `compliance.age_gate.close_days` ago; check
+the deletion job handles waiting accounts (they carry `deletionReason = 'age_rule'`).
+- Also block 6: approvals whose code was never used; rows of deleted accounts (they keep the parent's
+  encrypted address and still count towards the six).
+- The e-mail queue holds the parent's address and a working link until it is cleared (30 days, or for
+  ever if the queue clean-up is not run).
+- If the switch is turned off again, accounts already waiting keep their deletion date.
+- The web server's access log records the parent's link.
 - A parent can only be matched by address: the child can still give a second address of their own.
 
 Also still true:
@@ -126,7 +130,7 @@ Emergency recovery (#175, PR #177) is in `alpha` and checked; run migration 062.
 | # | Task |
 |---|---|
 | 1 | Put the client library into iHymns (`_docs/IHYMNS_INTEGRATION.md`); nothing in iHymns is changed yet |
-| 2 | Age rule, 13 and over (#170): blocks 1 to 4 of 9 built; next block 5; needed before new sign-ups go through SIGNula |
+| 2 | Age rule, 13 and over (#170): blocks 1 to 5 of 9 built; next block 6; needed before new sign-ups go through SIGNula |
 | 3 | Partner invitations (#179); Apple sign-in (#178); privacy work (#81, #101); secrets cleanup (#171) |
 | 4 | Admin page faults (#172), tests (#173), MariaDB decision (#174) |
 | 5 | #136 instruction-file audit, #137 polish audit |

@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Age rule, part 5 of 9 (#170): the parent approval pages (switch still off)
+- New page `/parent-approval`: approve (tick box and button), say no, "never
+  e-mail me again", get a new code, take approval back, undo that, and have lost
+  links sent again. Opening a link changes nothing.
+- `/age-check`: where a parent is needed, ask them by e-mail or type their code.
+  The form, social sign-up and existing accounts all work.
+- An existing account that needs a parent now gets a deletion date (30 days),
+  cancelled when approved. It can still ask for deletion itself.
+- A second e-mail tells the parent when the account is created (migration 067);
+  its link replaces the earlier ones.
+- A code never brings a child's dates forward. New codes and undos: 3 a day.
+  IPv6 addresses are counted by /64.
+
 ### Fixed: gaps in parent approval found by its check (#170; nothing called it yet)
 - A code can no longer be used on an account that is adult, refused or withdrawn,
   or that a parent has already approved or withdrawn approval for.

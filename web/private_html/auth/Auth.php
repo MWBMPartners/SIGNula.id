@@ -242,8 +242,8 @@ class Auth
             // ✅ Commit transaction
             Database::commit();
 
-            // 🎂 One age check, one account
-            AgeGate::clear();
+            // 🎂 One age check, one account; a parent's code is tied to it now
+            $approved = AgeGate::accountCreated((int) $userID);
 
             // 📧 Send verification email
             EmailService::sendVerificationEmail($email, $verificationToken, $verificationCode,
@@ -253,6 +253,7 @@ class Auth
                 'success' => true,
                 'userID' => $userID,
                 'message' => 'Registration successful. Please check your email to verify your account.'
+                    . ($approved ? '' : ' It still needs a parent\'s or guardian\'s approval: sign in to ask for it.')
             ];
 
         } catch (Exception $e) {

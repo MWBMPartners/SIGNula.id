@@ -936,7 +936,18 @@ include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATO
             <!-- ============================================================ -->
             <div class="card shadow mt-4 border-danger">
                 <div class="card-body p-4">
-                    <?php if (!empty($user['deletionRequestedAt'])): ?>
+                    <?php
+                    // 🎂 The date the age rule sets on an account waiting for a
+                    //    parent is not the person's request: they may still ask
+                    $age = Database::fetchOne("SELECT * FROM tblUsers WHERE userID = ?", [$userID], 'i') ?? [];
+                    $waitingOnly = ($age['ageStatus'] ?? null) === 'waiting_parent'
+                        && ($age['deletionReason'] ?? null) === 'age_rule';
+                    if ($waitingOnly): ?>
+                        <div class="alert alert-warning">Unless a parent or guardian approves it, this account will be
+                            deleted on <?php echo htmlspecialchars(date('j F Y', strtotime($age['deletionScheduledFor']))); ?>.
+                            You can ask for it to be deleted below.</div>
+                    <?php endif; ?>
+                    <?php if (!empty($user['deletionRequestedAt']) && !$waitingOnly): ?>
                         <!-- ⏰ Deletion Already Scheduled -->
                         <h5 class="mb-3 text-danger"><i class="fas fa-exclamation-triangle"></i> Account Deletion Pending</h5>
                         <div class="alert alert-warning">
