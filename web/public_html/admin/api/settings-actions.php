@@ -95,6 +95,16 @@ try {
 }
 
 /**
+ * The age rule's switch has one door, /admin/age-rule, which checks the server
+ * first (#170). Keys are compared without case, as the database compares them.
+ */
+function refuseAgeRuleSwitch(string $key): void {
+    if (strcasecmp(rtrim($key), AgeRule::SETTING_ENABLED) === 0) {
+        throw new Exception('The age rule is switched on and off on its own page: /admin/age-rule');
+    }
+}
+
+/**
  * 📋 List all settings grouped by category
  *
  * GET parameters:
@@ -312,6 +322,8 @@ function handleUpdateSetting($input, $db, $accessControl, $sessionManager) {
         throw new Exception('This setting is read-only and cannot be modified');
     }
 
+    refuseAgeRuleSwitch((string) $setting['settingKey']);
+
     // A form can post back the mask it was shown: that means "not changed"
     if (SecurityUtils::isMaskedValue((string) $newValue)) {
         echo json_encode([
@@ -407,6 +419,8 @@ function handleCreateSetting($input, $db, $accessControl, $sessionManager) {
         throw new Exception('Setting key must contain only letters, numbers, dots, underscores, and hyphens');
     }
 
+    refuseAgeRuleSwitch($key);
+
     // ✅ Validate type ENUM
     $allowedTypes = ['string', 'integer', 'boolean', 'json', 'encrypted'];
     if (!in_array($type, $allowedTypes, true)) {
@@ -488,6 +502,8 @@ function handleDeleteSetting($input, $db, $accessControl, $sessionManager) {
     if (!$setting) {
         throw new Exception('Setting not found');
     }
+
+    refuseAgeRuleSwitch((string) $setting['settingKey']);
 
     // 🚫 Only editable settings can be deleted
     if (!$setting['isEditable']) {

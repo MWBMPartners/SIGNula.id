@@ -52,11 +52,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 // Get all partners
 $partners = $db->query("
-    SELECT p.*,
-           (SELECT COUNT(*) FROM tblAPIKeys WHERE partnerID = p.partnerID AND status = 'active') as apiKeyCount,
+    SELECT p.*, p.partnerName AS companyName, p.partnerEmail AS email,
+           p.accountTier AS tier, p.directoryDescription AS description,
+           (SELECT COUNT(*) FROM tblAPIKeys WHERE partnerID = p.partnerID AND isActive = 1 AND revokedAt IS NULL) as apiKeyCount,
            (SELECT COUNT(*) FROM tblAPIKeyUsage u
-            JOIN tblAPIKeys k ON u.apiKeyID = k.apiKeyID
-            WHERE k.partnerID = p.partnerID AND DATE(u.usedAt) = CURDATE()) as usageToday
+            JOIN tblAPIKeys k ON u.keyID = k.keyID
+            WHERE k.partnerID = p.partnerID AND DATE(u.requestedAt) = CURDATE()) as usageToday
     FROM tblPartners p
     ORDER BY p.createdAt DESC
 ");

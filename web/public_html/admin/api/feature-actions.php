@@ -154,12 +154,13 @@ function handleTogglePartnerControl($input, $db, $accessControl, $sessionManager
  */
 function handleGetOverrides($featureID, $db) {
     $stmt = $db->prepare("
-        SELECT pf.*, p.companyName, p.tier, u.username as modifiedByUsername
+        SELECT pf.*, pf.updatedAt AS modifiedAt, p.partnerName AS companyName,
+               p.accountTier AS tier, u.username as modifiedByUsername
         FROM tblPartnerFeatures pf
         JOIN tblPartners p ON pf.partnerID = p.partnerID
         LEFT JOIN tblUsers u ON pf.enabledBy = u.userID
         WHERE pf.featureID = ?
-        ORDER BY p.companyName
+        ORDER BY p.partnerName
     ");
     $stmt->bind_param('i', $featureID);
     $stmt->execute();
@@ -194,14 +195,14 @@ function handleGetAllPartners($featureID, $db) {
     $stmt = $db->prepare("
         SELECT
             p.partnerID,
-            p.companyName,
-            p.tier,
+            p.partnerName AS companyName,
+            p.accountTier AS tier,
             pf.isEnabled,
             pf.partnerFeatureID
         FROM tblPartners p
         LEFT JOIN tblPartnerFeatures pf ON p.partnerID = pf.partnerID AND pf.featureID = ?
         WHERE p.status = 'active'
-        ORDER BY p.companyName
+        ORDER BY p.partnerName
     ");
     $stmt->bind_param('i', $featureID);
     $stmt->execute();
@@ -249,7 +250,7 @@ function handleSetPartnerFeature($input, $db, $accessControl, $sessionManager) {
 
     // Get details for logging
     $stmt = $db->prepare("
-        SELECT f.featureKey, p.companyName
+        SELECT f.featureKey, p.partnerName AS companyName
         FROM tblFeatureToggles f, tblPartners p
         WHERE f.featureID = ? AND p.partnerID = ?
     ");
@@ -276,7 +277,7 @@ function handleRemovePartnerOverride($input, $db, $accessControl, $sessionManage
 
     // Get details before deletion
     $stmt = $db->prepare("
-        SELECT f.featureKey, p.companyName
+        SELECT f.featureKey, p.partnerName AS companyName
         FROM tblFeatureToggles f, tblPartners p
         WHERE f.featureID = ? AND p.partnerID = ?
     ");
@@ -312,7 +313,7 @@ function handleRemoveOverride($input, $db, $accessControl, $sessionManager) {
 
     // Get details before deletion
     $stmt = $db->prepare("
-        SELECT pf.*, f.featureKey, p.companyName
+        SELECT pf.*, f.featureKey, p.partnerName AS companyName
         FROM tblPartnerFeatures pf
         JOIN tblFeatureToggles f ON pf.featureID = f.featureID
         JOIN tblPartners p ON pf.partnerID = p.partnerID

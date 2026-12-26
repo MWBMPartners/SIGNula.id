@@ -406,6 +406,11 @@ try {
 
 $executionTime = round((microtime(true) - $startTime) * 1000, 2);
 
+// The age rule's switch-on page asks whether this job runs
+if (($ageRule['errors'] ?? null) === 0) {
+    CronRuns::record('compliance');
+}
+
 echo json_encode([
     'success' => true,
     'data'    => [

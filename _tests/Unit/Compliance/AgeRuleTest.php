@@ -170,7 +170,7 @@ class AgeRuleTest extends TestCase
     public function testTheSwitch(): void
     {
         unset($GLOBALS['test_settings']['compliance.age_gate.enabled']);
-        $this->assertTrue(\AgeRule::isOn(), 'a missing setting means on');
+        $this->assertFalse(\AgeRule::isOn(), 'a missing setting means off: only an administrator turns it on');
 
         foreach ([false, '0', 'false', 'off', 'no'] as $off) {
             setTestSetting('compliance.age_gate.enabled', $off);

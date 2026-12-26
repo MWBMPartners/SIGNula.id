@@ -106,6 +106,9 @@ try {
     if (AgeCleanup::run()['errors'] > 0) {
         $failed++;
         fwrite(STDERR, 'age_rule: a step failed (see the error log)' . PHP_EOL);
+    } else {
+        // The age rule's switch-on page asks whether this job runs
+        CronRuns::record('maintenance');
     }
 } catch (\Throwable $e) {
     $failed++;

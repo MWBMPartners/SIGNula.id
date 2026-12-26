@@ -141,7 +141,7 @@ $globalTiers = $globalStmt->get_result()->fetch_all(MYSQLI_ASSOC);
  * 🏢 Load all CUSTOM tiers with partner names for the DataTable
  */
 $customListStmt = $db->prepare(
-    "SELECT t.*, p.companyName AS partnerName
+    "SELECT t.*, p.partnerName
      FROM tblSubscriptionTiers t
      LEFT JOIN tblPartners p ON t.createdByPartnerID = p.partnerID
      WHERE t.isCustom = 1

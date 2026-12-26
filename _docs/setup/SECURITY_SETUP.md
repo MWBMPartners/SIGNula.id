@@ -1847,15 +1847,15 @@ fails open.
   is pure CRUD over `tblProcessingActivities` — purpose, lawful basis, data
   categories, recipients, and retention period are entered by you or your DPO;
   the migration seeds no rows and the admin page never pre-fills a value.
-- **The age rule (#170) is OFF: do not turn it on yet.** Blocks 1 to 8 of 9 are
-  built: the decision (`auth/AgeRule.php`), new sign-ups (`/age-check` before
+- **The age rule (#170) is OFF** until a global administrator turns it on at
+  `/admin/age-rule`: see `AGE_RULE_GO_LIVE.md`. It is built as follows: the decision (`auth/AgeRule.php`), new sign-ups (`/age-check` before
   `/register` and before a first social sign-in; `auth/AgeGate.php`), existing
   accounts, parents' approval (`/parent-approval`, `auth/ParentApproval.php`;
   migrations 066 and 067), the scheduled work (`auth/AgeCleanup.php`; migration
   068), the under-18 defaults (migration 070), and "Close: under age", the legal
-  pages and a draft impact assessment (`_docs/DPIA_AGE_RULE_DRAFT.md`). Block 9
-  is turning it on, with its own check. A lawyer has not looked at any of it.
-  With `compliance.age_gate.enabled` at `'0'` sign-up works as before.
+  pages and a draft impact assessment (`_docs/DPIA_AGE_RULE_DRAFT.md`). A lawyer
+  has not looked at any of it. With `compliance.age_gate.enabled` at `'0'`, or
+  missing, sign-up works as before.
   When on, the date of birth and country are used for one request and not kept;
   a refusal under 13 leaves a signed cookie that blocks sign-up from that browser
   for 24 hours. The older parental-consent page and `AgeGateService` are gone;

@@ -123,6 +123,17 @@ $stats = [
                 </a>
             </div>
             <div class="col-md-4 mb-3">
+                <a href="age-rule" class="text-decoration-none">
+                    <div class="feature-card">
+                        <div class="feature-icon bg-warning text-white">
+                            <i class="fas fa-child"></i>
+                        </div>
+                        <h5>Age Rule</h5>
+                        <p class="text-muted">Check readiness, then turn the age rule on or off.</p>
+                    </div>
+                </a>
+            </div>
+            <div class="col-md-4 mb-3">
                 <a href="system/health.php" class="text-decoration-none">
                     <div class="feature-card">
                         <div class="feature-icon bg-success text-white">

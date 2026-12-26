@@ -61,6 +61,8 @@ See `.claude/STANDING_RULES.md` rules 14 and 15 (consent on phone apps; local ac
 - Block 8: admins close an under-age account with `AgeGate::closeByAdministrator()` (Admin → Users);
   it cancels parents' approvals. The Terms, Privacy section 10, parent page and
   `_docs/DPIA_AGE_RULE_DRAFT.md` state the rule's ages and periods: change them with the code.
+- Block 9: the switch is changed only at `/admin/age-rule` (`auth/AgeRuleSwitch.php`), by hand (owner);
+  no migration sets it on and a missing setting means off. Scheduled jobs record `cron.last_run.*`.
 - New test users set `ageStatus='adult'`.
 - Under-18 (block 7): profile details leaving SIGNula go through `auth/ChildDefaults.php` (no surname
   or photo; e-mail still given). A new output of names or photos to apps or partners uses it; a new

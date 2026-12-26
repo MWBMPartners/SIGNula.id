@@ -116,7 +116,7 @@ if (!$accessControl->isPartnerAdmin($selectedPartnerID)) {
 
 // 🏢 Fetch full partner details from tblPartners
 // Used for displaying partner name and configuration
-$stmt = $db->prepare("SELECT * FROM tblPartners WHERE partnerID = ?");
+$stmt = $db->prepare("SELECT *, partnerName AS companyName FROM tblPartners WHERE partnerID = ?");
 $stmt->bind_param('i', $selectedPartnerID);
 $stmt->execute();
 $partnerDetails = $stmt->get_result()->fetch_assoc();
