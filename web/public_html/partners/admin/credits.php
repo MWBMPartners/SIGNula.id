@@ -57,6 +57,7 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_
  * @see /web/_backend/AccessControl.php
  */
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'AccessControl.php';
+AccessControl::refuseArrayQuery();
 
 
 // ============================================================================

@@ -12,6 +12,7 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_S
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'Database.php';
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'SessionManager.php';
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'AccessControl.php';
+AccessControl::refuseArrayQuery();
 
 $db = Database::getInstance();
 $sessionManager = new SessionManager($db);
@@ -66,75 +67,85 @@ $success = false;
 
 // Handle transfer
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['transfer'])) {
-    $newOwnerID = $_POST['newOwnerID'] ?? 0;
-    $confirmation = $_POST['confirmation'] ?? '';
-    $currentUserID = $sessionManager->getUserID();
+    $postString = static fn (string $key): string => is_string($_POST[$key] ?? null) ? $_POST[$key] : '';
+    $newOwner = $postString('newOwnerID');
+    $newOwnerID = ctype_digit($newOwner) ? (int) $newOwner : 0;
+    $currentUserID = (int) $sessionManager->getUserID();
 
-    if ($confirmation !== $partnerDetails['companyName']) {
+    if (!SecurityUtils::verifyCSRFToken($postString('csrf_token'))) {
+        http_response_code(403);
+        $message = 'Your form has expired. Please try again.';
+    } elseif ($postString('confirmation') !== $partnerDetails['companyName']) {
         $message = 'Organization name confirmation does not match. Please type the exact name to confirm.';
-    } elseif ($newOwnerID == $currentUserID) {
+    } elseif ($newOwnerID === $currentUserID) {
         $message = 'You cannot transfer ownership to yourself. You are already the owner.';
     } else {
-        // Verify new owner is a team member
-        $stmt = $db->prepare("
-            SELECT memberID, role FROM tblPartnerTeamMembers
-            WHERE partnerID = ? AND userID = ? AND status = 'active'
-        ");
-        $stmt->bind_param('ii', $selectedPartnerID, $newOwnerID);
-        $stmt->execute();
-        $newOwner = $stmt->get_result()->fetch_assoc();
+        try {
+            $db->begin_transaction();
 
-        if (!$newOwner) {
-            $message = 'Selected user is not an active team member.';
-        } else {
-            try {
-                // Begin transaction
-                $db->begin_transaction();
+            // Some hosts do not allow the root-admin triggers, so the rule "one
+            // active root admin" is kept here. The team rows are locked until
+            // commit: a second transfer or a removal has to wait, then sees
+            // the result of this one.
+            $stmt = $db->prepare("
+                SELECT userID, isRootAdmin, status FROM tblPartnerTeamMembers
+                WHERE partnerID = ? FOR UPDATE
+            ");
+            $stmt->bind_param('i', $selectedPartnerID);
+            $stmt->execute();
+            $team = array_column($stmt->get_result()->fetch_all(MYSQLI_ASSOC), null, 'userID');
 
-                // Remove root admin from current owner (becomes regular admin)
-                $stmt = $db->prepare("
-                    UPDATE tblPartnerTeamMembers
-                    SET isRootAdmin = FALSE, role = 'admin'
-                    WHERE partnerID = ? AND userID = ?
-                ");
-                $stmt->bind_param('ii', $selectedPartnerID, $currentUserID);
-                if (!$stmt->execute()) {
-                    throw new Exception('Failed to update current owner role');
-                }
-
-                // Assign root admin to new owner
-                $stmt = $db->prepare("
-                    UPDATE tblPartnerTeamMembers
-                    SET isRootAdmin = TRUE, role = 'root-admin'
-                    WHERE partnerID = ? AND userID = ?
-                ");
-                $stmt->bind_param('ii', $selectedPartnerID, $newOwnerID);
-                if (!$stmt->execute()) {
-                    throw new Exception('Failed to assign new owner');
-                }
-
-                // Commit transaction
-                $db->commit();
-
-                // Log action
-                $accessControl->logAdminAction('transfer_ownership', 'partner', $selectedPartnerID, [
-                    'from_userID' => $currentUserID,
-                    'to_userID' => $newOwnerID,
-                    'companyName' => $partnerDetails['companyName']
-                ]);
-
-                $success = true;
-                $message = 'Ownership transferred successfully! Redirecting...';
-
-                // Redirect to dashboard after 3 seconds
-                header("Refresh: 3; url=/partners/dashboard.php?partner=" . $selectedPartnerID);
-            } catch (Exception $e) {
-                $db->rollback();
-                $message = 'Transfer failed: ' . $e->getMessage();
+            if (($team[$currentUserID]['status'] ?? '') !== 'active' || !$team[$currentUserID]['isRootAdmin']) {
+                throw new Exception('You are no longer the owner of this organization.');
             }
+            if (($team[$newOwnerID]['status'] ?? '') !== 'active') {
+                throw new Exception('Selected user is not an active team member.');
+            }
+
+            // Remove root admin from current owner (becomes regular admin)
+            $stmt = $db->prepare("
+                UPDATE tblPartnerTeamMembers
+                SET isRootAdmin = FALSE, role = 'admin'
+                WHERE partnerID = ? AND userID = ?
+            ");
+            $stmt->bind_param('ii', $selectedPartnerID, $currentUserID);
+            if (!$stmt->execute()) {
+                throw new Exception('Failed to update current owner role');
+            }
+
+            // Assign root admin to new owner
+            $stmt = $db->prepare("
+                UPDATE tblPartnerTeamMembers
+                SET isRootAdmin = TRUE, role = 'root-admin'
+                WHERE partnerID = ? AND userID = ?
+            ");
+            $stmt->bind_param('ii', $selectedPartnerID, $newOwnerID);
+            if (!$stmt->execute() || $stmt->affected_rows !== 1) {
+                throw new Exception('Failed to assign new owner');
+            }
+
+            // Commit transaction
+            $db->commit();
+
+            // Log action
+            $accessControl->logAdminAction('transfer_ownership', 'partner', $selectedPartnerID, [
+                'from_userID' => $currentUserID,
+                'to_userID' => $newOwnerID,
+                'companyName' => $partnerDetails['companyName']
+            ]);
+
+            $success = true;
+            $message = 'Ownership transferred successfully! Redirecting...';
+
+            // Redirect to dashboard after 3 seconds
+            header("Refresh: 3; url=/partners/dashboard.php?partner=" . (int) $selectedPartnerID);
+        } catch (Exception $e) {
+            $db->rollback();
+            $message = 'Transfer failed: ' . $e->getMessage();
         }
     }
 }
+$csrfToken = SecurityUtils::generateCSRFToken();
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -250,6 +261,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['transfer'])) {
         <?php else: ?>
         <!-- Transfer Form -->
         <form method="POST" id="transferForm" onsubmit="return confirmTransfer()">
+            <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8'); ?>">
             <!-- Select New Owner -->
             <div class="card mb-4">
                 <div class="card-header bg-white">

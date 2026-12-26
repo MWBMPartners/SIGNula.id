@@ -43,6 +43,20 @@ class AccessControl {
     }
 
     /**
+     * Stop with 400 when the address holds a list (?partner[]=1) instead of
+     * one value. These pages and APIs take no lists, and PHP fails with a 500
+     * when one is used as an array key or passed to trim().
+     */
+    public static function refuseArrayQuery(): void {
+        foreach ($_GET as $value) {
+            if (!is_string($value)) {
+                http_response_code(400);
+                die('Bad request.');
+            }
+        }
+    }
+
+    /**
      * Load user's partner memberships
      */
     private function loadPartnerMemberships() {

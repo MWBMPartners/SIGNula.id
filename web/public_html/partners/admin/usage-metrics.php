@@ -62,6 +62,7 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_
 
 // 🛡️ Access control — role-based permission checks for partner admin actions
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'AccessControl.php';
+AccessControl::refuseArrayQuery();
 
 // ============================================================================
 // 🚀 INITIALISATION

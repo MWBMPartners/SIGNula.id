@@ -21,6 +21,17 @@ passwords · minimum age 13 · different user ID per app.
 ## ⏱️ Jobs in flight
 None.
 
+## Just landed on `claude/alpha-wip`: form token checks and the one-owner rule (#188)
+Not checked by a second reviewer.
+
+- The form token is now needed for ownership transfer, approve / suspend / change tier on
+  `/admin/partners/list`, and every non-GET request to the feature and settings APIs; a GET may only read.
+- A list in the address (`?partner[]=`) on partner admin pages and those two APIs now gives 400, not 500.
+- Ownership transfer keeps one active owner without the triggers (team rows are locked and re-checked).
+- **Found, not fixed:** removing a team member (`removedAt` column) and changing a member's role
+  (`p.tier` column) always fail; other `admin/api` and `partners/api` files check the token on POST
+  only; a transfer refused by the triggers shows the raw database message.
+
 ## Just landed on `claude/alpha-wip`: block 9 of 9, turning the age rule on by hand (#170)
 **Not checked by a second reviewer.** The switch `compliance.age_gate.enabled` is **off**.
 **Next:** that check, then the owner follows `_docs/setup/AGE_RULE_GO_LIVE.md`.
@@ -35,9 +46,10 @@ None.
 - Also fixed: the `tblPartners.companyName` fault (users "View details", which also asked for two
   activity columns that do not exist; feature override lists; custom tiers; admin Partners list).
 - **Found, not fixed:** webhook delivery and `/partners/register` have the same fault (fixing them
-  would switch on something that has never worked); partner ownership transfer is stopped by the
-  root-admin triggers; setting a partner feature override fails (`modifiedAt` column); admin Partners
-  approve/suspend have no form token and "change tier" writes a missing column; the audit log viewer
+  would switch on something that has never worked); partner ownership transfer **now works where the
+  database has no root-admin triggers** (common on shared hosting; with the triggers it is refused,
+  "Cannot remove last root admin"); setting a partner feature override fails (`modifiedAt` column); admin Partners
+  "change tier" on admin Partners writes a missing column; the audit log viewer
   asks for `activityResult`/`activityDetails`, which do not exist.
 - Tests (PHP 8.3 + MySQL 8.0): unit 928 with the 12 older errors; integration and security file by
   file 840 with 15 errors (older) and 2 failures, both passing alone (leftover rows between files; my

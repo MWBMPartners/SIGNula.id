@@ -38,19 +38,26 @@ if (!$sessionManager->isLoggedIn()) {
 // 🛡️ Permission check — Super Admin only
 $accessControl->requireSuperAdmin();
 
-// 📥 Get request data based on method
+AccessControl::refuseArrayQuery();
+
+// 🛡️ A GET may only read. Every other method (POST, PUT, DELETE, ...) may
+// change things, so it must carry the form token.
 if ($_SERVER['REQUEST_METHOD'] === 'GET') {
     $action = $_GET['action'] ?? '';
+    if (!in_array($action, ['list_settings', 'get_categories', 'get_setting', 'reveal_sensitive'], true)) {
+        http_response_code(405);
+        echo json_encode(['success' => false, 'message' => 'This action cannot be done with GET']);
+        exit;
+    }
 } else {
     $input = json_decode(file_get_contents('php://input'), true);
+    $input = is_array($input) ? $input : [];
     $action = $input['action'] ?? '';
-}
-
-// 🛡️ Verify CSRF token for state-changing requests
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $csrfToken = $input['csrf_token'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
-    if (!SecurityUtils::verifyCSRFToken($csrfToken)) {
-        echo json_encode(['success' => false, 'error' => 'Invalid or expired CSRF token. Please refresh the page.']);
+    if (!is_string($csrfToken) || !SecurityUtils::verifyCSRFToken($csrfToken)) {
+        http_response_code(403);
+        echo json_encode(['success' => false, 'error' => 'Invalid or expired CSRF token. Please refresh the page.',
+            'message' => 'Invalid or expired CSRF token. Please refresh the page.']);
         exit;
     }
 }

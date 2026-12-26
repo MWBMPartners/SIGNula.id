@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Form token checks and one owner per partner (#188)
+
+- **Transfer ownership** and **Admin → Partners** (approve, suspend, change tier)
+  now need the form token. Ownership transfer works where the database has no
+  root-admin triggers; with the triggers it is still refused.
+- The **feature** and **settings** APIs need the token for every method except
+  GET (it was POST only), and a GET can no longer name a changing action.
+- A transfer now re-checks the current and new owner with the team rows locked,
+  so a removal at the same moment cannot leave a partner with no owner.
+- A list in the address (`?partner[]=`) gives 400 instead of 500.
+
 ### Age rule, block 9: turning it on by hand (#170)
 
 - **Admin → Age rule** (`/admin/age-rule`, global administrators). Turns the
