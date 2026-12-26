@@ -24,6 +24,13 @@
 // 🚀 Mark system as initialized (prevents direct file access)
 define('SIGNULA_INIT', true);
 
+// 🧼 Everything written to a log goes through this first (#186)
+require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'utils' . DIRECTORY_SEPARATOR . 'LogScrubber.php';
+
+// Stack traces never carry the values passed to functions
+ini_set('zend.exception_ignore_args', '1');
+ini_set('zend.exception_string_param_max_len', '0');
+
 // 🔑 The Authorization header arrives as REDIRECT_HTTP_AUTHORIZATION when the
 //    address was rewritten after .htaccess passed it to PHP
 if (($_SERVER['HTTP_AUTHORIZATION'] ?? '') === '' && !empty($_SERVER['REDIRECT_HTTP_AUTHORIZATION'])) {
@@ -181,8 +188,9 @@ ini_set('error_log', LOGS_DIR . DIRECTORY_SEPARATOR . 'php_errors.log');
  * Logs errors to database and file system
  */
 set_error_handler(function($errno, $errstr, $errfile, $errline) {
-    // Don't log suppressed errors (@ operator)
-    if (error_reporting() === 0) {
+    // Don't log suppressed errors (@ operator). Since PHP 8 the level is not
+    // 0 inside @, it just leaves out the suppressed kinds.
+    if ((error_reporting() & $errno) === 0) {
         return false;
     }
 
@@ -221,7 +229,7 @@ set_error_handler(function($errno, $errstr, $errfile, $errline) {
         $errline
     );
 
-    error_log($logMessage . PHP_EOL, 3, LOGS_DIR . DIRECTORY_SEPARATOR . 'php_errors.log');
+    app_log($logMessage . PHP_EOL, 3, LOGS_DIR . DIRECTORY_SEPARATOR . 'php_errors.log');
 
     // 🗄️ Log to database (if ErrorLogger is available)
     if (class_exists('ErrorLogger')) {
@@ -252,7 +260,7 @@ set_exception_handler(function($exception) {
         $exception->getTraceAsString()
     );
 
-    error_log($logMessage . PHP_EOL, 3, LOGS_DIR . DIRECTORY_SEPARATOR . 'php_errors.log');
+    app_log($logMessage . PHP_EOL, 3, LOGS_DIR . DIRECTORY_SEPARATOR . 'php_errors.log');
 
     if (DISPLAY_ERRORS) {
         echo "<div style='background:#f8d7da;color:#721c24;padding:10px;margin:10px;border:1px solid #f5c6cb;'>";
@@ -382,7 +390,7 @@ function loadSettings(): void
                     } catch (\Throwable $decryptError) {
                         // 🚑 Do not let one undecryptable secret starve every
                         // other setting — log it and keep processing the rest.
-                        error_log("loadSettings: could not decrypt sensitive setting '" . $key . "': " . $decryptError->getMessage());
+                        app_log("loadSettings: could not decrypt sensitive setting '" . $key . "': " . $decryptError->getMessage());
                         $value = ''; // leave empty; continue loading remaining rows
                     }
                 }
@@ -401,7 +409,7 @@ function loadSettings(): void
         }
     } catch (Exception $e) {
         // If database not available, settings will be empty
-        error_log("Failed to load settings: " . $e->getMessage());
+        app_log("Failed to load settings: " . $e->getMessage());
     }
 }
 
@@ -612,7 +620,7 @@ try {
     }
 
 } catch (Exception $e) {
-    error_log("System initialization failed: " . $e->getMessage());
+    app_log("System initialization failed: " . $e->getMessage());
 
     if (DEBUG_MODE) {
         die("System initialization failed: " . $e->getMessage());

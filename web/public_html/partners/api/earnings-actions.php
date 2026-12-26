@@ -198,7 +198,7 @@ try {
     // Log the full error internally but return a sanitised message to the client
     // to prevent information disclosure
     // @see https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/08-Testing_for_Error_Handling/
-    error_log('SIGNula Earnings API Error: ' . $e->getMessage());
+    app_log('SIGNula Earnings API Error: ' . $e->getMessage());
 
     http_response_code(400);
     echo json_encode([
@@ -702,7 +702,7 @@ function handleSavePayoutPreferences(
     // 🚀 Execute the prepared statement
     if (!$stmt->execute()) {
         // 🚨 Log the database error internally
-        error_log('SIGNula: Failed to update payout preferences for partner '
+        app_log('SIGNula: Failed to update payout preferences for partner '
                   . $partnerID . ': ' . $stmt->error);
 
         echo json_encode([
@@ -717,7 +717,7 @@ function handleSavePayoutPreferences(
         // ⚠️ This could mean either no changes were made (same values) or partner not found
         // We still treat it as success since the values are as desired
         // But we'll log it for diagnostic purposes
-        error_log('SIGNula: Payout preferences update affected 0 rows for partner '
+        app_log('SIGNula: Payout preferences update affected 0 rows for partner '
                   . $partnerID . ' (may indicate no changes or missing partner)');
     }
 

@@ -289,6 +289,12 @@ class BotDetector
      */
     private static function detectWithBrowscap(string $userAgent): ?array
     {
+        // With no browscap file set, get_browser() only raises a warning, on
+        // every request (#186)
+        if ((string) ini_get('browscap') === '') {
+            return null;
+        }
+
         try {
             // 🔍 Attempt to get browser info — may throw or return false
             $browserInfo = @get_browser($userAgent, true);

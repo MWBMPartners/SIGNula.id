@@ -55,8 +55,10 @@ class ActivityLogger
 
             // Get request information
             $requestMethod = $_SERVER['REQUEST_METHOD'] ?? null;
-            $requestURL = getCurrentURL();
-            $requestHeaders = self::getRequestHeaders();
+            // LogScrubber decides what is kept (#186). The IP address stays
+            // whole here: sign-in alerts and lock-outs compare it.
+            $requestURL = LogScrubber::url(getCurrentURL());
+            $requestHeaders = LogScrubber::headers($_SERVER);
 
             $query = "
                 INSERT INTO tblActivityLog (
@@ -73,10 +75,10 @@ class ActivityLogger
                 $activityType,
                 $category,
                 $severity,
-                $description,
-                json_encode($metadata, JSON_UNESCAPED_UNICODE),
+                LogScrubber::text($description),
+                json_encode(LogScrubber::data($metadata), JSON_UNESCAPED_UNICODE),
                 getClientIP(),
-                getUserAgent(),
+                LogScrubber::userAgent(getUserAgent()),
                 $requestMethod,
                 $requestURL,
                 json_encode($requestHeaders, JSON_UNESCAPED_UNICODE)
@@ -85,28 +87,9 @@ class ActivityLogger
             return true;
 
         } catch (Exception $e) {
-            error_log("Activity logging failed: " . $e->getMessage());
+            app_log("Activity logging failed: " . $e->getMessage());
             return false;
         }
-    }
-
-    /**
-     * 📋 Get Request Headers
-     *
-     * @return array Request headers
-     */
-    private static function getRequestHeaders(): array
-    {
-        $headers = [];
-
-        foreach ($_SERVER as $key => $value) {
-            if (strpos($key, 'HTTP_') === 0) {
-                $headerName = str_replace('_', '-', substr($key, 5));
-                $headers[$headerName] = $value;
-            }
-        }
-
-        return $headers;
     }
 }
 

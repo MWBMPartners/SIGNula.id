@@ -223,7 +223,7 @@ try {
     // 🚨 Never leak internal error details to the client.
     http_response_code(500);
     echo json_encode(['success' => false, 'message' => 'An unexpected error occurred. Please try again later.']);
-    error_log('[SIGNula] oauth-client-actions.php unhandled exception: ' . $e->getMessage());
+    app_log('[SIGNula] oauth-client-actions.php unhandled exception: ' . $e->getMessage());
 }
 
 // ============================================================================

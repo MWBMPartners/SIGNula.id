@@ -217,79 +217,24 @@ class ErrorLoggerTest extends DatabaseTestCase
     }
 
     /**
-     * Test that ErrorLogger::logError() redacts sensitive POST fields
-     *
-     * The getRequestData() helper inside ErrorLogger replaces values for
-     * known sensitive keys (password, token, secret, apikey, api_key)
-     * with the literal string '[REDACTED]' before the data is JSON-encoded
-     * and stored.  This test verifies that the raw password value does NOT
-     * appear in the stored requestData and that '[REDACTED]' is present in
-     * its place.
+     * Request field names are kept, their values are not (#186)
      *
      * @return void
      */
-    public function testLogErrorRedactsSensitiveFields(): void
+    public function testLogErrorKeepsFieldNamesButNotValues(): void
     {
-        // ----------------------------------------------------------------
-        // 🔐 Arrange – inject a sensitive POST field into the superglobal
-        // ----------------------------------------------------------------
         $_POST['password'] = 'secret123';
-        $_POST['username'] = 'johndoe';   // 📝 non-sensitive field – should NOT be redacted
+        $_POST['username'] = 'johndoe';
 
-        // ----------------------------------------------------------------
-        // 🚀 Act
-        // ----------------------------------------------------------------
-        \ErrorLogger::logError(
-            'SecurityEvent',
-            'Sensitive field redaction test',
-            __FILE__,
-            __LINE__
-        );
+        \ErrorLogger::logError('SecurityEvent', 'Sensitive field redaction test', __FILE__, __LINE__);
 
-        // ----------------------------------------------------------------
-        // ✅ Assert – decode the stored requestData JSON and inspect it
-        // ----------------------------------------------------------------
         $record = $this->getRecord('tblErrorLog', ['errorType' => 'SecurityEvent']);
-
-        $this->assertNotNull(
-            $record,
-            'A tblErrorLog record should exist for errorType "SecurityEvent"'
-        );
-
-        $this->assertNotNull(
-            $record['requestData'],
-            'The requestData column should not be NULL'
-        );
-
-        // 📦 Decode the stored JSON
+        $this->assertNotNull($record);
+        $this->assertStringNotContainsString('secret123', $record['requestData']);
+        $this->assertStringNotContainsString('johndoe', $record['requestData']);
         $requestData = json_decode($record['requestData'], true);
-
-        $this->assertEquals(
-            JSON_ERROR_NONE,
-            json_last_error(),
-            'The requestData column value should be valid JSON'
-        );
-
-        // 🔐 The raw password must NOT appear anywhere in the stored data
-        $this->assertStringNotContainsString(
-            'secret123',
-            $record['requestData'],
-            'The actual password value must not appear in the stored requestData'
-        );
-
-        // ✅ '[REDACTED]' placeholder should replace the sensitive value
-        $this->assertEquals(
-            '[REDACTED]',
-            $requestData['POST']['password'] ?? null,
-            'The password POST field should be replaced with "[REDACTED]" in the stored requestData'
-        );
-
-        // 📝 The non-sensitive field should be stored as-is
-        $this->assertEquals(
-            'johndoe',
-            $requestData['POST']['username'] ?? null,
-            'Non-sensitive POST fields should be stored unchanged in requestData'
-        );
+        $this->assertSame('[removed]', $requestData['POST']['password'] ?? null);
+        $this->assertSame('[removed]', $requestData['POST']['username'] ?? null);
     }
 
     /**

@@ -131,7 +131,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     KeyManager::generateKey(true);
                     $message = ['success', 'Signing key created.'];
                 } catch (\Throwable $ex) { // not $e: that is the page's escaping function
-                    error_log('Signing key could not be created: ' . $ex->getMessage());
+                    app_log('Signing key could not be created: ' . $ex->getMessage());
                     $message = ['danger', 'The signing key could not be created. See the server error log.'];
                 }
             }

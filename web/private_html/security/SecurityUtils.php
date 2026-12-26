@@ -102,7 +102,7 @@ class SecurityUtils
             return base64_encode($iv . $encrypted);
 
         } catch (Exception $e) {
-            error_log('Encryption error: ' . $e->getMessage());
+            app_log('Encryption error: ' . $e->getMessage());
             throw new RuntimeException('Failed to encrypt data');
         }
     }
@@ -161,7 +161,7 @@ class SecurityUtils
             return $decrypted;
 
         } catch (Exception $e) {
-            error_log('Decryption error: ' . $e->getMessage());
+            app_log('Decryption error: ' . $e->getMessage());
             throw new RuntimeException('Failed to decrypt data');
         }
     }
@@ -758,7 +758,7 @@ class SecurityUtils
             return true;
 
         } catch (Exception $e) {
-            error_log('Rate limit check error: ' . $e->getMessage());
+            app_log('Rate limit check error: ' . $e->getMessage());
             return true; // Allow on error to prevent blocking legitimate users
         }
     }
@@ -798,7 +798,7 @@ class SecurityUtils
             );
 
         } catch (Exception $e) {
-            error_log('Rate limit update error: ' . $e->getMessage());
+            app_log('Rate limit update error: ' . $e->getMessage());
         }
     }
 

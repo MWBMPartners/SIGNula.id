@@ -76,3 +76,7 @@ See `.claude/STANDING_RULES.md` rules 14 and 15 (consent on phone apps; local ac
 - Owner decision: all mail waiting at the fix is dropped. 069 cancels every waiting or half-sent row,
   only on the run that repairs the table.
 - Tests: `_tests/Integration/Email/EmailQueueSenderTest.php` runs the real sender against a mail stand-in.
+
+## Logging (#186)
+- Use `app_log()`, never `error_log()`. Never put names, e-mail addresses, tokens or codes in a log
+  message; use the user number. `utils/LogScrubber.php` cleans what reaches the logs.

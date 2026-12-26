@@ -285,7 +285,7 @@ try {
      * Log the full error details but return a safe, generic message to the client.
      * @see https://www.php.net/manual/en/language.exceptions.php — PHP Exceptions
      */
-    error_log('🔑 API Key Actions Error: ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
+    app_log('🔑 API Key Actions Error: ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
 
     // 📝 Log the error to the activity log for admin review
     if (class_exists('ActivityLogger')) {

@@ -54,11 +54,12 @@ class ErrorLogger
             $backtrace = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS);
             $traceString = self::formatBacktrace($backtrace);
 
-            // Get request information
-            $requestURL = getCurrentURL();
+            // Request information. LogScrubber decides what is kept (#186):
+            // field names rather than values, and a shortened IP address.
+            $requestURL = LogScrubber::url(getCurrentURL(), true);
             $requestMethod = $_SERVER['REQUEST_METHOD'] ?? null;
-            $requestHeaders = self::getRequestHeaders();
-            $requestData = self::getRequestData();
+            $requestHeaders = LogScrubber::headers($_SERVER, true);
+            $requestData = LogScrubber::requestData($_GET ?? [], $_POST ?? [], $_FILES ?? []);
 
             $query = "
                 INSERT INTO tblErrorLog (
@@ -74,25 +75,25 @@ class ErrorLogger
                 $userID,
                 $sessionID,
                 $errorType,
-                $errorMessage,
+                LogScrubber::text($errorMessage, true),
                 $errorFile,
                 $errorLine,
                 $traceString,
                 $severity,
-                json_encode($context, JSON_UNESCAPED_UNICODE),
+                json_encode(LogScrubber::data($context, true), JSON_UNESCAPED_UNICODE),
                 $requestURL,
                 $requestMethod,
                 json_encode($requestHeaders, JSON_UNESCAPED_UNICODE),
                 json_encode($requestData, JSON_UNESCAPED_UNICODE),
-                getClientIP(),
-                getUserAgent()
+                LogScrubber::ip(getClientIP()),
+                LogScrubber::userAgent(getUserAgent())
             ], 'iisssississssss');
 
             return true;
 
         } catch (Exception $e) {
             // Log to file as fallback
-            error_log("Error logging failed: " . $e->getMessage());
+            app_log("Error logging failed: " . $e->getMessage());
             return false;
         }
     }
@@ -157,56 +158,6 @@ class ErrorLogger
         }
 
         return implode("\n", $trace);
-    }
-
-    /**
-     * 📋 Get Request Headers
-     *
-     * @return array Request headers
-     */
-    private static function getRequestHeaders(): array
-    {
-        $headers = [];
-
-        foreach ($_SERVER as $key => $value) {
-            if (strpos($key, 'HTTP_') === 0) {
-                $headerName = str_replace('_', '-', substr($key, 5));
-                // Don't log sensitive headers
-                if (!in_array(strtolower($headerName), ['authorization', 'cookie'])) {
-                    $headers[$headerName] = $value;
-                }
-            }
-        }
-
-        return $headers;
-    }
-
-    /**
-     * 📦 Get Request Data
-     *
-     * @return array Request data (GET, POST, FILES)
-     */
-    private static function getRequestData(): array
-    {
-        $data = [
-            'GET' => $_GET ?? [],
-            'POST' => $_POST ?? [],
-            'FILES' => $_FILES ?? []
-        ];
-
-        // Remove sensitive fields
-        $sensitiveFields = ['password', 'token', 'secret', 'apikey', 'api_key'];
-
-        foreach ($sensitiveFields as $field) {
-            if (isset($data['POST'][$field])) {
-                $data['POST'][$field] = '[REDACTED]';
-            }
-            if (isset($data['GET'][$field])) {
-                $data['GET'][$field] = '[REDACTED]';
-            }
-        }
-
-        return $data;
     }
 }
 

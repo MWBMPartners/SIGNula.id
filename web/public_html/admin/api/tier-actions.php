@@ -204,7 +204,7 @@ try {
     http_response_code(500);
 
     // 🔍 Log the full exception for debugging
-    error_log('[SIGNula] tier-actions.php error: ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
+    app_log('[SIGNula] tier-actions.php error: ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
 
     // 🛡️ Return a generic error message to prevent information disclosure
     jsonResponse(false, 'An error occurred while processing your request. Please try again.', null, 500);

@@ -197,7 +197,7 @@ final class SqlScript
                 $stmt->close();
             }
         } catch (mysqli_sql_exception $e) {
-            error_log('SqlScript: could not record skipped objects: ' . $e->getMessage());
+            app_log('SqlScript: could not record skipped objects: ' . $e->getMessage());
         }
     }
 

@@ -344,7 +344,7 @@ try {
     if (class_exists('ErrorLogger')) {
         ErrorLogger::log($e);
     } else {
-        error_log('SIGNula Google Sheets callback error: ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
+        app_log('SIGNula Google Sheets callback error: ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
     }
 
     if (class_exists('ActivityLogger')) {

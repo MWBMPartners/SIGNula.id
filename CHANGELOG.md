@@ -9,6 +9,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Less personal data in the logs (#186)
+
+**Needs migration 071.**
+
+- Everything written to the error log, activity log and log files is cleaned
+  first (`utils/LogScrubber.php`; use `app_log()`, not `error_log()`).
+- Request field **names** are kept, not values (a short list such as `page` and
+  `action` excepted). Cookie, `Authorization`, API key and other headers keep
+  their name only. Web addresses lose their query values. E-mail addresses,
+  tokens, codes, dates and the values the database quotes in its own errors are
+  removed from messages and stack traces.
+- Before this, the activity log stored every header, cookies and
+  `Authorization` included, and the error log stored whole form posts apart
+  from five field names.
+- The error log and log files keep shortened IP addresses (last part removed).
+  The activity and security logs keep the full address, because sign-in alerts
+  and lock-outs compare it; so do the two emergency-recovery file lines.
+- A server with no `browscap` setting no longer logs a warning on every
+  request. Warnings silenced with `@` are no longer logged.
+- `cron/maintenance.php` now deletes error log rows older than
+  `logs.error.retention_days` (365; 0 keeps everything). It never deletes a row
+  written before migration 071 ran (`logs.error.retention_from`).
+- **Not changed:** rows and log files already written still hold what they held.
+  Nothing deletes activity log rows or rotates log files.
+- **Cannot be caught:** a person's name or a short password written into free
+  text. The web server's own access log is outside the application.
+
 ### Form token checks and one owner per partner (#188)
 
 - **Transfer ownership** and **Admin → Partners** (approve, suspend, change tier)

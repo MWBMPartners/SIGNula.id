@@ -1113,7 +1113,7 @@ class TokenService
                 );
             } catch (\Throwable $e) {
                 // 🔇 Never let alerting break the revoke path. Log only (no token).
-                error_log('TokenService::handleReuse alert failed: ' . $e->getMessage());
+                app_log('TokenService::handleReuse alert failed: ' . $e->getMessage());
             }
         }
 
@@ -1132,7 +1132,7 @@ class TokenService
                     ]
                 );
             } catch (\Throwable $e) {
-                error_log('TokenService::handleReuse activity log failed: ' . $e->getMessage());
+                app_log('TokenService::handleReuse activity log failed: ' . $e->getMessage());
             }
         }
     }
@@ -1192,7 +1192,7 @@ class TokenService
                     self::clientIp()
                 );
             } catch (\Throwable $e) {
-                error_log('TokenService::handleClientBindingMismatch alert failed: ' . $e->getMessage());
+                app_log('TokenService::handleClientBindingMismatch alert failed: ' . $e->getMessage());
             }
         }
 
@@ -1212,7 +1212,7 @@ class TokenService
                     ]
                 );
             } catch (\Throwable $e) {
-                error_log('TokenService::handleClientBindingMismatch activity log failed: ' . $e->getMessage());
+                app_log('TokenService::handleClientBindingMismatch activity log failed: ' . $e->getMessage());
             }
         }
     }

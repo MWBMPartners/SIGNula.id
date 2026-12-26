@@ -104,10 +104,10 @@ try {
         try {
             ErrorLogger::log($e);
         } catch (Throwable $ignored) {
-            error_log('OIDC discovery endpoint error: ' . $e->getMessage());
+            app_log('OIDC discovery endpoint error: ' . $e->getMessage());
         }
     } else {
-        error_log('OIDC discovery endpoint error: ' . $e->getMessage());
+        app_log('OIDC discovery endpoint error: ' . $e->getMessage());
     }
 
     http_response_code(500);

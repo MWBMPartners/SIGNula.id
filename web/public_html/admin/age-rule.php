@@ -53,7 +53,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $message = ['success', 'The age rule is now off.'];
         }
     } catch (\Throwable $ex) {
-        error_log('[SIGNula] /admin/age-rule: ' . $ex->getMessage());
+        app_log('[SIGNula] /admin/age-rule: ' . $ex->getMessage());
         $message = ['danger', 'That did not work. Nothing was changed. See the error log.'];
     }
 }

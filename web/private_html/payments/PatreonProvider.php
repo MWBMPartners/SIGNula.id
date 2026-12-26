@@ -74,7 +74,7 @@ if (file_exists($paymentManagerPath)) {
     require_once $paymentManagerPath;
 } else {
     // ⚠️ PaymentManager is a critical dependency - log error if missing
-    error_log('[SIGNula] PatreonProvider: PaymentManager.php not found at: ' . $paymentManagerPath);
+    app_log('[SIGNula] PatreonProvider: PaymentManager.php not found at: ' . $paymentManagerPath);
 }
 
 /**
@@ -662,7 +662,7 @@ class PatreonProvider
                 'patreon_webhook_received',
                 'payment',
                 'info',
-                'Patreon webhook event received: ' . $eventType . ' for member ' . $fullName,
+                'Patreon webhook event received: ' . $eventType . ' for member ' . $memberId,
                 [
                     'eventType'    => $eventType,
                     'memberId'     => $memberId,
@@ -693,7 +693,7 @@ class PatreonProvider
                             'patreon_pledge_invalid',
                             'payment',
                             'warning',
-                            'Patreon pledge:create with zero/negative amount for member: ' . $fullName,
+                            'Patreon pledge:create with zero/negative amount for member: ' . $memberId,
                             ['memberId' => $memberId, 'pledgeAmountCents' => $pledgeAmountCents]
                         );
 
@@ -784,7 +784,7 @@ class PatreonProvider
                         'patreon_pledge_updated',
                         'payment',
                         'info',
-                        'Patreon pledge updated for member ' . $fullName
+                        'Patreon pledge updated for member ' . $memberId
                             . ': $' . number_format($pledgeAmount, 2),
                         [
                             'memberId'     => $memberId,
@@ -824,7 +824,7 @@ class PatreonProvider
                         'patreon_pledge_deleted',
                         'payment',
                         'warning',
-                        'Patreon pledge cancelled by member ' . $fullName,
+                        'Patreon pledge cancelled by member ' . $memberId,
                         [
                             'memberId'     => $memberId,
                             'patronEmail'  => $patronEmail,
@@ -858,7 +858,7 @@ class PatreonProvider
                             'patreon_member_created',
                             'payment',
                             'info',
-                            'New Patreon member joined campaign: ' . $fullName . ' (' . $patronEmail . ')',
+                            'New Patreon member joined campaign: ' . $memberId,
                             [
                                 'memberId'     => $memberId,
                                 'patronEmail'  => $patronEmail,
@@ -885,7 +885,7 @@ class PatreonProvider
                             'patreon_member_updated',
                             'payment',
                             'info',
-                            'Patreon member updated: ' . $fullName,
+                            'Patreon member updated: ' . $memberId,
                             [
                                 'memberId'     => $memberId,
                                 'patronEmail'  => $patronEmail,
@@ -910,7 +910,7 @@ class PatreonProvider
                         'patreon_member_deleted',
                         'payment',
                         'info',
-                        'Patreon member removed from campaign: ' . $fullName . ' (' . $patronEmail . ')',
+                        'Patreon member removed from campaign: ' . $memberId,
                         [
                             'memberId'     => $memberId,
                             'patronEmail'  => $patronEmail,

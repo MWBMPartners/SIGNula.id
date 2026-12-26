@@ -92,6 +92,8 @@ if (file_exists($autoloadPath)) {
     require_once $autoloadPath;
 }
 
+require_once PROJECT_ROOT . '/web/private_html/utils/LogScrubber.php';
+
 // ============================================================================
 // ⚙️ TEST SETTINGS (Global Stub Storage)
 // ============================================================================

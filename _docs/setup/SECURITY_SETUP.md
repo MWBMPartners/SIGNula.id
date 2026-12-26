@@ -1873,7 +1873,7 @@ parent's link (`/parent-approval?token=...`), so keep those logs private and sho
 
 | Run | How often | Without it |
 |---|---|---|
-| `php web/public_html/cron/maintenance.php` | hourly | withdrawn accounts are not closed, approvals never end, parents' records and sent e-mails (address and working link) are kept |
+| `php web/public_html/cron/maintenance.php` | hourly | withdrawn accounts are not closed, approvals never end, parents' records and sent e-mails (address and working link) are kept, and the error log is never cleared out |
 | `/cron/compliance.php?token=…` (needs `compliance.cron.secret_token`) | at least daily | **no account is ever deleted**, although people are told a date; it also does the work in the row above |
 | `php web/_scripts/process_email_queue.php` | every few minutes | no parent ever gets a link or code |
 

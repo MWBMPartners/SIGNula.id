@@ -182,7 +182,7 @@ class EmailTemplateManager
             return $templateID;
 
         } catch (Exception $e) {
-            error_log("Failed to create email template: " . $e->getMessage());
+            app_log("Failed to create email template: " . $e->getMessage());
             ErrorLogger::logError('Exception', $e->getMessage(), $e->getFile(), $e->getLine());
             return null;
         }
@@ -268,7 +268,7 @@ class EmailTemplateManager
             return (bool)$success;
 
         } catch (Exception $e) {
-            error_log("Failed to update email template: " . $e->getMessage());
+            app_log("Failed to update email template: " . $e->getMessage());
             ErrorLogger::logError('Exception', $e->getMessage(), $e->getFile(), $e->getLine());
             return false;
         }
@@ -307,7 +307,7 @@ class EmailTemplateManager
             return (bool)$success;
 
         } catch (Exception $e) {
-            error_log("Failed to delete email template: " . $e->getMessage());
+            app_log("Failed to delete email template: " . $e->getMessage());
             return false;
         }
     }
@@ -352,7 +352,7 @@ class EmailTemplateManager
             return $rendered;
 
         } catch (Exception $e) {
-            error_log("Failed to render template: " . $e->getMessage());
+            app_log("Failed to render template: " . $e->getMessage());
             return null;
         }
     }
@@ -400,7 +400,7 @@ class EmailTemplateManager
             return $preview;
 
         } catch (Exception $e) {
-            error_log("Failed to preview template: " . $e->getMessage());
+            app_log("Failed to preview template: " . $e->getMessage());
             return null;
         }
     }

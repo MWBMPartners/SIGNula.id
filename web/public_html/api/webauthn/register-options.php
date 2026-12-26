@@ -63,7 +63,7 @@ try {
     ]);
 
 } catch (Exception $e) {
-    error_log("WebAuthn registration options error: " . $e->getMessage());
+    app_log("WebAuthn registration options error: " . $e->getMessage());
     http_response_code(500);
     // 🛡️ CAP-API Bucket B (#1): canonical `message`/`errors`/`meta` keys
     // ADDED alongside the pre-existing `error` string.

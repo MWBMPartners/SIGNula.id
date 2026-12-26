@@ -307,7 +307,7 @@ class SessionGuard
                 'iis'
             ) !== null;
         } catch (\Throwable $e) {
-            error_log('SessionGuard: could not check "remember me": ' . $e->getMessage());
+            app_log('SessionGuard: could not check "remember me": ' . $e->getMessage());
             return false;
         }
     }
@@ -333,7 +333,7 @@ class SessionGuard
             );
             LogoutService::sessionsEnded($userID, [$sessionID], 'session_ended');
         } catch (\Throwable $e) {
-            error_log('SessionGuard: could not end the sign-in: ' . $e->getMessage());
+            app_log('SessionGuard: could not end the sign-in: ' . $e->getMessage());
         }
     }
 
@@ -491,7 +491,7 @@ class SessionGuard
                 $sensitive = 1;
             }
         } catch (\Throwable $e) {
-            error_log('SessionGuard: storing fingerprinting salt unencrypted: ' . $e->getMessage());
+            app_log('SessionGuard: storing fingerprinting salt unencrypted: ' . $e->getMessage());
         }
 
         try {
@@ -509,7 +509,7 @@ class SessionGuard
             );
         } catch (\Throwable $e) {
             // 📝 Log the failure but continue — the in-memory salt still works
-            error_log('SessionGuard: Failed to persist fingerprinting salt: ' . $e->getMessage());
+            app_log('SessionGuard: Failed to persist fingerprinting salt: ' . $e->getMessage());
         }
     }
 }

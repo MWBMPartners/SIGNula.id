@@ -83,7 +83,7 @@ class PostmarkEmailProvider extends EmailProvider
                                  !empty($this->config['send_from_email']);
 
         } catch (Exception $e) {
-            error_log("Postmark email configuration error: " . $e->getMessage());
+            app_log("Postmark email configuration error: " . $e->getMessage());
             $this->isConfigured = false;
         }
     }
@@ -147,7 +147,7 @@ class PostmarkEmailProvider extends EmailProvider
             $error = $e->getMessage();
             $this->logEmailActivity($emailData, false, null, $error);
 
-            error_log("Postmark send email error: " . $error);
+            app_log("Postmark send email error: " . $error);
 
             return [
                 'success' => false,

@@ -530,7 +530,7 @@ class SamlKeyManager
                 @mkdir($dir, 0700, true);
             }
             if (!is_dir($dir) || !is_writable($dir)) {
-                error_log('SamlKeyManager: key dir not writable, skipping file mirror: ' . $dir);
+                app_log('SamlKeyManager: key dir not writable, skipping file mirror: ' . $dir);
                 return;
             }
 
@@ -545,7 +545,7 @@ class SamlKeyManager
             }
         } catch (\Throwable $e) {
             // 🔒 Never log key material — only the failure reason.
-            error_log('SamlKeyManager: writeKeyFiles failed for kid=' . $kid . ': ' . $e->getMessage());
+            app_log('SamlKeyManager: writeKeyFiles failed for kid=' . $kid . ': ' . $e->getMessage());
         }
     }
 
@@ -680,7 +680,7 @@ class SamlKeyManager
         try {
             return SecurityUtils::decrypt($stored);
         } catch (\Throwable $e) {
-            error_log('SamlKeyManager: private key decrypt failed: ' . $e->getMessage());
+            app_log('SamlKeyManager: private key decrypt failed: ' . $e->getMessage());
             return null;
         }
     }

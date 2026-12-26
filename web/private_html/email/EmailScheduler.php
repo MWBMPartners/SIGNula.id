@@ -90,7 +90,7 @@ class EmailScheduler
             );
 
         } catch (Exception $e) {
-            error_log("Failed to schedule email: " . $e->getMessage());
+            app_log("Failed to schedule email: " . $e->getMessage());
             return null;
         }
     }
@@ -155,7 +155,7 @@ class EmailScheduler
             return $optimalTime;
 
         } catch (Exception $e) {
-            error_log("Failed to calculate optimal send time: " . $e->getMessage());
+            app_log("Failed to calculate optimal send time: " . $e->getMessage());
 
             // 🔙 Fallback: tomorrow at 10 AM
             $fallback = new DateTime('+1 day 10:00:00');
@@ -267,7 +267,7 @@ class EmailScheduler
             try {
                 $utcTime->setTimezone(new DateTimeZone($fromTimezone));
             } catch (Exception $e) {
-                error_log("Invalid timezone: {$fromTimezone}");
+                app_log("Invalid timezone: {$fromTimezone}");
             }
         }
 
@@ -292,7 +292,7 @@ class EmailScheduler
         try {
             $localTime->setTimezone(new DateTimeZone($toTimezone));
         } catch (Exception $e) {
-            error_log("Invalid timezone: {$toTimezone}");
+            app_log("Invalid timezone: {$toTimezone}");
         }
 
         return $localTime;
@@ -325,7 +325,7 @@ class EmailScheduler
                 return $data['timezone'] ?? null;
             }
         } catch (Exception $e) {
-            error_log("Failed to detect timezone from IP: " . $e->getMessage());
+            app_log("Failed to detect timezone from IP: " . $e->getMessage());
         }
         */
 
@@ -511,7 +511,7 @@ class EmailScheduler
                 }
 
             } catch (Exception $e) {
-                error_log("Failed to schedule for {$email}: " . $e->getMessage());
+                app_log("Failed to schedule for {$email}: " . $e->getMessage());
             }
         }
 
@@ -558,7 +558,7 @@ class EmailScheduler
             ], 'sssiiisssssi');
 
         } catch (Exception $e) {
-            error_log("Failed to create recurring schedule: " . $e->getMessage());
+            app_log("Failed to create recurring schedule: " . $e->getMessage());
             return null;
         }
     }
@@ -621,7 +621,7 @@ class EmailScheduler
                 }
 
             } catch (Exception $e) {
-                error_log("Failed to process recurring schedule #{$schedule['scheduleID']}: " . $e->getMessage());
+                app_log("Failed to process recurring schedule #{$schedule['scheduleID']}: " . $e->getMessage());
                 $errors++;
             }
         }

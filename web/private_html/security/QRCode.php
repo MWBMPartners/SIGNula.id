@@ -223,7 +223,7 @@ HTML;
                 return 'data:image/png;base64,' . $base64;
 
             } catch (Exception $e) {
-                error_log('QR Code server-side generation error: ' . $e->getMessage());
+                app_log('QR Code server-side generation error: ' . $e->getMessage());
                 return false;
             }
         }

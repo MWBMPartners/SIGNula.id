@@ -21,6 +21,19 @@ passwords · minimum age 13 · different user ID per app.
 ## ⏱️ Jobs in flight
 None.
 
+## Just landed on `claude/alpha-wip`: less personal data in the logs (#186)
+Not checked by a second reviewer. **Deploying needs migration 071** and `cron/maintenance.php`.
+- One cleaner, `utils/LogScrubber.php`. New logging: `app_log()` not `error_log()`, user numbers not
+  names. Error log and files shorten IP addresses; activity/security logs keep them.
+- **Owner to decide: rows and files written before this** still hold e-mail addresses, form values,
+  cookies and `Authorization` headers. Recommended: after deploying, delete `tblErrorLog`, set
+  `requestHeaders`, `requestURL` to NULL in `tblActivityLog` (keeps the audit trail; `description` and
+  `metadata` may still hold addresses), and delete the files in `_private/logs/`. Nothing was run.
+- **Found, not fixed:** the privacy page promises activity logs of 30 days / 90 days / 1 year by tier,
+  and security logs "up to 7 years": nothing deletes either (the retention job only anonymises, and is
+  off). Log files are never rotated. `EmailProvider::logEmailActivity` writes columns that do not exist.
+- Test: `_tests/e2e/log_privacy_e2e.py` (on the old code 14 of its 20 checks fail).
+
 ## Just landed on `claude/alpha-wip`: form token checks and the one-owner rule (#188)
 Not checked by a second reviewer.
 

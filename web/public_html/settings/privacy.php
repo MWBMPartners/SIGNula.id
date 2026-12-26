@@ -243,7 +243,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $messageType = 'success';
 
         } catch (Exception $e) {
-            error_log("Privacy settings update error: " . $e->getMessage());
+            app_log("Privacy settings update error: " . $e->getMessage());
             $message = $e->getMessage();
             $messageType = 'danger';
         }
@@ -302,7 +302,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
         } catch (Exception $e) {
-            error_log("Revoke access error: " . $e->getMessage());
+            app_log("Revoke access error: " . $e->getMessage());
             $message = htmlspecialchars($e->getMessage());
             $messageType = 'danger';
         }

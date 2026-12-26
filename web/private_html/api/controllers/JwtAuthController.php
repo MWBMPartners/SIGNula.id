@@ -642,7 +642,7 @@ class JwtAuthController extends BaseController
             ActivityLogger::log($userID, $type, $category, $severity, $description, $metadata);
         } catch (Throwable $e) {
             // Swallow — logging must never break auth.
-            error_log('JwtAuthController: activity log failed: ' . $e->getMessage());
+            app_log('JwtAuthController: activity log failed: ' . $e->getMessage());
         }
     }
 
@@ -662,7 +662,7 @@ class JwtAuthController extends BaseController
                 // fall through to error_log
             }
         }
-        error_log('JwtAuthController error: ' . $e->getMessage());
+        app_log('JwtAuthController error: ' . $e->getMessage());
     }
 }
 

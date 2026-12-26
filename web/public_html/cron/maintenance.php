@@ -75,6 +75,16 @@ $jobs = [
          WHERE circuitState = 'open' AND lastFailureAt < DATE_SUB(NOW(), INTERVAL 5 MINUTE)",
     'cleanup_jwt_tokens' =>
         "DELETE FROM tblRevokedTokens WHERE expiresAt < NOW()",
+    // Error log (#186): rows older than logs.error.retention_days, but none
+    // written before logs.error.retention_from (older rows are the owner's
+    // decision). Either setting missing, or days below 1: nothing is deleted.
+    'cleanup_error_log' =>
+        "DELETE e FROM tblErrorLog e
+           JOIN tblSettings d ON d.settingKey = 'logs.error.retention_days'
+           JOIN tblSettings f ON f.settingKey = 'logs.error.retention_from'
+          WHERE CAST(d.settingValue AS SIGNED) >= 1 AND f.settingValue <> ''
+            AND e.createdAt >= f.settingValue
+            AND e.createdAt < DATE_SUB(NOW(), INTERVAL CAST(d.settingValue AS SIGNED) DAY)",
 ];
 
 $failed = 0;
@@ -84,7 +94,7 @@ foreach ($jobs as $name => $sql) {
     } catch (\Throwable $e) {
         // One job failing (say, a table not added yet) must not stop the rest
         $failed++;
-        fwrite(STDERR, $name . ': ' . $e->getMessage() . PHP_EOL);
+        fwrite(STDERR, $name . ': ' . LogScrubber::text($e->getMessage(), true) . PHP_EOL);
     }
 }
 

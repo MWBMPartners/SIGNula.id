@@ -465,7 +465,7 @@ class OAuthTokenService
                     ['clientID' => $clientID, 'scope' => $scopeStr, 'familyID' => $pair['family_id']]
                 );
             } catch (\Throwable $e) {
-                error_log('OAuthTokenService: activity log failed: ' . $e->getMessage());
+                app_log('OAuthTokenService: activity log failed: ' . $e->getMessage());
             }
         }
 
@@ -546,7 +546,7 @@ class OAuthTokenService
                     ['clientID' => $clientID, 'scope' => $pair['scope'], 'familyID' => $pair['family_id']]
                 );
             } catch (\Throwable $e) {
-                error_log('OAuthTokenService: activity log failed: ' . $e->getMessage());
+                app_log('OAuthTokenService: activity log failed: ' . $e->getMessage());
             }
         }
 
@@ -645,7 +645,7 @@ class OAuthTokenService
                     function_exists('getClientIP') ? getClientIP() : null
                 );
             } catch (\Throwable $e) {
-                error_log('OAuthTokenService::handlePossibleReplay alert failed: ' . $e->getMessage());
+                app_log('OAuthTokenService::handlePossibleReplay alert failed: ' . $e->getMessage());
             }
         }
 
@@ -660,7 +660,7 @@ class OAuthTokenService
                     ['family_id' => $familyID, 'codeID' => (int) $row['codeID']]
                 );
             } catch (\Throwable $e) {
-                error_log('OAuthTokenService::handlePossibleReplay activity log failed: ' . $e->getMessage());
+                app_log('OAuthTokenService::handlePossibleReplay activity log failed: ' . $e->getMessage());
             }
         }
     }

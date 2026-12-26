@@ -88,7 +88,7 @@ class APIKeyManager {
         ");
 
         if (!$stmt) {
-            error_log("APIKeyManager: Failed to prepare statement: " . $this->db->error);
+            app_log("APIKeyManager: Failed to prepare statement: " . $this->db->error);
             return false;
         }
 
@@ -106,7 +106,7 @@ class APIKeyManager {
         );
 
         if (!$stmt->execute()) {
-            error_log("APIKeyManager: Failed to insert key: " . $stmt->error);
+            app_log("APIKeyManager: Failed to insert key: " . $stmt->error);
             $stmt->close();
             return false;
         }
@@ -150,7 +150,7 @@ class APIKeyManager {
         ");
 
         if (!$stmt) {
-            error_log("APIKeyManager: Failed to prepare validation statement: " . $this->db->error);
+            app_log("APIKeyManager: Failed to prepare validation statement: " . $this->db->error);
             return false;
         }
 
@@ -215,7 +215,7 @@ class APIKeyManager {
         ");
 
         if (!$stmt) {
-            error_log("APIKeyManager: Failed to prepare revoke statement: " . $this->db->error);
+            app_log("APIKeyManager: Failed to prepare revoke statement: " . $this->db->error);
             return false;
         }
 
@@ -470,7 +470,7 @@ class APIKeyManager {
         ");
 
         if (!$stmt) {
-            error_log("APIKeyManager: Failed to prepare usage log statement: " . $this->db->error);
+            app_log("APIKeyManager: Failed to prepare usage log statement: " . $this->db->error);
             return false;
         }
 
@@ -747,7 +747,7 @@ class APIKeyManager {
         ");
 
         if (!$stmt) {
-            error_log("APIKeyManager: Failed to prepare audit statement: " . $this->db->error);
+            app_log("APIKeyManager: Failed to prepare audit statement: " . $this->db->error);
             return false;
         }
 

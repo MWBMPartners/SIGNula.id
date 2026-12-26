@@ -108,7 +108,7 @@ if (file_exists($paymentManagerPath)) {
     require_once $paymentManagerPath;
 } else {
     // ⚠️ PaymentManager is essential for recording payments and managing subscriptions
-    error_log('[SIGNula] PartnerPaymentService: PaymentManager.php not found at ' . $paymentManagerPath);
+    app_log('[SIGNula] PartnerPaymentService: PaymentManager.php not found at ' . $paymentManagerPath);
     throw new RuntimeException('PaymentManager.php is required but was not found');
 }
 
@@ -119,7 +119,7 @@ if (file_exists($stripeProviderPath)) {
     require_once $stripeProviderPath;
 } else {
     // ⚠️ StripeProvider is optional — only needed if Stripe is used
-    error_log('[SIGNula] PartnerPaymentService: StripeProvider.php not found at ' . $stripeProviderPath);
+    app_log('[SIGNula] PartnerPaymentService: StripeProvider.php not found at ' . $stripeProviderPath);
 }
 
 $paypalProviderPath = __DIR__ . DIRECTORY_SEPARATOR . 'PayPalProvider.php';
@@ -127,7 +127,7 @@ if (file_exists($paypalProviderPath)) {
     require_once $paypalProviderPath;
 } else {
     // ⚠️ PayPalProvider is optional — only needed if PayPal is used
-    error_log('[SIGNula] PartnerPaymentService: PayPalProvider.php not found at ' . $paypalProviderPath);
+    app_log('[SIGNula] PartnerPaymentService: PayPalProvider.php not found at ' . $paypalProviderPath);
 }
 
 $coinbaseProviderPath = __DIR__ . DIRECTORY_SEPARATOR . 'CoinbaseProvider.php';
@@ -135,7 +135,7 @@ if (file_exists($coinbaseProviderPath)) {
     require_once $coinbaseProviderPath;
 } else {
     // ⚠️ CoinbaseProvider is optional — only needed if crypto payments are used
-    error_log('[SIGNula] PartnerPaymentService: CoinbaseProvider.php not found at ' . $coinbaseProviderPath);
+    app_log('[SIGNula] PartnerPaymentService: CoinbaseProvider.php not found at ' . $coinbaseProviderPath);
 }
 
 

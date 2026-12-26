@@ -82,7 +82,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
         } catch (Exception $e) {
-            error_log("MFA disable error: " . $e->getMessage());
+            app_log("MFA disable error: " . $e->getMessage());
             $message = $e->getMessage();
             $messageType = 'danger';
         }
@@ -119,7 +119,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $_SESSION['new_backup_codes'] = $backupCodes;
 
         } catch (Exception $e) {
-            error_log("Backup code regeneration error: " . $e->getMessage());
+            app_log("Backup code regeneration error: " . $e->getMessage());
             $message = $e->getMessage();
             $messageType = 'danger';
         }

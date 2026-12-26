@@ -116,7 +116,10 @@ $lastUpdated = '2026-12-25';
                         <ul>
                             <li><strong>Device Information:</strong> IP address (IPv4/IPv6), browser type, operating system, device identifiers</li>
                             <li><strong>Usage Data:</strong> Login times, authentication methods used, API requests, feature usage</li>
-                            <li><strong>Log Data:</strong> Activity logs, error logs, security event logs</li>
+                            <li><strong>Log Data:</strong> Activity logs, error logs, security event logs.
+                                Error logs record the technical details of a fault and the names of the form fields sent,
+                                not what you typed into them, and they shorten your IP address. Activity and security logs
+                                keep your IP address and browser type.</li>
                             <li><strong>Location Data:</strong> Approximate geographic location based on IP address</li>
                             <li><strong>Cookies:</strong> See our <a href="/legal/cookies">Cookie Policy</a> for details</li>
                         </ul>
@@ -359,6 +362,10 @@ $lastUpdated = '2026-12-25';
                                 <tr>
                                     <td>Activity Logs</td>
                                     <td>Free: 30 days | Basic: 90 days | Premium: 1 year | Enterprise: Custom</td>
+                                </tr>
+                                <tr>
+                                    <td>Error Logs</td>
+                                    <td>1 year</td>
                                 </tr>
                                 <tr>
                                     <td>Security Logs</td>

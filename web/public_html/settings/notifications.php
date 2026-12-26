@@ -147,7 +147,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $messageType = 'success';
 
         } catch (Exception $e) {
-            error_log("Notification preferences update error: " . $e->getMessage());
+            app_log("Notification preferences update error: " . $e->getMessage());
             $message = 'An error occurred while updating your preferences.';
             $messageType = 'danger';
         }

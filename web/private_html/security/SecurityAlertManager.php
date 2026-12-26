@@ -219,7 +219,7 @@ class SecurityAlertManager
 
         } catch (\Exception $e) {
             // ⚠️ Log failure but do not let alerting errors break the application
-            error_log('SecurityAlertManager::create() failed: ' . $e->getMessage());
+            app_log('SecurityAlertManager::create() failed: ' . $e->getMessage());
             return false;
         }
     }
@@ -358,7 +358,7 @@ class SecurityAlertManager
 
         } catch (\Exception $e) {
             // ⚠️ Impossible travel check should never break the login flow
-            error_log('SecurityAlertManager::checkImpossibleTravel() failed: ' . $e->getMessage());
+            app_log('SecurityAlertManager::checkImpossibleTravel() failed: ' . $e->getMessage());
         }
     }
 
@@ -422,7 +422,7 @@ class SecurityAlertManager
 
         } catch (\Exception $e) {
             // ⚠️ Password spray detection should never break the login flow
-            error_log('SecurityAlertManager::checkPasswordSpray() failed: ' . $e->getMessage());
+            app_log('SecurityAlertManager::checkPasswordSpray() failed: ' . $e->getMessage());
         }
     }
 
@@ -471,7 +471,7 @@ class SecurityAlertManager
             return $results ?: [];
 
         } catch (\Exception $e) {
-            error_log('SecurityAlertManager::getRecentAlerts() failed: ' . $e->getMessage());
+            app_log('SecurityAlertManager::getRecentAlerts() failed: ' . $e->getMessage());
             return [];
         }
     }
@@ -523,7 +523,7 @@ class SecurityAlertManager
             return true;
 
         } catch (\Throwable $e) {
-            error_log('SecurityAlertManager::acknowledge() failed: ' . $e->getMessage());
+            app_log('SecurityAlertManager::acknowledge() failed: ' . $e->getMessage());
             return false;
         }
     }
@@ -576,7 +576,7 @@ class SecurityAlertManager
             return true;
 
         } catch (\Throwable $e) {
-            error_log('SecurityAlertManager::resolve() failed: ' . $e->getMessage());
+            app_log('SecurityAlertManager::resolve() failed: ' . $e->getMessage());
             return false;
         }
     }
@@ -685,7 +685,7 @@ class SecurityAlertManager
 
         } catch (\Exception $e) {
             // ⚠️ Notification failure must never break the application
-            error_log('SecurityAlertManager::notify() failed: ' . $e->getMessage());
+            app_log('SecurityAlertManager::notify() failed: ' . $e->getMessage());
         }
     }
 
@@ -767,7 +767,7 @@ class SecurityAlertManager
 
         } catch (\Exception $e) {
             // ⚠️ Geo lookup failure should not propagate
-            error_log('SecurityAlertManager::getGeoLocation() failed: ' . $e->getMessage());
+            app_log('SecurityAlertManager::getGeoLocation() failed: ' . $e->getMessage());
             self::recordCircuitBreakerFailure($e->getMessage());
             return null;
         }
@@ -797,7 +797,7 @@ class SecurityAlertManager
                 'ss'
             );
         } catch (\Exception $e) {
-            error_log('SecurityAlertManager: circuit breaker update failed: ' . $e->getMessage());
+            app_log('SecurityAlertManager: circuit breaker update failed: ' . $e->getMessage());
         }
     }
 
@@ -823,7 +823,7 @@ class SecurityAlertManager
                 ''
             );
         } catch (\Exception $e) {
-            error_log('SecurityAlertManager: circuit breaker reset failed: ' . $e->getMessage());
+            app_log('SecurityAlertManager: circuit breaker reset failed: ' . $e->getMessage());
         }
     }
 

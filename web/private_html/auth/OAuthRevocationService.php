@@ -129,7 +129,7 @@ class OAuthRevocationService
             } catch (\Throwable $e) {
                 // 🔇 Never let a best-effort revocation failure change the
                 //    (always-200) response shape or leak detail to the caller.
-                error_log('OAuthRevocationService::handleRevokeRequest — ' . $e->getMessage());
+                app_log('OAuthRevocationService::handleRevokeRequest — ' . $e->getMessage());
             }
         }
 
@@ -185,7 +185,7 @@ class OAuthRevocationService
                     ['clientID' => $clientID]
                 );
             } catch (\Throwable $e) {
-                error_log('OAuthRevocationService: activity log failed: ' . $e->getMessage());
+                app_log('OAuthRevocationService: activity log failed: ' . $e->getMessage());
             }
         }
     }
@@ -282,7 +282,7 @@ class OAuthRevocationService
                     ['jti' => $jti]
                 );
             } catch (\Throwable $e) {
-                error_log('OAuthRevocationService: activity log failed: ' . $e->getMessage());
+                app_log('OAuthRevocationService: activity log failed: ' . $e->getMessage());
             }
         }
     }

@@ -72,7 +72,7 @@ if (file_exists($paymentManagerPath)) {
     require_once $paymentManagerPath;
 } else {
     // ⚠️ PaymentManager is a critical dependency - log error if missing
-    error_log('[SIGNula] KofiProvider: PaymentManager.php not found at: ' . $paymentManagerPath);
+    app_log('[SIGNula] KofiProvider: PaymentManager.php not found at: ' . $paymentManagerPath);
 }
 
 /**

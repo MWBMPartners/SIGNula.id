@@ -117,7 +117,7 @@ class MicrosoftGraphEmailProvider extends EmailProvider
                                  !empty($this->config['send_from_email']);
 
         } catch (Exception $e) {
-            error_log("Microsoft Graph email configuration error: " . $e->getMessage());
+            app_log("Microsoft Graph email configuration error: " . $e->getMessage());
             $this->isConfigured = false;
         }
     }
@@ -184,7 +184,7 @@ class MicrosoftGraphEmailProvider extends EmailProvider
             return $this->accessToken;
 
         } catch (Exception $e) {
-            error_log("Microsoft Graph authentication error: " . $e->getMessage());
+            app_log("Microsoft Graph authentication error: " . $e->getMessage());
             throw new RuntimeException("Failed to authenticate with Microsoft Graph API");
         }
     }
@@ -347,7 +347,7 @@ class MicrosoftGraphEmailProvider extends EmailProvider
             $error = $e->getMessage();
             $this->logEmailActivity($emailData, false, null, $error);
 
-            error_log("Microsoft Graph send email error: " . $error);
+            app_log("Microsoft Graph send email error: " . $error);
 
             return [
                 'success' => false,

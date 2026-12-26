@@ -81,7 +81,7 @@ class SendGridEmailProvider extends EmailProvider
                                  !empty($this->config['send_from_email']);
 
         } catch (Exception $e) {
-            error_log("SendGrid email configuration error: " . $e->getMessage());
+            app_log("SendGrid email configuration error: " . $e->getMessage());
             $this->isConfigured = false;
         }
     }
@@ -141,7 +141,7 @@ class SendGridEmailProvider extends EmailProvider
             $error = $e->getMessage();
             $this->logEmailActivity($emailData, false, null, $error);
 
-            error_log("SendGrid send email error: " . $error);
+            app_log("SendGrid send email error: " . $error);
 
             return [
                 'success' => false,

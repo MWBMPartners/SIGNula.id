@@ -166,7 +166,7 @@ class PayPalOAuth extends OAuth
             return $response;
 
         } catch (Exception $e) {
-            error_log('PayPal exchangeCodeForToken error: ' . $e->getMessage());
+            app_log('PayPal exchangeCodeForToken error: ' . $e->getMessage());
             throw new RuntimeException('Failed to exchange PayPal authorization code for token');
         }
     }
@@ -200,7 +200,7 @@ class PayPalOAuth extends OAuth
             return $this->normalizeUserData($rawData);
 
         } catch (Exception $e) {
-            error_log('PayPal getUserInfo error: ' . $e->getMessage());
+            app_log('PayPal getUserInfo error: ' . $e->getMessage());
             throw new RuntimeException('Failed to retrieve PayPal user information');
         }
     }
@@ -268,7 +268,7 @@ class PayPalOAuth extends OAuth
     {
         // ⚠️ PayPal does not provide a standard token revocation endpoint for LIPP
         // Users must manually revoke access at: https://www.paypal.com/myaccount/privacy/permissions
-        error_log('PayPal OAuth: Programmatic token revocation is not supported. User must revoke via PayPal account settings.');
+        app_log('PayPal OAuth: Programmatic token revocation is not supported. User must revoke via PayPal account settings.');
         return false;
     }
 }

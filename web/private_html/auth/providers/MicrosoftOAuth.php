@@ -128,14 +128,14 @@ class MicrosoftOAuth extends OAuth
                 }
             } catch (Exception $e) {
                 // Photo might not exist, that's okay
-                error_log('Microsoft photo fetch failed (this is normal): ' . $e->getMessage());
+                app_log('Microsoft photo fetch failed (this is normal): ' . $e->getMessage());
             }
 
             // 🔄 Normalize data
             return $this->normalizeUserData($rawData);
 
         } catch (Exception $e) {
-            error_log('Microsoft getUserInfo error: ' . $e->getMessage());
+            app_log('Microsoft getUserInfo error: ' . $e->getMessage());
             throw new RuntimeException('Failed to retrieve Microsoft user information');
         }
     }
@@ -256,7 +256,7 @@ class MicrosoftOAuth extends OAuth
         // Users must revoke access manually through:
         // https://account.microsoft.com/privacy/app-access
 
-        error_log('Microsoft token revocation must be done manually by user');
+        app_log('Microsoft token revocation must be done manually by user');
 
         return true;
     }
@@ -286,7 +286,7 @@ class MicrosoftOAuth extends OAuth
             return $data['mail'] ?? $data['userPrincipalName'] ?? null;
 
         } catch (Exception $e) {
-            error_log('Microsoft getUserEmail error: ' . $e->getMessage());
+            app_log('Microsoft getUserEmail error: ' . $e->getMessage());
             return null;
         }
     }

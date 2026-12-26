@@ -111,7 +111,7 @@ class SMTPEmailProvider extends EmailProvider
                                  !empty($this->config['send_from_email']);
 
         } catch (Exception $e) {
-            error_log("SMTP email configuration error: " . $e->getMessage());
+            app_log("SMTP email configuration error: " . $e->getMessage());
             $this->isConfigured = false;
         }
     }
@@ -338,7 +338,7 @@ class SMTPEmailProvider extends EmailProvider
             $error = $e->getMessage();
             $this->logEmailActivity($emailData, false, null, $error);
 
-            error_log("SMTP send email error: " . $error);
+            app_log("SMTP send email error: " . $error);
 
             return [
                 'success' => false,
@@ -509,7 +509,7 @@ class SMTPEmailProvider extends EmailProvider
         // 🔐 #30: redact credential-bearing lines so debug mode cannot leak the
         //    SMTP username/password (the Base64 here is trivially decodable).
         if ($this->debug) {
-            error_log("SMTP >> " . ($sensitive ? '[REDACTED CREDENTIAL]' : $command));
+            app_log("SMTP >> " . ($sensitive ? '[REDACTED CREDENTIAL]' : $command));
         }
 
         // 📤 Send command
@@ -522,7 +522,7 @@ class SMTPEmailProvider extends EmailProvider
         // 🔐 #30: an auth-step server response can echo prompt data, so redact it
         //    too while the credential exchange is in flight.
         if ($this->debug) {
-            error_log("SMTP << " . ($sensitive ? '[REDACTED]' : $response));
+            app_log("SMTP << " . ($sensitive ? '[REDACTED]' : $response));
         }
 
         // ✅ Validate response

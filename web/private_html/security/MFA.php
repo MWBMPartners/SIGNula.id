@@ -162,7 +162,7 @@ class MFA
             ];
 
         } catch (Exception $e) {
-            error_log('TOTP enable error: ' . $e->getMessage());
+            app_log('TOTP enable error: ' . $e->getMessage());
             throw new RuntimeException('Failed to enable TOTP');
         }
     }
@@ -246,7 +246,7 @@ class MFA
             ];
 
         } catch (Exception $e) {
-            error_log('TOTP verification error: ' . $e->getMessage());
+            app_log('TOTP verification error: ' . $e->getMessage());
             return ['success' => false, 'message' => 'Verification failed'];
         }
     }
@@ -294,7 +294,7 @@ class MFA
             return $isValid;
 
         } catch (Exception $e) {
-            error_log('TOTP verification error: ' . $e->getMessage());
+            app_log('TOTP verification error: ' . $e->getMessage());
             return false;
         }
     }
@@ -551,7 +551,7 @@ class MFA
             return $backupCodes;
 
         } catch (Exception $e) {
-            error_log('Backup code generation error: ' . $e->getMessage());
+            app_log('Backup code generation error: ' . $e->getMessage());
             throw new RuntimeException('Failed to generate backup codes');
         }
     }
@@ -629,7 +629,7 @@ class MFA
             return false;
 
         } catch (Exception $e) {
-            error_log('Backup code verification error: ' . $e->getMessage());
+            app_log('Backup code verification error: ' . $e->getMessage());
             return false;
         }
     }
@@ -654,7 +654,7 @@ class MFA
             return $result['count'] ?? 0;
 
         } catch (Exception $e) {
-            error_log('Get backup codes count error: ' . $e->getMessage());
+            app_log('Get backup codes count error: ' . $e->getMessage());
             return 0;
         }
     }
@@ -772,7 +772,7 @@ class MFA
             ];
 
         } catch (Exception $e) {
-            error_log('Email OTP send error: ' . $e->getMessage());
+            app_log('Email OTP send error: ' . $e->getMessage());
             return ['success' => false, 'message' => 'Failed to send verification code'];
         }
     }
@@ -847,7 +847,7 @@ class MFA
             return false;
 
         } catch (Exception $e) {
-            error_log('Email OTP verification error: ' . $e->getMessage());
+            app_log('Email OTP verification error: ' . $e->getMessage());
             return false;
         }
     }
@@ -876,7 +876,7 @@ class MFA
             return ($result['count'] ?? 0) > 0;
 
         } catch (Exception $e) {
-            error_log('MFA status check error: ' . $e->getMessage());
+            app_log('MFA status check error: ' . $e->getMessage());
             return false;
         }
     }
@@ -906,7 +906,7 @@ class MFA
             return array_column($results, 'mfaType');
 
         } catch (Exception $e) {
-            error_log('Get MFA methods error: ' . $e->getMessage());
+            app_log('Get MFA methods error: ' . $e->getMessage());
             return [];
         }
     }
@@ -937,7 +937,7 @@ class MFA
             return true;
 
         } catch (Exception $e) {
-            error_log('MFA disable error: ' . $e->getMessage());
+            app_log('MFA disable error: ' . $e->getMessage());
             return false;
         }
     }
@@ -999,7 +999,7 @@ class MFA
             return true;
 
         } catch (Exception $e) {
-            error_log('Trust device error: ' . $e->getMessage());
+            app_log('Trust device error: ' . $e->getMessage());
             return false;
         }
     }
@@ -1046,7 +1046,7 @@ class MFA
             return false;
 
         } catch (Exception $e) {
-            error_log('Trust device check error: ' . $e->getMessage());
+            app_log('Trust device check error: ' . $e->getMessage());
             return false;
         }
     }

@@ -43,6 +43,8 @@ if (!defined('SIGNULA_INIT')) {
     die('Direct access not permitted');
 }
 
+require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'utils' . DIRECTORY_SEPARATOR . 'LogScrubber.php';
+
 /**
  * ============================================================================
  * 🔌 DatabaseConnection — thin instance adapter around the shared mysqli link
@@ -663,7 +665,7 @@ class Database
         $timestamp = date('Y-m-d H:i:s');
         $logMessage = "[{$timestamp}] {$message}" . PHP_EOL;
 
-        error_log($logMessage, 3, $logFile);
+        app_log($logMessage, 3, $logFile);
     }
 
     /**

@@ -95,7 +95,7 @@ class AmazonSESEmailProvider extends EmailProvider
                                  !empty($this->config['send_from_email']);
 
         } catch (Exception $e) {
-            error_log("Amazon SES email configuration error: " . $e->getMessage());
+            app_log("Amazon SES email configuration error: " . $e->getMessage());
             $this->isConfigured = false;
         }
     }
@@ -144,7 +144,7 @@ class AmazonSESEmailProvider extends EmailProvider
             $error = $e->getMessage();
             $this->logEmailActivity($emailData, false, null, $error);
 
-            error_log("Amazon SES send email error: " . $error);
+            app_log("Amazon SES send email error: " . $error);
 
             return [
                 'success' => false,

@@ -267,19 +267,19 @@ class EmailQueueProcessor
         } catch (Throwable $e) {
             $stats['error'] = $e->getMessage();
             $this->log("\n❌ FATAL ERROR: " . $e->getMessage());
-            error_log("Email queue processor error: " . $e->getMessage());
+            app_log("Email queue processor error: " . $e->getMessage());
         } finally {
             if ($locked) {
                 try {
                     Database::query('DELETE FROM tblSettings WHERE settingKey = ?', [self::HEARTBEAT], 's');
                 } catch (Throwable $e) {
-                    error_log("Email queue processor could not clear its heartbeat: " . $e->getMessage());
+                    app_log("Email queue processor could not clear its heartbeat: " . $e->getMessage());
                 }
                 try {
                     Database::query('SELECT RELEASE_LOCK(' . self::LOCK_NAME . ')');
                 } catch (Exception $e) {
                     // The connection is gone, and the lock with it
-                    error_log("Email queue processor could not release its lock: " . $e->getMessage());
+                    app_log("Email queue processor could not release its lock: " . $e->getMessage());
                 }
             }
         }
@@ -337,7 +337,7 @@ class EmailQueueProcessor
                 $this->markAsSent($queueItem['emailID'], $result['provider'], $result['messageId']);
             } catch (Throwable $e) {
                 // It has gone: record at least that, so it is not sent again
-                error_log("Email queue: message {$queueItem['emailID']} sent, details not recorded ("
+                app_log("Email queue: message {$queueItem['emailID']} sent, details not recorded ("
                     . get_class($e) . ' ' . $e->getCode() . ')');
                 Database::query("UPDATE tblEmailQueue SET status = 'sent', sentAt = NOW() WHERE emailID = ?",
                     [$queueItem['emailID']], 'i');
@@ -375,7 +375,7 @@ class EmailQueueProcessor
     private function recordBrokenMessage(int $emailID, Throwable $e): void
     {
         // No message text: it can quote an address
-        error_log("Email queue: message {$emailID} could not be handled (" . get_class($e) . ' ' . $e->getCode() . ')');
+        app_log("Email queue: message {$emailID} could not be handled (" . get_class($e) . ' ' . $e->getCode() . ')');
 
         Database::query(
             "UPDATE tblEmailQueue

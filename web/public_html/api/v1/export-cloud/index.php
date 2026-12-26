@@ -338,7 +338,7 @@ try {
     if (class_exists('ErrorLogger')) {
         ErrorLogger::log($e);
     } else {
-        error_log('SIGNula Cloud Export API error: ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
+        app_log('SIGNula Cloud Export API error: ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
     }
 
     http_response_code(500);

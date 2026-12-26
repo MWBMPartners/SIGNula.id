@@ -70,7 +70,7 @@ if (file_exists($paymentManagerPath)) {
     require_once $paymentManagerPath;
 } else {
     // :warning: PaymentManager is a critical dependency - log error if missing
-    error_log('[SIGNula] CoinbaseProvider: PaymentManager.php not found at: ' . $paymentManagerPath);
+    app_log('[SIGNula] CoinbaseProvider: PaymentManager.php not found at: ' . $paymentManagerPath);
 }
 
 // 🛡️ Load the BillingMode TEST-MODE guard (G-002 Stage S1 — see BillingMode.php
@@ -81,7 +81,7 @@ if (file_exists($billingModePath)) {
     require_once $billingModePath;
 } else {
     // ⚠️ The guard is a hard safety requirement — refuse to load without it
-    error_log('[SIGNula] CoinbaseProvider: BillingMode.php not found at: ' . $billingModePath);
+    app_log('[SIGNula] CoinbaseProvider: BillingMode.php not found at: ' . $billingModePath);
     throw new RuntimeException('Required dependency BillingMode.php is not available');
 }
 

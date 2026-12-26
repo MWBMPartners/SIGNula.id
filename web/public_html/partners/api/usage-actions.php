@@ -290,7 +290,7 @@ try {
     ]);
 
     // 📝 Log the full error details internally for debugging
-    error_log('[SIGNula] usage-actions.php unhandled exception: ' . $e->getMessage());
+    app_log('[SIGNula] usage-actions.php unhandled exception: ' . $e->getMessage());
 }
 
 
@@ -453,7 +453,7 @@ function handleCreateMetric(int $partnerID, array $input, Database $db, Activity
     );
 
     if (!$stmt->execute()) {
-        error_log('[SIGNula] Failed to create usage metric: ' . $stmt->error);
+        app_log('[SIGNula] Failed to create usage metric: ' . $stmt->error);
         echo json_encode(['success' => false, 'message' => 'Failed to create metric. Please try again.']);
         return;
     }
@@ -616,7 +616,7 @@ function handleUpdateMetric(int $partnerID, array $input, Database $db, Activity
     $stmt->bind_param($types, ...$values);
 
     if (!$stmt->execute()) {
-        error_log('[SIGNula] Failed to update usage metric: ' . $stmt->error);
+        app_log('[SIGNula] Failed to update usage metric: ' . $stmt->error);
         echo json_encode(['success' => false, 'message' => 'Failed to update metric. Please try again.']);
         return;
     }
@@ -699,7 +699,7 @@ function handleDeleteMetric(int $partnerID, array $input, Database $db, Activity
     $stmt->bind_param('i', $metricID);
 
     if (!$stmt->execute()) {
-        error_log('[SIGNula] Failed to deactivate usage metric: ' . $stmt->error);
+        app_log('[SIGNula] Failed to deactivate usage metric: ' . $stmt->error);
         echo json_encode(['success' => false, 'message' => 'Failed to deactivate metric']);
         return;
     }
@@ -881,7 +881,7 @@ function handleCreateRate(int $partnerID, array $input, Database $db, ActivityLo
     );
 
     if (!$stmt->execute()) {
-        error_log('[SIGNula] Failed to create usage rate: ' . $stmt->error);
+        app_log('[SIGNula] Failed to create usage rate: ' . $stmt->error);
         echo json_encode(['success' => false, 'message' => 'Failed to create rate. Please try again.']);
         return;
     }
@@ -1060,7 +1060,7 @@ function handleUpdateRate(int $partnerID, array $input, Database $db, ActivityLo
     $stmt->bind_param($types, ...$values);
 
     if (!$stmt->execute()) {
-        error_log('[SIGNula] Failed to update usage rate: ' . $stmt->error);
+        app_log('[SIGNula] Failed to update usage rate: ' . $stmt->error);
         echo json_encode(['success' => false, 'message' => 'Failed to update rate. Please try again.']);
         return;
     }
@@ -1134,7 +1134,7 @@ function handleDeleteRate(int $partnerID, array $input, Database $db, ActivityLo
     $stmt->bind_param('i', $rateID);
 
     if (!$stmt->execute()) {
-        error_log('[SIGNula] Failed to deactivate usage rate: ' . $stmt->error);
+        app_log('[SIGNula] Failed to deactivate usage rate: ' . $stmt->error);
         echo json_encode(['success' => false, 'message' => 'Failed to deactivate rate']);
         return;
     }

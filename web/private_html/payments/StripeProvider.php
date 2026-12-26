@@ -88,7 +88,7 @@ if (file_exists($paymentManagerPath)) {
     require_once $paymentManagerPath;
 } else {
     // ⚠️ Critical dependency — log and halt if PaymentManager is missing
-    error_log('🚨 [StripeProvider] PaymentManager.php not found at: ' . $paymentManagerPath);
+    app_log('🚨 [StripeProvider] PaymentManager.php not found at: ' . $paymentManagerPath);
     throw new RuntimeException('Required dependency PaymentManager.php is not available');
 }
 
@@ -100,7 +100,7 @@ if (file_exists($billingModePath)) {
     require_once $billingModePath;
 } else {
     // ⚠️ The guard is a hard safety requirement — refuse to load without it
-    error_log('🚨 [StripeProvider] BillingMode.php not found at: ' . $billingModePath);
+    app_log('🚨 [StripeProvider] BillingMode.php not found at: ' . $billingModePath);
     throw new RuntimeException('Required dependency BillingMode.php is not available');
 }
 

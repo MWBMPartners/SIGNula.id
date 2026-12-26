@@ -108,7 +108,7 @@ class EmailSecurityManager
             return ['allowed' => true, 'reason' => null, 'retry_after' => null];
 
         } catch (Exception $e) {
-            error_log("Rate limit check error: " . $e->getMessage());
+            app_log("Rate limit check error: " . $e->getMessage());
             // 🔓 Fail open - allow email but log error
             return ['allowed' => true, 'reason' => null, 'retry_after' => null];
         }
@@ -454,7 +454,7 @@ class EmailSecurityManager
             );
 
         } catch (Exception $e) {
-            error_log("Failed to log security event: " . $e->getMessage());
+            app_log("Failed to log security event: " . $e->getMessage());
         }
     }
 

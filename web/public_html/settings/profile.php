@@ -113,7 +113,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
         } catch (Exception $e) {
-            error_log("Profile update error: " . $e->getMessage());
+            app_log("Profile update error: " . $e->getMessage());
             $message = 'An error occurred while updating your profile';
             $messageType = 'danger';
         }
@@ -135,7 +135,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
         } catch (Exception $e) {
-            error_log("Avatar upload error: " . $e->getMessage());
+            app_log("Avatar upload error: " . $e->getMessage());
             $message = 'An error occurred while uploading your profile picture.';
             $messageType = 'danger';
         }
@@ -152,7 +152,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $messageType = 'info';
             }
         } catch (Exception $e) {
-            error_log("Avatar delete error: " . $e->getMessage());
+            app_log("Avatar delete error: " . $e->getMessage());
             $message = 'An error occurred while removing your profile picture.';
             $messageType = 'danger';
         }
@@ -176,7 +176,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $messageType = 'danger';
             }
         } catch (Exception $e) {
-            error_log("Set OAuth avatar error: " . $e->getMessage());
+            app_log("Set OAuth avatar error: " . $e->getMessage());
             $message = 'An error occurred while setting your profile picture.';
             $messageType = 'danger';
         }
@@ -195,7 +195,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $messageType = 'danger';
             }
         } catch (Exception $e) {
-            error_log("Fallback priority update error: " . $e->getMessage());
+            app_log("Fallback priority update error: " . $e->getMessage());
             $message = 'An error occurred while updating avatar preferences.';
             $messageType = 'danger';
         }
@@ -295,7 +295,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
         } catch (Exception $e) {
-            error_log("Email change error: " . $e->getMessage());
+            app_log("Email change error: " . $e->getMessage());
             $message = 'An error occurred while updating your email';
             $messageType = 'danger';
         }

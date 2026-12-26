@@ -272,7 +272,7 @@ class GenericOidcProvider extends OAuth
         } catch (Exception $e) {
             // 🚑 Log and swallow — see method docblock. isConfigured() below
             // will correctly report this instance as unusable.
-            error_log("Generic OIDC configuration error ({$this->providerName}): " . $e->getMessage());
+            app_log("Generic OIDC configuration error ({$this->providerName}): " . $e->getMessage());
         }
     }
 
@@ -489,7 +489,7 @@ class GenericOidcProvider extends OAuth
             // 🧹 Fail closed either way — never leave PKCE material sitting
             // in the session after a failed attempt.
             unset($_SESSION['oidc_pkce']);
-            error_log("Generic OIDC ({$this->providerName}) token exchange error: " . $e->getMessage());
+            app_log("Generic OIDC ({$this->providerName}) token exchange error: " . $e->getMessage());
             throw new RuntimeException('Failed to exchange authorization code for token');
         }
     }
@@ -785,7 +785,7 @@ class GenericOidcProvider extends OAuth
             return $this->normalizeUserData($merged);
 
         } catch (Exception $e) {
-            error_log("Generic OIDC ({$this->providerName}) getUserInfo error: " . $e->getMessage());
+            app_log("Generic OIDC ({$this->providerName}) getUserInfo error: " . $e->getMessage());
             throw new RuntimeException('Failed to retrieve OIDC user information');
         }
     }
@@ -856,7 +856,7 @@ class GenericOidcProvider extends OAuth
             $discovery = $this->discover();
 
             if (empty($discovery['revocation_endpoint'])) {
-                error_log("Generic OIDC ({$this->providerName}): provider does not advertise a revocation_endpoint; skipping.");
+                app_log("Generic OIDC ({$this->providerName}): provider does not advertise a revocation_endpoint; skipping.");
                 return false;
             }
 
@@ -869,7 +869,7 @@ class GenericOidcProvider extends OAuth
             return true;
 
         } catch (Exception $e) {
-            error_log("Generic OIDC ({$this->providerName}) revoke access error: " . $e->getMessage());
+            app_log("Generic OIDC ({$this->providerName}) revoke access error: " . $e->getMessage());
             return false;
         }
     }

@@ -201,15 +201,14 @@ abstract class EmailProvider
             $activity = $success ? 'email_sent' : 'email_failed';
             $severity = $success ? 'info' : 'error';
             $description = $success
-                ? "Email sent via {$this->providerName} to {$emailData['to']}"
-                : "Email failed via {$this->providerName}: {$error}";
+                ? "Email sent via {$this->providerName}"
+                : "Email failed via {$this->providerName}: " . LogScrubber::text((string) $error);
 
+            // Never the recipient or the subject (#186)
             $metadata = json_encode([
                 'provider' => $this->providerName,
-                'to' => $emailData['to'],
-                'subject' => $emailData['subject'],
                 'message_id' => $messageId,
-                'error' => $error
+                'error' => $error === null ? null : LogScrubber::text($error)
             ]);
 
             Database::query(
@@ -219,7 +218,7 @@ abstract class EmailProvider
             );
 
         } catch (Exception $e) {
-            error_log("Failed to log email activity: " . $e->getMessage());
+            app_log("Failed to log email activity: " . $e->getMessage());
         }
     }
 
@@ -317,7 +316,7 @@ abstract class EmailProvider
             return $result;
 
         } catch (Exception $e) {
-            error_log("HTTP request error: " . $e->getMessage());
+            app_log("HTTP request error: " . $e->getMessage());
             throw new RuntimeException("HTTP request failed: " . $e->getMessage());
         }
     }

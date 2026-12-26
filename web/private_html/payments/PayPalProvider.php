@@ -67,7 +67,7 @@ if (file_exists($paymentManagerPath)) {
     require_once $paymentManagerPath;
 } else {
     // ⚠️ PaymentManager is essential for recording payments and managing subscriptions
-    error_log('[SIGNula] PayPalProvider: PaymentManager.php not found at ' . $paymentManagerPath);
+    app_log('[SIGNula] PayPalProvider: PaymentManager.php not found at ' . $paymentManagerPath);
     throw new RuntimeException('PaymentManager.php is required but was not found');
 }
 
@@ -79,7 +79,7 @@ if (file_exists($billingModePath)) {
     require_once $billingModePath;
 } else {
     // ⚠️ The guard is a hard safety requirement — refuse to load without it
-    error_log('[SIGNula] PayPalProvider: BillingMode.php not found at ' . $billingModePath);
+    app_log('[SIGNula] PayPalProvider: BillingMode.php not found at ' . $billingModePath);
     throw new RuntimeException('BillingMode.php is required but was not found');
 }
 

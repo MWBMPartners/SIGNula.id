@@ -339,7 +339,7 @@ class RateLimitMiddleware {
             if (class_exists('ErrorLogger')) {
                 ErrorLogger::log($rateLimitError);
             } else {
-                error_log('[RateLimitMiddleware] enforceStandalone() failed open: ' . $rateLimitError->getMessage());
+                app_log('[RateLimitMiddleware] enforceStandalone() failed open: ' . $rateLimitError->getMessage());
             }
         }
     }
