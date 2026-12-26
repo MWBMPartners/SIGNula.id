@@ -28,19 +28,26 @@ if (!$sessionManager->isLoggedIn()) {
 
 $accessControl->requireSuperAdmin();
 
-// Get request data
+AccessControl::refuseArrayQuery();
+
+// 🛡️ A GET may only read. Every other method (POST, PUT, DELETE, ...) may
+// change things, so it must carry the form token.
 if ($_SERVER['REQUEST_METHOD'] === 'GET') {
     $action = $_GET['action'] ?? '';
+    if (!in_array($action, ['get_overrides', 'get_all_partners'], true)) {
+        http_response_code(405);
+        echo json_encode(['success' => false, 'message' => 'This action cannot be done with GET']);
+        exit;
+    }
 } else {
     $input = json_decode(file_get_contents('php://input'), true);
+    $input = is_array($input) ? $input : [];
     $action = $input['action'] ?? '';
-}
-
-// 🛡️ Verify CSRF token for state-changing requests
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $csrfToken = $input['csrf_token'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
-    if (!SecurityUtils::verifyCSRFToken($csrfToken)) {
-        echo json_encode(['success' => false, 'error' => 'Invalid or expired CSRF token. Please refresh the page.']);
+    if (!is_string($csrfToken) || !SecurityUtils::verifyCSRFToken($csrfToken)) {
+        http_response_code(403);
+        echo json_encode(['success' => false, 'error' => 'Invalid or expired CSRF token. Please refresh the page.',
+            'message' => 'Invalid or expired CSRF token. Please refresh the page.']);
         exit;
     }
 }
@@ -154,12 +161,13 @@ function handleTogglePartnerControl($input, $db, $accessControl, $sessionManager
  */
 function handleGetOverrides($featureID, $db) {
     $stmt = $db->prepare("
-        SELECT pf.*, p.companyName, p.tier, u.username as modifiedByUsername
+        SELECT pf.*, pf.updatedAt AS modifiedAt, p.partnerName AS companyName,
+               p.accountTier AS tier, u.username as modifiedByUsername
         FROM tblPartnerFeatures pf
         JOIN tblPartners p ON pf.partnerID = p.partnerID
         LEFT JOIN tblUsers u ON pf.enabledBy = u.userID
         WHERE pf.featureID = ?
-        ORDER BY p.companyName
+        ORDER BY p.partnerName
     ");
     $stmt->bind_param('i', $featureID);
     $stmt->execute();
@@ -194,14 +202,14 @@ function handleGetAllPartners($featureID, $db) {
     $stmt = $db->prepare("
         SELECT
             p.partnerID,
-            p.companyName,
-            p.tier,
+            p.partnerName AS companyName,
+            p.accountTier AS tier,
             pf.isEnabled,
             pf.partnerFeatureID
         FROM tblPartners p
         LEFT JOIN tblPartnerFeatures pf ON p.partnerID = pf.partnerID AND pf.featureID = ?
         WHERE p.status = 'active'
-        ORDER BY p.companyName
+        ORDER BY p.partnerName
     ");
     $stmt->bind_param('i', $featureID);
     $stmt->execute();
@@ -249,7 +257,7 @@ function handleSetPartnerFeature($input, $db, $accessControl, $sessionManager) {
 
     // Get details for logging
     $stmt = $db->prepare("
-        SELECT f.featureKey, p.companyName
+        SELECT f.featureKey, p.partnerName AS companyName
         FROM tblFeatureToggles f, tblPartners p
         WHERE f.featureID = ? AND p.partnerID = ?
     ");
@@ -276,7 +284,7 @@ function handleRemovePartnerOverride($input, $db, $accessControl, $sessionManage
 
     // Get details before deletion
     $stmt = $db->prepare("
-        SELECT f.featureKey, p.companyName
+        SELECT f.featureKey, p.partnerName AS companyName
         FROM tblFeatureToggles f, tblPartners p
         WHERE f.featureID = ? AND p.partnerID = ?
     ");
@@ -312,7 +320,7 @@ function handleRemoveOverride($input, $db, $accessControl, $sessionManager) {
 
     // Get details before deletion
     $stmt = $db->prepare("
-        SELECT pf.*, f.featureKey, p.companyName
+        SELECT pf.*, f.featureKey, p.partnerName AS companyName
         FROM tblPartnerFeatures pf
         JOIN tblFeatureToggles f ON pf.featureID = f.featureID
         JOIN tblPartners p ON pf.partnerID = p.partnerID

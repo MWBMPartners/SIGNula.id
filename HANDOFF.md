@@ -3,7 +3,7 @@
 > **For every AI tool.** Read `.claude/STANDING_RULES.md`, then this file.
 > Older history: `.claude/archive/`.
 
-_Last updated: 2026-12-25 · working branch `claude/alpha-wip` (from `alpha`)_
+_Last updated: 2026-12-26 · working branch `claude/alpha-wip` (from `alpha`)_
 
 ## Where we are
 - `alpha` has the first batch of roll-out fixes (PR #169) on top of the old-branch work (#160).
@@ -21,10 +21,44 @@ passwords · minimum age 13 · different user ID per app.
 ## ⏱️ Jobs in flight
 None.
 
+## Just landed on `claude/alpha-wip`: form token checks and the one-owner rule (#188)
+Not checked by a second reviewer.
+
+- The form token is now needed for ownership transfer, approve / suspend / change tier on
+  `/admin/partners/list`, and every non-GET request to the feature and settings APIs; a GET may only read.
+- A list in the address (`?partner[]=`) on partner admin pages and those two APIs now gives 400, not 500.
+- Ownership transfer keeps one active owner without the triggers (team rows are locked and re-checked).
+- **Found, not fixed:** removing a team member (`removedAt` column) and changing a member's role
+  (`p.tier` column) always fail; other `admin/api` and `partners/api` files check the token on POST
+  only; a transfer refused by the triggers shows the raw database message.
+
+## Just landed on `claude/alpha-wip`: block 9 of 9, turning the age rule on by hand (#170)
+**Not checked by a second reviewer.** The switch `compliance.age_gate.enabled` is **off**.
+**Next:** that check, then the owner follows `_docs/setup/AGE_RULE_GO_LIVE.md`.
+
+- **Owner decided:** a global admin turns it on by hand at `/admin/age-rule`; deploying never does.
+  No migration sets it to 1, and a missing setting now means off.
+- The page refuses while database updates are waiting, no mail provider is filled in, or the queue
+  sender, maintenance or compliance job has not run recently (`cron.last_run.*`, `auth/AgeRuleSwitch.php`,
+  `utils/CronRuns.php`). It only shows, and cannot check: mail arriving, first-party marks, SAML
+  attributes, `url.base`, legal points.
+- The general settings editor refuses the switch. Turning off keeps deletion dates already set.
+- Also fixed: the `tblPartners.companyName` fault (users "View details", which also asked for two
+  activity columns that do not exist; feature override lists; custom tiers; admin Partners list).
+- **Found, not fixed:** webhook delivery and `/partners/register` have the same fault (fixing them
+  would switch on something that has never worked); partner ownership transfer **now works where the
+  database has no root-admin triggers** (common on shared hosting; with the triggers it is refused,
+  "Cannot remove last root admin"); setting a partner feature override fails (`modifiedAt` column); admin Partners
+  "change tier" on admin Partners writes a missing column; the audit log viewer
+  asks for `activityResult`/`activityDetails`, which do not exist.
+- Tests (PHP 8.3 + MySQL 8.0): unit 928 with the 12 older errors; integration and security file by
+  file 840 with 15 errors (older) and 2 failures, both passing alone (leftover rows between files; my
+  test was then made to allow for it). `age_rule_e2e.py` 44 of 44, `age_check_e2e.py` 196 of 196,
+  `app_logout_e2e.py` 174 of 174, `client_library_e2e.py` 79 of 79. **Not** tried: MariaDB, PHP 8.4,
+  DreamHost, a real browser, a real mail provider, the web installer.
+
 ## Just landed on `claude/alpha-wip`: SAML fix, before-switch fixes and block 8 of 9 (#170)
 Checked once by a second reviewer; its five findings are fixed (not re-checked). The switch `compliance.age_gate.enabled` stays **off**.
-**Next: block 9** (switch on, with an
-end-to-end test and another check).
 
 - **SAML attributes now arrive** (136ee31). Before going live, check what each SAML service is
   set to receive (no admin page: SQL in `CHANGELOG.md`).
@@ -34,8 +68,7 @@ end-to-end test and another check).
 - **Block 8** (27f7481): Admin → Users → "Close: under age"; Terms, Privacy, support FAQ, client
   guide, API description; `_docs/DPIA_AGE_RULE_DRAFT.md` (not legally checked, controller not
   named). No button undoes a closure: SQL in `_docs/setup/SECURITY_SETUP.md`.
-- **Found, not fixed (older):** "View Details" on the users page cannot work (`get_user` asks for
-  `tblPartners.companyName`; the column is `partnerName`). The `SIGNula.com` pages' footer uses
+- **Found, not fixed (older):** The `SIGNula.com` pages' footer uses
   `ROOT_DIR`, which only `config.php` defines: run directly, Terms and Privacy stop with a fatal
   error at the footer. Check they load in full on the live site.
 - Tests (PHP 8.3 + MySQL 8.0): unit 928 with the 12 older errors; integration and security file
@@ -180,7 +213,7 @@ Emergency recovery (#175, PR #177) is in `alpha` and checked; run migration 062.
 | # | Task |
 |---|---|
 | 1 | Put the client library into iHymns (`_docs/IHYMNS_INTEGRATION.md`); nothing in iHymns is changed yet |
-| 2 | Age rule, 13 and over (#170): blocks 1 to 7 of 9 built; next block 8; needed before new sign-ups go through SIGNula |
+| 2 | Age rule, 13 and over (#170): all 9 blocks built, off; second check, then the owner turns it on; needed before new sign-ups go through SIGNula |
 | 3 | Partner invitations (#179); Apple sign-in (#178); privacy work (#81, #101); secrets cleanup (#171) |
 | 4 | Admin page faults (#172), tests (#173), MariaDB decision (#174) |
 | 5 | #136 instruction-file audit, #137 polish audit |

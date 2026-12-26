@@ -18,8 +18,9 @@
  * ============================================================================
  *
  * New sign-ups use it through AgeGate; existing accounts are asked once, when
- * they next sign in (isDue()). The switch (compliance.age_gate.enabled) stays
- * off until the parent-approval work is built.
+ * they next sign in (isDue()). The switch (compliance.age_gate.enabled) is
+ * turned on by hand by a super administrator on /admin/age-rule
+ * (AgeRuleSwitch); installing or updating never turns it on.
  *
  * 🔒 A birth date is used once, here, and never kept: decide() returns only an
  *    outcome and two year-end dates. Never store it, log it, put it in an
@@ -215,14 +216,16 @@ class AgeRule
     }
 
     /**
-     * Is the rule switched on? A missing setting means on; only a clear "off"
-     * switches it off. Migration 064 stores it as off.
+     * Is the rule switched on? Migration 064 stores the setting as off. A
+     * missing setting also means off: uploading new code before running the
+     * database update must not turn the rule on (owner: it is switched on by
+     * hand only).
      */
     public static function isOn(): bool
     {
         $value = getSetting(self::SETTING_ENABLED);
         if ($value === null || is_bool($value)) {
-            return $value ?? true;
+            return $value ?? false;
         }
 
         return !in_array(strtolower(trim((string) $value)), ['0', 'false', 'no', 'off'], true);

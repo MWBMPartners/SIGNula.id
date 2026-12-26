@@ -242,7 +242,8 @@ function handleUpdateRole($input, $db, $accessControl, $activityLogger) {
     }
 
     // Update role
-    $stmt = $db->prepare("UPDATE tblPartnerTeamMembers SET role = ? WHERE memberID = ?");
+    // isRootAdmin again here: ownership may have moved since the check above
+    $stmt = $db->prepare("UPDATE tblPartnerTeamMembers SET role = ? WHERE memberID = ? AND isRootAdmin = 0");
     $stmt->bind_param('si', $newRole, $memberID);
 
     if (!$stmt->execute()) {
@@ -298,7 +299,7 @@ function handleRemove($input, $db, $accessControl, $activityLogger) {
     $stmt = $db->prepare("
         UPDATE tblPartnerTeamMembers
         SET status = 'removed', removedAt = NOW()
-        WHERE memberID = ?
+        WHERE memberID = ? AND isRootAdmin = 0
     ");
     $stmt->bind_param('i', $memberID);
 

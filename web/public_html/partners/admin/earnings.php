@@ -59,6 +59,7 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_
 
 // 🛡️ Role-based access control for partner permission checks
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'AccessControl.php';
+AccessControl::refuseArrayQuery();
 
 // 💰 Partner payment service for earnings summary data
 // @see /web/private_html/payments/PartnerPaymentService.php

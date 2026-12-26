@@ -82,8 +82,9 @@
   where a country sets a higher consent age, 13 to 15 needs a parent. Open to 13+ without waiting for
   legal advice (review still wanted). First-party apps apply 13 to their own local accounts too;
   public content stays usable without an account. Apps are not told ages.
-- Built in 9 blocks (plan on #170); the switch `compliance.age_gate.enabled` stays off until block 9
-  and the owner says so. Rule: `web/private_html/auth/AgeRule.php`;
+- All 9 blocks built (plan on #170). Owner: the switch `compliance.age_gate.enabled` is turned on by
+  hand only, at `/admin/age-rule` (`AgeRuleSwitch.php`); deploying must never turn it on, so no
+  migration sets 1 and a missing setting means off. Checklist `_docs/setup/AGE_RULE_GO_LIVE.md`. Rule: `web/private_html/auth/AgeRule.php`;
   sign-up side: `AgeGate.php` and `/age-check` (block 2). Any new place that creates accounts asks
   `AgeGate::forNewAccount()`. Existing accounts (block 3): a new page that finds the signed-in person
   without `requireLogin()`, `Auth::requireAuth()` or `SessionManager` calls `Auth::stopIfAgeCheckDue()`.

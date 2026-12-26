@@ -182,6 +182,17 @@ class EmailQueueProcessor
         }
     }
 
+    /**
+     * Names of the providers whose settings are filled in, in the order they
+     * would be tried. Being listed does not prove that mail is delivered.
+     *
+     * @return string[]
+     */
+    public function configuredProviders(): array
+    {
+        return array_map(static fn (EmailProvider $p): string => $p->getProviderName(), $this->providers);
+    }
+
     // ========================================================================
     // 📧 QUEUE PROCESSING
     // ========================================================================

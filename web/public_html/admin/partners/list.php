@@ -32,8 +32,15 @@ $message = '';
 
 // Handle actions
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $action = $_POST['action'] ?? '';
-    $partnerID = (int)($_POST['partner_id'] ?? 0);
+    $postString = static fn (string $key): string => is_string($_POST[$key] ?? null) ? $_POST[$key] : '';
+    $action = $postString('action');
+    $partnerID = (int) $postString('partner_id');
+
+    if (!SecurityUtils::verifyCSRFToken($postString('csrf_token'))) {
+        http_response_code(403);
+        $message = ['type' => 'danger', 'text' => 'Your form has expired. Please try again.'];
+        $action = '';
+    }
 
     if ($action === 'approve') {
         $db->query("UPDATE tblPartners SET status = 'active' WHERE partnerID = $partnerID");
@@ -42,7 +49,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $db->query("UPDATE tblPartners SET status = 'suspended' WHERE partnerID = $partnerID");
         $message = ['type' => 'warning', 'text' => 'Partner suspended'];
     } elseif ($action === 'change_tier') {
-        $tier = $_POST['tier'] ?? 'free';
+        $tier = $postString('tier') ?: 'free';
         $stmt = $db->prepare("UPDATE tblPartners SET tier = ? WHERE partnerID = ?");
         $stmt->bind_param('si', $tier, $partnerID);
         $stmt->execute();
@@ -50,13 +57,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
+$csrfToken = SecurityUtils::generateCSRFToken();
+
 // Get all partners
 $partners = $db->query("
-    SELECT p.*,
-           (SELECT COUNT(*) FROM tblAPIKeys WHERE partnerID = p.partnerID AND status = 'active') as apiKeyCount,
+    SELECT p.*, p.partnerName AS companyName, p.partnerEmail AS email,
+           p.accountTier AS tier, p.directoryDescription AS description,
+           (SELECT COUNT(*) FROM tblAPIKeys WHERE partnerID = p.partnerID AND isActive = 1 AND revokedAt IS NULL) as apiKeyCount,
            (SELECT COUNT(*) FROM tblAPIKeyUsage u
-            JOIN tblAPIKeys k ON u.apiKeyID = k.apiKeyID
-            WHERE k.partnerID = p.partnerID AND DATE(u.usedAt) = CURDATE()) as usageToday
+            JOIN tblAPIKeys k ON u.keyID = k.keyID
+            WHERE k.partnerID = p.partnerID AND DATE(u.requestedAt) = CURDATE()) as usageToday
     FROM tblPartners p
     ORDER BY p.createdAt DESC
 ");
@@ -174,6 +184,7 @@ $partners = $db->query("
                     <div class="col-md-3 text-end">
                         <?php if ($partner['status'] === 'pending'): ?>
                         <form method="POST" class="d-inline">
+                            <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8'); ?>">
                             <input type="hidden" name="action" value="approve">
                             <input type="hidden" name="partner_id" value="<?php echo $partner['partnerID']; ?>">
                             <button type="submit" class="btn btn-success btn-sm">
@@ -184,6 +195,7 @@ $partners = $db->query("
 
                         <?php if ($partner['status'] === 'active'): ?>
                         <form method="POST" class="d-inline">
+                            <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8'); ?>">
                             <input type="hidden" name="action" value="suspend">
                             <input type="hidden" name="partner_id" value="<?php echo $partner['partnerID']; ?>">
                             <button type="submit" class="btn btn-warning btn-sm" onclick="return confirm('Suspend this partner?')">
@@ -200,6 +212,7 @@ $partners = $db->query("
                                 <?php foreach (['free', 'basic', 'premium', 'enterprise'] as $tier): ?>
                                 <li>
                                     <form method="POST">
+                                        <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8'); ?>">
                                         <input type="hidden" name="action" value="change_tier">
                                         <input type="hidden" name="partner_id" value="<?php echo $partner['partnerID']; ?>">
                                         <input type="hidden" name="tier" value="<?php echo $tier; ?>">

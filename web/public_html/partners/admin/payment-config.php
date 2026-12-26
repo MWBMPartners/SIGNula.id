@@ -77,6 +77,7 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_
 // 🛡️ Access control — multi-tier RBAC with role hierarchy
 // Roles: super-admin(100) > root-admin(80) > admin(60) > developer(40) > support(30) > finance(20) > user(10)
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'AccessControl.php';
+AccessControl::refuseArrayQuery();
 
 // 💳 PartnerPaymentService — CRUD for partner payment provider configs
 // Located in private_html (not web-accessible) for security

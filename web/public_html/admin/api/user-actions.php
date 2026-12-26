@@ -382,7 +382,7 @@ function handleGetUser($userID, $db) {
     // 🏢 Get partner memberships
     $stmt = $db->prepare("
         SELECT tm.role, tm.isRootAdmin, tm.status, tm.joinedAt,
-               p.partnerID, p.companyName
+               p.partnerID, p.partnerName AS companyName
         FROM tblPartnerTeamMembers tm
         JOIN tblPartners p ON tm.partnerID = p.partnerID
         WHERE tm.userID = ?
@@ -394,7 +394,8 @@ function handleGetUser($userID, $db) {
 
     // 📜 Get recent activity (last 10 entries)
     $stmt = $db->prepare("
-        SELECT activityType, activityResult, activityDetails, ipAddress, createdAt
+        SELECT activityType, IF(success, 'success', 'failure') AS activityResult,
+               description AS activityDetails, ipAddress, createdAt
         FROM tblActivityLog
         WHERE userID = ?
         ORDER BY createdAt DESC

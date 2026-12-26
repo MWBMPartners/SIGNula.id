@@ -162,6 +162,11 @@ if ($stats['error'] !== null) {
     exit(2);
 }
 
+// The age rule's switch-on page asks whether this job runs
+if (!$stats['busy']) {
+    CronRuns::record('email_queue');
+}
+
 if ($stats['busy']) {
     echo "⏳ Another sender is running; nothing to do.\n";
     exit(0);

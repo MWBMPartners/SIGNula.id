@@ -407,10 +407,10 @@ $totalPartners = $db->query("SELECT COUNT(*) as count FROM tblPartners WHERE sta
                     result.overrides.forEach(override => {
                         html += `
                             <tr>
-                                <td><strong>${override.companyName}</strong><br><small class="text-muted">${override.tier.toUpperCase()}</small></td>
+                                <td><strong>${escapeText(override.companyName)}</strong><br><small class="text-muted">${override.tier.toUpperCase()}</small></td>
                                 <td><span class="badge bg-${override.isEnabled ? 'success' : 'danger'}">${override.isEnabled ? 'Enabled' : 'Disabled'}</span></td>
                                 <td><small class="text-muted">${override.modifiedAt || 'N/A'}</small></td>
-                                <td><small class="text-muted">${override.modifiedBy || 'System'}</small></td>
+                                <td><small class="text-muted">${escapeText(override.modifiedBy || 'System')}</small></td>
                                 <td>
                                     <button class="btn btn-sm btn-outline-danger" onclick="removeOverride(${override.partnerFeatureID}, ${featureID})">
                                         <i class="fas fa-times"></i> Remove
@@ -428,6 +428,12 @@ $totalPartners = $db->query("SELECT COUNT(*) as count FROM tblPartners WHERE sta
             } catch (error) {
                 document.getElementById('overridesList').innerHTML = `<div class="alert alert-danger">Error loading overrides</div>`;
             }
+        }
+
+        function escapeText(value) {
+            const div = document.createElement('div');
+            div.textContent = value ?? '';
+            return div.innerHTML;
         }
 
         async function managePartners(featureID, featureName) {
@@ -450,7 +456,7 @@ $totalPartners = $db->query("SELECT COUNT(*) as count FROM tblPartners WHERE sta
 
                         html += `
                             <tr>
-                                <td><strong>${partner.companyName}</strong></td>
+                                <td><strong>${escapeText(partner.companyName)}</strong></td>
                                 <td><span class="badge bg-secondary">${partner.tier.toUpperCase()}</span></td>
                                 <td>
                                     ${usingGlobal ? '<span class="badge bg-info">Using Global</span>' : ''}

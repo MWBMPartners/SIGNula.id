@@ -38,19 +38,26 @@ if (!$sessionManager->isLoggedIn()) {
 // 🛡️ Permission check — Super Admin only
 $accessControl->requireSuperAdmin();
 
-// 📥 Get request data based on method
+AccessControl::refuseArrayQuery();
+
+// 🛡️ A GET may only read. Every other method (POST, PUT, DELETE, ...) may
+// change things, so it must carry the form token.
 if ($_SERVER['REQUEST_METHOD'] === 'GET') {
     $action = $_GET['action'] ?? '';
+    if (!in_array($action, ['list_settings', 'get_categories', 'get_setting', 'reveal_sensitive'], true)) {
+        http_response_code(405);
+        echo json_encode(['success' => false, 'message' => 'This action cannot be done with GET']);
+        exit;
+    }
 } else {
     $input = json_decode(file_get_contents('php://input'), true);
+    $input = is_array($input) ? $input : [];
     $action = $input['action'] ?? '';
-}
-
-// 🛡️ Verify CSRF token for state-changing requests
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $csrfToken = $input['csrf_token'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
-    if (!SecurityUtils::verifyCSRFToken($csrfToken)) {
-        echo json_encode(['success' => false, 'error' => 'Invalid or expired CSRF token. Please refresh the page.']);
+    if (!is_string($csrfToken) || !SecurityUtils::verifyCSRFToken($csrfToken)) {
+        http_response_code(403);
+        echo json_encode(['success' => false, 'error' => 'Invalid or expired CSRF token. Please refresh the page.',
+            'message' => 'Invalid or expired CSRF token. Please refresh the page.']);
         exit;
     }
 }
@@ -92,6 +99,16 @@ try {
 } catch (Exception $e) {
     http_response_code(400);
     echo json_encode(['success' => false, 'message' => $e->getMessage()]);
+}
+
+/**
+ * The age rule's switch has one door, /admin/age-rule, which checks the server
+ * first (#170). Keys are compared without case, as the database compares them.
+ */
+function refuseAgeRuleSwitch(string $key): void {
+    if (strcasecmp(rtrim($key), AgeRule::SETTING_ENABLED) === 0) {
+        throw new Exception('The age rule is switched on and off on its own page: /admin/age-rule');
+    }
 }
 
 /**
@@ -312,6 +329,8 @@ function handleUpdateSetting($input, $db, $accessControl, $sessionManager) {
         throw new Exception('This setting is read-only and cannot be modified');
     }
 
+    refuseAgeRuleSwitch((string) $setting['settingKey']);
+
     // A form can post back the mask it was shown: that means "not changed"
     if (SecurityUtils::isMaskedValue((string) $newValue)) {
         echo json_encode([
@@ -407,6 +426,8 @@ function handleCreateSetting($input, $db, $accessControl, $sessionManager) {
         throw new Exception('Setting key must contain only letters, numbers, dots, underscores, and hyphens');
     }
 
+    refuseAgeRuleSwitch($key);
+
     // ✅ Validate type ENUM
     $allowedTypes = ['string', 'integer', 'boolean', 'json', 'encrypted'];
     if (!in_array($type, $allowedTypes, true)) {
@@ -488,6 +509,8 @@ function handleDeleteSetting($input, $db, $accessControl, $sessionManager) {
     if (!$setting) {
         throw new Exception('Setting not found');
     }
+
+    refuseAgeRuleSwitch((string) $setting['settingKey']);
 
     // 🚫 Only editable settings can be deleted
     if (!$setting['isEditable']) {

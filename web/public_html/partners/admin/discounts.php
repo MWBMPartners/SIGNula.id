@@ -67,6 +67,7 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_
 // 🔐 Access control (role-based permissions enforcement)
 // @see web/_backend/AccessControl.php — RBAC implementation
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'AccessControl.php';
+AccessControl::refuseArrayQuery();
 
 // ============================================================================
 // 🔐 AUTHENTICATION & AUTHORIZATION
