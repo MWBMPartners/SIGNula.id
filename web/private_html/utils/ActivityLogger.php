@@ -53,6 +53,10 @@ class ActivityLogger
                 $sessionID = $_SESSION['session_id'];
             }
 
+            // The column takes info, notice, warning, error or critical; alert
+            // levels are translated so the entry is not refused
+            $severity = ['low' => 'notice', 'medium' => 'warning', 'high' => 'error'][$severity] ?? $severity;
+
             // Get request information
             $requestMethod = $_SERVER['REQUEST_METHOD'] ?? null;
             // LogScrubber decides what is kept (#186). The IP address stays
