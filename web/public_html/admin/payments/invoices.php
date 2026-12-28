@@ -81,7 +81,7 @@ $accessControl = new AccessControl($db, $sessionManager);
  * @see https://www.php.net/manual/en/function.header.php
  */
 if (!$sessionManager->isLoggedIn()) {
-    header('Location: /auth/login.php');
+    header('Location: /login');
     exit;
 }
 

@@ -1949,8 +1949,9 @@ want old rows.** That run deletes for good, however long ago it was written:
 - ordinary activity (the types in `LogRetention::ORDINARY_TYPES`) past the
   person's period: 30 days Free, 90 days Basic, 1 year Premium, other plans and
   rows with no person, 2 years Pro and Business;
-- every other row, and every security alert, older than 7 years, including any
-  type nobody has classified.
+- every other row, every security alert and every API key change record
+  (`tblAPIKeyAudit`), older than 7 years, including any type nobody has
+  classified.
 
 Kept: privacy and administrator rows, records of consent, access withdrawal,
 data requests, erasure, export, breach, age checks and emergency recovery, and

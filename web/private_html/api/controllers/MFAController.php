@@ -263,6 +263,13 @@ class MFAController extends BaseController
 
             MFA::clearCodeAttempts((int) $userId);
 
+            // 📧 The rule may have come in since the password step (#181)
+            if (SignInGate::emailConfirmationDue((int) $userId)) {
+                unset($_SESSION['mfa_pending']);
+                $this->forbidden(SignInGate::message(SignInGate::EMAIL));
+                return;
+            }
+
             // Creates the session; refuses a suspended or locked account
             if (!Auth::loginOAuth((int) $userId)) {
                 unset($_SESSION['mfa_pending']);

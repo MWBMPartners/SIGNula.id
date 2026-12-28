@@ -127,7 +127,7 @@ include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATO
 
                     <div class="text-center">
                         <p class="text-muted small mb-2">Prefer to use a password?</p>
-                        <a href="/auth/login" class="btn btn-outline-secondary btn-sm">
+                        <a href="/login" class="btn btn-outline-secondary btn-sm">
                             🔑 Traditional Login
                         </a>
                     </div>

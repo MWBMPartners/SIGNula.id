@@ -113,7 +113,7 @@ try {
 try {
     $jobs['log_retention'] = '';
     $gone = LogRetention::database();
-    echo "log rows deleted: {$gone['activity']} activity, {$gone['security']} security, {$gone['alerts']} security alerts" . PHP_EOL;
+    echo "log rows deleted: {$gone['activity']} activity, {$gone['security']} security, {$gone['alerts']} security alerts, {$gone['keyAudit']} API key audit" . PHP_EOL;
 } catch (\Throwable $e) {
     $failed++;
     fwrite(STDERR, 'log_retention: ' . LogScrubber::text($e->getMessage(), true) . PHP_EOL);

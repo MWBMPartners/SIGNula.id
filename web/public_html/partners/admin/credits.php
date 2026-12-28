@@ -83,7 +83,7 @@ $accessControl = new AccessControl($db, $sessionManager);
  * All partner admin pages require an active session.
  */
 if (!$sessionManager->isLoggedIn()) {
-    header('Location: /auth/login.php');
+    header('Location: /login');
     exit;
 }
 

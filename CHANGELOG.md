@@ -9,6 +9,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### "Confirm your e-mail first" is now applied everywhere (#181)
+
+**The rule is off by default.** It applies only when a global administrator sets
+`email_verification.required` on and `email_verification.allow_login_unverified`
+off. A new install has neither setting, and a missing
+`allow_login_unverified` lets unconfirmed accounts in.
+
+With the rule on, an unconfirmed account can reach the confirmation page, sign
+out, record consent choices, request an export of its data and use the public
+data request form (`/legal/data-request`). The privacy settings page
+(`/settings/privacy`) is **not** open to it: it goes to the confirmation page.
+Otherwise the account is given nothing:
+
+- no page or AJAX address behind sign-in, including admin and partner pages,
+  checkout, adding a passkey and linking a social account;
+- no API answer (403), and no token or session token from the API;
+- no authorisation code, token, refreshed token or user details for an app;
+- no SAML success response (a "passive" request is answered "cannot").
+
+One rule, `auth/SignInGate.php`, now covers both this and the age question.
+Access tokens an app checks by itself still last until they expire. **Nothing
+changes with the rule off.** No migration.
+
+Emergency recovery of a global administrator (`/recover`) now also marks their
+e-mail address confirmed, so the rule cannot shut out a sole administrator.
+
+Pages that need a sign-in now send people to `/login`. They pointed at
+`/auth/login.php` or `/auth/login`, which do not exist (#188).
+
+The security clean-up also deletes API key change records (`tblAPIKeyAudit`)
+older than 7 years, never sooner (#186).
+
 ### Activity and security logs are now deleted on time (#186)
 
 **Needs migration 072. The first run of `cron/maintenance.php` after it deletes
@@ -354,7 +386,7 @@ settings page say the same.
 
 ### Ready for the first app
 - Where a confirmed e-mail address is required to sign in, an unconfirmed
-  account can no longer get into an app over OpenID Connect; it is sent to confirm first. SAML (off by default) does not yet apply this rule (#181).
+  account can no longer get into an app over OpenID Connect; it is sent to confirm first. SAML (off by default) did not apply this rule until #181.
 - An app returning to an IP address, a single-word host or an odd spelling of
   one is treated like a phone app: it shows the Continue page.
 - Odd values in the sign-in provider's return address no longer cause an error

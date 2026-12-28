@@ -265,7 +265,7 @@ final class BreakGlassRecovery
         return $stmt->get_result()->fetch_assoc() ?: null;
     }
 
-    /** New password, lock cleared, every other way in removed */
+    /** New password, lock cleared, e-mail confirmed, every other way in removed */
     private static function resetAccount(mysqli $conn, array $admin, string $newHash, string $ip): void
     {
         $userID = (int) $admin['userID'];
@@ -285,6 +285,10 @@ final class BreakGlassRecovery
             'failedLoginAttempts' => '0', 'lastFailedLogin' => 'NULL', 'lockedUntil' => 'NULL',
             'lockoutCount' => '0', 'requiresPasswordChange' => '0', 'mfaEnabled' => '0',
             'webauthnEnabled' => '0', 'passwordlessEnabled' => '0', 'tokensInvalidBefore' => 'NOW()',
+            // Server file access is stronger proof than an e-mailed link. Without
+            // this, "confirm your e-mail first" (#181) could shut a sole global
+            // administrator out of the settings that turn it off.
+            'emailVerified' => '1',
         ] as $column => $value) {
             if (isset($columns[$column])) {
                 $set[] = "{$column} = {$value}";

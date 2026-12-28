@@ -45,7 +45,7 @@ if (!Auth::isAuthenticated()) {
     header('Location: /login?redirect=' . urlencode($returnURL));
     exit;
 }
-Auth::stopIfAgeCheckDue(); // 🎂 nothing is sold before the age check (#170)
+Auth::stopIfSignInHeld(); // 🎂 nothing is sold before the age check (#170)
 
 // 👤 Get current user
 $currentUser = Auth::getCurrentUser();

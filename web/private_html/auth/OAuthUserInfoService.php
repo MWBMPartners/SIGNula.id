@@ -85,6 +85,7 @@ if (!defined('SIGNULA_INIT')) {
 }
 
 require_once __DIR__ . DIRECTORY_SEPARATOR . 'ChildDefaults.php';
+require_once __DIR__ . DIRECTORY_SEPARATOR . 'SignInGate.php';
 
 /**
  * 🪪 OAuth2/OIDC userinfo-endpoint engine (`/oauth/userinfo`).
@@ -180,6 +181,11 @@ class OAuthUserInfoService
 
         // 🧒 Another company's app may no longer be allowed this child (#170)
         if (!AgeRule::mayUseApp($userID, !empty($client['isFirstParty']))) {
+            return self::invalidTokenResult();
+        }
+
+        // 📧 No details about an address that has to be confirmed first (#181)
+        if (SignInGate::emailConfirmationDue($userID)) {
             return self::invalidTokenResult();
         }
 

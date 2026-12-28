@@ -19,7 +19,7 @@ $sessionManager = new SessionManager($db);
 $accessControl = new AccessControl($db, $sessionManager);
 
 if (!$sessionManager->isLoggedIn()) {
-    header('Location: /auth/login.php');
+    header('Location: /login');
     exit;
 }
 

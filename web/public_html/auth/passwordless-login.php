@@ -109,7 +109,7 @@ include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATO
                             <a href="/auth/passwordless-request" class="btn btn-primary">
                                 📧 Request New Login Link
                             </a>
-                            <a href="/auth/login" class="btn btn-outline-secondary">
+                            <a href="/login" class="btn btn-outline-secondary">
                                 🔑 Traditional Login
                             </a>
                         </div>
@@ -139,7 +139,7 @@ include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATO
                             <a href="/auth/passwordless-request" class="btn btn-primary">
                                 📧 Request New Login Link
                             </a>
-                            <a href="/auth/login" class="btn btn-outline-secondary">
+                            <a href="/login" class="btn btn-outline-secondary">
                                 🔑 Traditional Login
                             </a>
                         </div>

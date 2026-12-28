@@ -4,7 +4,8 @@
  *
  * requireLogin(), Auth::requireAuth() and SessionManager::isLoggedIn() apply it
  * themselves. A page that asks another way must call
- * Auth::stopIfAgeCheckDue() or Auth::requiresAgeCheck(), or be listed here with
+ * Auth::stopIfSignInHeld() (which also applies the e-mail confirmation rule,
+ * #181) or Auth::requiresAgeCheck(), or be listed here with
  * the reason. Comments are ignored, so naming a function does not count.
  *
  * @package SIGNula\Tests\Unit\Compliance
@@ -40,7 +41,7 @@ class AgeAccessGateTest extends TestCase
 
     private const ASKS_WHO = '/Auth::(isAuthenticated|getCurrentUserID|getCurrentUser)\b|(?<![>:\w])(isLoggedIn|getCurrentUser)\(|\$_SESSION\[[\'"]user_?[Ii][Dd][\'"]\]/';
 
-    private const GATED = '/requireLogin\(|Auth::requireAuth\(|(->|::)isLoggedIn\(|stopIfAgeCheckDue\(|requiresAgeCheck\(/';
+    private const GATED = '/requireLogin\(|Auth::requireAuth\(|(->|::)isLoggedIn\(|stopIfSignInHeld\(|requiresAgeCheck\(/';
 
     public function testEveryPageThatAsksWhoIsSignedInIsGated(): void
     {

@@ -60,7 +60,7 @@ if (!isset($_SESSION['userID'])) {
     exit;
 }
 
-Auth::stopIfAgeCheckDue(true); // 🎂 #170
+Auth::stopIfSignInHeld(true); // 🎂 #170
 
 $userID = (int) $_SESSION['userID'];
 

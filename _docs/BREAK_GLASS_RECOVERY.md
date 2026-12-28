@@ -39,6 +39,10 @@ manager). No command line is needed.
 - **Removes** the authenticator app, email codes, backup codes, passkeys and linked
   Google, Microsoft and other sign-ins.
 - Signs the account out everywhere, including apps.
+- Marks the account's e-mail address as confirmed, so the "confirm your e-mail
+  first" rule cannot keep you out. A changed address counts as unconfirmed, so if
+  the address is wrong or you cannot receive mail there, turn the rule off (set
+  `email_verification.allow_login_unverified` on) before changing it.
 - Does **not** sign you in.
 - Emails every global administrator and writes to the audit log.
 

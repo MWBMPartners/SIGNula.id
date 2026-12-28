@@ -46,6 +46,7 @@ class LogRetentionTest extends DatabaseTestCase
         Database::beginTransaction(); // nothing here outlives the test
         Database::query('DELETE FROM tblActivityLog');
         Database::query('DELETE FROM tblSecurityAlerts');
+        Database::query('DELETE FROM tblAPIKeyAudit');
         foreach (self::SETTINGS as $key => $value) {
             $this->setting($key, $value);
         }
@@ -155,13 +156,13 @@ class LogRetentionTest extends DatabaseTestCase
         $first = LogRetention::database(self::NOW);
         sort($kept);
         $this->assertSame($kept, $this->left());
-        $this->assertSame(['activity' => 7, 'security' => 8, 'alerts' => 0], $first);
+        $this->assertSame(['activity' => 7, 'security' => 8, 'alerts' => 0, 'keyAudit' => 0], $first);
 
-        $this->assertSame(['activity' => 0, 'security' => 0, 'alerts' => 0], LogRetention::database(self::NOW));
+        $this->assertSame(['activity' => 0, 'security' => 0, 'alerts' => 0, 'keyAudit' => 0], LogRetention::database(self::NOW));
         $this->assertSame($kept, $this->left());
 
         $this->setting('logs.activity.retention_years_enterprise', '8');
-        $this->assertSame(['activity' => 2, 'security' => 2, 'alerts' => 0], LogRetention::database(self::NOW));
+        $this->assertSame(['activity' => 2, 'security' => 2, 'alerts' => 0, 'keyAudit' => 0], LogRetention::database(self::NOW));
     }
 
     public function testEvidenceAndUnknownCategoriesAreNeverDeleted(): void
@@ -180,7 +181,7 @@ class LogRetentionTest extends DatabaseTestCase
             $kept[] = $type;
         }
 
-        $this->assertSame(['activity' => 0, 'security' => 0, 'alerts' => 0], LogRetention::database(self::NOW));
+        $this->assertSame(['activity' => 0, 'security' => 0, 'alerts' => 0, 'keyAudit' => 0], LogRetention::database(self::NOW));
         sort($kept);
         $this->assertSame($kept, $this->left());
     }
@@ -216,18 +217,43 @@ class LogRetentionTest extends DatabaseTestCase
         $this->assertSame(0, LogRetention::database(self::NOW)['alerts']);
     }
 
+    public function testApiKeyAuditAfterSevenYearsAndNeverSooner(): void
+    {
+        $insert = static fn (string $when) => Database::query(
+            "INSERT INTO tblAPIKeyAudit (action, performedAt) VALUES ('key_revoked', ?)",
+            [$when],
+            's'
+        );
+        $left = static fn (): array => array_column(
+            Database::fetchAll('SELECT performedAt FROM tblAPIKeyAudit ORDER BY performedAt'), 'performedAt');
+        foreach (self::AGES['security'] as $when) {
+            $insert($when);
+        }
+
+        // a shorter period than the privacy page states deletes nothing
+        $this->setting('logs.security.retention_years', '6');
+        $this->assertSame(0, LogRetention::database(self::NOW)['keyAudit']);
+        $this->assertCount(2, $left());
+
+        $this->setting('logs.security.retention_years', '7');
+        $this->assertSame(1, LogRetention::database(self::NOW)['keyAudit']);
+        $this->assertSame([self::AGES['security'][1]], $left());
+        $this->assertSame(0, LogRetention::database(self::NOW)['keyAudit']);
+    }
+
     public function testMissingOrInvalidSettingsDeleteNothing(): void
     {
         $user = $this->user('free');
         $this->row($user, 'account', 'profile_updated', '2001-01-01 00:00:00', 'activity');
         $this->row($user, 'auth', 'login_success', '2001-01-01 00:00:00', 'security');
+        Database::query("INSERT INTO tblAPIKeyAudit (action, performedAt) VALUES ('key_revoked', '2001-01-01')");
 
         foreach ([null, '', '0', '-1', 'abc', '29', '6 '] as $value) {
             foreach (array_keys(self::SETTINGS) as $key) {
                 $this->setting($key, $value === '29' && $key !== 'logs.activity.retention_days_free' ? '0' : $value);
             }
             $this->assertSame(
-                ['activity' => 0, 'security' => 0, 'alerts' => 0],
+                ['activity' => 0, 'security' => 0, 'alerts' => 0, 'keyAudit' => 0],
                 LogRetention::database(self::NOW),
                 var_export($value, true)
             );

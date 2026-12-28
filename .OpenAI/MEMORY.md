@@ -85,3 +85,8 @@ See `.claude/STANDING_RULES.md` rules 14 and 15 (consent on phone apps; local ac
 - Activity/security logs are deleted by `LogRetention::database()` (migration 072). Add every new
   activity type to a list there (`LogTypesAreClassifiedTest` fails otherwise). Only `ORDINARY_TYPES`
   go with the plan's period; unlisted types get 7 years. Never shorter than the pricing page sells.
+
+## Signed-in checks (#181, 28 Dec)
+- `web/private_html/auth/SignInGate.php` is the one rule for "signed in but may not be used yet"
+  (age question, confirm e-mail first). A new signed-in page uses `Auth::requireAuth()` or
+  `Auth::stopIfSignInHeld()`; anything issuing a token, code or assertion asks `SignInGate`.

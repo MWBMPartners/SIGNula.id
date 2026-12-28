@@ -29,7 +29,7 @@
  * - Toast notifications for save and test results
  *
  * Access Control:
- * - Requires login (redirects to /auth/login.php)
+ * - Requires login (redirects to /login)
  * - Requires partner membership (redirects to /partners/register.php)
  * - Requires finance role or higher (dies with 403 via requirePartnerPaymentAccess)
  *
@@ -110,7 +110,7 @@ $accessControl = new AccessControl($db, $sessionManager);
 // 🔒 Check if user is logged in — redirect to login if not
 // @see https://www.php.net/manual/en/function.header.php
 if (!$sessionManager->isLoggedIn()) {
-    header('Location: /auth/login.php');
+    header('Location: /login');
     exit;
 }
 

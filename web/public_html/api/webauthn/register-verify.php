@@ -49,7 +49,7 @@ try {
         exit;
     }
 
-    Auth::stopIfAgeCheckDue(true); // 🎂 no new passkey before the age check (#170)
+    Auth::stopIfSignInHeld(true); // 🎂 no new passkey before the age check (#170)
 
     // 📝 Get request data
     $rawInput = file_get_contents('php://input');

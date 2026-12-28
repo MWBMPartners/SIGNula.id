@@ -22,11 +22,8 @@ $returnQuery = $returnTo !== '' ? '?redirect=' . urlencode($returnTo) : '';
 
 // 🔄 Redirect if already logged in
 if (Auth::isAuthenticated()) {
-    // 🎂 The age check (#170) comes before going anywhere
-    if (Auth::requiresAgeCheck()) {
-        redirect('/age-check?redirect=' . urlencode($returnTo !== '' ? $returnTo : '/dashboard'));
-        exit;
-    }
+    // 🚧 Anything still owed (age check, e-mail) comes before going anywhere
+    Auth::stopIfSignInHeld(false, $returnTo !== '' ? $returnTo : '/dashboard');
     redirect($returnTo !== '' ? $returnTo : '/dashboard');
 }
 

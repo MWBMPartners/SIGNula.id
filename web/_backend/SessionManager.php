@@ -118,7 +118,7 @@ class SessionManager
      */
     public static function isLoggedIn(): bool
     {
-        return Auth::isAuthenticated() && !Auth::requiresAgeCheck();
+        return Auth::isAuthenticated() && SignInGate::holds(Auth::getCurrentUserID()) === null;
     }
 
     /**

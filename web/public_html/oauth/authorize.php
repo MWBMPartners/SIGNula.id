@@ -35,7 +35,7 @@ if ($purpose === 'email') {
         header('Location: /login?redirect=' . urlencode($_SERVER['REQUEST_URI']));
         exit;
     }
-    Auth::stopIfAgeCheckDue();
+    Auth::stopIfSignInHeld();
 }
 
 $userID = Auth::isAuthenticated() ? Auth::getCurrentUserID() : null;

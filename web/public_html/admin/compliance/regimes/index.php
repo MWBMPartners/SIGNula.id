@@ -94,7 +94,7 @@ $accessControl = new AccessControl($db, $sessionManager);
 
 // 🔒 Authentication check — user must be logged in
 if (!$sessionManager->isLoggedIn()) {
-    header('Location: /auth/login.php');
+    header('Location: /login');
     exit;
 }
 

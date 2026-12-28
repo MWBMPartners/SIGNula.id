@@ -78,7 +78,7 @@ if (!$sessionManager->isLoggedIn()) {
      * 🔒 User is not logged in — redirect to the authentication login page.
      * @see https://www.php.net/manual/en/function.header.php — PHP header()
      */
-    header('Location: /auth/login.php');
+    header('Location: /login');
     exit;
 }
 

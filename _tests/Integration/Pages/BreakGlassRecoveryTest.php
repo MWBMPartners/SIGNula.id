@@ -106,6 +106,22 @@ class BreakGlassRecoveryTest extends PageTestCase
         $this->assertSame(0, (int) $this->value("SELECT COUNT(*) FROM tblRateLimits WHERE identifier LIKE 'id:%'"));
     }
 
+    /** "Confirm your e-mail first" (#181) must not shut a sole administrator out */
+    public function testAnUnconfirmedAdministratorGetsBackToTheSettings(): void
+    {
+        $this->setting('email_verification.required', '1');
+        $this->setting('email_verification.allow_login_unverified', '0');
+        $admin = $this->admin(['emailVerified' => 0]);
+        $this->writeFile($admin['email']);
+        $this->assertStringContainsString('The password has been changed', $this->recover()['body']);
+
+        $this->signIn($admin, self::NEW_PASSWORD);
+
+        $this->assertSame(1, (int) $this->value("SELECT emailVerified FROM tblUsers WHERE userID = ?", [$admin['userID']]));
+        $this->assertSame(200, $this->http('GET', '/admin')['status']);
+        $this->assertSame(200, $this->http('GET', '/admin/settings')['status']);
+    }
+
     public function testAnExpiredFileIsRefused(): void
     {
         $admin = $this->admin();

@@ -89,7 +89,7 @@ try {
     if (!Auth::isAuthenticated()) {
         emitDisconnectError(401, 'Authentication required');
     }
-    Auth::stopIfAgeCheckDue(true); // 🎂 #170
+    Auth::stopIfSignInHeld(true); // 🎂 #170
 
     $userID = Auth::getCurrentUserID();
 
