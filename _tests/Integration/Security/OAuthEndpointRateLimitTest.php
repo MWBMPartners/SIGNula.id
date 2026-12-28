@@ -4,9 +4,9 @@
  * 🧪 OAuth Token/Revoke Endpoint Rate-Limit Wiring Tests (G-001 Stage A5 — B-059)
  * ============================================================================
  *
- * Proves the EXACT SecurityUtils::checkRateLimit() bucket names + reused
- * jwt.rate_limit.* settings that web/public_html/oauth/token.php and
- * web/public_html/oauth/revoke.php now apply BEFORE any DB-bound
+ * Proves the SecurityUtils::checkRateLimit() bucket names that
+ * web/public_html/oauth/token.php and
+ * web/public_html/oauth/revoke.php apply (oauth.rate_limit.* settings) before
  * client/grant work (see those files' own "RATE LIMITING" sections) actually
  * deny once the configured threshold is exceeded — i.e. the exact mechanism
  * that turns into an HTTP 429 + Retry-After in production.
