@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Sign-in API hardening before first apps connect
+
+**Deploying:** run migration 073. Behind a proxy or CDN set
+`security.trusted_proxies`, or every caller shares the proxy's address.
+
+- One rule for the caller's address across the API.
+- Token and revoke limits are counted per app once the app is identified.
+- `auth_time` is when the person signed in.
+- `prompt=none`, `prompt=login` and `max_age` are honoured.
+- Passkey sign-in no longer takes an e-mail address: the device offers the
+  passkeys it holds. Wrongly shaped input gets 400.
+- Security alerts of every level reach the activity log.
+- E-mail provider events are refused until a key is set
+  (`email.sendgrid.webhook_public_key`, `email.mailgun.webhook_signing_key`,
+  `email.postmark.webhook_password`); Amazon SES events are refused for now.
+- A refresh may be sent again within 30 seconds
+  (`jwt.refresh_reuse_grace_seconds`).
+
 ### "Confirm your e-mail first" is now applied everywhere (#181)
 
 **The rule is off by default.** It applies only when a global administrator sets

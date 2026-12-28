@@ -21,6 +21,13 @@ passwords · minimum age 13 · different user ID per app.
 ## ⏱️ Jobs in flight
 None.
 
+## Just landed on `claude/alpha-wip`: sign-in API hardening (Stage A, A1 to A8)
+- One commit each; see CHANGELOG. **Deploying needs migration 073**, `security.trusted_proxies`
+  if behind a proxy, and webhook keys before e-mail events are accepted again.
+- Not done: passkey and e-mailed-link sign-in cannot serve `prompt=login` / `max_age`; the PHP client
+  library does not send either; Amazon SES events are refused until signature checking is written;
+  `/cron/billing` still gives 500 on a wrongly shaped token. No second review yet.
+
 ## Just landed on `claude/alpha-wip`: confirm e-mail first, everywhere (#181)
 - One rule, `auth/SignInGate.php` (age question + e-mail confirmation), asked by pages, API, token
   issue and refresh, code exchange, userinfo and SAML. New signed-in pages call
