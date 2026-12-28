@@ -88,17 +88,19 @@ class EmailWebhookHandler
                     return $this->verifySendGridSignature($headers, $rawBody);
 
                 case 'mailgun':
-                    return $this->verifyMailgunSignature($headers, $this->data);
+                    return $this->verifyMailgunSignature($this->data);
 
                 case 'postmark':
-                    return $this->verifyPostmarkSignature($headers, $rawBody);
+                    return $this->verifyPostmarkPassword($headers);
 
                 case 'amazon_ses':
-                    return $this->verifyAmazonSNSSignature($headers, $this->data);
+                    // Amazon's message signature is not checked yet, so
+                    // nothing from it is accepted
+                    return false;
 
                 default:
-                    $this->log("⚠️  No signature verification for provider: {$this->provider}");
-                    return true; // Allow through but log warning
+                    $this->log("❌ Unknown provider, refused");
+                    return false;
             }
 
         } catch (Exception $e) {
@@ -108,92 +110,76 @@ class EmailWebhookHandler
     }
 
     /**
-     * 🔐 Verify SendGrid Signature
+     * 🔐 SendGrid signs timestamp + body with ECDSA; the setting holds the
+     * public "verification key" it shows for the event webhook.
      *
      * @param array $headers Headers
      * @param string $rawBody Raw body
-     * @return bool Valid signature
+     * @return bool Valid signature (false when no key is set)
      */
     private function verifySendGridSignature(array $headers, string $rawBody): bool
     {
-        $publicKey = getSetting('email.sendgrid.webhook_public_key', '');
-        if (empty($publicKey)) {
-            return true; // No verification configured
-        }
+        $key = trim((string) getSetting('email.sendgrid.webhook_public_key', ''));
+        $headers = array_change_key_case($headers, CASE_LOWER);
+        $signature = base64_decode((string) ($headers['x-twilio-email-event-webhook-signature'] ?? ''), true);
+        $timestamp = (string) ($headers['x-twilio-email-event-webhook-timestamp'] ?? '');
 
-        $signature = $headers['X-Twilio-Email-Event-Webhook-Signature'] ?? '';
-        $timestamp = $headers['X-Twilio-Email-Event-Webhook-Timestamp'] ?? '';
-
-        if (empty($signature) || empty($timestamp)) {
+        if ($key === '' || $signature === false || $signature === '' || $timestamp === '') {
             return false;
         }
 
-        $signedPayload = $timestamp . $rawBody;
-        $expectedSignature = base64_encode(hash_hmac('sha256', $signedPayload, $publicKey, true));
+        $publicKey = openssl_pkey_get_public(
+            "-----BEGIN PUBLIC KEY-----\n" . chunk_split($key, 64, "\n") . "-----END PUBLIC KEY-----\n"
+        );
 
-        return hash_equals($expectedSignature, $signature);
+        return $publicKey !== false
+            && openssl_verify($timestamp . $rawBody, $signature, $publicKey, OPENSSL_ALGO_SHA256) === 1;
     }
 
     /**
      * 🔐 Verify Mailgun Signature
      *
-     * @param array $headers Headers
      * @param array $data Webhook data
-     * @return bool Valid signature
+     * @return bool Valid signature (false when no key is set)
      */
-    private function verifyMailgunSignature(array $headers, array $data): bool
+    private function verifyMailgunSignature(array $data): bool
     {
-        $signingKey = getSetting('email.mailgun.webhook_signing_key', '');
-        if (empty($signingKey)) {
-            return true; // No verification configured
-        }
+        $signingKey = (string) getSetting('email.mailgun.webhook_signing_key', '');
+        $given = $data['signature'] ?? null;
 
-        $timestamp = $data['signature']['timestamp'] ?? '';
-        $token = $data['signature']['token'] ?? '';
-        $signature = $data['signature']['signature'] ?? '';
-
-        if (empty($timestamp) || empty($token) || empty($signature)) {
+        if ($signingKey === '' || !is_array($given)
+            || !is_string($given['token'] ?? null) || !is_string($given['signature'] ?? null)
+            || !is_scalar($given['timestamp'] ?? null)
+        ) {
             return false;
         }
 
-        $expectedSignature = hash_hmac('sha256', $timestamp . $token, $signingKey);
-
-        return hash_equals($expectedSignature, $signature);
+        return hash_equals(
+            hash_hmac('sha256', $given['timestamp'] . $given['token'], $signingKey),
+            $given['signature']
+        );
     }
 
     /**
-     * 🔐 Verify Postmark Signature
+     * 🔐 Postmark does not sign; give it a password in the webhook address
+     * (https://name:password@...), sent as HTTP Basic sign-in.
      *
      * @param array $headers Headers
-     * @param string $rawBody Raw body
-     * @return bool Valid signature
+     * @return bool The password matches (false when none is set)
      */
-    private function verifyPostmarkSignature(array $headers, string $rawBody): bool
+    private function verifyPostmarkPassword(array $headers): bool
     {
-        // Postmark doesn't use signatures, but we can verify the User-Agent
-        $userAgent = $headers['User-Agent'] ?? '';
-        return str_contains($userAgent, 'Postmark');
-    }
+        $password = (string) getSetting('email.postmark.webhook_password', '');
+        $headers = array_change_key_case($headers, CASE_LOWER);
+        $sent = (string) ($headers['authorization'] ?? $_SERVER['HTTP_AUTHORIZATION']
+            ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '');
 
-    /**
-     * 🔐 Verify Amazon SNS Signature
-     *
-     * @param array $headers Headers
-     * @param array $data Message data
-     * @return bool Valid signature
-     */
-    private function verifyAmazonSNSSignature(array $headers, array $data): bool
-    {
-        // Amazon SNS signature verification is complex
-        // For production, use AWS SDK's MessageValidator
-        // For now, we'll do basic verification
-
-        if (empty($data['SignatureVersion']) || empty($data['Signature'])) {
+        if ($password === '' || strncasecmp($sent, 'Basic ', 6) !== 0) {
             return false;
         }
+        $pair = explode(':', (string) base64_decode(substr($sent, 6), true), 2);
 
-        // In production, implement full SNS signature verification
-        return true;
+        return isset($pair[1]) && hash_equals($password, $pair[1]);
     }
 
     // ========================================================================
@@ -608,13 +594,19 @@ class EmailWebhookHandler
      */
     private function findEmailByProviderMessageId(string $messageId): ?array
     {
-        $query = "
-            SELECT * FROM tblEmailQueue
-            WHERE providerMessageID = ? OR providerMessageID LIKE ?
-            LIMIT 1
-        ";
+        // Exact matches only. The same id is written with or without <>,
+        // and SendGrid adds ".filter..."/".recvd..." to the one it gave us.
+        $bare = trim($messageId, " <>");
+        $bare = (string) preg_replace('/\.(?:filter|recvd)[^@]*$/', '', $bare);
+        if ($bare === '') {
+            return null;
+        }
 
-        return Database::fetchOne($query, [$messageId, "%{$messageId}%"], 'ss');
+        return Database::fetchOne(
+            "SELECT * FROM tblEmailQueue WHERE providerMessageID IN (?, ?, ?) LIMIT 1",
+            [$messageId, $bare, "<{$bare}>"],
+            'sss'
+        ) ?: null;
     }
 
     /**
