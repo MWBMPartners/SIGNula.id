@@ -161,7 +161,7 @@ class AgeGate
             return ParentApproval::use((string) $pass['ticket'], $userID) === 'ok';
         } catch (\Throwable $e) {
             // The account exists and stays closed to use
-            error_log('AgeGate::accountCreated: ' . get_class($e));
+            app_log('AgeGate::accountCreated: ' . get_class($e));
 
             return false;
         }

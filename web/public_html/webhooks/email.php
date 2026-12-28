@@ -31,7 +31,7 @@ require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_S
 require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'email' . DIRECTORY_SEPARATOR . 'EmailWebhookHandler.php';
 
 // 📝 Log incoming webhook
-error_log("Webhook received: " . $_SERVER['REQUEST_URI']);
+app_log("Webhook received: " . $_SERVER['REQUEST_URI']);
 
 try {
     // 🔍 Get provider from query string
@@ -67,7 +67,7 @@ try {
     $signatureValid = $handler->verifySignature($headers, $rawBody);
 
     if (!$signatureValid) {
-        error_log("Webhook signature verification failed for provider: {$provider}");
+        app_log("Webhook signature verification failed for provider: {$provider}");
         http_response_code(403);
         die(json_encode(['error' => 'Invalid signature']));
     }
@@ -90,7 +90,7 @@ try {
     }
 
 } catch (Exception $e) {
-    error_log("Webhook processing error: " . $e->getMessage());
+    app_log("Webhook processing error: " . $e->getMessage());
     http_response_code(500);
     echo json_encode([
         'success' => false,

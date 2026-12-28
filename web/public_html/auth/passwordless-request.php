@@ -50,7 +50,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
         } catch (Exception $e) {
-            error_log("Passwordless request error: " . $e->getMessage());
+            app_log("Passwordless request error: " . $e->getMessage());
             $error = 'An error occurred. Please try again.';
         }
     }

@@ -1632,7 +1632,7 @@ class PaymentManager
 
             return ['applied' => true, 'newTierID' => $newTierID, 'newBillingCycle' => $newBillingCycle, 'newAmount' => $newAmount];
         } catch (\Throwable $e) {
-            error_log('🚨 [PaymentManager::applyPendingTierChange] Failed: ' . $e->getMessage());
+            app_log('🚨 [PaymentManager::applyPendingTierChange] Failed: ' . $e->getMessage());
             return ['applied' => false];
         }
     }
@@ -1840,7 +1840,7 @@ class PaymentManager
                 'sssiissss'
             );
         } catch (\Throwable $e) {
-            error_log('🚨 [PaymentManager::recordWebhookAuditRow] Failed to write tblBillingAttempts audit row: ' . $e->getMessage());
+            app_log('🚨 [PaymentManager::recordWebhookAuditRow] Failed to write tblBillingAttempts audit row: ' . $e->getMessage());
         }
     }
 
@@ -1997,7 +1997,7 @@ class PaymentManager
                 'ssiissss'
             );
         } catch (\Throwable $e) {
-            error_log('🚨 [PaymentManager::changeTier] Failed to write tblBillingAttempts audit row: ' . $e->getMessage());
+            app_log('🚨 [PaymentManager::changeTier] Failed to write tblBillingAttempts audit row: ' . $e->getMessage());
         }
     }
 

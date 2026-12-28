@@ -88,7 +88,7 @@ if (file_exists($billingModeExceptionPath)) {
     require_once $billingModeExceptionPath;
 } else {
     // ⚠️ Critical dependency — log and halt if the exception type is missing
-    error_log('🚨 [BillingMode] BillingModeException.php not found at: ' . $billingModeExceptionPath);
+    app_log('🚨 [BillingMode] BillingModeException.php not found at: ' . $billingModeExceptionPath);
     throw new RuntimeException('Required dependency BillingModeException.php is not available');
 }
 
@@ -305,7 +305,7 @@ class BillingMode
             );
         } catch (\Throwable $e) {
             // 🛑 Never let audit-logging failure mask or prevent the guard itself.
-            error_log('🚨 [BillingMode] Failed to record blocked billing attempt: ' . $e->getMessage());
+            app_log('🚨 [BillingMode] Failed to record blocked billing attempt: ' . $e->getMessage());
 
             if (class_exists('ActivityLogger')) {
                 ActivityLogger::log(

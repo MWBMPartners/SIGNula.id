@@ -112,7 +112,7 @@ class AmazonOAuth extends OAuth
             return $this->normalizeUserData($rawData);
 
         } catch (Exception $e) {
-            error_log('Amazon getUserInfo error: ' . $e->getMessage());
+            app_log('Amazon getUserInfo error: ' . $e->getMessage());
             throw new RuntimeException('Failed to retrieve Amazon user information');
         }
     }
@@ -207,7 +207,7 @@ class AmazonOAuth extends OAuth
     {
         // ⚠️ Amazon does not provide a standard token revocation endpoint
         // Users must manually revoke access at: https://www.amazon.com/ap/adam
-        error_log('Amazon OAuth: Programmatic token revocation is not supported. User must revoke via Amazon account settings.');
+        app_log('Amazon OAuth: Programmatic token revocation is not supported. User must revoke via Amazon account settings.');
         return false;
     }
 }

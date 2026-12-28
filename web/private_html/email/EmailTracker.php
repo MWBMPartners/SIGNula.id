@@ -172,7 +172,7 @@ class EmailTracker
             return true;
 
         } catch (Exception $e) {
-            error_log("Failed to record email open: " . $e->getMessage());
+            app_log("Failed to record email open: " . $e->getMessage());
             return false;
         }
     }
@@ -235,7 +235,7 @@ class EmailTracker
             return $clickedUrl;
 
         } catch (Exception $e) {
-            error_log("Failed to record email click: " . $e->getMessage());
+            app_log("Failed to record email click: " . $e->getMessage());
             return null;
         }
     }
@@ -288,7 +288,7 @@ class EmailTracker
             return true;
 
         } catch (Exception $e) {
-            error_log("Failed to record email bounce: " . $e->getMessage());
+            app_log("Failed to record email bounce: " . $e->getMessage());
             return false;
         }
     }
@@ -338,7 +338,7 @@ class EmailTracker
             return true;
 
         } catch (Exception $e) {
-            error_log("Failed to record email complaint: " . $e->getMessage());
+            app_log("Failed to record email complaint: " . $e->getMessage());
             return false;
         }
     }
@@ -396,7 +396,7 @@ class EmailTracker
             return true;
 
         } catch (Exception $e) {
-            error_log("Failed to add to unsubscribe list: " . $e->getMessage());
+            app_log("Failed to add to unsubscribe list: " . $e->getMessage());
             return false;
         }
     }

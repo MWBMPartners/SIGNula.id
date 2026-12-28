@@ -494,7 +494,7 @@ class SamlAuthnRequestService
                     function_exists('getClientIP') ? getClientIP() : null
                 );
             } catch (\Throwable $e) {
-                error_log('SamlAuthnRequestService::handlePossibleReplay alert failed: ' . $e->getMessage());
+                app_log('SamlAuthnRequestService::handlePossibleReplay alert failed: ' . $e->getMessage());
             }
         }
 
@@ -509,7 +509,7 @@ class SamlAuthnRequestService
                     ['pendingID' => (int) $row['pendingID'], 'spID' => (int) $row['spID']]
                 );
             } catch (\Throwable $e) {
-                error_log('SamlAuthnRequestService::handlePossibleReplay activity log failed: ' . $e->getMessage());
+                app_log('SamlAuthnRequestService::handlePossibleReplay activity log failed: ' . $e->getMessage());
             }
         }
     }

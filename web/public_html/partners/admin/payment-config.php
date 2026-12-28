@@ -87,7 +87,7 @@ if (file_exists($partnerPaymentServicePath)) {
     require_once $partnerPaymentServicePath;
 } else {
     // ⚠️ PartnerPaymentService is essential for this page
-    error_log('[SIGNula] payment-config.php: PartnerPaymentService.php not found at ' . $partnerPaymentServicePath);
+    app_log('[SIGNula] payment-config.php: PartnerPaymentService.php not found at ' . $partnerPaymentServicePath);
 }
 
 // ============================================================================

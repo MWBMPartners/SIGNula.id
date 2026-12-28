@@ -114,3 +114,12 @@
 - Owner decision: all mail waiting at the fix is dropped. 069 cancels every waiting or half-sent row,
   only on the run that repairs the table.
 - Tests: `_tests/Integration/Email/EmailQueueSenderTest.php` runs the real sender against a mail stand-in.
+
+## Logging (#186)
+- Use `app_log()`, never `error_log()`. Never put names, e-mail addresses, tokens or codes in a log
+  message; use the user number. `utils/LogScrubber.php` cleans what reaches the logs.
+- Owner decision (2026-12-28): log data already stored is kept (no deleting or rewriting for privacy).
+  Log files are dated per day (`LogScrubber::datedFile`); `utils/LogRetention.php` deletes old logs.
+- Activity/security logs are deleted by `LogRetention::database()` (migration 072). Add every new
+  activity type to a list there (`LogTypesAreClassifiedTest` fails otherwise). Only `ORDINARY_TYPES`
+  go with the plan's period; unlisted types get 7 years. Never shorter than the pricing page sells.

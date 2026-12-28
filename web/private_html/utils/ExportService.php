@@ -262,7 +262,7 @@ class ExportService
             // ⚠️ Fall back to CSV if ZipArchive is not available
             // Log a warning for the admin to be aware of the fallback
             if (function_exists('error_log')) {
-                error_log('SIGNula ExportService: ZipArchive extension not available; falling back to CSV for XLSX export');
+                app_log('SIGNula ExportService: ZipArchive extension not available; falling back to CSV for XLSX export');
             }
 
             // 🔄 Replace .xlsx extension with .csv for the fallback
@@ -1038,7 +1038,7 @@ class ExportService
             // ⚠️ Spreadsheet was created but data population failed
             // Still return the URL so the user can see the (empty) sheet
             if (function_exists('error_log')) {
-                error_log('SIGNula ExportService: Created Google Sheet but failed to populate data');
+                app_log('SIGNula ExportService: Created Google Sheet but failed to populate data');
             }
         }
 
@@ -1349,7 +1349,7 @@ class ExportService
             if ($rangeResponse === null) {
                 // ⚠️ Non-fatal: workbook was created but data write failed
                 if (function_exists('error_log')) {
-                    error_log('SIGNula ExportService: Created Excel Online workbook but failed to populate data');
+                    app_log('SIGNula ExportService: Created Excel Online workbook but failed to populate data');
                 }
             }
 
@@ -1638,7 +1638,7 @@ class ExportService
         if ($response === false) {
             // ❌ Request failed completely (network error, DNS failure, etc.)
             if (function_exists('error_log')) {
-                error_log('SIGNula ExportService: HTTP request failed for URL: ' . $url);
+                app_log('SIGNula ExportService: HTTP request failed for URL: ' . $url);
             }
             return null;
         }
@@ -1653,7 +1653,7 @@ class ExportService
                 // ⚠️ Log non-success status codes for debugging
                 if ($statusCode >= 400) {
                     if (function_exists('error_log')) {
-                        error_log(
+                        app_log(
                             'SIGNula ExportService: HTTP ' . $statusCode . ' for ' . $method . ' ' . $url
                             . ' — Response: ' . substr($response, 0, 500)
                         );

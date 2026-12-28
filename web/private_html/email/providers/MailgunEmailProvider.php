@@ -89,7 +89,7 @@ class MailgunEmailProvider extends EmailProvider
                                  !empty($this->config['send_from_email']);
 
         } catch (Exception $e) {
-            error_log("Mailgun email configuration error: " . $e->getMessage());
+            app_log("Mailgun email configuration error: " . $e->getMessage());
             $this->isConfigured = false;
         }
     }
@@ -168,7 +168,7 @@ class MailgunEmailProvider extends EmailProvider
             $error = $e->getMessage();
             $this->logEmailActivity($emailData, false, null, $error);
 
-            error_log("Mailgun send email error: " . $error);
+            app_log("Mailgun send email error: " . $error);
 
             return [
                 'success' => false,

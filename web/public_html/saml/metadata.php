@@ -80,10 +80,10 @@ try {
         try {
             ErrorLogger::log($e);
         } catch (Throwable $ignored) {
-            error_log('SAML metadata endpoint error: ' . $e->getMessage());
+            app_log('SAML metadata endpoint error: ' . $e->getMessage());
         }
     } else {
-        error_log('SAML metadata endpoint error: ' . $e->getMessage());
+        app_log('SAML metadata endpoint error: ' . $e->getMessage());
     }
 
     http_response_code(500);

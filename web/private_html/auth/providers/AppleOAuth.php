@@ -113,7 +113,7 @@ class AppleOAuth extends OAuth
             }
 
         } catch (Exception $e) {
-            error_log('Apple configuration error: ' . $e->getMessage());
+            app_log('Apple configuration error: ' . $e->getMessage());
             // Don't throw - allow object creation but mark as not configured
         }
     }
@@ -194,7 +194,7 @@ class AppleOAuth extends OAuth
             return $response;
 
         } catch (Exception $e) {
-            error_log('Apple token exchange error: ' . $e->getMessage());
+            app_log('Apple token exchange error: ' . $e->getMessage());
             throw new RuntimeException('Failed to exchange authorization code for token');
         }
     }
@@ -262,7 +262,7 @@ class AppleOAuth extends OAuth
             return $jwt;
 
         } catch (Exception $e) {
-            error_log('Apple JWT generation error: ' . $e->getMessage());
+            app_log('Apple JWT generation error: ' . $e->getMessage());
             throw new RuntimeException('Failed to generate client secret JWT');
         }
     }
@@ -287,7 +287,7 @@ class AppleOAuth extends OAuth
             return $this->normalizeUserData($tokenData);
 
         } catch (Exception $e) {
-            error_log('Apple getUserInfo error: ' . $e->getMessage());
+            app_log('Apple getUserInfo error: ' . $e->getMessage());
             throw new RuntimeException('Failed to decode Apple ID token');
         }
     }
@@ -379,7 +379,7 @@ class AppleOAuth extends OAuth
 
         // 📧 Private email relay indicator
         if ($normalized['is_private_email']) {
-            error_log('Apple login: Using private email relay - ' . $normalized['email']);
+            app_log('Apple login: Using private email relay - ' . $normalized['email']);
         }
 
         return $normalized;
@@ -447,7 +447,7 @@ class AppleOAuth extends OAuth
             return true;
 
         } catch (Exception $e) {
-            error_log('Apple revoke access error: ' . $e->getMessage());
+            app_log('Apple revoke access error: ' . $e->getMessage());
             return false;
         }
     }

@@ -326,7 +326,7 @@ class ParentApproval
         try {
             $row = self::byLink($token);
         } catch (\Throwable $e) {
-            error_log('ParentApproval: ' . get_class($e) . ' in open()');
+            app_log('ParentApproval: ' . get_class($e) . ' in open()');
 
             return null;
         }
@@ -935,7 +935,7 @@ class ParentApproval
         $message = 'The daily limit on parent approval requests has been reached, so no more are being sent '
             . 'for now. If this is not real demand, somebody may be misusing the form. The limit is the setting '
             . self::SETTING_DAILY_CAP . '.';
-        error_log('SIGNula: ' . $message);
+        app_log('SIGNula: ' . $message);
 
         $to = array_column(Database::fetchAll(
             "SELECT email FROM tblUsers WHERE isSuperAdmin = 1 AND accountStatus = 'active' AND deletedAt IS NULL"
@@ -1034,7 +1034,7 @@ class ParentApproval
                 return 'unavailable';
             }
         } catch (\Throwable $e) {
-            error_log('ParentApproval: ' . $e->getMessage());
+            app_log('ParentApproval: ' . $e->getMessage());
 
             return 'unavailable';
         }
@@ -1042,7 +1042,7 @@ class ParentApproval
             return $work();
         } catch (\Throwable $e) {
             // The type and place only: a message could repeat an address
-            error_log('ParentApproval: ' . get_class($e) . ' at ' . basename($e->getFile()) . ':' . $e->getLine());
+            app_log('ParentApproval: ' . get_class($e) . ' at ' . basename($e->getFile()) . ':' . $e->getLine());
 
             return 'unavailable';
         } finally {

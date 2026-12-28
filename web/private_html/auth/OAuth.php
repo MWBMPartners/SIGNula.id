@@ -132,7 +132,7 @@ abstract class OAuth
             }
 
         } catch (Exception $e) {
-            error_log("OAuth configuration error for {$this->providerName}: " . $e->getMessage());
+            app_log("OAuth configuration error for {$this->providerName}: " . $e->getMessage());
             throw new RuntimeException("OAuth provider not configured: {$this->providerName}");
         }
     }
@@ -280,7 +280,7 @@ abstract class OAuth
             return $response;
 
         } catch (Exception $e) {
-            error_log("Token exchange error for {$this->providerName}: " . $e->getMessage());
+            app_log("Token exchange error for {$this->providerName}: " . $e->getMessage());
             throw new RuntimeException('Failed to exchange authorization code for token');
         }
     }
@@ -311,7 +311,7 @@ abstract class OAuth
             return $response;
 
         } catch (Exception $e) {
-            error_log("Token refresh error for {$this->providerName}: " . $e->getMessage());
+            app_log("Token refresh error for {$this->providerName}: " . $e->getMessage());
             throw new RuntimeException('Failed to refresh access token');
         }
     }
@@ -426,7 +426,7 @@ abstract class OAuth
             return true;
 
         } catch (Exception $e) {
-            error_log("Account linking error for {$this->providerName}: " . $e->getMessage());
+            app_log("Account linking error for {$this->providerName}: " . $e->getMessage());
             return false;
         }
     }
@@ -451,7 +451,7 @@ abstract class OAuth
             return $result['userID'] ?? null;
 
         } catch (Exception $e) {
-            error_log("Find user error: " . $e->getMessage());
+            app_log("Find user error: " . $e->getMessage());
             return null;
         }
     }
@@ -532,7 +532,7 @@ abstract class OAuth
             return $data;
 
         } catch (Exception $e) {
-            error_log("HTTP request error: " . $e->getMessage());
+            app_log("HTTP request error: " . $e->getMessage());
             throw new RuntimeException("HTTP request failed: " . $e->getMessage());
         }
     }

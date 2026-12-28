@@ -113,7 +113,7 @@ class LinkedInOAuth extends OAuth
             return $this->normalizeUserData($rawData);
 
         } catch (Exception $e) {
-            error_log('LinkedIn getUserInfo error: ' . $e->getMessage());
+            app_log('LinkedIn getUserInfo error: ' . $e->getMessage());
             throw new RuntimeException('Failed to retrieve LinkedIn user information');
         }
     }
@@ -192,7 +192,7 @@ class LinkedInOAuth extends OAuth
             return true;
 
         } catch (Exception $e) {
-            error_log('LinkedIn revoke access error: ' . $e->getMessage());
+            app_log('LinkedIn revoke access error: ' . $e->getMessage());
             return false;
         }
     }

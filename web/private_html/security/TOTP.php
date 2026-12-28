@@ -103,7 +103,7 @@ class TOTP
             return $secret;
 
         } catch (Exception $e) {
-            error_log('TOTP secret generation error: ' . $e->getMessage());
+            app_log('TOTP secret generation error: ' . $e->getMessage());
             throw new RuntimeException('Failed to generate TOTP secret');
         }
     }

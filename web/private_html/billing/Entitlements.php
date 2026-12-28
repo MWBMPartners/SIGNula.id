@@ -125,7 +125,7 @@ if (file_exists($entitlementDeniedExceptionPath)) {
     require_once $entitlementDeniedExceptionPath;
 } else {
     // ⚠️ Critical dependency — log and halt if the exception type is missing
-    error_log('🚨 [Entitlements] EntitlementDeniedException.php not found at: ' . $entitlementDeniedExceptionPath);
+    app_log('🚨 [Entitlements] EntitlementDeniedException.php not found at: ' . $entitlementDeniedExceptionPath);
     throw new RuntimeException('Required dependency EntitlementDeniedException.php is not available');
 }
 
@@ -1275,7 +1275,7 @@ class Entitlements
             );
         } catch (\Throwable $e) {
             // 🛑 Never let audit-logging failure affect the fail-open contract.
-            error_log('🚨 [Entitlements] Failed to log denial: ' . $e->getMessage());
+            app_log('🚨 [Entitlements] Failed to log denial: ' . $e->getMessage());
         }
     }
 
@@ -1304,11 +1304,11 @@ class Entitlements
                     'error'
                 );
             } else {
-                error_log('🚨 [Entitlements] ' . $method . '() failed — failing OPEN: ' . $e->getMessage());
+                app_log('🚨 [Entitlements] ' . $method . '() failed — failing OPEN: ' . $e->getMessage());
             }
         } catch (\Throwable $loggingFailure) {
             // 🛑 Logging itself failed — last-resort fallback, still never rethrow.
-            error_log('🚨 [Entitlements] Failed to log resolution failure: ' . $loggingFailure->getMessage());
+            app_log('🚨 [Entitlements] Failed to log resolution failure: ' . $loggingFailure->getMessage());
         }
     }
 }

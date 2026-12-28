@@ -9,6 +9,75 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Activity and security logs are now deleted on time (#186)
+
+**Needs migration 072. The first run of `cron/maintenance.php` after it deletes
+old rows for good — back up first if you may want them.** It removes, counting
+from the day it runs:
+
+- ordinary activity rows older than 30 days (Free), 90 days (Basic), 1 year
+  (Premium, plans not named, rows with no person) or 2 years (Pro and
+  Business), **including rows written long before this update**;
+- every other row (sign-ins, security, API key changes and refused keys, linked-account and e-mail
+  security changes, payments, and any type not classified) and security
+  alerts, older than 7 years;
+- dated log files older than 1 year (none exist yet).
+
+It keeps: privacy and admin rows; administrators' actions; anything recording
+consent or access being withdrawn, a data request, erasure, export, breach, age
+check, parent approval, emergency recovery or a retention run;
+`tblAdminAuditLog`, `tblDataSubjectRequestEvents`, consent and breach tables;
+**all activity rows of Platinum and Enterprise accounts**, which the pricing page
+sells as unlimited (until `logs.activity.retention_years_enterprise` is set);
+and the error log rows from before migration 071. Someone with several plans
+(account, subscription, partner team, organisation) gets the longest. When a
+plan ends or moves down, the shorter period applies from the next run, with no
+grace period. A missing or invalid setting, or one shorter than the privacy
+page states, deletes nothing. Rows go in batches of 1,000, at most 500,000 per
+group per run, and the job prints the counts.
+
+A new activity type must be added to a list in `LogRetention`;
+`LogTypesAreClassifiedTest` fails until it is. The privacy page and the activity
+settings page say the same.
+
+### Less personal data in the logs (#186)
+
+**Needs migration 071.**
+
+- Everything written to the error log, activity log and log files is cleaned
+  first (`utils/LogScrubber.php`; use `app_log()`, not `error_log()`).
+- Request field **names** are kept, not values (a short list such as `page` and
+  `action` excepted). Cookie, `Authorization`, API key and other headers keep
+  their name only. Web addresses lose their query values. E-mail addresses,
+  tokens, codes, dates and the values the database quotes in its own errors are
+  removed from messages and stack traces.
+- Before this, the activity log stored every header, cookies and
+  `Authorization` included, and the error log stored whole form posts apart
+  from five field names.
+- The error log and log files keep shortened IP addresses (last part removed).
+  The activity and security logs keep the full address, because sign-in alerts
+  and lock-outs compare it; so do the two emergency-recovery file lines.
+- A server with no `browscap` setting no longer logs a warning on every
+  request. Warnings silenced with `@` are no longer logged.
+- `cron/maintenance.php` now deletes error log rows older than
+  `logs.error.retention_days` (365; 0 keeps everything). It never deletes a row
+  written before migration 071 ran (`logs.error.retention_from`).
+- Log files are now one per day (`php_errors-YYYY-MM-DD.log`,
+  `database_errors-YYYY-MM-DD.log`), each entry dated, and the cron job deletes
+  dated files more than a year old.
+- **Owner's decision (2026-12-28): log data already stored is kept.** Rows and
+  the old undated log files are not deleted or rewritten; the privacy page says
+  so.
+- Payment and event references (Stripe, PayPal, Patreon ids, ids written after
+  a word such as "transaction"), times and date ranges stay readable; API keys,
+  client secrets and tokens are still removed.
+- Security alerts are cleaned like the other logs. Supporters' names and
+  messages are no longer written to the activity log. IP addresses followed by
+  a port, and IPv4-mapped IPv6, are shortened too.
+- The installer no longer stops if saving its list of skipped objects fails.
+- **Cannot be caught:** a person's name or a short password written into free
+  text. The web server's own access log is outside the application.
+
 ### Form token checks and one owner per partner (#188)
 
 - **Transfer ownership** and **Admin → Partners** (approve, suspend, change tier)

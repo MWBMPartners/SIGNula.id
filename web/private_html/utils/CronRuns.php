@@ -36,7 +36,7 @@ final class CronRuns
                 'ss'
             );
         } catch (\Throwable $e) {
-            error_log('CronRuns::record: ' . get_class($e));
+            app_log('CronRuns::record: ' . get_class($e));
         }
     }
 

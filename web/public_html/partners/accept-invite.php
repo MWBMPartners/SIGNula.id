@@ -159,7 +159,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['accept']) && $invitat
             header("Refresh: 3; url=/partners/dashboard.php?partner=" . $invitation['partnerID']);
         } catch (mysqli_sql_exception $e) {
             // Database text is for the log, not for the person
-            error_log('accept-invite: ' . $e->getMessage());
+            app_log('accept-invite: ' . $e->getMessage());
             $message = 'Failed to add you to the team. Please try again or contact support.';
         } catch (Exception $e) {
             $message = $e->getMessage();

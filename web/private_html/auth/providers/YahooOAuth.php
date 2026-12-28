@@ -136,7 +136,7 @@ class YahooOAuth extends OAuth
             return $response;
 
         } catch (Exception $e) {
-            error_log('Yahoo exchangeCodeForToken error: ' . $e->getMessage());
+            app_log('Yahoo exchangeCodeForToken error: ' . $e->getMessage());
             throw new RuntimeException('Failed to exchange Yahoo authorization code for token');
         }
     }
@@ -169,7 +169,7 @@ class YahooOAuth extends OAuth
             return $this->normalizeUserData($rawData);
 
         } catch (Exception $e) {
-            error_log('Yahoo getUserInfo error: ' . $e->getMessage());
+            app_log('Yahoo getUserInfo error: ' . $e->getMessage());
             throw new RuntimeException('Failed to retrieve Yahoo user information');
         }
     }
@@ -232,7 +232,7 @@ class YahooOAuth extends OAuth
     {
         // ⚠️ Yahoo does not provide a standard token revocation endpoint
         // Users must manually revoke access at: https://login.yahoo.com/account/security
-        error_log('Yahoo OAuth: Programmatic token revocation is not supported. User must revoke via Yahoo account settings.');
+        app_log('Yahoo OAuth: Programmatic token revocation is not supported. User must revoke via Yahoo account settings.');
         return false;
     }
 }

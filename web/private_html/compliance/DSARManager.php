@@ -94,7 +94,7 @@ $dsarTransitionExceptionPath = __DIR__ . DIRECTORY_SEPARATOR . 'InvalidDSARTrans
 if (file_exists($dsarTransitionExceptionPath)) {
     require_once $dsarTransitionExceptionPath;
 } else {
-    error_log('🚨 [DSARManager] InvalidDSARTransitionException.php not found at: ' . $dsarTransitionExceptionPath);
+    app_log('🚨 [DSARManager] InvalidDSARTransitionException.php not found at: ' . $dsarTransitionExceptionPath);
     throw new RuntimeException('Required dependency InvalidDSARTransitionException.php is not available');
 }
 

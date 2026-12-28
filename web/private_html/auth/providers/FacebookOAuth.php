@@ -133,7 +133,7 @@ class FacebookOAuth extends OAuth
             return $this->normalizeUserData($rawData);
 
         } catch (Exception $e) {
-            error_log('Facebook getUserInfo error: ' . $e->getMessage());
+            app_log('Facebook getUserInfo error: ' . $e->getMessage());
             throw new RuntimeException('Failed to retrieve Facebook user information');
         }
     }
@@ -196,7 +196,7 @@ class FacebookOAuth extends OAuth
 
         // ⚠️ Email might not be available if user didn't grant permission
         if (empty($normalized['email'])) {
-            error_log('Facebook login: Email not provided (permission not granted or email not available)');
+            app_log('Facebook login: Email not provided (permission not granted or email not available)');
             // We'll handle this in the callback handler - might need to ask for email separately
         }
 
@@ -234,7 +234,7 @@ class FacebookOAuth extends OAuth
             return $response;
 
         } catch (Exception $e) {
-            error_log('Facebook long-lived token exchange error: ' . $e->getMessage());
+            app_log('Facebook long-lived token exchange error: ' . $e->getMessage());
             throw new RuntimeException('Failed to exchange for long-lived token');
         }
     }
@@ -269,7 +269,7 @@ class FacebookOAuth extends OAuth
             return $response['data'] ?? [];
 
         } catch (Exception $e) {
-            error_log('Facebook debug token error: ' . $e->getMessage());
+            app_log('Facebook debug token error: ' . $e->getMessage());
             return [];
         }
     }
@@ -300,7 +300,7 @@ class FacebookOAuth extends OAuth
             return true;
 
         } catch (Exception $e) {
-            error_log('Facebook revoke access error: ' . $e->getMessage());
+            app_log('Facebook revoke access error: ' . $e->getMessage());
             return false;
         }
     }
@@ -347,7 +347,7 @@ class FacebookOAuth extends OAuth
             return $response['data'] ?? [];
 
         } catch (Exception $e) {
-            error_log('Facebook get Instagram accounts error: ' . $e->getMessage());
+            app_log('Facebook get Instagram accounts error: ' . $e->getMessage());
             return [];
         }
     }

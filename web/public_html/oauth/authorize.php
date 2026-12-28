@@ -213,7 +213,7 @@ if ($purpose === 'email') {
 
     } catch (Exception $e) {
         // ❌ Error handling
-        error_log('OAuth authorize error: ' . $e->getMessage());
+        app_log('OAuth authorize error: ' . $e->getMessage());
         ErrorLogger::logError('Exception', $e->getMessage(), $e->getFile(), $e->getLine());
 
         // 🔙 Redirect to login with error (don't expose internal details)

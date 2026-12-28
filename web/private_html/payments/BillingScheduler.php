@@ -2702,7 +2702,7 @@ class BillingScheduler
                 'ssiissss'
             );
         } catch (\Throwable $e) {
-            error_log('🚨 [BillingScheduler::recordDunningAttempt] Failed to write tblBillingAttempts audit row: ' . $e->getMessage());
+            app_log('🚨 [BillingScheduler::recordDunningAttempt] Failed to write tblBillingAttempts audit row: ' . $e->getMessage());
         }
     }
 

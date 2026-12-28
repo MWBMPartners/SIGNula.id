@@ -132,7 +132,7 @@ class LogoutService
                 );
             }
         } catch (\Throwable $e) {
-            error_log('LogoutService::sessionsEnded: ' . $e->getMessage());
+            app_log('LogoutService::sessionsEnded: ' . $e->getMessage());
         }
     }
 
@@ -206,7 +206,7 @@ class LogoutService
                 'ii'
             );
         } catch (\Throwable $e) {
-            error_log('LogoutService::everythingEnded: ' . $e->getMessage());
+            app_log('LogoutService::everythingEnded: ' . $e->getMessage());
         }
     }
 
@@ -249,7 +249,7 @@ class LogoutService
                 }
             }
         } catch (\Throwable $e) {
-            error_log('LogoutService::otherAppsEnded: ' . $e->getMessage());
+            app_log('LogoutService::otherAppsEnded: ' . $e->getMessage());
         }
     }
 
@@ -259,7 +259,7 @@ class LogoutService
         try {
             Database::query("UPDATE tblUserSessions SET isActive = FALSE WHERE userID = ?", [$userID], 'i');
         } catch (\Throwable $e) {
-            error_log('LogoutService::accountClosed: ' . $e->getMessage());
+            app_log('LogoutService::accountClosed: ' . $e->getMessage());
         }
         self::everythingEnded($userID, $reason);
     }
@@ -308,7 +308,7 @@ class LogoutService
                 self::deliver(self::$queued, 8); // cron picks up what is left
             }
         } catch (\Throwable $e) {
-            error_log('LogoutService::deliverQueued: ' . $e->getMessage());
+            app_log('LogoutService::deliverQueued: ' . $e->getMessage());
         }
     }
 

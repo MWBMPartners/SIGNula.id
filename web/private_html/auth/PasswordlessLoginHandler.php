@@ -158,7 +158,7 @@ class PasswordlessLoginHandler
             ];
 
         } catch (Exception $e) {
-            error_log("Failed to send login link: " . $e->getMessage());
+            app_log("Failed to send login link: " . $e->getMessage());
             return [
                 'success' => false,
                 'error' => 'An error occurred. Please try again.'
@@ -267,7 +267,7 @@ class PasswordlessLoginHandler
             ];
 
         } catch (Exception $e) {
-            error_log("Token verification failed: " . $e->getMessage());
+            app_log("Token verification failed: " . $e->getMessage());
             return [
                 'success' => false,
                 'error' => 'An error occurred during login'
@@ -501,7 +501,7 @@ class PasswordlessLoginHandler
             );
 
         } catch (Exception $e) {
-            error_log("Failed to send passwordless email: " . $e->getMessage());
+            app_log("Failed to send passwordless email: " . $e->getMessage());
             return false;
         }
     }

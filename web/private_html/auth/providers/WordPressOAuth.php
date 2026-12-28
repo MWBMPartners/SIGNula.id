@@ -112,7 +112,7 @@ class WordPressOAuth extends OAuth
             return $this->normalizeUserData($rawData);
 
         } catch (Exception $e) {
-            error_log('WordPress getUserInfo error: ' . $e->getMessage());
+            app_log('WordPress getUserInfo error: ' . $e->getMessage());
             throw new RuntimeException('Failed to retrieve WordPress user information');
         }
     }
@@ -217,7 +217,7 @@ class WordPressOAuth extends OAuth
     {
         // ⚠️ WordPress.com does not provide a standard token revocation endpoint
         // Users must manually revoke access at: https://wordpress.com/me/security/connected-applications
-        error_log('WordPress OAuth: Programmatic token revocation is not supported. User must revoke via WordPress.com account settings.');
+        app_log('WordPress OAuth: Programmatic token revocation is not supported. User must revoke via WordPress.com account settings.');
         return false;
     }
 }

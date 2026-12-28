@@ -223,7 +223,9 @@ class AccessControl {
      */
     public function logAdminAction($action, $targetType = null, $targetID = null, $changes = null) {
         $adminLevel = $this->isSuperAdmin() ? 'super-admin' : 'partner-admin';
-        $changesJSON = $changes ? json_encode($changes) : null;
+        // No e-mail addresses or tokens in the audit trail (#186). Names of
+        // the things changed stay.
+        $changesJSON = $changes ? json_encode(LogScrubber::data((array) $changes, false, false)) : null;
 
         $stmt = $this->db->prepare("
             INSERT INTO tblAdminAuditLog

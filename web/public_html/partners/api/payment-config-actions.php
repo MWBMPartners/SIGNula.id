@@ -79,7 +79,7 @@ if (file_exists($partnerPaymentServicePath)) {
     require_once $partnerPaymentServicePath;
 } else {
     // ⚠️ PartnerPaymentService is essential for this API
-    error_log('[SIGNula] payment-config-actions.php: PartnerPaymentService.php not found at ' . $partnerPaymentServicePath);
+    app_log('[SIGNula] payment-config-actions.php: PartnerPaymentService.php not found at ' . $partnerPaymentServicePath);
 }
 
 // ============================================================================
@@ -213,7 +213,7 @@ try {
     // ❌ Catch-all error handler — return a safe error message
     // Never expose internal exception details to the client
     // @see https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/08-Testing_for_Error_Handling/01-Testing_For_Improper_Error_Handling
-    error_log('[SIGNula] payment-config-actions.php exception: ' . $e->getMessage());
+    app_log('[SIGNula] payment-config-actions.php exception: ' . $e->getMessage());
     http_response_code(500);
     echo json_encode([
         'success' => false,

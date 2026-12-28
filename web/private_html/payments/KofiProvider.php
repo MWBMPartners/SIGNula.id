@@ -72,7 +72,7 @@ if (file_exists($paymentManagerPath)) {
     require_once $paymentManagerPath;
 } else {
     // ⚠️ PaymentManager is a critical dependency - log error if missing
-    error_log('[SIGNula] KofiProvider: PaymentManager.php not found at: ' . $paymentManagerPath);
+    app_log('[SIGNula] KofiProvider: PaymentManager.php not found at: ' . $paymentManagerPath);
 }
 
 /**
@@ -517,7 +517,6 @@ class KofiProvider
                     [
                         'eventType' => $eventType,
                         'email'     => $email,
-                        'fromName'  => $fromName,
                     ]
                 );
 
@@ -582,18 +581,16 @@ class KofiProvider
                 'kofi_webhook_received',
                 'payment',
                 'info',
-                'Ko-fi webhook event received: ' . $eventType . ' from ' . $fromName
+                'Ko-fi webhook event received: ' . $eventType
                     . ' (' . $currency . ' ' . $amount . ')',
                 [
                     'eventType'              => $eventType,
                     'kofiTransactionId'      => $kofiTransactionId,
                     'amount'                 => $amount,
                     'currency'               => $currency,
-                    'fromName'               => $fromName,
                     'email'                  => $email,
                     'isSubscription'         => $isSubscription,
                     'isFirstSubscription'    => $isFirstSubscription,
-                    'message'                => $message,
                     'matchedUserID'          => $userID,
                 ]
             );
@@ -650,14 +647,12 @@ class KofiProvider
                         'kofi_donation_recorded',
                         'payment',
                         'info',
-                        'Ko-fi donation recorded: ' . $currency . ' ' . $amount
-                            . ' from ' . $fromName,
+                        'Ko-fi donation recorded: ' . $currency . ' ' . $amount,
                         [
                             'kofiTransactionId' => $kofiTransactionId,
                             'paymentID'         => $paymentID,
                             'amount'            => $amount,
                             'currency'          => $currency,
-                            'fromName'          => $fromName,
                             'matchedUserID'     => $userID,
                         ]
                     );
@@ -741,7 +736,7 @@ class KofiProvider
                             'kofi_subscription_started',
                             'payment',
                             'info',
-                            'Ko-fi subscription started for user ' . $userID . ' from ' . $fromName,
+                            'Ko-fi subscription started for user ' . $userID,
                             [
                                 'kofiTransactionId' => $kofiTransactionId,
                                 'paymentID'         => $paymentID,
@@ -756,7 +751,7 @@ class KofiProvider
                             'kofi_subscription_renewed',
                             'payment',
                             'info',
-                            'Ko-fi subscription renewed for user ' . $userID . ' from ' . $fromName,
+                            'Ko-fi subscription renewed for user ' . $userID,
                             [
                                 'kofiTransactionId' => $kofiTransactionId,
                                 'paymentID'         => $paymentID,
@@ -772,7 +767,7 @@ class KofiProvider
                             'payment',
                             'info',
                             'Ko-fi subscription payment recorded (no matched SIGNula user): '
-                                . $currency . ' ' . $amount . ' from ' . $fromName,
+                                . $currency . ' ' . $amount,
                             [
                                 'kofiTransactionId'     => $kofiTransactionId,
                                 'paymentID'             => $paymentID,
@@ -854,14 +849,12 @@ class KofiProvider
                         'kofi_shop_order_recorded',
                         'payment',
                         'info',
-                        'Ko-fi Shop Order recorded: ' . $currency . ' ' . $amount
-                            . ' from ' . $fromName,
+                        'Ko-fi Shop Order recorded: ' . $currency . ' ' . $amount,
                         [
                             'kofiTransactionId' => $kofiTransactionId,
                             'paymentID'         => $paymentID,
                             'amount'            => $amount,
                             'currency'          => $currency,
-                            'fromName'          => $fromName,
                             'matchedUserID'     => $userID,
                             'shopItems'         => $eventData['shop_items'] ?? null,
                         ]

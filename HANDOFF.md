@@ -3,7 +3,7 @@
 > **For every AI tool.** Read `.claude/STANDING_RULES.md`, then this file.
 > Older history: `.claude/archive/`.
 
-_Last updated: 2026-12-26 · working branch `claude/alpha-wip` (from `alpha`)_
+_Last updated: 2026-12-28 · working branch `claude/alpha-wip` (from `alpha`)_
 
 ## Where we are
 - `alpha` has the first batch of roll-out fixes (PR #169) on top of the old-branch work (#160).
@@ -20,6 +20,35 @@ passwords · minimum age 13 · different user ID per app.
 
 ## ⏱️ Jobs in flight
 None.
+
+## Just landed on `claude/alpha-wip`: less personal data in the logs (#186)
+**Deploying needs migrations 071 and 072** and `cron/maintenance.php` run at least daily.
+- One cleaner, `utils/LogScrubber.php`. New logging: `app_log()` not `error_log()`, user numbers not
+  names. Error log and files shorten IP addresses; activity/security logs keep them.
+- **Owner decided (2026-12-28):** data already stored is **kept**: do not delete or rewrite old rows
+  or files for privacy. Activity and security logs are to be deleted when the privacy page says.
+- A second check found faults; fixed (dated log files with one-year deletion, privacy wording,
+  readable payment references, security alerts cleaned, supporters' names, installer). The fixes are
+  not re-checked.
+- **Activity and security logs are now deleted** (`utils/LogRetention.php`, migration 072, run by
+  `cron/maintenance.php`). **The first run deletes old rows for good**, including those written
+  before this work: ordinary activity after 30 days / 90 days / 1 year / 2 years (Pro, Business) by
+  plan, everything else after 7 years. Evidence and administrators' rows, `tblAdminAuditLog`,
+  DSAR/consent/breach tables and all Platinum/Enterprise activity are kept: see
+  `_docs/setup/SECURITY_SETUP.md`. Back up before migrating if the old rows matter.
+- A second check of the deletion found it too short for Pro/Business/Platinum and deleting some
+  security records after 30 days. Fixed; **that fix is not re-checked.** Anything not named as
+  ordinary activity now gets 7 years; `LogTypesAreClassifiedTest` fails on an unclassified type.
+- **For the owner:** Platinum and Enterprise "unlimited" keeps their rows, sign-ins included, until a
+  period is set. The `addon.log_retention_2y` add-on in `Pricing_Strategy.md` is not in the database,
+  so it is not handled. Account Information "30 days after deletion" and contact form "3 years" on
+  the privacy page were not checked here.
+- **Found, not fixed:** `partners/api/*` call `ActivityLogger::logActivity()`, which does not exist,
+  and `auth/OAuthTokenManager.php` passes `ActivityLogger::log()` its arguments in the wrong order.
+  `partners/api/credit-actions.php` uses a category (`finance`) the column does not allow.
+- **Found, not fixed:** `EmailProvider::logEmailActivity` writes columns that do not exist. The web
+  server's own access logs (full addresses, set by the host) are outside the application.
+- Test: `_tests/e2e/log_privacy_e2e.py` (on the old code 14 of its 20 checks fail).
 
 ## Just landed on `claude/alpha-wip`: form token checks and the one-owner rule (#188)
 Not checked by a second reviewer.

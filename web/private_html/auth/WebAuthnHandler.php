@@ -247,7 +247,7 @@ class WebAuthnHandler
             ];
 
         } catch (Exception $e) {
-            error_log("Failed to generate registration options: " . $e->getMessage());
+            app_log("Failed to generate registration options: " . $e->getMessage());
             throw $e;
         }
     }
@@ -387,7 +387,7 @@ class WebAuthnHandler
             ];
 
         } catch (Exception $e) {
-            error_log("Registration verification failed: " . $e->getMessage());
+            app_log("Registration verification failed: " . $e->getMessage());
             return [
                 'success' => false,
                 'error' => $e->getMessage()
@@ -449,7 +449,7 @@ class WebAuthnHandler
             ];
 
         } catch (Exception $e) {
-            error_log("Failed to generate authentication options: " . $e->getMessage());
+            app_log("Failed to generate authentication options: " . $e->getMessage());
             throw $e;
         }
     }
@@ -662,7 +662,7 @@ class WebAuthnHandler
             ];
 
         } catch (Exception $e) {
-            error_log("Authentication verification failed: " . $e->getMessage());
+            app_log("Authentication verification failed: " . $e->getMessage());
             return [
                 'success' => false,
                 'error' => $e->getMessage()

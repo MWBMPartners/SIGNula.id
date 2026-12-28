@@ -111,7 +111,7 @@ $transitionExceptionPath = __DIR__ . DIRECTORY_SEPARATOR . 'InvalidSubscriptionT
 if (file_exists($transitionExceptionPath)) {
     require_once $transitionExceptionPath;
 } else {
-    error_log('🚨 [SubscriptionStateMachine] InvalidSubscriptionTransitionException.php not found at: ' . $transitionExceptionPath);
+    app_log('🚨 [SubscriptionStateMachine] InvalidSubscriptionTransitionException.php not found at: ' . $transitionExceptionPath);
     throw new RuntimeException('Required dependency InvalidSubscriptionTransitionException.php is not available');
 }
 

@@ -99,7 +99,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
         } catch (Exception $e) {
-            error_log("Account unlink error: " . $e->getMessage());
+            app_log("Account unlink error: " . $e->getMessage());
             $message = $e->getMessage();
             $messageType = 'danger';
         }
@@ -147,7 +147,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
         } catch (Exception $e) {
-            error_log("Set primary error: " . $e->getMessage());
+            app_log("Set primary error: " . $e->getMessage());
             $message = $e->getMessage();
             $messageType = 'danger';
         }

@@ -154,7 +154,7 @@ class OAuthClientManager
     ): array|false {
         // 🛡️ Validate clientType.
         if (!in_array($clientType, self::VALID_CLIENT_TYPES, true)) {
-            error_log("OAuthClientManager::registerClient — invalid clientType '{$clientType}'");
+            app_log("OAuthClientManager::registerClient — invalid clientType '{$clientType}'");
             return false;
         }
 
@@ -163,7 +163,7 @@ class OAuthClientManager
         //    and again on every save.
         $clientName = trim(strip_tags($clientName));
         if ($clientName === '' || strlen($clientName) > self::MAX_CLIENT_NAME_LENGTH) {
-            error_log('OAuthClientManager::registerClient — invalid clientName');
+            app_log('OAuthClientManager::registerClient — invalid clientName');
             return false;
         }
 
@@ -172,18 +172,18 @@ class OAuthClientManager
         //    an app that silently lost an address.
         $redirectUris = self::normaliseRedirectUris($redirectUris);
         if (empty($redirectUris)) {
-            error_log('OAuthClientManager::registerClient — no valid redirect_uri supplied');
+            app_log('OAuthClientManager::registerClient — no valid redirect_uri supplied');
             return false;
         }
 
         // 🛡️ Validate scopes: at least one non-empty scope token.
         $scopeString = self::joinScopeList($allowedScopes);
         if ($scopeString === '') {
-            error_log('OAuthClientManager::registerClient — no allowedScopes supplied');
+            app_log('OAuthClientManager::registerClient — no allowedScopes supplied');
             return false;
         }
         if (strlen($scopeString) > 512) {
-            error_log('OAuthClientManager::registerClient — allowedScopes exceeds column length');
+            app_log('OAuthClientManager::registerClient — allowedScopes exceeds column length');
             return false;
         }
 
@@ -214,19 +214,19 @@ class OAuthClientManager
         //    phone app's address has none. Rows registered earlier keep the
         //    value they have, so nobody's user ID changes.
         if (trim((string) ($opts['sectorIdentifier'] ?? '')) !== '') {
-            error_log('OAuthClientManager::registerClient — a sector cannot be chosen; use sameAppAs');
+            app_log('OAuthClientManager::registerClient — a sector cannot be chosen; use sameAppAs');
             return false;
         }
         $sectorIdentifier = null;
         $sameAppAs = (int) ($opts['sameAppAs'] ?? 0);
         if (($sameAppAs > 0 || $subjectType === 'public') && !self::isGlobalAdmin($createdBy)) {
-            error_log('OAuthClientManager::registerClient — only a global administrator may group apps');
+            app_log('OAuthClientManager::registerClient — only a global administrator may group apps');
             return false;
         }
         if ($sameAppAs > 0) {
             $group = self::groupOf($sameAppAs, $partnerID);
             if ($group === null) {
-                error_log('OAuthClientManager::registerClient — cannot share a user ID with that app');
+                app_log('OAuthClientManager::registerClient — cannot share a user ID with that app');
                 return false;
             }
             [$subjectType, $sectorIdentifier] = $group;
@@ -289,7 +289,7 @@ class OAuthClientManager
             Database::commit();
         } catch (\Throwable $e) {
             Database::rollback();
-            error_log('OAuthClientManager::registerClient — transaction failed: ' . $e->getMessage());
+            app_log('OAuthClientManager::registerClient — transaction failed: ' . $e->getMessage());
             return false;
         }
 
@@ -355,7 +355,7 @@ class OAuthClientManager
             Database::commit();
         } catch (\Throwable $e) {
             Database::rollback();
-            error_log('OAuthClientManager::updateClient — transaction failed: ' . $e->getMessage());
+            app_log('OAuthClientManager::updateClient — transaction failed: ' . $e->getMessage());
             return false;
         }
 
@@ -459,7 +459,7 @@ class OAuthClientManager
             Database::commit();
         } catch (\Throwable $e) {
             Database::rollback();
-            error_log('OAuthClientManager::setLogoutSettings: ' . $e->getMessage());
+            app_log('OAuthClientManager::setLogoutSettings: ' . $e->getMessage());
             return 'The sign-out settings could not be saved.';
         }
 
@@ -490,7 +490,7 @@ class OAuthClientManager
             return false;
         }
         if ($client['clientType'] !== 'confidential') {
-            error_log("OAuthClientManager::rotateSecret — clientID {$clientID} is not confidential");
+            app_log("OAuthClientManager::rotateSecret — clientID {$clientID} is not confidential");
             return false;
         }
 

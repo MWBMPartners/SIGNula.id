@@ -449,7 +449,7 @@ try {
 
 } catch (Exception $e) {
     // ❌ Error handling
-    error_log('OAuth callback error: ' . $e->getMessage());
+    app_log('OAuth callback error: ' . $e->getMessage());
     ErrorLogger::logError('Exception', $e->getMessage(), $e->getFile(), $e->getLine());
 
     // 👤 User-friendly error message (don't expose internal details to users)

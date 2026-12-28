@@ -146,32 +146,32 @@ class SamlServiceProviderManager
     ): array|false {
         $entityID = trim($entityID);
         if ($entityID === '' || strlen($entityID) > self::MAX_URL_LENGTH || !self::isValidUrlFormat($entityID)) {
-            error_log('SamlServiceProviderManager::registerServiceProvider — invalid entityID');
+            app_log('SamlServiceProviderManager::registerServiceProvider — invalid entityID');
             return false;
         }
 
         $displayName = trim(SecurityUtils::sanitizeString($displayName));
         if ($displayName === '' || strlen($displayName) > self::MAX_DISPLAY_NAME_LENGTH) {
-            error_log('SamlServiceProviderManager::registerServiceProvider — invalid displayName');
+            app_log('SamlServiceProviderManager::registerServiceProvider — invalid displayName');
             return false;
         }
 
         $acsUrls = self::normaliseAcsUrls($acsUrls);
         if (empty($acsUrls)) {
-            error_log('SamlServiceProviderManager::registerServiceProvider — no valid ACS URL supplied');
+            app_log('SamlServiceProviderManager::registerServiceProvider — no valid ACS URL supplied');
             return false;
         }
 
         $nameIDFormat = (string) ($opts['nameIDFormat'] ?? 'emailAddress');
         if (!in_array($nameIDFormat, self::VALID_NAMEID_FORMATS, true)) {
-            error_log("SamlServiceProviderManager::registerServiceProvider — invalid nameIDFormat '{$nameIDFormat}'");
+            app_log("SamlServiceProviderManager::registerServiceProvider — invalid nameIDFormat '{$nameIDFormat}'");
             return false;
         }
 
         $attributeMapJson = null;
         if (isset($opts['attributeMap']) && is_array($opts['attributeMap'])) {
             if (!self::validateAttributeMap($opts['attributeMap'])) {
-                error_log('SamlServiceProviderManager::registerServiceProvider — invalid attributeMap');
+                app_log('SamlServiceProviderManager::registerServiceProvider — invalid attributeMap');
                 return false;
             }
             $attributeMapJson = json_encode($opts['attributeMap'], JSON_UNESCAPED_SLASHES);
@@ -181,7 +181,7 @@ class SamlServiceProviderManager
         if (isset($opts['spSigningCertPEM']) && is_string($opts['spSigningCertPEM']) && trim($opts['spSigningCertPEM']) !== '') {
             $spSigningCertPEM = trim($opts['spSigningCertPEM']);
             if (!self::validateCertificatePem($spSigningCertPEM)) {
-                error_log('SamlServiceProviderManager::registerServiceProvider — spSigningCertPEM does not parse as a valid X.509 certificate');
+                app_log('SamlServiceProviderManager::registerServiceProvider — spSigningCertPEM does not parse as a valid X.509 certificate');
                 return false;
             }
         }
@@ -195,7 +195,7 @@ class SamlServiceProviderManager
         if (isset($opts['sloURL']) && is_string($opts['sloURL']) && trim($opts['sloURL']) !== '') {
             $sloURL = trim($opts['sloURL']);
             if (strlen($sloURL) > self::MAX_URL_LENGTH || !self::isValidUrlFormat($sloURL)) {
-                error_log('SamlServiceProviderManager::registerServiceProvider — invalid sloURL');
+                app_log('SamlServiceProviderManager::registerServiceProvider — invalid sloURL');
                 return false;
             }
         }
@@ -267,7 +267,7 @@ class SamlServiceProviderManager
             Database::commit();
         } catch (\Throwable $e) {
             Database::rollback();
-            error_log('SamlServiceProviderManager::registerServiceProvider — transaction failed: ' . $e->getMessage());
+            app_log('SamlServiceProviderManager::registerServiceProvider — transaction failed: ' . $e->getMessage());
             return false;
         }
 
@@ -309,17 +309,17 @@ class SamlServiceProviderManager
         }
 
         if (!empty($sp['wantAssertionsEncrypted'])) {
-            error_log("SamlServiceProviderManager::activate — refusing spID {$spID}: wantAssertionsEncrypted=1 (XML-Enc is v2, out of scope)");
+            app_log("SamlServiceProviderManager::activate — refusing spID {$spID}: wantAssertionsEncrypted=1 (XML-Enc is v2, out of scope)");
             return false;
         }
 
         if (empty($sp['signAssertion']) && empty($sp['signResponse'])) {
-            error_log("SamlServiceProviderManager::activate — refusing spID {$spID}: neither signAssertion nor signResponse is enabled");
+            app_log("SamlServiceProviderManager::activate — refusing spID {$spID}: neither signAssertion nor signResponse is enabled");
             return false;
         }
 
         if (empty($sp['acsUrls'])) {
-            error_log("SamlServiceProviderManager::activate — refusing spID {$spID}: no registered ACS URLs");
+            app_log("SamlServiceProviderManager::activate — refusing spID {$spID}: no registered ACS URLs");
             return false;
         }
 
@@ -613,7 +613,7 @@ class SamlServiceProviderManager
             Database::commit();
         } catch (\Throwable $e) {
             Database::rollback();
-            error_log('SamlServiceProviderManager::addAcsUrl — failed: ' . $e->getMessage());
+            app_log('SamlServiceProviderManager::addAcsUrl — failed: ' . $e->getMessage());
             return false;
         }
 

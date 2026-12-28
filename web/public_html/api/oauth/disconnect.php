@@ -179,7 +179,7 @@ try {
 
 } catch (Exception $e) {
     // ❌ Error handling
-    error_log('OAuth disconnect API error: ' . $e->getMessage());
+    app_log('OAuth disconnect API error: ' . $e->getMessage());
 
     // 📝 Log error (see prerequisite-fix note above)
     if (isset($userID)) {

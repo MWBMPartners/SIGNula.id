@@ -197,7 +197,9 @@ final class SqlScript
                 $stmt->close();
             }
         } catch (mysqli_sql_exception $e) {
-            error_log('SqlScript: could not record skipped objects: ' . $e->getMessage());
+            // The installer runs this without the app, so app_log() may not exist
+            $message = 'SqlScript: could not record skipped objects: ' . $e->getMessage();
+            function_exists('app_log') ? app_log($message) : error_log($message);
         }
     }
 

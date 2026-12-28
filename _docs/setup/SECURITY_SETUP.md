@@ -1873,8 +1873,8 @@ parent's link (`/parent-approval?token=...`), so keep those logs private and sho
 
 | Run | How often | Without it |
 |---|---|---|
-| `php web/public_html/cron/maintenance.php` | hourly | withdrawn accounts are not closed, approvals never end, parents' records and sent e-mails (address and working link) are kept |
-| `/cron/compliance.php?token=…` (needs `compliance.cron.secret_token`) | at least daily | **no account is ever deleted**, although people are told a date; it also does the work in the row above |
+| `php web/public_html/cron/maintenance.php` | hourly | withdrawn accounts are not closed, approvals never end, parents' records and sent e-mails (address and working link) are kept, and old logs (error, activity, security) are never deleted |
+| `/cron/compliance.php?token=…` (needs `compliance.cron.secret_token`) | at least daily | **no account is ever deleted**, although people are told a date; it also does the work in the row above, except deleting old logs, which only `maintenance.php` does |
 | `php web/_scripts/process_email_queue.php` | every few minutes | no parent ever gets a link or code |
 
 #### "Close: under age" (Admin → Users)
@@ -1937,3 +1937,27 @@ Before 069 no install file gave a working sender (on MySQL **and** MariaDB).
   work the queue at all, or another sender has made no progress for 15 minutes
   (end that process). Alert on anything but `0`.
 
+---
+
+## Log retention (#186)
+
+`cron/maintenance.php` deletes old logs. Run it at least daily.
+
+**Before the first run after migration 072: take a database backup if you may
+want old rows.** That run deletes for good, however long ago it was written:
+
+- ordinary activity (the types in `LogRetention::ORDINARY_TYPES`) past the
+  person's period: 30 days Free, 90 days Basic, 1 year Premium, other plans and
+  rows with no person, 2 years Pro and Business;
+- every other row, and every security alert, older than 7 years, including any
+  type nobody has classified.
+
+Kept: privacy and administrator rows, records of consent, access withdrawal,
+data requests, erasure, export, breach, age checks and emergency recovery, and
+all activity rows of Platinum and Enterprise accounts.
+
+Periods are the `logs.activity.retention_*` and `logs.security.retention_years`
+settings. They can be made longer, not shorter than the privacy page states. A new activity type must be added to a list in
+`LogRetention`, or `LogTypesAreClassifiedTest` fails.
+Removing a value stops that deletion. Run migration 072 only when you are ready
+for it to start.

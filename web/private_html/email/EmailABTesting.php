@@ -105,7 +105,7 @@ class EmailABTesting
             return $testID;
 
         } catch (Exception $e) {
-            error_log("Failed to create A/B test: " . $e->getMessage());
+            app_log("Failed to create A/B test: " . $e->getMessage());
             return null;
         }
     }
@@ -488,7 +488,7 @@ class EmailABTesting
             return (bool)Database::query($query, [$winnerVariantID, $testID], 'ii');
 
         } catch (Exception $e) {
-            error_log("Failed to select winner: " . $e->getMessage());
+            app_log("Failed to select winner: " . $e->getMessage());
             return false;
         }
     }

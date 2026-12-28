@@ -23,7 +23,7 @@ $ogImage = '/assets/images/og-legal.png';
 // Include header component
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'layout' . DIRECTORY_SEPARATOR . 'public-header.php';
 
-$lastUpdated = '2026-12-25';
+$lastUpdated = '2026-12-28';
 ?>
 
 <!-- ========================================================================
@@ -116,7 +116,16 @@ $lastUpdated = '2026-12-25';
                         <ul>
                             <li><strong>Device Information:</strong> IP address (IPv4/IPv6), browser type, operating system, device identifiers</li>
                             <li><strong>Usage Data:</strong> Login times, authentication methods used, API requests, feature usage</li>
-                            <li><strong>Log Data:</strong> Activity logs, error logs, security event logs</li>
+                            <li><strong>Log Data:</strong> Activity logs, error logs, security event logs.
+                                Error logs record the technical details of a fault, the names of the form fields sent
+                                and your browser type. Before an entry is written, our software removes form values
+                                (apart from a few that only choose what a page shows), masks e-mail addresses, passwords,
+                                codes and dates that it recognises, and shortens your IP address. It cannot recognise
+                                everything, so an error message can still occasionally contain something you typed, such
+                                as a name. Entries written before we introduced this may hold more, including what was
+                                typed. Activity and security logs keep your IP address and browser type; entries written
+                                before we introduced this may also hold the full address of the page asked for and
+                                technical details your browser sent, including cookies.</li>
                             <li><strong>Location Data:</strong> Approximate geographic location based on IP address</li>
                             <li><strong>Cookies:</strong> See our <a href="/legal/cookies">Cookie Policy</a> for details</li>
                         </ul>
@@ -358,11 +367,35 @@ $lastUpdated = '2026-12-25';
                                 </tr>
                                 <tr>
                                     <td>Activity Logs</td>
-                                    <td>Free: 30 days | Basic: 90 days | Premium: 1 year | Enterprise: Custom</td>
+                                    <td>Free: 30 days | Basic: 90 days | Premium: 1 year | Pro and Business: 2 years |
+                                        Platinum and Enterprise: no fixed end (kept until a period is agreed with
+                                        you), sign-in and security entries included. Other plans, and entries not
+                                        tied to a person: 1 year. If you have more than one plan, the longest
+                                        applies. The daily clean-up uses the plan you have when it runs: when a plan
+                                        ends or moves down, the shorter period applies from the next run, with no
+                                        grace period, and older entries are then deleted for good. Sign-ins, changes
+                                        to passwords, e-mail addresses, linked accounts and notification settings,
+                                        security events, changes to API keys, refused API keys, changes to webhooks
+                                        and payment events count as security logs, as does anything we have not classed as
+                                        ordinary activity. Administrators' actions, and records of consent, withdrawal
+                                        of an app's access, data requests, account deletion, data exports, age checks,
+                                        data breaches and emergency access, are kept longer as evidence and are not
+                                        deleted automatically</td>
+                                </tr>
+                                <tr>
+                                    <td>API Request Records</td>
+                                    <td>90 days. The record of each request made with an API key (the address
+                                        used, the IP address and the result)</td>
+                                </tr>
+                                <tr>
+                                    <td>Error Logs</td>
+                                    <td>1 year. Error entries and error log files written before we introduced this
+                                        limit are kept and are not deleted automatically</td>
                                 </tr>
                                 <tr>
                                     <td>Security Logs</td>
-                                    <td>Minimum 1 year, up to 7 years for compliance</td>
+                                    <td>7 years. Platinum and Enterprise entries: as under Activity Logs, and never
+                                        less than 7 years</td>
                                 </tr>
                                 <tr>
                                     <td>Contact Form Submissions</td>

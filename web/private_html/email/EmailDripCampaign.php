@@ -80,7 +80,7 @@ class EmailDripCampaign
             return $campaignID;
 
         } catch (Exception $e) {
-            error_log("Failed to create drip campaign: " . $e->getMessage());
+            app_log("Failed to create drip campaign: " . $e->getMessage());
             return null;
         }
     }
@@ -131,7 +131,7 @@ class EmailDripCampaign
             return $stepID;
 
         } catch (Exception $e) {
-            error_log("Failed to add campaign step: " . $e->getMessage());
+            app_log("Failed to add campaign step: " . $e->getMessage());
             return null;
         }
     }
@@ -207,7 +207,7 @@ class EmailDripCampaign
             return $subscriberID;
 
         } catch (Exception $e) {
-            error_log("Failed to add drip subscriber: " . $e->getMessage());
+            app_log("Failed to add drip subscriber: " . $e->getMessage());
             return null;
         }
     }
@@ -377,7 +377,7 @@ class EmailDripCampaign
             return false;
 
         } catch (Exception $e) {
-            error_log("Failed to queue next drip email: " . $e->getMessage());
+            app_log("Failed to queue next drip email: " . $e->getMessage());
             return false;
         }
     }

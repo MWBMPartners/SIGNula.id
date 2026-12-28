@@ -29,6 +29,7 @@ if (PHP_SAPI !== 'cli') {
 }
 
 require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_SEPARATOR . 'config.php';
+require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'utils' . DIRECTORY_SEPARATOR . 'LogRetention.php';
 
 // One job per event, under the event's own name
 $jobs = [
@@ -75,6 +76,17 @@ $jobs = [
          WHERE circuitState = 'open' AND lastFailureAt < DATE_SUB(NOW(), INTERVAL 5 MINUTE)",
     'cleanup_jwt_tokens' =>
         "DELETE FROM tblRevokedTokens WHERE expiresAt < NOW()",
+    // Error log (#186): rows older than logs.error.retention_days, but none
+    // written before logs.error.retention_from (older rows are the owner's
+    // decision). Either setting missing, or days below 1: nothing is deleted.
+    'cleanup_error_log' =>
+        "DELETE e FROM tblErrorLog e
+           JOIN tblSettings d ON d.settingKey = 'logs.error.retention_days'
+           JOIN tblSettings f ON f.settingKey = 'logs.error.retention_from'
+          WHERE CAST(d.settingValue AS SIGNED) >= 1
+            AND f.settingValue REGEXP '^20[0-9]{2}-[0-9]{2}-[0-9]{2}'
+            AND e.createdAt >= f.settingValue
+            AND e.createdAt < DATE_SUB(NOW(), INTERVAL CAST(d.settingValue AS SIGNED) DAY)",
 ];
 
 $failed = 0;
@@ -84,8 +96,27 @@ foreach ($jobs as $name => $sql) {
     } catch (\Throwable $e) {
         // One job failing (say, a table not added yet) must not stop the rest
         $failed++;
-        fwrite(STDERR, $name . ': ' . $e->getMessage() . PHP_EOL);
+        fwrite(STDERR, $name . ': ' . LogScrubber::text($e->getMessage(), true) . PHP_EOL);
     }
+}
+
+// Log files (#186): dated files older than a year
+try {
+    $jobs['log_files'] = '';
+    echo 'log files deleted: ' . LogRetention::files(LOGS_DIR) . PHP_EOL;
+} catch (\Throwable $e) {
+    $failed++;
+    fwrite(STDERR, 'log_files: ' . $e->getMessage() . PHP_EOL);
+}
+
+// Activity and security logs (#186): delete what the privacy page says is due
+try {
+    $jobs['log_retention'] = '';
+    $gone = LogRetention::database();
+    echo "log rows deleted: {$gone['activity']} activity, {$gone['security']} security, {$gone['alerts']} security alerts" . PHP_EOL;
+} catch (\Throwable $e) {
+    $failed++;
+    fwrite(STDERR, 'log_retention: ' . LogScrubber::text($e->getMessage(), true) . PHP_EOL);
 }
 
 // App logout: retry what is waiting (cron/logout-delivery.php does it more

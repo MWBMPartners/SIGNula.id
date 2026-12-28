@@ -675,7 +675,7 @@ class EmailWebhookHandler
             echo $message . PHP_EOL;
         }
 
-        error_log("Webhook: " . $message);
+        app_log("Webhook: " . $message);
     }
 }
 

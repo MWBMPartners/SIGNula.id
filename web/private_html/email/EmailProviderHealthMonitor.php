@@ -279,7 +279,7 @@ class EmailProviderHealthMonitor
             }
 
         } catch (Exception $e) {
-            error_log("Failed to update provider health: " . $e->getMessage());
+            app_log("Failed to update provider health: " . $e->getMessage());
         }
     }
 

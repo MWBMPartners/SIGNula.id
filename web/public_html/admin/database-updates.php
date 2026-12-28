@@ -59,14 +59,14 @@ try {
         set_time_limit(0);
         ignore_user_abort(true);
         $report = DatabaseUpdates::runPending($conn, $appliedBy);
-        error_log('[SIGNula] Database update by ' . $appliedBy . ': ' . count($report['applied']) . ' applied'
+        app_log('[SIGNula] Database update by ' . $appliedBy . ': ' . count($report['applied']) . ' applied'
             . ($report['failed'] === null ? '' : ', failed at ' . $report['failed']));
     } elseif ($isPost && $action === 'mark') {
         $name = $postString('migration');
         $marked = DatabaseUpdates::markApplied($conn, $name, $appliedBy);
         if ($marked > 0) {
             $message = ['success', $marked . ' file(s), up to ' . $name . ', recorded as already applied.'];
-            error_log('[SIGNula] ' . $marked . ' migration(s) up to ' . $name . ' marked as applied by ' . $appliedBy);
+            app_log('[SIGNula] ' . $marked . ' migration(s) up to ' . $name . ' marked as applied by ' . $appliedBy);
         }
     }
     $pending = DatabaseUpdates::pending($conn);

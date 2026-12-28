@@ -129,10 +129,10 @@ try {
         try {
             ErrorLogger::log($e);
         } catch (Throwable $ignored) {
-            error_log('JWKS endpoint error: ' . $e->getMessage());
+            app_log('JWKS endpoint error: ' . $e->getMessage());
         }
     } else {
-        error_log('JWKS endpoint error: ' . $e->getMessage());
+        app_log('JWKS endpoint error: ' . $e->getMessage());
     }
 
     http_response_code(503);

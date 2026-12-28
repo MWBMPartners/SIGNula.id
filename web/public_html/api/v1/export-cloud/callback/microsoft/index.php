@@ -327,7 +327,7 @@ try {
     if (class_exists('ErrorLogger')) {
         ErrorLogger::log($e);
     } else {
-        error_log('SIGNula Excel Online callback error: ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
+        app_log('SIGNula Excel Online callback error: ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
     }
 
     if (class_exists('ActivityLogger')) {

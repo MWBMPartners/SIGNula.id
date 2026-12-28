@@ -90,6 +90,7 @@ final class BreakGlassRecovery
         }
 
         if (!self::filePresent()) {
+            // error_log, not app_log: a security event keeps the whole address (#186)
             error_log('[SIGNula] Emergency recovery attempted with no recovery file, from ' . $ip);
             return self::refused();
         }
@@ -98,7 +99,7 @@ final class BreakGlassRecovery
             return self::recover(trim($code), $password, $ip);
         } catch (Throwable $e) {
             // Message only: a stack trace could carry the password
-            error_log('[SIGNula] Emergency recovery failed: ' . $e->getMessage());
+            app_log('[SIGNula] Emergency recovery failed: ' . $e->getMessage());
             return self::refused();
         }
     }
@@ -349,12 +350,13 @@ final class BreakGlassRecovery
                  VALUES (?, 'super-admin', ?, 'user', ?, ?, ?, ?)",
                 'isisss', [$userID, $action, $userID, json_encode($details), $ip, getUserAgent()]);
         } catch (Throwable $e) {
-            error_log('[SIGNula] Could not write the recovery audit entry: ' . $e->getMessage());
+            app_log('[SIGNula] Could not write the recovery audit entry: ' . $e->getMessage());
         }
     }
 
     private static function reportFailure(string $reason, ?array $admin, string $ip): void
     {
+        // error_log, not app_log: a security event keeps the whole address (#186)
         error_log("[SIGNula] Emergency recovery refused ({$reason}), from {$ip}");
         try {
             $userID = $admin === null ? null : (int) $admin['userID'];
@@ -373,7 +375,7 @@ final class BreakGlassRecovery
                 );
             }
         } catch (Throwable $e) {
-            error_log('[SIGNula] Could not report the refused recovery: ' . $e->getMessage());
+            app_log('[SIGNula] Could not report the refused recovery: ' . $e->getMessage());
         }
     }
 
@@ -392,7 +394,7 @@ final class BreakGlassRecovery
                 EmailService::queueEmail($address, $subject, null, $text, null, null, null, null, null, 1);
             }
         } catch (Throwable $e) {
-            error_log('[SIGNula] Could not queue the recovery email: ' . $e->getMessage());
+            app_log('[SIGNula] Could not queue the recovery email: ' . $e->getMessage());
         }
     }
 
@@ -442,7 +444,7 @@ final class BreakGlassRecovery
     {
         $handle = @fopen(LOGS_DIR . DIRECTORY_SEPARATOR . 'break-glass-state.json', 'c+');
         if ($handle === false || !flock($handle, LOCK_EX)) {
-            error_log('[SIGNula] Emergency recovery limits cannot be saved; check that _private/logs is writable');
+            app_log('[SIGNula] Emergency recovery limits cannot be saved; check that _private/logs is writable');
             return true;
         }
         $state = json_decode((string) stream_get_contents($handle), true);

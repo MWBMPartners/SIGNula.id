@@ -118,7 +118,7 @@ class GoogleOAuth extends OAuth
             return $this->normalizeUserData($rawData);
 
         } catch (Exception $e) {
-            error_log('Google getUserInfo error: ' . $e->getMessage());
+            app_log('Google getUserInfo error: ' . $e->getMessage());
             throw new RuntimeException('Failed to retrieve Google user information');
         }
     }
@@ -223,7 +223,7 @@ class GoogleOAuth extends OAuth
             return true;
 
         } catch (Exception $e) {
-            error_log('Google revoke access error: ' . $e->getMessage());
+            app_log('Google revoke access error: ' . $e->getMessage());
             return false;
         }
     }

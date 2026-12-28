@@ -219,7 +219,7 @@ try {
     ]);
 
     // 📝 Log the full error details internally for debugging
-    error_log('[SIGNula] tier-actions.php unhandled exception: ' . $e->getMessage());
+    app_log('[SIGNula] tier-actions.php unhandled exception: ' . $e->getMessage());
 }
 
 // ============================================================================

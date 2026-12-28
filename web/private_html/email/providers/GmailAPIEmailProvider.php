@@ -127,7 +127,7 @@ class GmailAPIEmailProvider extends EmailProvider
                                  !empty($this->serviceAccountCredentials['client_email']);
 
         } catch (Exception $e) {
-            error_log("Gmail API email configuration error: " . $e->getMessage());
+            app_log("Gmail API email configuration error: " . $e->getMessage());
             $this->isConfigured = false;
         }
     }
@@ -215,7 +215,7 @@ class GmailAPIEmailProvider extends EmailProvider
             return $tokenData['access_token'];
 
         } catch (Exception $e) {
-            error_log("Gmail API authentication error for {$impersonateEmail}: " . $e->getMessage());
+            app_log("Gmail API authentication error for {$impersonateEmail}: " . $e->getMessage());
             throw new RuntimeException("Failed to authenticate with Gmail API");
         }
     }
@@ -281,7 +281,7 @@ class GmailAPIEmailProvider extends EmailProvider
             return $jwt;
 
         } catch (Exception $e) {
-            error_log('Gmail JWT creation error: ' . $e->getMessage());
+            app_log('Gmail JWT creation error: ' . $e->getMessage());
             throw new RuntimeException('Failed to create JWT assertion');
         }
     }
@@ -355,7 +355,7 @@ class GmailAPIEmailProvider extends EmailProvider
             $error = $e->getMessage();
             $this->logEmailActivity($emailData, false, null, $error);
 
-            error_log("Gmail API send email error: " . $error);
+            app_log("Gmail API send email error: " . $error);
 
             return [
                 'success' => false,

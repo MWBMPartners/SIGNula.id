@@ -70,7 +70,7 @@ if (empty($token)) {
             $processing = false;
         }
     } catch (Exception $e) {
-        error_log("Passwordless login error: " . $e->getMessage());
+        app_log("Passwordless login error: " . $e->getMessage());
         $error = 'An error occurred during login. Please try again.';
         $processing = false;
     }
