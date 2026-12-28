@@ -305,39 +305,15 @@ class APIKeyMiddleware {
     }
 
     /**
-     * Get client IP address
-     * Handles proxy headers and IPv6
+     * Get the client IP address.
+     *
+     * Uses the application's one rule (getClientIP() in config.php): the socket
+     * address, unless it is a proxy listed in security.trusted_proxies.
      *
      * @return string IP address
      */
     private function getClientIP(): string {
-        // Check for IP in various proxy headers (in order of trust)
-        $ipHeaders = [
-            'HTTP_CF_CONNECTING_IP',  // Cloudflare
-            'HTTP_X_REAL_IP',          // Nginx proxy
-            'HTTP_X_FORWARDED_FOR',    // Standard proxy header
-            'HTTP_CLIENT_IP',          // Rare
-            'REMOTE_ADDR'              // Direct connection
-        ];
-
-        foreach ($ipHeaders as $header) {
-            if (!empty($_SERVER[$header])) {
-                $ip = $_SERVER[$header];
-
-                // Handle comma-separated IPs (X-Forwarded-For can have multiple)
-                if (strpos($ip, ',') !== false) {
-                    $ips = explode(',', $ip);
-                    $ip = trim($ips[0]); // First IP is the client
-                }
-
-                // Validate IP
-                if (filter_var($ip, FILTER_VALIDATE_IP)) {
-                    return $ip;
-                }
-            }
-        }
-
-        return 'unknown';
+        return \getClientIP();
     }
 
     /**
