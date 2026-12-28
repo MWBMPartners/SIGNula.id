@@ -17,7 +17,7 @@ $sessionManager = new SessionManager($db);
 
 // Check if logged in
 if (!$sessionManager->isLoggedIn()) {
-    header('Location: /auth/login.php?redirect=' . urlencode($_SERVER['REQUEST_URI']));
+    header('Location: /login?redirect=' . urlencode($_SERVER['REQUEST_URI']));
     exit;
 }
 

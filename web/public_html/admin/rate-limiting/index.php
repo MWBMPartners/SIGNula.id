@@ -45,7 +45,7 @@ $accessControl = new AccessControl($db, $sessionManager);
 
 // 🔒 Authentication check — redirect to login if not authenticated
 if (!$sessionManager->isLoggedIn()) {
-    header('Location: /auth/login.php');
+    header('Location: /login');
     exit;
 }
 

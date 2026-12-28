@@ -82,7 +82,7 @@ $accessControl = new AccessControl($db, $sessionManager);
 // Unauthenticated users are redirected to the login page
 // @see https://www.php.net/manual/en/function.header.php
 if (!$sessionManager->isLoggedIn()) {
-    header('Location: /auth/login.php');
+    header('Location: /login');
     exit;
 }
 

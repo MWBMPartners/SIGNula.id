@@ -79,7 +79,7 @@ $accessControl = new AccessControl($db, $sessionManager);
 // 🔒 Authentication Check — Redirect unauthenticated users to login
 // ============================================================================
 if (!$sessionManager->isLoggedIn()) {
-    header('Location: /auth/login.php');
+    header('Location: /login');
     exit;
 }
 

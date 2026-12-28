@@ -11,10 +11,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### "Confirm your e-mail first" is now applied everywhere (#181)
 
-With the rule on (`email_verification.required` on and
-`email_verification.allow_login_unverified` off, which is the default), an
-unconfirmed account can reach the confirmation page, sign out and use the data
-pages under Privacy (consent and exports), and is otherwise given nothing:
+**The rule is off by default.** It applies only when a global administrator sets
+`email_verification.required` on and `email_verification.allow_login_unverified`
+off. A new install has neither setting, and a missing
+`allow_login_unverified` lets unconfirmed accounts in.
+
+With the rule on, an unconfirmed account can reach the confirmation page, sign
+out, record consent choices, request an export of its data and use the public
+data request form (`/legal/data-request`). The privacy settings page
+(`/settings/privacy`) is **not** open to it: it goes to the confirmation page.
+Otherwise the account is given nothing:
 
 - no page or AJAX address behind sign-in, including admin and partner pages,
   checkout, adding a passkey and linking a social account;
@@ -25,6 +31,12 @@ pages under Privacy (consent and exports), and is otherwise given nothing:
 One rule, `auth/SignInGate.php`, now covers both this and the age question.
 Access tokens an app checks by itself still last until they expire. **Nothing
 changes with the rule off.** No migration.
+
+Emergency recovery of a global administrator (`/recover`) now also marks their
+e-mail address confirmed, so the rule cannot shut out a sole administrator.
+
+Pages that need a sign-in now send people to `/login`. They pointed at
+`/auth/login.php` or `/auth/login`, which do not exist (#188).
 
 The security clean-up also deletes API key change records (`tblAPIKeyAudit`)
 older than 7 years, never sooner (#186).

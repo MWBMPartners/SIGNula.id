@@ -47,7 +47,7 @@ $accessControl = new AccessControl($db, $sessionManager);
 
 // 🔒 User must be logged in
 if (!$sessionManager->isLoggedIn()) {
-    header('Location: /auth/login.php?redirect=' . urlencode($_SERVER['REQUEST_URI']));
+    header('Location: /login?redirect=' . urlencode($_SERVER['REQUEST_URI']));
     exit;
 }
 

@@ -16,7 +16,7 @@ $db = Database::getInstance();
 $sessionManager = new SessionManager($db);
 
 if (!$sessionManager->isLoggedIn()) {
-    header('Location: /auth/login.php');
+    header('Location: /login');
     exit;
 }
 

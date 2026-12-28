@@ -25,12 +25,13 @@ None.
 - One rule, `auth/SignInGate.php` (age question + e-mail confirmation), asked by pages, API, token
   issue and refresh, code exchange, userinfo and SAML. New signed-in pages call
   `Auth::requireAuth()` or `Auth::stopIfSignInHeld()`; new token issuers call `SignInGate`.
-- Left open on purpose: the Privacy data pages (consent, exports), checkout success/cancel, partner
+- The rule is off by default. Left open on purpose: consent and export addresses and
+  `/legal/data-request` (not `/settings/privacy`), checkout success/cancel, partner
   API keys (not a person signing in), and access tokens apps check offline (until expiry).
 - `tblAPIKeyAudit` is now deleted after 7 years with the other security records (#186).
 - Test: `_tests/Integration/Pages/EmailConfirmFirstTest.php` (19 tests; 13 fail on the old code).
-  Not checked by a second reviewer. **Found, not fixed:** admin pages send a signed-out visitor to
-  `/auth/login.php`, which does not exist.
+  Fixed after review: `/recover` also confirms the administrator's e-mail; links to the missing
+  `/auth/login(.php)` now point at `/login` (#188). That follow-up has not had a second review.
 
 ## Just landed on `claude/alpha-wip`: less personal data in the logs (#186)
 **Deploying needs migrations 071 and 072** and `cron/maintenance.php` run at least daily.

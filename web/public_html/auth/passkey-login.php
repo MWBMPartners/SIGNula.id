@@ -54,7 +54,7 @@ include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATO
                         <strong>⚠️ Not Supported</strong><br>
                         Your browser or device doesn't support PassKeys.
                         <div class="mt-3">
-                            <a href="/auth/login" class="btn btn-primary btn-sm">
+                            <a href="/login" class="btn btn-primary btn-sm">
                                 Use Traditional Login
                             </a>
                         </div>
@@ -104,7 +104,7 @@ include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATO
                     <div class="text-center">
                         <p class="text-muted small mb-2">Don't have a PassKey?</p>
                         <div class="d-grid gap-2">
-                            <a href="/auth/login" class="btn btn-outline-secondary btn-sm">
+                            <a href="/login" class="btn btn-outline-secondary btn-sm">
                                 🔑 Traditional Login
                             </a>
                             <a href="/auth/passwordless-request" class="btn btn-outline-secondary btn-sm">
