@@ -18,7 +18,7 @@ from the day it runs:
 - ordinary activity rows older than 30 days (Free), 90 days (Basic), 1 year
   (Premium, plans not named, rows with no person) or 2 years (Pro and
   Business), **including rows written long before this update**;
-- every other row (sign-ins, security, API key use, linked-account and e-mail
+- every other row (sign-ins, security, API key changes and refused keys, linked-account and e-mail
   security changes, payments, and any type not classified) and security
   alerts, older than 7 years;
 - dated log files older than 1 year (none exist yet).

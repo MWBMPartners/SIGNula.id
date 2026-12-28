@@ -375,12 +375,17 @@ $lastUpdated = '2026-12-28';
                                         ends or moves down, the shorter period applies from the next run, with no
                                         grace period, and older entries are then deleted for good. Sign-ins, changes
                                         to passwords, e-mail addresses, linked accounts and notification settings,
-                                        security events, API key use and failures, changes to webhooks and payment
-                                        events count as security logs, as does anything we have not classed as
+                                        security events, changes to API keys, refused API keys, changes to webhooks
+                                        and payment events count as security logs, as does anything we have not classed as
                                         ordinary activity. Administrators' actions, and records of consent, withdrawal
                                         of an app's access, data requests, account deletion, data exports, age checks,
                                         data breaches and emergency access, are kept longer as evidence and are not
                                         deleted automatically</td>
+                                </tr>
+                                <tr>
+                                    <td>API Request Records</td>
+                                    <td>90 days. The record of each request made with an API key (the address
+                                        used, the IP address and the result)</td>
                                 </tr>
                                 <tr>
                                     <td>Error Logs</td>

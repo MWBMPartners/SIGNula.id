@@ -89,8 +89,7 @@ final class LogRetention
         'notification_deleted', 'notifications_marked_read', 'notification_cleanup', 'billing_lazy_check',
         'billing_lazy_check_error', 'cron_billing_executed', 'cron_billing_error', 'cron_remittance_executed',
         'cron_remittance_error', 'email_sent', 'email_failed', 'email_dead_letter', 'email_queue_cleanup',
-        'webhook_auto_disabled', 'webhook_deliveries_cleanup', 'webhook_dispatch_error',
-        'webhook_endpoint_error', 'webhook_endpoint_auto_disabled',
+        'webhook_deliveries_cleanup', 'webhook_dispatch_error', 'webhook_endpoint_error',
     ];
 
     /** Security logs filed under an activity category (LIKE patterns). Unlisted types are treated the same */
@@ -100,7 +99,7 @@ final class LogRetention
         'api\_key\_%', 'usage\_%', 'billing\_mode\_%', 'billing\_summaries\_viewed',
         'projected\_cost\_viewed', 'webhook\_created', 'webhook\_updated', 'webhook\_deleted',
         'webhook\_endpoint\_created', 'webhook\_endpoint\_updated', 'webhook\_endpoint\_deleted',
-        'webhook\_secret\_regenerated',
+        'webhook\_secret\_regenerated', 'webhook\_auto\_disabled', 'webhook\_endpoint\_auto\_disabled',
     ];
 
     /**
