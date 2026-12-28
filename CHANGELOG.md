@@ -9,6 +9,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Activity and security logs are now deleted on time (#186)
+
+**Needs migration 072. The first run of `cron/maintenance.php` after it deletes
+old rows for good — back up first if you may want them.** It removes, counting
+from the day it runs:
+
+- activity log rows older than 30 days (Free), 90 days (Basic) or 1 year
+  (Premium, any other plan, and rows with no person), **including rows written
+  long before this update**;
+- sign-in, security, API key and payment rows, and security alerts, older than
+  7 years;
+- dated log files older than 1 year (none exist yet).
+
+It keeps: privacy and admin rows; anything recording consent, a data request,
+erasure, export, breach, age check, parent approval, emergency recovery or a
+retention run; `tblAdminAuditLog`, `tblDataSubjectRequestEvents`, consent and
+breach tables; Enterprise activity rows (until
+`logs.activity.retention_years_enterprise` is set); and the error log rows from
+before migration 071. Someone with several plans (account, subscription,
+partner team, organisation) gets the longest. A missing or invalid setting, or
+one shorter than the privacy page states, deletes nothing. Rows go in batches
+of 1,000, at most 500,000 per group per run, and the job prints the counts.
+
 ### Less personal data in the logs (#186)
 
 **Needs migration 071.**

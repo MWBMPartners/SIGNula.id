@@ -123,7 +123,9 @@ $lastUpdated = '2026-12-25';
                                 codes and dates that it recognises, and shortens your IP address. It cannot recognise
                                 everything, so an error message can still occasionally contain something you typed, such
                                 as a name. Entries written before we introduced this may hold more, including what was
-                                typed. Activity and security logs keep your IP address and browser type.</li>
+                                typed. Activity and security logs keep your IP address and browser type; entries written
+                                before we introduced this may also hold the full address of the page asked for and
+                                technical details your browser sent, including cookies.</li>
                             <li><strong>Location Data:</strong> Approximate geographic location based on IP address</li>
                             <li><strong>Cookies:</strong> See our <a href="/legal/cookies">Cookie Policy</a> for details</li>
                         </ul>
@@ -365,7 +367,14 @@ $lastUpdated = '2026-12-25';
                                 </tr>
                                 <tr>
                                     <td>Activity Logs</td>
-                                    <td>Free: 30 days | Basic: 90 days | Premium: 1 year | Enterprise: Custom</td>
+                                    <td>Free: 30 days | Basic: 90 days | Premium: 1 year | Enterprise: as agreed with
+                                        you (kept until a period is set). If you have more than one plan, the longest
+                                        applies; other plans: 1 year. Sign-ins, changes to passwords, e-mail
+                                        addresses and linked accounts, security events, API key use and payment events
+                                        count as security logs. Administrators' actions, and records
+                                        of consent, data requests, account deletion, data exports, age checks, data
+                                        breaches and emergency access, are kept longer as evidence and are not
+                                        deleted automatically</td>
                                 </tr>
                                 <tr>
                                     <td>Error Logs</td>
@@ -374,7 +383,7 @@ $lastUpdated = '2026-12-25';
                                 </tr>
                                 <tr>
                                     <td>Security Logs</td>
-                                    <td>Minimum 1 year, up to 7 years for compliance</td>
+                                    <td>7 years</td>
                                 </tr>
                                 <tr>
                                     <td>Contact Form Submissions</td>

@@ -120,3 +120,5 @@
   message; use the user number. `utils/LogScrubber.php` cleans what reaches the logs.
 - Owner decision (2026-12-28): log data already stored is kept (no deleting or rewriting for privacy).
   Log files are dated per day (`LogScrubber::datedFile`); `utils/LogRetention.php` deletes old logs.
+- Activity/security logs are deleted by `LogRetention::database()` (migration 072). New evidence
+  activity types must match its `EVIDENCE` list or use category privacy/admin, or they get deleted.

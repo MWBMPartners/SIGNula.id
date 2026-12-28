@@ -22,7 +22,7 @@ passwords · minimum age 13 · different user ID per app.
 None.
 
 ## Just landed on `claude/alpha-wip`: less personal data in the logs (#186)
-**Deploying needs migration 071** and `cron/maintenance.php` run at least daily.
+**Deploying needs migrations 071 and 072** and `cron/maintenance.php` run at least daily.
 - One cleaner, `utils/LogScrubber.php`. New logging: `app_log()` not `error_log()`, user numbers not
   names. Error log and files shorten IP addresses; activity/security logs keep them.
 - **Owner decided (2026-12-28):** data already stored is **kept**: do not delete or rewrite old rows
@@ -30,6 +30,14 @@ None.
 - A second check found faults; fixed (dated log files with one-year deletion, privacy wording,
   readable payment references, security alerts cleaned, supporters' names, installer). The fixes are
   not re-checked.
+- **Activity and security logs are now deleted** (`utils/LogRetention.php`, migration 072, run by
+  `cron/maintenance.php`). **The first run deletes old rows for good**, including those written
+  before this work (30 days / 90 days / 1 year by plan; security 7 years). Evidence rows,
+  `tblAdminAuditLog`, DSAR/consent/breach tables and Enterprise activity are kept: see
+  `_docs/setup/SECURITY_SETUP.md`. Back up before migrating if the old rows matter.
+- **For the owner:** Enterprise "custom" keeps activity rows until a period is set; unnamed plans
+  (Starter, Pro, Business, Platinum) are treated as 1 year. Account Information "30 days after
+  deletion" and contact form "3 years" on the privacy page were not checked here.
 - **Found, not fixed:** `EmailProvider::logEmailActivity` writes columns that do not exist. The web
   server's own access logs (full addresses, set by the host) are outside the application.
 - Test: `_tests/e2e/log_privacy_e2e.py` (on the old code 14 of its 20 checks fail).

@@ -1,0 +1,212 @@
+<?php
+/**
+ * 🧹 Which log rows are deleted, and which never are (#186)
+ *
+ * Fixed dates each side of every boundary, against a real database.
+ *
+ * Copyright © 2025-2026 MWBM Partners Ltd (t/a MWservices). All rights reserved.
+ *
+ * @package SIGNula\Tests\Integration\Utils
+ */
+
+namespace SIGNula\Tests\Integration\Utils;
+
+use Database;
+use LogRetention;
+use SIGNula\Tests\DatabaseTestCase;
+
+requireSource('_config/database.php');
+require_once PROJECT_ROOT . '/web/private_html/utils/LogRetention.php';
+
+class LogRetentionTest extends DatabaseTestCase
+{
+    private const NOW = '2026-12-28 12:00:00';
+
+    /** label => [a second older than the period (due), exactly the period old (kept)] */
+    private const AGES = [
+        'free'     => ['2026-11-28 11:59:59', '2026-11-28 12:00:00'],
+        'basic'    => ['2026-09-29 11:59:59', '2026-09-29 12:00:00'],
+        'year'     => ['2025-12-28 11:59:59', '2025-12-28 12:00:00'],
+        'security' => ['2019-12-28 11:59:59', '2019-12-28 12:00:00'],
+    ];
+
+    private const SETTINGS = [
+        'logs.activity.retention_days_free'        => '30',
+        'logs.activity.retention_days_basic'       => '90',
+        'logs.activity.retention_years_premium'    => '1',
+        'logs.activity.retention_years_enterprise' => '',
+        'logs.security.retention_years'            => '7',
+    ];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Database::beginTransaction(); // nothing here outlives the test
+        Database::query('DELETE FROM tblActivityLog');
+        Database::query('DELETE FROM tblSecurityAlerts');
+        foreach (self::SETTINGS as $key => $value) {
+            $this->setting($key, $value);
+        }
+    }
+
+    protected function tearDown(): void
+    {
+        Database::rollback();
+        parent::tearDown();
+    }
+
+    private function setting(string $key, ?string $value): void
+    {
+        Database::query('DELETE FROM tblSettings WHERE settingKey = ?', [$key], 's');
+        if ($value !== null) {
+            Database::query(
+                "INSERT INTO tblSettings (settingKey, settingValue, settingType, settingCategory) VALUES (?, ?, 'string', 'system')",
+                [$key, $value],
+                'ss'
+            );
+        }
+    }
+
+    private function user(string $tier): int
+    {
+        $name = 'ret' . bin2hex(random_bytes(6));
+        Database::query(
+            'INSERT INTO tblUsers (userUUID, username, email, passwordHash, accountTier) VALUES (UUID(), ?, ?, ?, ?)',
+            [$name, $name . '@example.test', 'x', $tier],
+            'ssss'
+        );
+
+        return (int) Database::getLastInsertId();
+    }
+
+    private function row(?int $userID, string $category, string $type, string $when, string $label): void
+    {
+        Database::query(
+            'INSERT INTO tblActivityLog (userID, activityType, activityCategory, description, createdAt) VALUES (?, ?, ?, ?, ?)',
+            [$userID, $type, $category, $label, $when],
+            'issss'
+        );
+    }
+
+    /** @return string[] */
+    private function left(): array
+    {
+        $left = array_column(Database::fetchAll('SELECT description FROM tblActivityLog'), 'description');
+        sort($left);
+
+        return $left;
+    }
+
+    /** One row each side of the boundary; returns the label that must stay */
+    private function pair(?int $userID, string $category, string $type, string $age, string $who): string
+    {
+        $this->row($userID, $category, $type, self::AGES[$age][0], "{$who} due");
+        $this->row($userID, $category, $type, self::AGES[$age][1], "{$who} kept");
+
+        return "{$who} kept";
+    }
+
+    public function testEachPlanAtItsBoundaryRunTwice(): void
+    {
+        $kept = [
+            $this->pair($this->user('free'), 'account', 'profile_updated', 'free', 'free'),
+            $this->pair($this->user('basic'), 'account', 'profile_updated', 'basic', 'basic'),
+            $this->pair($this->user('premium'), 'api', 'webhook_updated', 'year', 'premium'),
+            $this->pair($this->user('admin'), 'other', 'x', 'year', 'admin tier'),
+            $this->pair(null, 'system', 'x', 'year', 'no person'),
+            $this->pair($this->user('free'), 'auth', 'login_success', 'security', 'sign-in'),
+            $this->pair($this->user('free'), 'account', 'email_changed', 'security', 'e-mail change'),
+            $this->pair(null, 'payment', 'paypal_order_captured', 'security', 'payment'),
+        ];
+        $enterprise = $this->user('enterprise');
+        $this->row($enterprise, 'account', 'profile_updated', '2001-01-01 00:00:00', 'enterprise old');
+        $kept[] = 'enterprise old';
+
+        $first = LogRetention::database(self::NOW);
+        sort($kept);
+        $this->assertSame($kept, $this->left());
+        $this->assertSame(['activity' => 5, 'security' => 3, 'alerts' => 0], $first);
+
+        $this->assertSame(['activity' => 0, 'security' => 0, 'alerts' => 0], LogRetention::database(self::NOW));
+        $this->assertSame($kept, $this->left());
+
+        $this->setting('logs.activity.retention_years_enterprise', '2');
+        $this->assertSame(1, LogRetention::database(self::NOW)['activity']);
+    }
+
+    public function testEvidenceAndUnknownCategoriesAreNeverDeleted(): void
+    {
+        $user = $this->user('free');
+        $kept = [];
+        foreach ([
+            ['privacy', 'consent_grant'], ['privacy', 'retention_policy_executed'], ['admin', 'tier_updated'],
+            ['security', 'age_account_closed'], ['security', 'break_glass_recovery'], ['account', 'account_deletion_requested'],
+            ['account', 'account_permanently_deleted'], ['account', 'data_export_completed'], ['other', 'cloud_export_initiated'],
+            ['account', 'dsar_submitted'], ['security', 'parent_approved'], ['account', 'privacy_settings_updated'],
+        ] as [$category, $type]) {
+            $this->row($user, $category, $type, '2001-01-01 00:00:00', $type);
+            $kept[] = $type;
+        }
+
+        $this->assertSame(['activity' => 0, 'security' => 0, 'alerts' => 0], LogRetention::database(self::NOW));
+        sort($kept);
+        $this->assertSame($kept, $this->left());
+    }
+
+    public function testTheLongestOfSeveralPlansCounts(): void
+    {
+        // other tests rewrite the tier list, so make sure this one is there
+        Database::query("INSERT IGNORE INTO tblSubscriptionTiers (tierName, tierSlug) VALUES ('Premium', 'premium')");
+        $subscriber = $this->user('free');
+        Database::query(
+            "INSERT INTO tblSubscriptions (userID, tierID, subscriptionStatus, startDate, currentPeriodStart, currentPeriodEnd)
+             SELECT ?, tierID, 'active', '2026-01-01', '2026-12-01', '2027-01-01' FROM tblSubscriptionTiers WHERE tierSlug = 'premium'",
+            [$subscriber],
+            'i'
+        );
+        $member = $this->user('free');
+        Database::query("INSERT INTO tblPartners (partnerName, partnerEmail, contactName, accountTier) VALUES ('Ret', ?, 'R', 'basic')", ['ret' . $member . '@example.test'], 's');
+        Database::query(
+            "INSERT INTO tblPartnerTeamMembers (partnerID, userID, status) VALUES (?, ?, 'active')",
+            [(int) Database::getLastInsertId(), $member],
+            'ii'
+        );
+        foreach ([$subscriber => 'subscriber', $member => 'team member'] as $userID => $who) {
+            $this->row($userID, 'account', 'x', '2026-11-01 00:00:00', $who);
+        }
+
+        $this->assertSame(0, LogRetention::database(self::NOW)['activity']);
+    }
+
+    public function testSecurityAlertsAfterSevenYears(): void
+    {
+        foreach (self::AGES['security'] as $when) {
+            Database::query(
+                "INSERT INTO tblSecurityAlerts (alertType, description, createdAt) VALUES ('x', 'x', ?)",
+                [$when],
+                's'
+            );
+        }
+
+        $this->assertSame(1, LogRetention::database(self::NOW)['alerts']);
+        $this->assertSame(0, LogRetention::database(self::NOW)['alerts']);
+    }
+
+    public function testMissingOrInvalidSettingsDeleteNothing(): void
+    {
+        $user = $this->user('free');
+        $this->row($user, 'account', 'x', '2001-01-01 00:00:00', 'activity');
+        $this->row($user, 'auth', 'login_success', '2001-01-01 00:00:00', 'security');
+
+        foreach ([null, '', '0', '-1', 'abc', '29', '6 '] as $value) {
+            foreach (array_keys(self::SETTINGS) as $key) {
+                $this->setting($key, $value === '29' && $key !== 'logs.activity.retention_days_free' ? '0' : $value);
+            }
+            $this->assertSame(
+                ['activity' => 0, 'security' => 0, 'alerts' => 0],
+                LogRetention::database(self::NOW),
+                var_export($value, true)
+            );
+        }
+    }
+}

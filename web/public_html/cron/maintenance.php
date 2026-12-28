@@ -29,6 +29,7 @@ if (PHP_SAPI !== 'cli') {
 }
 
 require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_SEPARATOR . 'config.php';
+require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'utils' . DIRECTORY_SEPARATOR . 'LogRetention.php';
 
 // One job per event, under the event's own name
 $jobs = [
@@ -102,11 +103,20 @@ foreach ($jobs as $name => $sql) {
 // Log files (#186): dated files older than a year
 try {
     $jobs['log_files'] = '';
-    require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'utils' . DIRECTORY_SEPARATOR . 'LogRetention.php';
     echo 'log files deleted: ' . LogRetention::files(LOGS_DIR) . PHP_EOL;
 } catch (\Throwable $e) {
     $failed++;
     fwrite(STDERR, 'log_files: ' . $e->getMessage() . PHP_EOL);
+}
+
+// Activity and security logs (#186): delete what the privacy page says is due
+try {
+    $jobs['log_retention'] = '';
+    $gone = LogRetention::database();
+    echo "log rows deleted: {$gone['activity']} activity, {$gone['security']} security, {$gone['alerts']} security alerts" . PHP_EOL;
+} catch (\Throwable $e) {
+    $failed++;
+    fwrite(STDERR, 'log_retention: ' . LogScrubber::text($e->getMessage(), true) . PHP_EOL);
 }
 
 // App logout: retry what is waiting (cron/logout-delivery.php does it more

@@ -1873,7 +1873,7 @@ parent's link (`/parent-approval?token=...`), so keep those logs private and sho
 
 | Run | How often | Without it |
 |---|---|---|
-| `php web/public_html/cron/maintenance.php` | hourly | withdrawn accounts are not closed, approvals never end, parents' records and sent e-mails (address and working link) are kept, and the error log and dated log files are never cleared out |
+| `php web/public_html/cron/maintenance.php` | hourly | withdrawn accounts are not closed, approvals never end, parents' records and sent e-mails (address and working link) are kept, and old logs (error, activity, security) are never deleted |
 | `/cron/compliance.php?token=…` (needs `compliance.cron.secret_token`) | at least daily | **no account is ever deleted**, although people are told a date; it also does the work in the row above |
 | `php web/_scripts/process_email_queue.php` | every few minutes | no parent ever gets a link or code |
 
@@ -1937,3 +1937,20 @@ Before 069 no install file gave a working sender (on MySQL **and** MariaDB).
   work the queue at all, or another sender has made no progress for 15 minutes
   (end that process). Alert on anything but `0`.
 
+---
+
+## Log retention (#186)
+
+`cron/maintenance.php` deletes old logs. Run it at least daily.
+
+**Before the first run after migration 072: take a database backup if you may
+want old rows.** That run deletes for good every activity log row already past
+its period (30 days Free, 90 days Basic, 1 year Premium and others) and every
+security row and alert older than 7 years, however long ago it was written.
+Evidence rows (privacy, admin, consent, data requests, erasure, export, breach,
+age checks, emergency recovery) and Enterprise activity rows are kept.
+
+Periods are the `logs.activity.retention_*` and `logs.security.retention_years`
+settings. They can be made longer, not shorter than the privacy page states.
+Removing a value stops that deletion. Run migration 072 only when you are ready
+for it to start.
