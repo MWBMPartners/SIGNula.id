@@ -488,6 +488,71 @@ class OAuthAuthorizeService
         return isset($row['signedInAt']) ? (int) $row['signedInAt'] : null;
     }
 
+    // ========================================================================
+    // 🔁 prompt= AND max_age (OIDC Core §3.1.2.1)
+    // ========================================================================
+
+    /** @return string[] The space-separated values of a `prompt` parameter */
+    public static function promptValues(?string $prompt): array
+    {
+        return preg_split('/\s+/', (string) $prompt, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+    }
+
+    /**
+     * Must the signed-in person sign in again before this request is answered?
+     * Not once they have signed in since we asked them to (requireSignIn()).
+     *
+     * @param string   $requestKey Identifies one authorisation request.
+     * @param string[] $prompts    promptValues() of the request.
+     * @param int|null $maxAge     The request's max_age in seconds, if any.
+     */
+    public static function mustSignInAgain(string $requestKey, array $prompts, ?int $maxAge, int $userID): bool
+    {
+        $forced = in_array('login', $prompts, true) || $maxAge === 0;
+        if (!$forced && $maxAge === null) {
+            return false;
+        }
+
+        $signedInAt = self::signInTime($userID);
+        $asked = $_SESSION['oidc_reauth'][$requestKey] ?? null;
+        if (is_array($asked) && $signedInAt !== null && $signedInAt >= $asked['at']
+            && !hash_equals($asked['session'], self::sessionMark())
+        ) {
+            return false;
+        }
+
+        return $forced || $signedInAt === null || self::databaseTime() - $signedInAt > $maxAge;
+    }
+
+    /** Remember that this request is waiting for the person to sign in */
+    public static function requireSignIn(string $requestKey): void
+    {
+        $waiting = (array) ($_SESSION['oidc_reauth'] ?? []);
+        unset($waiting[$requestKey]);
+        $waiting[$requestKey] = ['at' => self::databaseTime(), 'session' => self::sessionMark()];
+        $_SESSION['oidc_reauth'] = array_slice($waiting, -10, null, true);
+    }
+
+    /** The request has been answered */
+    public static function forgetSignInRequest(string $requestKey): void
+    {
+        unset($_SESSION['oidc_reauth'][$requestKey]);
+    }
+
+    /** Which sign-in this browser holds now ('' when none) */
+    private static function sessionMark(): string
+    {
+        $token = (string) ($_SESSION['session_token'] ?? '');
+
+        return $token === '' ? '' : hash('sha256', 'oidc-reauth:' . $token);
+    }
+
+    /** The database clock, which also stamps the sign-in sessions */
+    private static function databaseTime(): int
+    {
+        return (int) (Database::fetchOne('SELECT UNIX_TIMESTAMP() AS t', [], '')['t'] ?? time());
+    }
+
     /**
      * 🎫 Mint a single-use authorization code + (re)record consent, inside
      * one call. Called on EITHER: (a) the user submitting "Allow" on the

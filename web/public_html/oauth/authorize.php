@@ -197,6 +197,10 @@ if ($purpose === 'email') {
         if ($returnTo !== '') {
             $_SESSION['oauth_state']['returnTo'] = $returnTo;
         }
+        // 🔁 Signing in again while signed in (not connecting an account)
+        if (($_GET['reauth'] ?? null) === '1' && str_starts_with($returnTo, '/oauth/authorize-idp?')) {
+            $_SESSION['oauth_state']['reauth'] = true;
+        }
 
         // 📝 Log activity (only if user is authenticated)
         if ($userID) {

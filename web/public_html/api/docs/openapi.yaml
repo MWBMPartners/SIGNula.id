@@ -4400,8 +4400,21 @@ paths:
           required: false
           schema:
             type: string
-            enum: [consent]
-          description: Forces the consent screen even if a covering consent already exists.
+          example: none
+          description: >
+            Space-delimited. `none`: never show a page; an error goes back
+            instead (`login_required`, `consent_required` or
+            `interaction_required`). `login`: sign in again. `consent`: show the
+            consent screen even if a covering consent exists.
+        - name: max_age
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+          description: >
+            Sign in again if the person signed in to SIGNula more than this many
+            seconds ago. Check the ID token's `auth_time`.
       responses:
         "302":
           description: >

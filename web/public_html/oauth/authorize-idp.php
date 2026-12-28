@@ -46,8 +46,12 @@
  *                                       oidc.require_pkce policy is on (default).
  *   - code_challenge_method (required if code_challenge present) "S256" or "plain".
  *   - nonce                 (optional) Echoed into the future id_token (Stage A3).
- *   - prompt                (optional) "consent" forces the consent screen even
- *                                      if a covering consent already exists.
+ *   - prompt                (optional) "none" (answer without showing a page:
+ *                                      login_required, consent_required or
+ *                                      interaction_required instead), "login"
+ *                                      (sign in again), "consent" (ask again).
+ *   - max_age               (optional) Sign in again if the person signed in
+ *                                      longer ago than this many seconds.
  *
  * All request validation + code issuance logic lives in
  * OAuthAuthorizeService (web/private_html/auth/OAuthAuthorizeService.php) —
@@ -195,7 +199,7 @@ function authorizeIdpName(array $user): string
  * @param array<string,mixed> $currentUser Auth::getCurrentUser() result.
  * @param string              $csrfToken   SecurityUtils::generateCSRFToken().
  */
-function renderOAuthConsentScreen(array $client, array $validated, array $currentUser, string $csrfToken): never
+function renderOAuthConsentScreen(array $client, array $validated, array $currentUser, string $csrfToken, array $freshness): never
 {
     $clientName  = (string) ($client['clientName'] ?? 'This application');
     $logoUri     = $client['logoURI'] ?? null;
@@ -281,6 +285,9 @@ function renderOAuthConsentScreen(array $client, array $validated, array $curren
                     <?php if ($validated['nonce'] !== null): ?>
                         <input type="hidden" name="nonce" value="<?php echo htmlspecialchars((string) $validated['nonce'], ENT_QUOTES, 'UTF-8'); ?>">
                     <?php endif; ?>
+                    <?php foreach ($freshness as $name => $value): ?>
+                        <input type="hidden" name="<?php echo htmlspecialchars($name, ENT_QUOTES, 'UTF-8'); ?>" value="<?php echo htmlspecialchars($value, ENT_QUOTES, 'UTF-8'); ?>">
+                    <?php endforeach; ?>
 
                     <div class="d-flex" style="gap: 0.75rem; margin-top: 1.5rem;">
                         <button type="submit" name="decision" value="deny" class="btn btn-secondary btn-block" style="min-height: 44px;">
@@ -309,7 +316,7 @@ function renderOAuthConsentScreen(array $client, array $validated, array $curren
  * @param string $returnTo Same-site path of this authorization request, for
  *                         coming back after signing in as somebody else
  */
-function renderOAuthContinueScreen(array $client, array $validated, array $currentUser, string $csrfToken, string $returnTo): never
+function renderOAuthContinueScreen(array $client, array $validated, array $currentUser, string $csrfToken, string $returnTo, array $freshness): never
 {
     $e = static fn (mixed $value): string => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
     $clientName = (string) ($client['clientName'] ?? 'This application');
@@ -324,7 +331,7 @@ function renderOAuthContinueScreen(array $client, array $validated, array $curre
         'code_challenge'        => $validated['codeChallenge'],
         'code_challenge_method' => $validated['codeChallenge'] !== null ? $validated['codeChallengeMethod'] : null,
         'nonce'                 => $validated['nonce'],
-    ], static fn (mixed $value): bool => $value !== null);
+    ] + $freshness, static fn (mixed $value): bool => $value !== null);
 
     header('Cache-Control: no-store');
     header('X-Frame-Options: DENY');
@@ -411,9 +418,13 @@ $params = [
     'nonce'                 => authorizeIdpParam($source, 'nonce'),
 ];
 
-// `prompt` only ever matters for the GET auto-skip decision below — it is
-// NOT part of the POST hidden-field contract.
-$prompt = authorizeIdpParam($_GET, 'prompt', '');
+// `prompt` and `max_age` are carried through the consent and Continue pages,
+// so a press is held to them as well.
+$freshness = array_filter([
+    'prompt'  => authorizeIdpParam($source, 'prompt'),
+    'max_age' => authorizeIdpParam($source, 'max_age'),
+], static fn (?string $value): bool => $value !== null);
+$prompts = OAuthAuthorizeService::promptValues($freshness['prompt'] ?? null);
 
 // 🔍 Resolve the client FRESH every time (GET and POST alike) — the POST path
 // re-fetches from the POSTed client_id rather than trusting anything about a
@@ -445,6 +456,28 @@ if (!$validated['ok']) {
     ]));
 }
 
+// Send an error back to the app (the redirect_uri is proven safe from here on)
+$sendError = static function (string $error) use ($validated): never {
+    redirect(OAuthAuthorizeService::buildRedirectUrl((string) $validated['redirectUri'], [
+        'error' => $error,
+        'state' => $validated['state'],
+    ]));
+    exit;
+};
+
+$silent = in_array('none', $prompts, true);
+if (($silent && count($prompts) > 1)
+    || (isset($freshness['max_age']) && preg_match('/^\d{1,9}$/D', $freshness['max_age']) !== 1)
+) {
+    $sendError('invalid_request');
+}
+$maxAge = isset($freshness['max_age']) ? (int) $freshness['max_age'] : null;
+$mustReauth = in_array('login', $prompts, true) || $maxAge !== null;
+$requestKey = hash('sha256', (string) json_encode([
+    $params['client_id'], $params['redirect_uri'], $params['scope'], $params['state'],
+    $params['nonce'], $params['code_challenge'], $freshness,
+]));
+
 // ============================================================================
 // 🔐 AUTHENTICATION — never show consent to an anonymous user
 // ============================================================================
@@ -464,7 +497,7 @@ if ($isPost) {
             'code_challenge'        => $params['code_challenge'],
             'code_challenge_method' => $params['code_challenge_method'],
             'nonce'                 => $params['nonce'],
-        ],
+        ] + $freshness,
         static fn(mixed $value): bool => $value !== null && $value !== ''
     ));
 } else {
@@ -472,6 +505,13 @@ if ($isPost) {
 }
 
 if (!Auth::isAuthenticated()) {
+    if ($silent) {
+        $sendError('login_required');
+    }
+    // Signing in now satisfies prompt=login and max_age
+    if ($mustReauth) {
+        OAuthAuthorizeService::requireSignIn($requestKey);
+    }
     // 🔁 Return-after-login: mirrors the EXISTING, working pattern already
     // used by `oauth/authorize.php` (`/login?redirect=<relative-URI>`). This
     // is honoured by BOTH of login.php's success paths:
@@ -489,6 +529,9 @@ if (!Auth::isAuthenticated()) {
 
 // 🎂 No app is given anything before the age check is answered (#170)
 if (Auth::requiresAgeCheck()) {
+    if ($silent) {
+        $sendError('interaction_required');
+    }
     redirect('/age-check?redirect=' . urlencode($returnTo));
     exit;
 }
@@ -496,11 +539,23 @@ if (Auth::requiresAgeCheck()) {
 // 📧 Signing in to an app is still signing in: where the operator requires a
 //    confirmed address first, no code is issued without one.
 if (Auth::requiresEmailVerification()) {
+    if ($silent) {
+        $sendError('interaction_required');
+    }
     redirect('/verify-required?redirect=' . urlencode($returnTo));
 }
 
 $userID   = Auth::getCurrentUserID();
 $clientID = (int) $client['clientID'];
+
+// 🔁 Too long ago, or the app asked for a new sign-in
+if (OAuthAuthorizeService::mustSignInAgain($requestKey, $prompts, $maxAge, $userID)) {
+    if ($silent) {
+        $sendError('login_required');
+    }
+    OAuthAuthorizeService::requireSignIn($requestKey);
+    redirect('/login?reauth=1&redirect=' . urlencode($returnTo));
+}
 
 // 🧒 Another company's app, for a child whose parent has not allowed it (#170):
 //    nothing is shown or issued. The app is told only "access_denied".
@@ -510,7 +565,7 @@ if (!AgeRule::mayUseApp($userID, !empty($client['isFirstParty']))) {
         'state' => $validated['state'],
     ]);
     // A silent request must go straight back; otherwise say why
-    if ($prompt === 'none') {
+    if ($silent) {
         redirect($back);
     }
     renderAuthorizeIdpErrorPage(
@@ -546,6 +601,7 @@ if ($isPost) {
             ['clientID' => $clientID, 'scope' => $validated['scope']]
         );
 
+        OAuthAuthorizeService::forgetSignInRequest($requestKey);
         redirect(OAuthAuthorizeService::buildRedirectUrl((string) $validated['redirectUri'], [
             'error'             => 'access_denied',
             'error_description' => 'The user denied the authorization request.',
@@ -561,17 +617,27 @@ if ($isPost) {
     //    tap ("Continue"), see returnsToWebsite().
     $hasConsent   = OAuthAuthorizeService::hasCoveringConsent($userID, $clientID, (string) $validated['scope'])
         || OAuthAuthorizeService::skipsConsent($userID, $client);
-    $forceConsent = $prompt === 'consent';
+    $forceConsent = in_array('consent', $prompts, true);
+
+    // 🤫 prompt=none never shows a page
+    if ($silent) {
+        if (!$hasConsent) {
+            $sendError('consent_required');
+        }
+        if (!OAuthAuthorizeService::returnsToWebsite((string) $validated['redirectUri'])) {
+            $sendError('interaction_required');
+        }
+    }
 
     if (!$hasConsent || $forceConsent) {
         $csrfToken   = SecurityUtils::generateCSRFToken();
         $currentUser = Auth::getCurrentUser() ?? [];
-        renderOAuthConsentScreen($client, $validated, $currentUser, $csrfToken);
+        renderOAuthConsentScreen($client, $validated, $currentUser, $csrfToken, $freshness);
     }
 
     if (!OAuthAuthorizeService::returnsToWebsite((string) $validated['redirectUri'])) {
         renderOAuthContinueScreen($client, $validated, Auth::getCurrentUser() ?? [],
-            SecurityUtils::generateCSRFToken(), $returnTo);
+            SecurityUtils::generateCSRFToken(), $returnTo, $freshness);
     }
 
     // ✅ No screen needed — fall through to code issuance below, which also
@@ -582,6 +648,7 @@ if ($isPost) {
 // 🎫 ISSUE THE AUTHORIZATION CODE (approve path OR auto-skip path)
 // ============================================================================
 $issued = OAuthAuthorizeService::issueAuthorizationCode($client, $userID, $validated, getClientIP());
+OAuthAuthorizeService::forgetSignInRequest($requestKey);
 
 ActivityLogger::log(
     $userID,

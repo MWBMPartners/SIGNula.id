@@ -33,7 +33,8 @@ $success = null;
 function signInPageUrl(string $returnTo, string $error): string
 {
     return '/login?oauth_error=' . urlencode($error)
-        . ($returnTo !== '' ? '&redirect=' . urlencode($returnTo) : '');
+        . ($returnTo !== '' ? '&redirect=' . urlencode($returnTo) : '')
+        . (!empty($GLOBALS['reauth']) ? '&reauth=1' : '');
 }
 
 /**
@@ -229,8 +230,17 @@ try {
         throw new RuntimeException('Email address not provided by OAuth provider. Please ensure you grant email permission.');
     }
 
+    // 🔁 Signing in again, asked for by an app: only an account that is already
+    //    connected to SIGNula will do
+    $reauth = !empty($storedState['reauth']);
+    if ($reauth && !$oauth->findUserByProviderAccount($userData['provider_id'])) {
+        redirect(signInPageUrl($returnTo,
+            'That ' . $oauth->getDisplayName() . ' account is not connected to SIGNula. Sign in another way.'));
+        exit;
+    }
+
     // 🔍 Check if this is account linking (user already logged in)
-    $isLinking = Auth::isAuthenticated();
+    $isLinking = !$reauth && Auth::isAuthenticated();
     $currentUser = $isLinking ? Auth::getCurrentUser() : null;
 
     if ($isLinking) {
