@@ -662,10 +662,7 @@ class Database
             mkdir($logDir, 0755, true);
         }
 
-        $timestamp = date('Y-m-d H:i:s');
-        $logMessage = "[{$timestamp}] {$message}" . PHP_EOL;
-
-        app_log($logMessage, 3, $logFile);
+        app_log($message, 3, $logFile); // adds the date and time
     }
 
     /**

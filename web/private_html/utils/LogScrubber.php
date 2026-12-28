@@ -11,6 +11,11 @@
  * Every writer goes through here: ErrorLogger, ActivityLogger, app_log() (the
  * replacement for error_log()) and the few direct INSERTs into log tables.
  *
+ * Payment and event references (Stripe, PayPal, Patreon ids, and ids written
+ * after a word such as "transaction"), times and date ranges stay readable:
+ * they are needed to trace a payment and are not secrets. Secrets that look
+ * similar (API keys, client secrets, tokens) are still removed.
+ *
  * What it cannot do: recognise a person's name, or a short password, written
  * into free text. Never put either into a log message; put the user number.
  *
@@ -56,7 +61,7 @@ final class LogScrubber
     ];
 
     /** Keys that hold something about a person or a secret (spaces, _ and - ignored) */
-    private const SENSITIVE_KEY = '/passw|passphrase|secret|token|otp|cookie|authori[sz]ation|e?mail|username|displayname|fullname|firstname|lastname|surname|(^|patron|client|member|user|recipient|sender|parent|child|contact|account)name$|^name$|phone|mobile|^dob$|dateofbirth|birth|address|apikey|signature|assertion|session|^code$|verificationcode|backupcode|^pin$|^to$|recipient/';
+    private const SENSITIVE_KEY = '/passw|passphrase|secret|token|otp|cookie|authori[sz]ation|e?mail|username|displayname|fullname|firstname|lastname|surname|(^|patron|client|member|user|recipient|sender|parent|child|contact|account|from|patreon|supporter|donor)name$|^name$|phone|mobile|^dob$|dateofbirth|birth|address|apikey|signature|assertion|session|^code$|verificationcode|backupcode|^pin$|^to$|recipient/';
 
     /**
      * Clean a piece of free text: a message, a stack trace, a description.
@@ -73,6 +78,11 @@ final class LogScrubber
 
         // A regular expression with /u gives nothing back for broken text
         $text = mb_scrub(substr($text, 0, self::MAX_LENGTH * 2), 'UTF-8');
+        $text = str_replace("\x01", '', $text);
+
+        // Set the references aside so that no rule below touches them
+        $kept = [];
+        $text = self::setAside($text, $kept);
 
         // Values the database quotes back in its own error messages
         $text = preg_replace(
@@ -133,8 +143,13 @@ final class LogScrubber
         ) ?? self::REMOVED;
 
         if ($maskIps) {
+            // IPv6 first (it may end in an IPv4 address), then IPv4, which may
+            // be followed by a port or a full stop
             $text = preg_replace_callback(
-                '/(?<![\w.:])(?:(?:\d{1,3}\.){3}\d{1,3}|[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7})(?![\w.:])/iu',
+                [
+                    '/(?<![\w.:])(?:[0-9a-f]{0,4}:){2,7}(?:(?:\d{1,3}\.){3}\d{1,3}|[0-9a-f]{0,4})(?![\w:]|\.\d)/iu',
+                    '/(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?!\w|\.\d)/u',
+                ],
                 static fn(array $m): string => filter_var($m[0], FILTER_VALIDATE_IP) ? self::ip($m[0]) : $m[0],
                 $text
             ) ?? self::REMOVED;
@@ -147,7 +162,63 @@ final class LogScrubber
             $text
         ) ?? self::REMOVED;
 
+        if ($kept !== []) {
+            $text = strtr($text, $kept);
+        }
+
         return mb_strcut($text, 0, self::MAX_LENGTH, 'UTF-8');
+    }
+
+    /**
+     * Swap references for numbered marks; text() puts them back at the end. A
+     * mark inside something that is removed ("token=…", a cookie line) goes
+     * with it.
+     */
+    private static function setAside(string $text, array &$kept): string
+    {
+        $date = '(?:19|20)\d\d-\d\d-\d\d';
+        $patterns = [
+            // Stripe object ids. A client secret has a further "_" and is not matched
+            '/(?<![\w\-])(?:evt|pi|re|cs|sub|sub_sched|in|cus|ch|seti|si|price|prod|pm|txn|py|dp)_(?:test_|live_)?[A-Za-z0-9]{8,64}(?![\w\-])/u',
+            // PayPal event, order or capture, and subscription ids
+            '/(?<![\w\-])WH-[0-9A-Z]{10,24}-[0-9A-Z]{10,24}(?![\w\-])/u',
+            '/(?<![\w\-])(?=[0-9A-Z]{17}(?![\w\-]))(?=[A-Z]*\d)(?=\d*[A-Z])[0-9A-Z]{17}/u',
+            '/(?<![\w\-])I-[0-9A-Z]{12}(?![\w\-])/u',
+            '/(?<![\w\-])patreon_(?:pledge|member)_[0-9a-f\-]{1,40}(?:_\d{1,12})?(?![\w\-])/iu',
+            // A UUID or a number that the words before it call a reference
+            '/\b(?:transaction|txn|event|order|capture|payment|subscription|refund|invoice|charge|payout|member|pledge)'
+                . '(?:[ _\-]?(?:id|ref|reference))?["\']?(?:\s*[:=#]\s*|\s+)["\']?\K'
+                . '(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|\d{1,20})(?![\w\-.])/iu',
+            // A date with a time of day is when something happens, not a birthday
+            '/\b' . $date . '[ T](?!00:00(?::00)?(?!\d))\d\d:\d\d(?::\d\d)?/u',
+            // A range of dates, and a date something is due
+            '/\b' . $date . ' to ' . $date . '\b/u',
+            '/\b(?:until|expires?(?: at| on)?|expiry|scheduled (?:for|on)|next billing date|effective)[: ]+\K' . $date . '\b/iu',
+            '/\bscheduled\b[^\n]{0,60}?\bon \K' . $date . '\b/iu',
+        ];
+
+        foreach ($patterns as $pattern) {
+            $text = preg_replace_callback($pattern, static function (array $m) use (&$kept): string {
+                $mark = "\x01R" . count($kept) . "\x01";
+                $kept[$mark] = $m[0];
+
+                return $mark;
+            }, $text) ?? self::REMOVED;
+        }
+
+        return $text;
+    }
+
+    /** A value held under a key such as "transactionID" or "periodStart" */
+    private static function isReference(string $plainKey, string $value): bool
+    {
+        if (preg_match('/(period(start|end)|billingdate|suspensiondate|expiresat|until|scheduledfor|effectivedate)$/', $plainKey) === 1) {
+            return preg_match('/^(19|20)\d\d-\d\d-\d\d([ T]\d\d:\d\d(:\d\d)?)?$/', $value) === 1;
+        }
+
+        return preg_match('/(transaction|txn|event|order|capture|payment|subscription|refund|invoice|charge|payout|member|pledge)(id|ref|reference)$/', $plainKey) === 1
+            && preg_match('/^[A-Za-z0-9_\-]{1,80}$/', $value) === 1
+            && preg_match('/^(sk|rk|whsec|wbms)_|_secret|^eyJ/i', $value) !== 1;
     }
 
     /**
@@ -180,7 +251,9 @@ final class LogScrubber
             } elseif (is_array($value)) {
                 $clean[$safeKey] = self::data($value, $maskIps, $byKeyName, $depth + 1);
             } elseif (is_string($value)) {
-                if ($isIp) {
+                if (self::isReference($plain, $value)) {
+                    $clean[$safeKey] = $value;
+                } elseif ($isIp) {
                     $clean[$safeKey] = $maskIps ? self::ip($value) : self::text($value);
                 } elseif (preg_match('/(url|uri|redirect|referr?er)$/', $plain) === 1) {
                     $clean[$safeKey] = self::url($value, $maskIps);
@@ -330,6 +403,12 @@ final class LogScrubber
         );
     }
 
+    /** "logs/php_errors.log" becomes "logs/php_errors-2026-12-31.log" */
+    public static function datedFile(string $path): string
+    {
+        return preg_replace('/\.log$/', '-' . date('Y-m-d') . '.log', $path) ?? $path;
+    }
+
     /** Shorten an IP address: the last part of IPv4, all but the first 48 bits of IPv6 */
     public static function ip(string $ip): string
     {
@@ -339,7 +418,9 @@ final class LogScrubber
             return $ip === '' ? '' : self::REMOVED;
         }
 
-        $keep = strlen($packed) === 4 ? 3 : 6;
+        // An IPv4 address written the IPv6 way: shorten it as IPv4
+        $mapped = strlen($packed) === 16 && str_starts_with($packed, str_repeat("\0", 10) . "\xff\xff");
+        $keep = strlen($packed) === 4 ? 3 : ($mapped ? 15 : 6);
 
         return (string) inet_ntop(substr($packed, 0, $keep) . str_repeat("\0", strlen($packed) - $keep));
     }
@@ -347,6 +428,11 @@ final class LogScrubber
 
 /**
  * Use this instead of error_log(): the same call, cleaned first.
+ *
+ * With a named file (type 3) the line is written to a dated file beside it
+ * ("php_errors-2026-12-31.log"), so old days can be deleted (LogRetention),
+ * and starts with the date and time, added after cleaning. Do not put a date
+ * in the message.
  */
 if (!function_exists('app_log')) {
     function app_log(string $message, int $messageType = 0, ?string $destination = null): bool
@@ -354,9 +440,11 @@ if (!function_exists('app_log')) {
         $message = rtrim($message, "\r\n");
         $line = LogScrubber::text($message, true);
 
-        // PHP adds no new line of its own when writing to a named file
-        return $messageType === 3
-            ? error_log($line . PHP_EOL, 3, (string) $destination)
-            : error_log($line);
+        if ($messageType !== 3) {
+            return error_log($line);
+        }
+
+        // PHP adds no date and no new line of its own when writing to a named file
+        return error_log('[' . date('Y-m-d H:i:s') . '] ' . $line . PHP_EOL, 3, LogScrubber::datedFile((string) $destination));
     }
 }

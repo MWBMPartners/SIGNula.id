@@ -117,9 +117,13 @@ $lastUpdated = '2026-12-25';
                             <li><strong>Device Information:</strong> IP address (IPv4/IPv6), browser type, operating system, device identifiers</li>
                             <li><strong>Usage Data:</strong> Login times, authentication methods used, API requests, feature usage</li>
                             <li><strong>Log Data:</strong> Activity logs, error logs, security event logs.
-                                Error logs record the technical details of a fault and the names of the form fields sent,
-                                not what you typed into them, and they shorten your IP address. Activity and security logs
-                                keep your IP address and browser type.</li>
+                                Error logs record the technical details of a fault, the names of the form fields sent
+                                and your browser type. Before an entry is written, our software removes form values
+                                (apart from a few that only choose what a page shows), masks e-mail addresses, passwords,
+                                codes and dates that it recognises, and shortens your IP address. It cannot recognise
+                                everything, so an error message can still occasionally contain something you typed, such
+                                as a name. Entries written before we introduced this may hold more, including what was
+                                typed. Activity and security logs keep your IP address and browser type.</li>
                             <li><strong>Location Data:</strong> Approximate geographic location based on IP address</li>
                             <li><strong>Cookies:</strong> See our <a href="/legal/cookies">Cookie Policy</a> for details</li>
                         </ul>
@@ -365,7 +369,8 @@ $lastUpdated = '2026-12-25';
                                 </tr>
                                 <tr>
                                     <td>Error Logs</td>
-                                    <td>1 year</td>
+                                    <td>1 year. Error entries and error log files written before we introduced this
+                                        limit are kept and are not deleted automatically</td>
                                 </tr>
                                 <tr>
                                     <td>Security Logs</td>

@@ -744,8 +744,7 @@ class PatreonProvider
                         'patreon_pledge_created',
                         'payment',
                         'info',
-                        'Patreon pledge created: $' . number_format($pledgeAmount, 2)
-                            . ' from ' . $fullName,
+                        'Patreon pledge created: $' . number_format($pledgeAmount, 2),
                         [
                             'memberId'  => $memberId,
                             'paymentID' => $paymentID,

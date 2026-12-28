@@ -181,7 +181,7 @@ if (DEBUG_MODE) {
 /**
  * 📝 Set error log file
  */
-ini_set('error_log', LOGS_DIR . DIRECTORY_SEPARATOR . 'php_errors.log');
+ini_set('error_log', LogScrubber::datedFile(LOGS_DIR . DIRECTORY_SEPARATOR . 'php_errors.log'));
 
 /**
  * 🚨 Custom error handler
@@ -221,8 +221,7 @@ set_error_handler(function($errno, $errstr, $errfile, $errline) {
 
     // 📝 Log to file
     $logMessage = sprintf(
-        "[%s] %s: %s in %s on line %d",
-        date('Y-m-d H:i:s'),
+        "%s: %s in %s on line %d",
         $errorType,
         $errstr,
         $errfile,
@@ -252,8 +251,7 @@ set_error_handler(function($errno, $errstr, $errfile, $errline) {
  */
 set_exception_handler(function($exception) {
     $logMessage = sprintf(
-        "[%s] Exception: %s in %s on line %d\nStack trace:\n%s",
-        date('Y-m-d H:i:s'),
+        "Exception: %s in %s on line %d\nStack trace:\n%s",
         $exception->getMessage(),
         $exception->getFile(),
         $exception->getLine(),

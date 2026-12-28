@@ -80,3 +80,5 @@ See `.claude/STANDING_RULES.md` rules 14 and 15 (consent on phone apps; local ac
 ## Logging (#186)
 - Use `app_log()`, never `error_log()`. Never put names, e-mail addresses, tokens or codes in a log
   message; use the user number. `utils/LogScrubber.php` cleans what reaches the logs.
+- Owner decision (2026-12-28): log data already stored is kept (no deleting or rewriting for privacy).
+  Log files are dated per day (`LogScrubber::datedFile`); `utils/LogRetention.php` deletes old logs.

@@ -10,7 +10,7 @@ Python "requests". It adds and removes a trigger. Never run it on a live copy.
 
 Copyright © 2025-2026 MWBM Partners Ltd (t/a MWservices). All rights reserved.
 """
-import json, os, secrets, shutil, subprocess, sys, tempfile, time
+import json, os, re, secrets, shutil, subprocess, sys, tempfile, time
 from html.parser import HTMLParser
 import requests
 
@@ -81,7 +81,7 @@ def mysql(sql):
 def logged():
     """Every row of the log tables, and everything added to the log files"""
     text = []
-    for table in ('tblErrorLog', 'tblActivityLog', 'tblAdminAuditLog'):
+    for table in ('tblErrorLog', 'tblActivityLog', 'tblAdminAuditLog', 'tblSecurityAlerts'):
         cols = mysql("SELECT GROUP_CONCAT(CONCAT('`', COLUMN_NAME, '`')) FROM information_schema.COLUMNS "
                      "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '%s'" % table)
         text.append(mysql("SELECT CONCAT_WS(' | ', %s) FROM %s" % (cols, table)))
@@ -129,6 +129,7 @@ def submit(path, extra=None, wait=0):
 try:
     time.sleep(0.5)
     mysql('DELETE FROM tblErrorLog'); mysql('DELETE FROM tblActivityLog'); mysql('DELETE FROM tblRateLimits')
+    mysql('DELETE FROM tblSecurityAlerts')
 
     # ---- ordinary use: an account is made, sign-in fails and works, links are asked for
     page, r = submit('/register', wait=3.5)
@@ -167,6 +168,14 @@ try:
         browser().post(BASE + path + QUERY, data={'email[]': EMAIL, 'password[]': PASSWORD, 'identifier[]': EMAIL,
                                                   'username[]': USER, 'csrf_token[]': TOKEN})
 
+    # ---- a security alert raised while the request holds private values
+    alert = ('define("SIGNULA_INIT", true); $_SERVER["REQUEST_URI"] = "/reset-password?token=%s&email=%s"; '
+             '$_SERVER["HTTP_USER_AGENT"] = "bot (%s)"; require "%s/_config/config.php"; '
+             'var_dump(SecurityAlertManager::create("session_hijack", "low", "mail %s", ["email" => "%s"], null, "203.0.113.77"));'
+             % (TOKEN, EMAIL, EMAIL, WEB, EMAIL, EMAIL))
+    r = subprocess.run(['php', '-r', alert], capture_output=True, text=True)
+    check('a security alert was stored', mysql('SELECT COUNT(*) FROM tblSecurityAlerts') != '0', r.stdout + r.stderr)
+
     # ---- what was written
     text = logged()
     errors = int(mysql('SELECT COUNT(*) FROM tblErrorLog'))
@@ -179,6 +188,15 @@ try:
     check('the error log shortens the address',
           mysql("SELECT COUNT(*) FROM tblErrorLog WHERE ipAddress NOT LIKE '%.0'") == '0')
     check('no browscap warning', 'get_browser' not in text)
+    lines = []
+    for path in log_sizes():
+        if os.path.basename(path).startswith(('php_errors-', 'database_errors-')):
+            with open(path, 'rb') as f:
+                f.seek(before.get(path, 0)); lines += f.read().decode(errors='replace').splitlines()
+    ours = [l for l in lines if l.startswith('[')]
+    check('dated log files keep the date and time of each entry',
+          ours and all(re.match(r'\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\] |\[\d\d-\w{3}-\d{4} \d\d:\d\d:\d\d', l) for l in ours),
+          [l for l in ours][:5])
 
     # ---- the clear-out: old rows go, rows from before the rule do not
     mysql('DELETE FROM tblErrorLog')

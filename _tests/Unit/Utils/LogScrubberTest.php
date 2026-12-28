@@ -130,4 +130,102 @@ class LogScrubberTest extends TestCase
         $this->assertSame($ua, \LogScrubber::userAgent($ua));
         $this->assertStringNotContainsString('j@x.io', \LogScrubber::userAgent('bot (j@x.io)'));
     }
+
+    public function testFileLinesKeepTheirDateAndTime(): void
+    {
+        $dir = sys_get_temp_dir() . '/signula_logline_' . bin2hex(random_bytes(4));
+        mkdir($dir);
+        app_log('born 1987-04-23, from 203.0.113.77', 3, $dir . '/php_errors.log');
+
+        $files = glob($dir . '/*.log');
+        $this->assertSame([$dir . '/php_errors-' . date('Y-m-d') . '.log'], $files);
+        $this->assertMatchesRegularExpression(
+            '/^\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\] born \[date\], from 203\.0\.113\.0\n$/',
+            (string) file_get_contents($files[0])
+        );
+        unlink($files[0]);
+        rmdir($dir);
+    }
+
+    public static function references(): array
+    {
+        return array_map(static fn(string $s): array => [$s], [
+            'Stripe subscription sub_1OqLkAB2eZvKYlo2C123abcd deleted but not found',
+            'event evt_3MtwBwLkdIwHu7ix28a3tqPa intent pi_3MtwBwLkdIwHu7ix28a3tqPa',
+            'session cs_test_a1B2c3D4e5F6g7H8i9J0k1L2 refund re_1Nispe2eZvKYlo2Cd31jOCgZ',
+            'PayPal order 5O190127TN364715T captured as 3C679366HH908993F for I-BW452GLLEP1G',
+            'PayPal event WH-2WR32451HC0233532-67976317FL4543714',
+            'transaction ID: 0a1b2c3d-1111-2222-3333-444455556666',
+            'Patreon member 12345678 patreon_pledge_12345678_1798450000',
+            'Remittance for period 2026-01-01 to 2026-01-31',
+            'IP blocked until 2026-12-28 14:05:00',
+            'Auto-suspension scheduled for partner #3 on 2027-01-04',
+        ]);
+    }
+
+    #[DataProvider('references')]
+    public function testReferencesStayReadable(string $text): void
+    {
+        $this->assertSame($text, \LogScrubber::text($text, true));
+    }
+
+    public function testLookalikeSecretsAreStillRemoved(): void
+    {
+        foreach ([
+            'pi_3MtwBwLkdIwHu7ix_' . 'secret_' . str_repeat('a1B2', 6),
+            'sk_' . 'live_' . str_repeat('a1B2', 6),
+            'whsec_' . str_repeat('a1B2', 6),
+            're_' . 'Ab12Cd34_' . str_repeat('a1B2', 4),
+            'key 0a1b2c3d-1111-2222-3333-444455556666',
+            'token=sub_1OqLkAB2eZvKYlo2C123abcd',
+            'born 1987-04-23',
+            'born 1987-04-23 00:00:00',
+            'code 839201',
+        ] as $text) {
+            $this->assertMatchesRegularExpression('/\[(token|removed|date|number)\]/', \LogScrubber::text($text), $text);
+        }
+
+        $out = \LogScrubber::data([
+            'transactionID' => '0a1b2c3d-1111-2222-3333-444455556666',
+            'periodStart'   => '2026-01-01',
+            'eventId'       => 'whsec_' . str_repeat('a1B2', 6),
+            'fromName'      => 'Zebedee Quillfeather',
+        ]);
+        $this->assertSame('0a1b2c3d-1111-2222-3333-444455556666', $out['transactionID']);
+        $this->assertSame('2026-01-01', $out['periodStart']);
+        $this->assertSame('[token]', $out['eventId']);
+        $this->assertSame('[removed]', $out['fromName']);
+    }
+
+    public function testAddressesWithPortsAndMappedOnes(): void
+    {
+        $this->assertSame('at 203.0.113.0:443 now', \LogScrubber::text('at 203.0.113.77:443 now', true));
+        $this->assertSame('from 203.0.113.0.', \LogScrubber::text('from 203.0.113.77.', true));
+        $this->assertSame('ip ::ffff:203.0.113.0', \LogScrubber::text('ip ::ffff:203.0.113.77', true));
+        $this->assertSame('[2001:db8:1::]:443', \LogScrubber::text('[2001:db8:1:2:3:4:5:6]:443', true));
+    }
+
+    public function testOnlyDatedLogFilesOverAYearOldAreDeleted(): void
+    {
+        require_once PROJECT_ROOT . '/web/private_html/utils/LogRetention.php';
+        $dir = sys_get_temp_dir() . '/signula_logdel_' . bin2hex(random_bytes(4));
+        mkdir($dir);
+        $old = ['php_errors-2025-12-27.log', 'database_errors-2024-01-01.log'];
+        $kept = [
+            'php_errors-2025-12-28.log', 'php_errors-2026-12-28.log', 'php_errors.log',
+            'database_errors.log', 'other-2020-01-01.log', 'php_errors-2020-01-01.log.bak',
+        ];
+        foreach (array_merge($old, $kept) as $name) {
+            touch("{$dir}/{$name}", 0);
+        }
+        $today = new \DateTimeImmutable('2026-12-28');
+
+        $this->assertSame(2, \LogRetention::files($dir, $today));
+        $this->assertSame(0, \LogRetention::files($dir, $today));
+        foreach ($kept as $name) {
+            $this->assertFileExists("{$dir}/{$name}");
+            unlink("{$dir}/{$name}");
+        }
+        rmdir($dir);
+    }
 }

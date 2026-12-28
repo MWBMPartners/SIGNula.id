@@ -31,8 +31,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `cron/maintenance.php` now deletes error log rows older than
   `logs.error.retention_days` (365; 0 keeps everything). It never deletes a row
   written before migration 071 ran (`logs.error.retention_from`).
-- **Not changed:** rows and log files already written still hold what they held.
-  Nothing deletes activity log rows or rotates log files.
+- Log files are now one per day (`php_errors-YYYY-MM-DD.log`,
+  `database_errors-YYYY-MM-DD.log`), each entry dated, and the cron job deletes
+  dated files more than a year old.
+- **Owner's decision (2026-12-28): log data already stored is kept.** Rows and
+  the old undated log files are not deleted or rewritten; the privacy page says
+  so.
+- Payment and event references (Stripe, PayPal, Patreon ids, ids written after
+  a word such as "transaction"), times and date ranges stay readable; API keys,
+  client secrets and tokens are still removed.
+- Security alerts are cleaned like the other logs. Supporters' names and
+  messages are no longer written to the activity log. IP addresses followed by
+  a port, and IPv4-mapped IPv6, are shortened too.
+- The installer no longer stops if saving its list of skipped objects fails.
 - **Cannot be caught:** a person's name or a short password written into free
   text. The web server's own access log is outside the application.
 

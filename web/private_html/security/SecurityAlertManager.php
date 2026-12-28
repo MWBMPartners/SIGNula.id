@@ -165,7 +165,11 @@ class SecurityAlertManager
             $requestURL = $_SERVER['REQUEST_URI'] ?? null;
 
             // 📦 Encode metadata array as JSON for database storage
-            $metadataJSON = json_encode($metadata, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            // Cleaned like every other log (#186); the IP address stays whole
+            $description = LogScrubber::text($description);
+            $userAgent   = $userAgent === null ? null : LogScrubber::userAgent($userAgent);
+            $requestURL  = $requestURL === null ? null : LogScrubber::url($requestURL);
+            $metadataJSON = json_encode(LogScrubber::data($metadata), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
             // 💾 Insert the alert record into tblSecurityAlerts
             $query = "

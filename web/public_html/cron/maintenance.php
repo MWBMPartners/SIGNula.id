@@ -82,7 +82,8 @@ $jobs = [
         "DELETE e FROM tblErrorLog e
            JOIN tblSettings d ON d.settingKey = 'logs.error.retention_days'
            JOIN tblSettings f ON f.settingKey = 'logs.error.retention_from'
-          WHERE CAST(d.settingValue AS SIGNED) >= 1 AND f.settingValue <> ''
+          WHERE CAST(d.settingValue AS SIGNED) >= 1
+            AND f.settingValue REGEXP '^20[0-9]{2}-[0-9]{2}-[0-9]{2}'
             AND e.createdAt >= f.settingValue
             AND e.createdAt < DATE_SUB(NOW(), INTERVAL CAST(d.settingValue AS SIGNED) DAY)",
 ];
@@ -96,6 +97,16 @@ foreach ($jobs as $name => $sql) {
         $failed++;
         fwrite(STDERR, $name . ': ' . LogScrubber::text($e->getMessage(), true) . PHP_EOL);
     }
+}
+
+// Log files (#186): dated files older than a year
+try {
+    $jobs['log_files'] = '';
+    require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'utils' . DIRECTORY_SEPARATOR . 'LogRetention.php';
+    echo 'log files deleted: ' . LogRetention::files(LOGS_DIR) . PHP_EOL;
+} catch (\Throwable $e) {
+    $failed++;
+    fwrite(STDERR, 'log_files: ' . $e->getMessage() . PHP_EOL);
 }
 
 // App logout: retry what is waiting (cron/logout-delivery.php does it more
