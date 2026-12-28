@@ -253,6 +253,26 @@ class WebAuthnHandler
     }
 
     /**
+     * 🧾 Is this a credential as the browser sends it (text, with a `response`
+     * object of text)?
+     */
+    public static function isWellFormedCredential(mixed $credential): bool
+    {
+        if (!is_array($credential) || !is_string($credential['id'] ?? null)
+            || !is_string($credential['rawId'] ?? null) || !is_array($credential['response'] ?? null)
+        ) {
+            return false;
+        }
+        foreach (['clientDataJSON', 'attestationObject', 'authenticatorData', 'signature'] as $field) {
+            if (isset($credential['response'][$field]) && !is_string($credential['response'][$field])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * ✅ Verify Registration
      *
      * Verifies and stores a new WebAuthn credential.
@@ -402,49 +422,26 @@ class WebAuthnHandler
     /**
      * 🎯 Generate Authentication Options
      *
-     * Creates options for WebAuthn authentication.
+     * The answer is the same for everybody: no credential list, so the device
+     * offers whichever passkeys it holds for this site.
      *
-     * @param string|null $email Email address (null for usernameless)
-     * @return array Authentication options for client
+     * @return array Authentication options for the browser
      */
-    public function generateAuthenticationOptions(?string $email = null): array
+    public function generateAuthenticationOptions(): array
     {
         try {
             // 🎲 Generate challenge
             $challenge = $this->generateChallenge();
 
-            $userID = null;
-            if ($email) {
-                $user = Database::fetchOne(
-                    "SELECT userID FROM tblUsers WHERE email = ?",
-                    [$email],
-                    's'
-                );
-                $userID = $user['userID'] ?? null;
-            }
-
-            // 💾 Store challenge
-            $this->storeChallenge($challenge, $userID, $email, 'authentication');
-
-            // 🔍 Get allowed credentials
-            $allowCredentials = [];
-            if ($userID) {
-                $credentials = $this->getUserCredentials($userID);
-                foreach ($credentials as $cred) {
-                    $allowCredentials[] = [
-                        'type' => 'public-key',
-                        'id' => $cred['credentialPublicKeyID'],
-                        'transports' => json_decode($cred['transports'] ?? '[]', true)
-                    ];
-                }
-            }
+            // 💾 Store challenge (whose it is, is learnt from the answer)
+            $this->storeChallenge($challenge, null, null, 'authentication');
 
             // 📋 Build authentication options
             return [
                 'challenge' => $challenge,
                 'timeout' => 60000, // 60 seconds
                 'rpId' => $this->rpId,
-                'allowCredentials' => $allowCredentials,
+                'allowCredentials' => [],
                 'userVerification' => 'preferred'
             ];
 
@@ -883,7 +880,10 @@ class WebAuthnHandler
 
         // 🐛 B-031: bind the userID scope whenever one was provided, INCLUDING 0.
         if ($userID !== null) {
-            $query .= " AND userID = ?";
+            // A sign-in challenge is issued before anyone is known
+            $query .= $type === 'authentication'
+                ? " AND (userID IS NULL OR userID = ?)"
+                : " AND userID = ?";
             Database::query($query, [$challenge, $type, $userID], 'ssi');
         } else {
             Database::query($query, [$challenge, $type], 'ss');

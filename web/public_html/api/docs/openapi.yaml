@@ -3628,7 +3628,8 @@ paths:
       operationId: webauthnAuthOptions
       summary: "Options for signing in with a passkey"
       description: |
-        No sign-in needed. Send `email` as JSON (POST) to limit the choice to one account.
+        No sign-in needed. `allowCredentials` is always empty: the device offers the
+        passkeys it holds for this site.
       security: []
       responses:
         "200":
@@ -3650,16 +3651,9 @@ paths:
       operationId: webauthnAuthOptionsForEmail
       summary: "Options for signing in with a passkey"
       description: |
-        No sign-in needed. Send `email` as JSON (POST) to limit the choice to one account.
+        No sign-in needed. `allowCredentials` is always empty: the device offers the
+        passkeys it holds for this site.
       security: []
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                email: {type: string, format: email}
       responses:
         "200":
           description: "`{success, options}` for navigator.credentials.get()"
