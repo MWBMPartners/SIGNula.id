@@ -5,20 +5,25 @@
  * ============================================================================
  *
  * Run by cron/maintenance.php. Database rows deleted here are gone for good,
- * so every doubt keeps the row:
+ * so every doubt keeps the row longer. classify() says what a row is:
  *
- *  - tblActivityLog, "activity" categories: by the person's plan (30 days,
- *    90 days, 1 year). Someone with several plans gets the longest. A plan the
- *    privacy page does not name, and rows with no person, get 1 year.
- *    Enterprise is "custom": kept until a period is set.
- *  - tblActivityLog, "security" categories (sign-ins, security, API keys,
- *    payments), sign-in related types filed elsewhere (SECURITY_TYPES), and
- *    tblSecurityAlerts: 7 years.
- *  - Kept, never deleted here: privacy and admin rows, anything that records
- *    consent, a data request, erasure, export, breach, age check, parent's
- *    approval, emergency recovery or a retention run, any other category, and
- *    the tables tblAdminAuditLog, tblDataSubjectRequestEvents and the consent
- *    and breach tables.
+ *  - "kept", never deleted here: privacy and admin rows, administrators'
+ *    actions, anything that records consent or access being withdrawn, a data
+ *    request, erasure, export, breach, age check, parent's approval, emergency
+ *    recovery or a retention run, a category not listed below, and the tables
+ *    tblAdminAuditLog, tblDataSubjectRequestEvents and the consent and breach
+ *    tables.
+ *  - "ordinary" activity (a type named in ORDINARY_TYPES, in an activity
+ *    category): by the person's plan. Free 30 days, Basic 90 days, Premium,
+ *    plans not named and rows with no person 1 year, Pro and Business 2 years,
+ *    Platinum and Enterprise "unlimited": kept until a period is set. Someone
+ *    with several plans gets the longest.
+ *  - everything else, including any type nobody has classified, and
+ *    tblSecurityAlerts: 7 years. Platinum and Enterprise activity rows of any
+ *    kind are never deleted sooner than their own period.
+ *
+ * A new activity type must be added to one of the lists below;
+ * LogTypesAreClassifiedTest fails until it is.
  *
  * A missing or invalid period, or one shorter than the privacy page states,
  * deletes nothing for that group.
@@ -43,25 +48,90 @@ final class LogRetention
         'logs.activity.retention_days_free'        => ['DAY', 30],
         'logs.activity.retention_days_basic'       => ['DAY', 90],
         'logs.activity.retention_years_premium'    => ['YEAR', 1],
+        'logs.activity.retention_years_pro'        => ['YEAR', 2],
         'logs.activity.retention_years_enterprise' => ['YEAR', 1],
         'logs.security.retention_years'            => ['YEAR', 7],
     ];
 
-    private const ACTIVITY_CATEGORIES = "'account','api','system','other','organization','email','webhooks'";
-
-    private const SECURITY_CATEGORIES = "'auth','authentication','security','api_keys','payment','billing'";
-
-    /** Sign-in and account security, whatever category the caller gave it */
-    private const SECURITY_TYPES = [
-        'login%', 'mfa%', 'password%', 'session\_%', 'email\_change%', '%oauth%',
+    /** Categories that may hold ordinary activity */
+    private const ACTIVITY_CATEGORIES = [
+        'account', 'api', 'system', 'other', 'organization', 'email', 'webhooks',
     ];
 
-    /** Activity types that are evidence of something, whatever their category */
-    private const EVIDENCE = [
+    /** Categories whose rows are all security logs */
+    private const SECURITY_CATEGORIES = [
+        'auth', 'authentication', 'security', 'api_keys', 'payment', 'billing', 'finance',
+    ];
+
+    /** Categories never deleted here */
+    private const KEPT_CATEGORIES = [
+        'privacy', 'admin',
+    ];
+
+    /** Evidence and administrators' actions, whatever their category (LIKE patterns) */
+    private const KEPT_TYPES = [
         '%consent%', '%erasure%', '%gdpr%', 'privacy\_%', 'dsar\_%', 'breach\_%', 'age\_%', 'parent\_%',
         'break\_glass\_%', 'account\_deletion\_%', 'account\_permanently\_deleted', 'data\_export\_%',
-        'cloud\_export\_%', 'retention\_%', 'cron\_compliance\_%',
+        'cloud\_export\_%', 'retention\_%', 'cron\_compliance\_%', 'api\_access\_revoked',
+        'oauth\_access\_revoked', 'email\_queue\_cancel', 'email\_queue\_retry', 'template\_created',
+        'template\_updated', 'template\_deleted', 'member\_removed', 'member\_role\_changed', 'domain\_added',
+        'domain\_removed', 'domain\_verified', 'organization\_created', 'org\_invitation\_sent', 'team\_%',
+        'invitation\_revoked', 'discount\_code\_%', 'discount\_assignment\_removed',
+        'partner\_feature\_toggled', 'partner\_usage\_%', 'partner\_payment\_test\_%',
+        'partner\_tier\_deactivated', 'partner\_tier\_created', 'partner\_tier\_updated',
+        'partner\_tier\_activated', 'partner\_payment\_config\_saved', 'partner\_default\_tier\_set',
     ];
+
+    /** The only types deleted with the plan's period (exact names) */
+    private const ORDINARY_TYPES = [
+        'avatar_uploaded', 'avatar_deleted', 'avatar_provider_set', 'avatar_oauth_set', 'profile_updated',
+        'profile_update', 'preferences_updated', 'notification_created', 'notification_archived',
+        'notification_deleted', 'notifications_marked_read', 'notification_cleanup', 'billing_lazy_check',
+        'billing_lazy_check_error', 'cron_billing_executed', 'cron_billing_error', 'cron_remittance_executed',
+        'cron_remittance_error', 'email_sent', 'email_failed', 'email_dead_letter', 'email_queue_cleanup',
+        'webhook_auto_disabled', 'webhook_deliveries_cleanup', 'webhook_dispatch_error',
+        'webhook_endpoint_error', 'webhook_endpoint_auto_disabled',
+    ];
+
+    /** Security logs filed under an activity category (LIKE patterns). Unlisted types are treated the same */
+    private const SECURITY_TYPES = [
+        'login%', 'mfa%', 'password%', 'session\_%', 'email\_change%', '%oauth%', 'email\_security\_%',
+        'primary\_account\_changed', 'organization\_auto\_enrolled', 'notification\_preferences\_updated',
+        'api\_key\_%', 'usage\_%', 'billing\_mode\_%', 'billing\_summaries\_viewed',
+        'projected\_cost\_viewed', 'webhook\_created', 'webhook\_updated', 'webhook\_deleted',
+        'webhook\_endpoint\_created', 'webhook\_endpoint\_updated', 'webhook\_endpoint\_deleted',
+        'webhook\_secret\_regenerated',
+    ];
+
+    /**
+     * What a row of this category and type is: 'kept', 'ordinary', 'security'
+     * or 'unclassified' (treated as security, never as ordinary).
+     */
+    public static function classify(string $category, string $type): string
+    {
+        $like = static function (array $patterns) use ($type): bool {
+            foreach ($patterns as $pattern) {
+                $regex = preg_replace(['/\\\\_/', '/%/'], ['_', '.*'], $pattern);
+
+                if (preg_match('/^' . $regex . '$/i', $type) === 1) {
+                    return true;
+                }
+            }
+
+            return false;
+        };
+        $security = in_array($category, self::SECURITY_CATEGORIES, true);
+        $activity = in_array($category, self::ACTIVITY_CATEGORIES, true);
+
+        return match (true) {
+            in_array($category, self::KEPT_CATEGORIES, true), $like(self::KEPT_TYPES) => 'kept',
+            !$security && !$activity => 'unclassified',
+            $security => 'security',
+            in_array($type, self::ORDINARY_TYPES, true) => 'ordinary',
+            $like(self::SECURITY_TYPES) => 'security',
+            default => 'unclassified',
+        };
+    }
 
     private const BATCH = 1000;
 
@@ -93,20 +163,26 @@ final class LogRetention
             }
         }
 
-        [$free, $basic, $premium, $enterprise, $security] = array_values($cutoffs);
+        [$free, $basic, $premium, $pro, $enterprise, $security] = array_values($cutoffs);
 
-        $evidence = implode('', array_fill(0, count(self::EVIDENCE), ' AND a.activityType NOT LIKE ?'));
-        $isSecurity = '(a.activityCategory IN (' . self::SECURITY_CATEGORIES . ')'
-            . str_repeat(' OR a.activityType LIKE ?', count(self::SECURITY_TYPES)) . ')';
+        $marks = static fn(array $list): string => implode(',', array_fill(0, count($list), '?'));
+        $deletable = [...self::ACTIVITY_CATEGORIES, ...self::SECURITY_CATEGORIES];
+        $ordinary = '(a.activityCategory IN (' . $marks(self::ACTIVITY_CATEGORIES) . ')'
+            . ' AND a.activityType IN (' . $marks(self::ORDINARY_TYPES) . '))';
+        $ordinaryParams = [...self::ACTIVITY_CATEGORIES, ...self::ORDINARY_TYPES];
+        $kept = str_repeat(' AND a.activityType NOT LIKE ?', count(self::KEPT_TYPES));
+        $from = 'SELECT a.logID AS id FROM tblActivityLog a LEFT JOIN (' . self::plans() . ') p ON p.userID = a.userID
+                  WHERE a.createdAt < ?';
         $deleted = ['activity' => 0, 'security' => 0, 'alerts' => 0];
 
         if ($security !== null) {
+            // Platinum and Enterprise (5) were sold unlimited activity logging
             $deleted['security'] = self::batches(
                 'tblActivityLog',
                 'logID',
-                'SELECT a.logID AS id FROM tblActivityLog a WHERE a.createdAt < ? AND a.activityCategory IN ('
-                    . self::SECURITY_CATEGORIES . ',' . self::ACTIVITY_CATEGORIES . ') AND ' . $isSecurity . $evidence,
-                [$security, ...self::SECURITY_TYPES, ...self::EVIDENCE]
+                $from . ' AND a.activityCategory IN (' . $marks($deletable) . ') AND NOT ' . $ordinary . $kept . '
+                    AND (COALESCE(p.plan, 3) < 5 OR a.createdAt < ?)',
+                [$security, ...$deletable, ...$ordinaryParams, ...self::KEPT_TYPES, $enterprise]
             );
             $deleted['alerts'] = self::batches(
                 'tblSecurityAlerts',
@@ -117,18 +193,17 @@ final class LogRetention
         }
 
         // Nothing younger than the shortest period can be due
-        $newest = max((string) $free, (string) $basic, (string) $premium, (string) $enterprise);
+        $newest = max((string) $free, (string) $basic, (string) $premium, (string) $pro, (string) $enterprise);
 
         if ($newest !== '') {
             // A cutoff of NULL compares as unknown, so that plan's rows stay
             $deleted['activity'] = self::batches(
                 'tblActivityLog',
                 'logID',
-                'SELECT a.logID AS id FROM tblActivityLog a LEFT JOIN (' . self::plans() . ') p ON p.userID = a.userID
-                  WHERE a.createdAt < ? AND a.activityCategory IN (' . self::ACTIVITY_CATEGORIES . ')
-                    AND NOT ' . $isSecurity . $evidence . '
-                    AND a.createdAt < CASE COALESCE(p.plan, 3) WHEN 1 THEN ? WHEN 2 THEN ? WHEN 3 THEN ? ELSE ? END',
-                [$newest, ...self::SECURITY_TYPES, ...self::EVIDENCE, $free, $basic, $premium, $enterprise]
+                $from . ' AND ' . $ordinary . $kept . '
+                    AND a.createdAt < CASE COALESCE(p.plan, 3)
+                        WHEN 1 THEN ? WHEN 2 THEN ? WHEN 3 THEN ? WHEN 4 THEN ? ELSE ? END',
+                [$newest, ...$ordinaryParams, ...self::KEPT_TYPES, $free, $basic, $premium, $pro, $enterprise]
             );
         }
 
@@ -136,14 +211,16 @@ final class LogRetention
     }
 
     /**
-     * Each person's longest plan: 1 free, 2 basic, 3 premium or a plan the
-     * privacy page does not name, 4 enterprise. Looks at the account, live
-     * subscriptions, partner teams and organisations.
+     * Each person's longest plan, matching the pricing page: 1 free, 2 basic,
+     * 3 premium or a plan not named, 4 pro or business, 5 platinum or
+     * enterprise. Looks at the account, live subscriptions, partner teams and
+     * organisations.
      */
     private static function plans(): string
     {
         $rank = static fn(string $column): string =>
-            "CASE {$column} WHEN 'free' THEN 1 WHEN 'basic' THEN 2 WHEN 'enterprise' THEN 4 ELSE 3 END";
+            "CASE {$column} WHEN 'free' THEN 1 WHEN 'basic' THEN 2 WHEN 'pro' THEN 4 WHEN 'business' THEN 4
+                WHEN 'platinum' THEN 5 WHEN 'enterprise' THEN 5 ELSE 3 END";
         $live = "(s.subscriptionStatus IN ('active','trial','past_due','paused','grace')
                   OR (s.subscriptionStatus = 'cancelled' AND s.endDate >= CURDATE()))";
 

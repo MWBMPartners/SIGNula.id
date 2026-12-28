@@ -23,7 +23,7 @@ $ogImage = '/assets/images/og-legal.png';
 // Include header component
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'layout' . DIRECTORY_SEPARATOR . 'public-header.php';
 
-$lastUpdated = '2026-12-25';
+$lastUpdated = '2026-12-28';
 ?>
 
 <!-- ========================================================================
@@ -367,13 +367,19 @@ $lastUpdated = '2026-12-25';
                                 </tr>
                                 <tr>
                                     <td>Activity Logs</td>
-                                    <td>Free: 30 days | Basic: 90 days | Premium: 1 year | Enterprise: as agreed with
-                                        you (kept until a period is set). If you have more than one plan, the longest
-                                        applies; other plans: 1 year. Sign-ins, changes to passwords, e-mail
-                                        addresses and linked accounts, security events, API key use and payment events
-                                        count as security logs. Administrators' actions, and records
-                                        of consent, data requests, account deletion, data exports, age checks, data
-                                        breaches and emergency access, are kept longer as evidence and are not
+                                    <td>Free: 30 days | Basic: 90 days | Premium: 1 year | Pro and Business: 2 years |
+                                        Platinum and Enterprise: no fixed end (kept until a period is agreed with
+                                        you), sign-in and security entries included. Other plans, and entries not
+                                        tied to a person: 1 year. If you have more than one plan, the longest
+                                        applies. The daily clean-up uses the plan you have when it runs: when a plan
+                                        ends or moves down, the shorter period applies from the next run, with no
+                                        grace period, and older entries are then deleted for good. Sign-ins, changes
+                                        to passwords, e-mail addresses, linked accounts and notification settings,
+                                        security events, API key use and failures, changes to webhooks and payment
+                                        events count as security logs, as does anything we have not classed as
+                                        ordinary activity. Administrators' actions, and records of consent, withdrawal
+                                        of an app's access, data requests, account deletion, data exports, age checks,
+                                        data breaches and emergency access, are kept longer as evidence and are not
                                         deleted automatically</td>
                                 </tr>
                                 <tr>
@@ -383,7 +389,8 @@ $lastUpdated = '2026-12-25';
                                 </tr>
                                 <tr>
                                     <td>Security Logs</td>
-                                    <td>7 years</td>
+                                    <td>7 years. Platinum and Enterprise entries: as under Activity Logs, and never
+                                        less than 7 years</td>
                                 </tr>
                                 <tr>
                                     <td>Contact Form Submissions</td>

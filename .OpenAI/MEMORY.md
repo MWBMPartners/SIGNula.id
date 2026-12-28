@@ -82,5 +82,6 @@ See `.claude/STANDING_RULES.md` rules 14 and 15 (consent on phone apps; local ac
   message; use the user number. `utils/LogScrubber.php` cleans what reaches the logs.
 - Owner decision (2026-12-28): log data already stored is kept (no deleting or rewriting for privacy).
   Log files are dated per day (`LogScrubber::datedFile`); `utils/LogRetention.php` deletes old logs.
-- Activity/security logs are deleted by `LogRetention::database()` (migration 072). New evidence
-  activity types must match its `EVIDENCE` list or use category privacy/admin, or they get deleted.
+- Activity/security logs are deleted by `LogRetention::database()` (migration 072). Add every new
+  activity type to a list there (`LogTypesAreClassifiedTest` fails otherwise). Only `ORDINARY_TYPES`
+  go with the plan's period; unlisted types get 7 years. Never shorter than the pricing page sells.

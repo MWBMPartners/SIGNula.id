@@ -27,6 +27,7 @@ class LogRetentionTest extends DatabaseTestCase
         'free'     => ['2026-11-28 11:59:59', '2026-11-28 12:00:00'],
         'basic'    => ['2026-09-29 11:59:59', '2026-09-29 12:00:00'],
         'year'     => ['2025-12-28 11:59:59', '2025-12-28 12:00:00'],
+        'two'      => ['2024-12-28 11:59:59', '2024-12-28 12:00:00'],
         'security' => ['2019-12-28 11:59:59', '2019-12-28 12:00:00'],
     ];
 
@@ -34,6 +35,7 @@ class LogRetentionTest extends DatabaseTestCase
         'logs.activity.retention_days_free'        => '30',
         'logs.activity.retention_days_basic'       => '90',
         'logs.activity.retention_years_premium'    => '1',
+        'logs.activity.retention_years_pro'        => '2',
         'logs.activity.retention_years_enterprise' => '',
         'logs.security.retention_years'            => '7',
     ];
@@ -65,6 +67,22 @@ class LogRetentionTest extends DatabaseTestCase
                 'ss'
             );
         }
+    }
+
+    /** An account on a tier the users table cannot name (pro, business, platinum) */
+    private function subscriber(string $tier): int
+    {
+        // other tests rewrite the tier list, so make sure this one is there
+        Database::query('INSERT IGNORE INTO tblSubscriptionTiers (tierName, tierSlug) VALUES (?, ?)', [$tier, $tier], 'ss');
+        $userID = $this->user('free');
+        Database::query(
+            "INSERT INTO tblSubscriptions (userID, tierID, subscriptionStatus, startDate, currentPeriodStart, currentPeriodEnd)
+             SELECT ?, tierID, 'active', '2026-01-01', '2026-12-01', '2027-01-01' FROM tblSubscriptionTiers WHERE tierSlug = ?",
+            [$userID, $tier],
+            'is'
+        );
+
+        return $userID;
     }
 
     private function user(string $tier): int
@@ -111,27 +129,39 @@ class LogRetentionTest extends DatabaseTestCase
         $kept = [
             $this->pair($this->user('free'), 'account', 'profile_updated', 'free', 'free'),
             $this->pair($this->user('basic'), 'account', 'profile_updated', 'basic', 'basic'),
-            $this->pair($this->user('premium'), 'api', 'webhook_updated', 'year', 'premium'),
-            $this->pair($this->user('admin'), 'other', 'x', 'year', 'admin tier'),
-            $this->pair(null, 'system', 'x', 'year', 'no person'),
+            $this->pair($this->user('premium'), 'account', 'avatar_uploaded', 'year', 'premium'),
+            $this->pair($this->user('admin'), 'account', 'profile_updated', 'year', 'admin tier'),
+            $this->pair(null, 'system', 'notification_cleanup', 'year', 'no person'),
+            $this->pair($this->subscriber('pro'), 'account', 'profile_updated', 'two', 'pro'),
+            $this->pair($this->subscriber('business'), 'account', 'profile_updated', 'two', 'business'),
+            $this->pair($this->user('free'), 'api', 'usage_record_denied', 'security', 'key refused'),
+            $this->pair(null, 'api', 'api_key_auth_failed', 'security', 'bad key'),
+            $this->pair($this->user('free'), 'email', 'email_security_spam_detected', 'security', 'e-mail security'),
+            $this->pair($this->user('free'), 'other', 'primary_account_changed', 'security', 'linked account'),
+            $this->pair($this->user('free'), 'account', 'never_classified', 'security', 'unknown type'),
             $this->pair($this->user('free'), 'auth', 'login_success', 'security', 'sign-in'),
             $this->pair($this->user('free'), 'account', 'email_changed', 'security', 'e-mail change'),
             $this->pair(null, 'payment', 'paypal_order_captured', 'security', 'payment'),
         ];
+        // sold as unlimited: nothing of theirs goes, sign-ins included
         $enterprise = $this->user('enterprise');
-        $this->row($enterprise, 'account', 'profile_updated', '2001-01-01 00:00:00', 'enterprise old');
-        $kept[] = 'enterprise old';
+        $platinum = $this->subscriber('platinum');
+        foreach ([$enterprise => 'enterprise', $platinum => 'platinum'] as $userID => $who) {
+            $this->row($userID, 'account', 'profile_updated', '2001-01-01 00:00:00', "{$who} old");
+            $this->row($userID, 'auth', 'login_success', '2001-01-01 00:00:00', "{$who} sign-in");
+            array_push($kept, "{$who} old", "{$who} sign-in");
+        }
 
         $first = LogRetention::database(self::NOW);
         sort($kept);
         $this->assertSame($kept, $this->left());
-        $this->assertSame(['activity' => 5, 'security' => 3, 'alerts' => 0], $first);
+        $this->assertSame(['activity' => 7, 'security' => 8, 'alerts' => 0], $first);
 
         $this->assertSame(['activity' => 0, 'security' => 0, 'alerts' => 0], LogRetention::database(self::NOW));
         $this->assertSame($kept, $this->left());
 
-        $this->setting('logs.activity.retention_years_enterprise', '2');
-        $this->assertSame(1, LogRetention::database(self::NOW)['activity']);
+        $this->setting('logs.activity.retention_years_enterprise', '8');
+        $this->assertSame(['activity' => 2, 'security' => 2, 'alerts' => 0], LogRetention::database(self::NOW));
     }
 
     public function testEvidenceAndUnknownCategoriesAreNeverDeleted(): void
@@ -143,6 +173,8 @@ class LogRetentionTest extends DatabaseTestCase
             ['security', 'age_account_closed'], ['security', 'break_glass_recovery'], ['account', 'account_deletion_requested'],
             ['account', 'account_permanently_deleted'], ['account', 'data_export_completed'], ['other', 'cloud_export_initiated'],
             ['account', 'dsar_submitted'], ['security', 'parent_approved'], ['account', 'privacy_settings_updated'],
+            ['other', 'api_access_revoked'], ['auth', 'oauth_access_revoked'], ['email', 'email_queue_cancel'],
+            ['organization', 'member_removed'], ['organization', 'member_role_changed'],
         ] as [$category, $type]) {
             $this->row($user, $category, $type, '2001-01-01 00:00:00', $type);
             $kept[] = $type;
@@ -155,15 +187,7 @@ class LogRetentionTest extends DatabaseTestCase
 
     public function testTheLongestOfSeveralPlansCounts(): void
     {
-        // other tests rewrite the tier list, so make sure this one is there
-        Database::query("INSERT IGNORE INTO tblSubscriptionTiers (tierName, tierSlug) VALUES ('Premium', 'premium')");
-        $subscriber = $this->user('free');
-        Database::query(
-            "INSERT INTO tblSubscriptions (userID, tierID, subscriptionStatus, startDate, currentPeriodStart, currentPeriodEnd)
-             SELECT ?, tierID, 'active', '2026-01-01', '2026-12-01', '2027-01-01' FROM tblSubscriptionTiers WHERE tierSlug = 'premium'",
-            [$subscriber],
-            'i'
-        );
+        $subscriber = $this->subscriber('premium');
         $member = $this->user('free');
         Database::query("INSERT INTO tblPartners (partnerName, partnerEmail, contactName, accountTier) VALUES ('Ret', ?, 'R', 'basic')", ['ret' . $member . '@example.test'], 's');
         Database::query(
@@ -172,7 +196,7 @@ class LogRetentionTest extends DatabaseTestCase
             'ii'
         );
         foreach ([$subscriber => 'subscriber', $member => 'team member'] as $userID => $who) {
-            $this->row($userID, 'account', 'x', '2026-11-01 00:00:00', $who);
+            $this->row($userID, 'account', 'profile_updated', '2026-11-01 00:00:00', $who);
         }
 
         $this->assertSame(0, LogRetention::database(self::NOW)['activity']);
@@ -195,7 +219,7 @@ class LogRetentionTest extends DatabaseTestCase
     public function testMissingOrInvalidSettingsDeleteNothing(): void
     {
         $user = $this->user('free');
-        $this->row($user, 'account', 'x', '2001-01-01 00:00:00', 'activity');
+        $this->row($user, 'account', 'profile_updated', '2001-01-01 00:00:00', 'activity');
         $this->row($user, 'auth', 'login_success', '2001-01-01 00:00:00', 'security');
 
         foreach ([null, '', '0', '-1', 'abc', '29', '6 '] as $value) {

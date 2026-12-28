@@ -15,22 +15,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 old rows for good — back up first if you may want them.** It removes, counting
 from the day it runs:
 
-- activity log rows older than 30 days (Free), 90 days (Basic) or 1 year
-  (Premium, any other plan, and rows with no person), **including rows written
-  long before this update**;
-- sign-in, security, API key and payment rows, and security alerts, older than
-  7 years;
+- ordinary activity rows older than 30 days (Free), 90 days (Basic), 1 year
+  (Premium, plans not named, rows with no person) or 2 years (Pro and
+  Business), **including rows written long before this update**;
+- every other row (sign-ins, security, API key use, linked-account and e-mail
+  security changes, payments, and any type not classified) and security
+  alerts, older than 7 years;
 - dated log files older than 1 year (none exist yet).
 
-It keeps: privacy and admin rows; anything recording consent, a data request,
-erasure, export, breach, age check, parent approval, emergency recovery or a
-retention run; `tblAdminAuditLog`, `tblDataSubjectRequestEvents`, consent and
-breach tables; Enterprise activity rows (until
-`logs.activity.retention_years_enterprise` is set); and the error log rows from
-before migration 071. Someone with several plans (account, subscription,
-partner team, organisation) gets the longest. A missing or invalid setting, or
-one shorter than the privacy page states, deletes nothing. Rows go in batches
-of 1,000, at most 500,000 per group per run, and the job prints the counts.
+It keeps: privacy and admin rows; administrators' actions; anything recording
+consent or access being withdrawn, a data request, erasure, export, breach, age
+check, parent approval, emergency recovery or a retention run;
+`tblAdminAuditLog`, `tblDataSubjectRequestEvents`, consent and breach tables;
+**all activity rows of Platinum and Enterprise accounts**, which the pricing page
+sells as unlimited (until `logs.activity.retention_years_enterprise` is set);
+and the error log rows from before migration 071. Someone with several plans
+(account, subscription, partner team, organisation) gets the longest. When a
+plan ends or moves down, the shorter period applies from the next run, with no
+grace period. A missing or invalid setting, or one shorter than the privacy
+page states, deletes nothing. Rows go in batches of 1,000, at most 500,000 per
+group per run, and the job prints the counts.
+
+A new activity type must be added to a list in `LogRetention`;
+`LogTypesAreClassifiedTest` fails until it is. The privacy page and the activity
+settings page say the same.
 
 ### Less personal data in the logs (#186)
 

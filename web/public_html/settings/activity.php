@@ -535,7 +535,8 @@ include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATO
                         </h6>
                         <ul class="mb-0 small">
                             <li>All account activities are logged for security purposes</li>
-                            <li>Activity logs are retained for 90 days by default</li>
+                            <li>How long entries are kept depends on your plan and the kind of entry; see our
+                                <a href="https://SIGNula.com/legal/privacy#retention" target="_blank" rel="noopener">Privacy Policy</a></li>
                             <li>Export your activity history anytime using the Export button</li>
                             <li>If you notice suspicious activity, change your password immediately</li>
                         </ul>
