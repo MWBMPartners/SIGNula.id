@@ -335,6 +335,65 @@ class TokenServiceTest extends DatabaseTestCase
     // 🚨 REUSE DETECTION — the critical anti-theft property
     // ========================================================================
 
+    /** Move a family's rotations back beyond the retry window */
+    private function pastRetryTime(string $familyID): void
+    {
+        \Database::query(
+            "UPDATE tblRefreshTokens SET rotatedAt = NOW() - INTERVAL 60 SECOND
+             WHERE familyID = ? AND rotatedAt IS NOT NULL",
+            [$familyID],
+            's'
+        );
+    }
+
+    private function assertRefused(string $refreshToken, ?int $clientID = null): void
+    {
+        try {
+            \TokenService::refresh($refreshToken, $clientID);
+            $this->fail('The refresh token was accepted');
+        } catch (JwtException $e) {
+            $this->addToAssertionCount(1);
+        }
+    }
+
+    public function testARetryShortlyAfterwardsIsAnswered(): void
+    {
+        $first = \TokenService::issueTokens($this->createUser(), ['user:read']);
+        $family = $first['family_id'];
+        \TokenService::refresh($first['refresh_token']);
+
+        $again = \TokenService::refresh($first['refresh_token']);
+        $more = \TokenService::refresh($first['refresh_token']);
+        $this->assertSame($family, $more['family_id']);
+        $next = \TokenService::refresh($more['refresh_token']);
+        $this->assertSame($family, $next['family_id']);
+        $this->assertNotSame($again['refresh_token'], $more['refresh_token']);
+
+        // Once the replacement has been used, the first token is not a retry
+        $this->assertRefused($first['refresh_token']);
+        $this->assertSame(0, $this->activeFamilyCount($family));
+    }
+
+    public function testARetiredReplacementEndsTheFamilyLater(): void
+    {
+        $first = \TokenService::issueTokens($this->createUser(), ['user:read']);
+        $lost = \TokenService::refresh($first['refresh_token']);
+        $kept = \TokenService::refresh($first['refresh_token']);
+        $this->pastRetryTime($first['family_id']);
+
+        $this->assertRefused($lost['refresh_token']);
+        $this->assertRefused($kept['refresh_token']);
+    }
+
+    public function testAUsedTokenFromAnotherAppEndsTheFamily(): void
+    {
+        $first = \TokenService::issueTokens($this->createUser(), ['user:read']);
+        $next = \TokenService::refresh($first['refresh_token']);
+
+        $this->assertRefused($first['refresh_token'], 999999);
+        $this->assertRefused($next['refresh_token']);
+    }
+
     /**
      * 🚨 Presenting an ALREADY-ROTATED refresh token revokes the WHOLE FAMILY
      * and raises a security alert.
@@ -357,6 +416,7 @@ class TokenServiceTest extends DatabaseTestCase
         $this->assertSame(2, $this->activeFamilyCount($family), 'Both A and B live before the attack');
 
         $alertsBefore = $this->countRecords('tblSecurityAlerts');
+        $this->pastRetryTime($family);
 
         // 🦹 Attacker replays the SPENT token A → reuse detection must fire.
         $threw = false;

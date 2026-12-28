@@ -138,7 +138,8 @@ tags:
       **Key properties:**
       - Algorithm pinned to RS256; `alg:none` and RS256→HS256 confusion attacks rejected.
       - Refresh-token rotation is single-use: replaying a spent or revoked refresh token
-        revokes the entire token family and triggers a security alert.
+        revokes the entire token family and triggers a security alert. One exception:
+        a retry within 30 seconds, before the new token has been used, is answered.
       - Access-token revocation via a self-expiring `jti` denylist (`tblRevokedTokens`).
       - Public signing keys published at `GET /.well-known/jwks.json` (shared contract
         with G-001 relying parties).
@@ -2180,6 +2181,10 @@ paths:
         **Reuse detection:** replaying an already-spent or revoked refresh token revokes
         the entire token family, raises a HIGH security alert, and returns `401`. Both
         the attacker and the legitimate client are logged out.
+
+        **Retry:** the same client may present a spent token again within 30 seconds
+        (`jwt.refresh_reuse_grace_seconds`) while its replacement is unused. It gets a
+        new pair, and the unused replacement is retired.
 
         **Rate limit:** `jwt.rate_limit.refresh_per_ip` requests per
         `jwt.rate_limit.window_seconds` per IP (default 60 / 15 min).

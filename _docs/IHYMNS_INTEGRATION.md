@@ -50,6 +50,13 @@ and userinfo stop working.
 
 The PHP client library does not send either of them.
 
+## Refresh tokens
+
+Every refresh gives a new refresh token; keep the newest and refresh from one
+place at a time. If an answer never arrives, send the same request again within
+30 seconds. Later than that, or once the newer token has been used, an old token
+signs that sign-in out.
+
 ## 1. Register the apps (a SIGNula administrator, on Admin → Our own apps)
 
 | | Website | Phone apps |
