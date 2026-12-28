@@ -21,6 +21,17 @@ passwords · minimum age 13 · different user ID per app.
 ## ⏱️ Jobs in flight
 None.
 
+## Just landed on `claude/alpha-wip`: confirm e-mail first, everywhere (#181)
+- One rule, `auth/SignInGate.php` (age question + e-mail confirmation), asked by pages, API, token
+  issue and refresh, code exchange, userinfo and SAML. New signed-in pages call
+  `Auth::requireAuth()` or `Auth::stopIfSignInHeld()`; new token issuers call `SignInGate`.
+- Left open on purpose: the Privacy data pages (consent, exports), checkout success/cancel, partner
+  API keys (not a person signing in), and access tokens apps check offline (until expiry).
+- `tblAPIKeyAudit` is now deleted after 7 years with the other security records (#186).
+- Test: `_tests/Integration/Pages/EmailConfirmFirstTest.php` (19 tests; 13 fail on the old code).
+  Not checked by a second reviewer. **Found, not fixed:** admin pages send a signed-out visitor to
+  `/auth/login.php`, which does not exist.
+
 ## Just landed on `claude/alpha-wip`: less personal data in the logs (#186)
 **Deploying needs migrations 071 and 072** and `cron/maintenance.php` run at least daily.
 - One cleaner, `utils/LogScrubber.php`. New logging: `app_log()` not `error_log()`, user numbers not
@@ -204,8 +215,7 @@ All five items (see `CHANGELOG.md`). PHP 8.3 + MySQL 8: 87 client unit tests;
 - Social sign-in, sign-up + e-mail confirmation and MFA now return to the app. Passkey and e-mailed
   sign-in links still go to the dashboard.
 - Where a confirmed e-mail is required, `/oauth/authorize-idp` sends an unconfirmed account to
-  `/verify-required` first. Passkey, e-mailed-link and social sign-in still do not apply that rule
-  themselves (only password sign-in and `Auth::requireAuth()` pages do).
+  `/verify-required` first (and since #181 so does everything else).
 - Return addresses with an IP-style or single-word host are treated as phone apps (Continue page);
   registration is unchanged, so no registered app stops working.
 - `Authorization` header passed to PHP (checked with local Apache 2.4 + FastCGI, not DreamHost).
@@ -227,7 +237,7 @@ Checked by a separate agent in four rounds; the last found no real problem. Test
 PHP 8.3 + MySQL 8 (`_tests/e2e/app_logout_e2e.py`, 174 checks; needs a certificate naming both
 `rp.test.example` and `internal.test.example`). Guide: `_docs/APP_LOGOUT.md`. **At deployment:** run
 migration 063 and add a 5-minute cron job for `cron/logout-delivery.php`. Not tried: Apache/DreamHost,
-PHP 8.4, a real app, a real SAML app. SAML sign-in does not apply the e-mail confirmation rule yet (#181).
+PHP 8.4, a real app, a real SAML app. SAML applies the e-mail confirmation rule since #181.
 
 "Remember me" (owner's choice): a change of network, browser language, accepted encodings or User-Agent
 ends a sign-in and tells the apps, unless a valid "remember me" cookie for that session is present.

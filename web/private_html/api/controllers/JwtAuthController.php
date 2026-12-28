@@ -108,9 +108,11 @@ class JwtAuthController extends BaseController
         $subject = $this->resolveSubject($body, $identifier);
         $userID  = $subject['userID'];
 
-        // 🎂 No tokens before the age check is answered (#170)
-        if (AgeRule::isDue($userID)) {
-            $this->error('Please open SIGNula and answer the age check first.', Response::HTTP_FORBIDDEN);
+        // 🚧 No tokens while the age check is unanswered (#170) or the e-mail
+        //    address still has to be confirmed (#181)
+        $hold = SignInGate::holds($userID);
+        if ($hold !== null) {
+            $this->error(SignInGate::message($hold), Response::HTTP_FORBIDDEN);
             return;
         }
 

@@ -183,7 +183,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     // Until then, only exporting, deleting and data requests work
     if ($ageDue && !in_array($action, ['export_data', 'request_deletion', 'cancel_deletion', 'request_dsar'], true)) {
-        Auth::stopIfAgeCheckDue();
+        Auth::stopIfSignInHeld();
     }
 
     if ($action === 'update_privacy') {

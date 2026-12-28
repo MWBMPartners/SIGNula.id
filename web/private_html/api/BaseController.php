@@ -140,11 +140,12 @@ abstract class BaseController
      * Bearer-JWT and partner-API-key callers are NEVER subject to this check
      * (no ambient browser credential to forge in the first place).
      *
-     * @param bool $allowAgeCheckDue Only for signing out: everything else is
-     *                               refused while the age check (#170) is due
+     * @param bool $signingOut Only for signing out: everything else is refused
+     *                         while SignInGate holds the account (age check
+     *                         #170, e-mail confirmation #181)
      * @return array Current user data
      */
-    protected function requireAuth(bool $allowAgeCheckDue = false): array
+    protected function requireAuth(bool $signingOut = false): array
     {
         if ($this->currentUser === null) {
             $this->currentUser = $this->getCurrentUser();
@@ -157,8 +158,9 @@ abstract class BaseController
             // FIRST time requireAuth() resolves a user) — see enforceSessionCsrf().
             $this->enforceSessionCsrf();
 
-            if (!$allowAgeCheckDue && \AgeRule::isDue((int) $this->currentUser['userID'])) {
-                Response::forbidden('Please open SIGNula and answer the age check first.');
+            $hold = $signingOut ? null : \SignInGate::holds((int) $this->currentUser['userID']);
+            if ($hold !== null) {
+                Response::forbidden(\SignInGate::message($hold));
             }
         }
 

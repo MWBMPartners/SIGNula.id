@@ -159,6 +159,16 @@ class AuthController extends BaseController
                 return;
             }
 
+            // 📧 No session token for an address that still has to be
+            //    confirmed (#181): the session just made is ended again
+            if (SignInGate::emailConfirmationDue((int) $result['userID'])) {
+                if (!$result['requiresMFA']) {
+                    Auth::logout();
+                }
+                $this->forbidden(SignInGate::message(SignInGate::EMAIL));
+                return;
+            }
+
             if ($result['requiresMFA']) {
                 $mfaToken = bin2hex(random_bytes(32));
                 $_SESSION['mfa_pending'] = [

@@ -64,7 +64,7 @@ require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_S
 if (!Auth::isAuthenticated()) {
     redirect('/login?redirect=' . urlencode('/settings/connected-apps'));
 }
-Auth::stopIfAgeCheckDue(); // 🎂 #170
+Auth::stopIfSignInHeld(); // 🎂 #170
 
 $userID      = (int) Auth::getCurrentUserID();
 $currentUser = Auth::getCurrentUser() ?? [];

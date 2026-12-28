@@ -68,6 +68,7 @@ if (!defined('SIGNULA_INIT')) {
 // App logout hooks (not every entry point uses the autoloader)
 require_once __DIR__ . '/../auth/LogoutService.php';
 require_once __DIR__ . '/../auth/AgeRule.php';
+require_once __DIR__ . '/../auth/SignInGate.php';
 
 /**
  * 🎟️ Stateful JWT token lifecycle: issuance, rotation, reuse-detection, revocation.
@@ -358,6 +359,10 @@ class TokenService
         //    works again once the question has been answered.
         if (AgeRule::isDue($userID)) {
             throw new JwtException('Age check needed');
+        }
+        // 📧 Likewise an address that has to be confirmed first (#181)
+        if (SignInGate::emailConfirmationDue($userID)) {
+            throw new JwtException('E-mail confirmation needed');
         }
         // 🧒 Nor for another company's app a child may not use
         if ($clientID !== null) {

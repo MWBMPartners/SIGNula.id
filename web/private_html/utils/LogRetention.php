@@ -19,7 +19,7 @@
  *    Platinum and Enterprise "unlimited": kept until a period is set. Someone
  *    with several plans gets the longest.
  *  - everything else, including any type nobody has classified, and
- *    tblSecurityAlerts: 7 years. Platinum and Enterprise activity rows of any
+ *    tblSecurityAlerts and tblAPIKeyAudit (API key changes): 7 years. Platinum and Enterprise activity rows of any
  *    kind are never deleted sooner than their own period.
  *
  * A new activity type must be added to one of the lists below;
@@ -141,7 +141,7 @@ final class LogRetention
      * Delete the database rows whose time is up.
      *
      * @param string|null $now "Y-m-d H:i:s" on the database's clock (tests)
-     * @return array{activity: int, security: int, alerts: int} Rows deleted
+     * @return array{activity: int, security: int, alerts: int, keyAudit: int} Rows deleted
      */
     public static function database(?string $now = null): array
     {
@@ -172,7 +172,7 @@ final class LogRetention
         $kept = str_repeat(' AND a.activityType NOT LIKE ?', count(self::KEPT_TYPES));
         $from = 'SELECT a.logID AS id FROM tblActivityLog a LEFT JOIN (' . self::plans() . ') p ON p.userID = a.userID
                   WHERE a.createdAt < ?';
-        $deleted = ['activity' => 0, 'security' => 0, 'alerts' => 0];
+        $deleted = ['activity' => 0, 'security' => 0, 'alerts' => 0, 'keyAudit' => 0];
 
         if ($security !== null) {
             // Platinum and Enterprise (5) were sold unlimited activity logging
@@ -187,6 +187,12 @@ final class LogRetention
                 'tblSecurityAlerts',
                 'alertID',
                 'SELECT alertID AS id FROM tblSecurityAlerts WHERE createdAt < ?',
+                [$security]
+            );
+            $deleted['keyAudit'] = self::batches(
+                'tblAPIKeyAudit',
+                'auditID',
+                'SELECT auditID AS id FROM tblAPIKeyAudit WHERE performedAt < ?',
                 [$security]
             );
         }

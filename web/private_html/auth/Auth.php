@@ -32,6 +32,7 @@ require_once __DIR__ . DIRECTORY_SEPARATOR . 'AgeGate.php';
 
 // App logout hooks (not every entry point uses the autoloader)
 require_once __DIR__ . '/LogoutService.php';
+require_once __DIR__ . '/SignInGate.php';
 
 /**
  * 🔐 Authentication Class
@@ -1205,7 +1206,7 @@ class Auth
      * an AJAX or API address answers 403. Does nothing for a visitor who is
      * not signed in, so it goes after the sign-in check.
      */
-    public static function stopIfAgeCheckDue(bool $json = false): void
+    private static function stopIfAgeCheckDue(bool $json = false): void
     {
         if (!self::requiresAgeCheck()) {
             return;
@@ -1231,28 +1232,36 @@ class Auth
      */
     public static function requiresEmailVerification(): bool
     {
-        $user = self::getCurrentUser();
+        return SignInGate::emailConfirmationDue(self::getCurrentUserID());
+    }
 
-        if (!$user) {
-            return false;
+    /**
+     * 🚧 End the request if the signed-in account still owes the age check
+     * (#170) or has to confirm its e-mail address (#181): a page is sent to
+     * where that is done, an AJAX or API address answers 403. Does nothing for
+     * a visitor who is not signed in, so it goes after the sign-in check.
+     *
+     * @param string|null $back Where to return to afterwards; this address if null
+     */
+    public static function stopIfSignInHeld(bool $json = false, ?string $back = null): void
+    {
+        $hold = SignInGate::holds(self::getCurrentUserID());
+        if ($hold === null) {
+            return;
         }
-
-        // Already verified
-        if ($user['emailVerified']) {
-            return false;
+        if ($json) {
+            if (!headers_sent()) {
+                http_response_code(403);
+                header('Content-Type: application/json; charset=utf-8');
+            }
+            $message = SignInGate::message($hold);
+            echo json_encode(['success' => false, 'error' => $message, 'message' => $message]);
+            exit;
         }
-
-        // Check if email verification is required
-        $requireVerification = getSetting('email_verification.required', true);
-
-        if (!$requireVerification) {
-            return false;
-        }
-
-        // Check if user can use system while unverified
-        $allowLoginUnverified = getSetting('email_verification.allow_login_unverified', true);
-
-        return !$allowLoginUnverified;
+        $back = sanitizeRedirectUrl($back ?? $_SERVER['REQUEST_URI'] ?? null, '');
+        redirect(($hold === SignInGate::AGE ? '/age-check' : '/verify-required')
+            . ($back !== '' ? '?redirect=' . urlencode($back) : ''));
+        exit; // redirect() returns once output has started
     }
 
     // ========================================================================

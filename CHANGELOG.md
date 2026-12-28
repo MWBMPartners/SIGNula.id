@@ -9,6 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### "Confirm your e-mail first" is now applied everywhere (#181)
+
+With the rule on (`email_verification.required` on and
+`email_verification.allow_login_unverified` off, which is the default), an
+unconfirmed account can reach the confirmation page, sign out and use the data
+pages under Privacy (consent and exports), and is otherwise given nothing:
+
+- no page or AJAX address behind sign-in, including admin and partner pages,
+  checkout, adding a passkey and linking a social account;
+- no API answer (403), and no token or session token from the API;
+- no authorisation code, token, refreshed token or user details for an app;
+- no SAML success response (a "passive" request is answered "cannot").
+
+One rule, `auth/SignInGate.php`, now covers both this and the age question.
+Access tokens an app checks by itself still last until they expire. **Nothing
+changes with the rule off.** No migration.
+
+The security clean-up also deletes API key change records (`tblAPIKeyAudit`)
+older than 7 years, never sooner (#186).
+
 ### Activity and security logs are now deleted on time (#186)
 
 **Needs migration 072. The first run of `cron/maintenance.php` after it deletes
@@ -354,7 +374,7 @@ settings page say the same.
 
 ### Ready for the first app
 - Where a confirmed e-mail address is required to sign in, an unconfirmed
-  account can no longer get into an app over OpenID Connect; it is sent to confirm first. SAML (off by default) does not yet apply this rule (#181).
+  account can no longer get into an app over OpenID Connect; it is sent to confirm first. SAML (off by default) did not apply this rule until #181.
 - An app returning to an IP address, a single-word host or an odd spelling of
   one is treated like a phone app: it shows the Continue page.
 - Odd values in the sign-in provider's return address no longer cause an error

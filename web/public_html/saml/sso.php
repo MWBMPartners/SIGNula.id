@@ -337,6 +337,12 @@ if ($resumeHandle !== '') {
         exit;
     }
 
+    // 📧 Nor before the address is confirmed, where that is required (#181)
+    if (Auth::requiresEmailVerification()) {
+        redirect('/verify-required?redirect=' . urlencode('/saml/sso?resume=' . urlencode($resumeHandle)));
+        exit;
+    }
+
     if ($isPost && !SecurityUtils::verifyCSRFToken((string) samlSsoParam($_POST, 'csrf_token', ''))) {
         renderSamlErrorPage('invalid_request', 'Invalid or expired security token — please try again.');
     }
@@ -526,8 +532,10 @@ if (!$validated['ok']) {
 // ============================================================================
 // 🔐 AUTHENTICATION
 // ============================================================================
-// A passive request cannot be asked anything, the age check included
-if (!Auth::isAuthenticated() || ($validated['isPassive'] && Auth::requiresAgeCheck())) {
+// A passive request cannot be asked anything: not the age check, nor to
+// confirm an e-mail address
+if (!Auth::isAuthenticated()
+    || ($validated['isPassive'] && SignInGate::holds(Auth::getCurrentUserID()) !== null)) {
     if ($validated['isPassive']) {
         // 🚫 IsPassive forbids ANY interactive prompt — respond immediately
         //    with the spec-correct nested NoPassive status (SAML Core §3.2.2.2).
@@ -536,7 +544,7 @@ if (!Auth::isAuthenticated() || ($validated['isPassive'] && Auth::requiresAgeChe
             (string) $validated['acsUrl'],
             $validated['requestID'],
             SamlResponseBuilder::STATUS_RESPONDER,
-            'Passive authentication was requested but the user is not already signed in.',
+            'Passive authentication was requested but the user cannot be signed in without being asked.',
             SamlResponseBuilder::STATUS_NO_PASSIVE
         );
         renderAutoPostForm((string) $validated['acsUrl'], base64_encode($errResult['xml']), $relayState);

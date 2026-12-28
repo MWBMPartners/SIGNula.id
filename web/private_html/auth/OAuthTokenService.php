@@ -98,6 +98,7 @@ require_once __DIR__ . DIRECTORY_SEPARATOR . 'ChildDefaults.php';
 
 // App logout hooks (not every entry point uses the autoloader)
 require_once __DIR__ . '/LogoutService.php';
+require_once __DIR__ . '/SignInGate.php';
 
 /**
  * 🪪 OAuth2/OIDC token-endpoint engine (`/oauth/token`).
@@ -401,6 +402,12 @@ class OAuthTokenService
         // 🧒 Another company's app may not be allowed this child (#170)
         if (!\AgeRule::mayUseApp($userID, !empty($client['isFirstParty']))) {
             return self::errorResult(400, 'invalid_grant', 'This account may not be used with this application.');
+        }
+
+        // 📧 The address may have stopped counting as confirmed since the code
+        //    was issued (it was changed, or the rule was switched on) (#181)
+        if (\SignInGate::emailConfirmationDue($userID)) {
+            return self::errorResult(400, 'invalid_grant', 'This account must confirm its e-mail address first.');
         }
 
         // 🚪 The sign-in session the code came from; it must still be open

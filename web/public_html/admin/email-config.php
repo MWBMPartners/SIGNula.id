@@ -26,7 +26,7 @@ require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_S
 if (!Auth::isAuthenticated()) {
     redirect('/login');
 }
-Auth::stopIfAgeCheckDue(); // 🎂 #170
+Auth::stopIfSignInHeld(); // 🎂 #170
 if (empty(Auth::getCurrentUser()['isSuperAdmin'])) {
     http_response_code(403);
     die('Access denied.');
