@@ -389,6 +389,36 @@ class OAuthAuthorizeServiceTest extends DatabaseTestCase
     }
 
     /**
+     * authTime is when the person signed in, not when the code was issued.
+     */
+    public function testAuthTimeIsTheSignInTime(): void
+    {
+        $userID = $this->createUser();
+        $client = $this->registerClient($this->createPartner());
+        $params = $this->makeValidParams('https://rp.example.com/callback');
+        $params['client_id'] = $client['clientIdentifier'];
+        $validated = \OAuthAuthorizeService::validateAuthorizeRequest($params, $client);
+
+        $sessionID = \Database::insert(
+            "INSERT INTO tblUserSessions (sessionToken, userID, ipAddress, createdAt, expiresAt)
+             VALUES (?, ?, '127.0.0.1', '2025-01-02 03:04:05', DATE_ADD(NOW(), INTERVAL 1 DAY))",
+            [bin2hex(random_bytes(32)), $userID],
+            'si'
+        );
+        $before = $_SESSION;
+        $_SESSION['session_id'] = $sessionID;
+        $_SESSION['user_id'] = $userID;
+        try {
+            $issued = \OAuthAuthorizeService::issueAuthorizationCode($client, $userID, $validated, '127.0.0.1');
+        } finally {
+            $_SESSION = $before;
+        }
+
+        $row = $this->getRecord('tblOAuthAuthCodes', ['codeID' => $issued['codeID']]);
+        $this->assertSame('2025-01-02 03:04:05', $row['authTime']);
+    }
+
+    /**
      * Once a consent is REVOKED (revokedAt set — e.g. via a future
      * "Connected Apps" hub), it no longer counts as covering, even for the
      * exact same scope it used to grant.
