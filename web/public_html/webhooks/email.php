@@ -91,7 +91,7 @@ try {
         ]);
     }
 
-} catch (Exception $e) {
+} catch (\Throwable $e) {
     app_log("Webhook processing error: " . $e->getMessage());
     http_response_code(500);
     echo json_encode([

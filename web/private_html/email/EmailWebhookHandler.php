@@ -229,7 +229,7 @@ class EmailWebhookHandler
                 'events' => $events
             ];
 
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             $this->log("❌ Error: " . $e->getMessage());
 
             return [
@@ -255,9 +255,9 @@ class EmailWebhookHandler
             if (!is_array($event)) {
                 continue;
             }
-            $eventType = self::text($event['event'] ?? '');
-            $email = self::text($event['email'] ?? '');
-            $messageId = self::text($event['sg_message_id'] ?? '');
+            $eventType = self::text($event, 'event') ?? '';
+            $email = self::text($event, 'email') ?? '';
+            $messageId = self::text($event, 'sg_message_id') ?? '';
 
             $this->log("  📨 Event: {$eventType} for {$email}");
 
@@ -285,10 +285,10 @@ class EmailWebhookHandler
     {
         $processedEvents = [];
 
-        $eventData = self::list($this->data['event-data'] ?? []);
-        $eventType = self::text($eventData['event'] ?? '');
-        $messageId = self::text(self::list(self::list($eventData['message'] ?? [])['headers'] ?? [])['message-id'] ?? '');
-        $recipient = self::text($eventData['recipient'] ?? '');
+        $eventData = is_array($this->data['event-data'] ?? null) ? $this->data['event-data'] : [];
+        $eventType = self::text($eventData, 'event') ?? '';
+        $messageId = self::text($eventData, 'message', 'headers', 'message-id') ?? '';
+        $recipient = self::text($eventData, 'recipient') ?? '';
 
         $this->log("  📨 Event: {$eventType} for {$recipient}");
 
@@ -315,9 +315,9 @@ class EmailWebhookHandler
     {
         $processedEvents = [];
 
-        $eventType = self::text($this->data['RecordType'] ?? '');
-        $messageId = self::text($this->data['MessageID'] ?? '');
-        $recipient = self::text($this->data['Recipient'] ?? '');
+        $eventType = self::text($this->data, 'RecordType') ?? '';
+        $messageId = self::text($this->data, 'MessageID') ?? '';
+        $recipient = self::text($this->data, 'Recipient') ?? '';
 
         $this->log("  📨 Event: {$eventType} for {$recipient}");
 
@@ -345,9 +345,10 @@ class EmailWebhookHandler
         $processedEvents = [];
 
         // SNS wraps the message
-        $message = self::list(json_decode(self::text($this->data['Message'] ?? '{}'), true));
-        $messageType = self::text($message['notificationType'] ?? '');
-        $messageId = self::text(self::list($message['mail'] ?? [])['messageId'] ?? '');
+        $message = json_decode(self::text($this->data, 'Message') ?? '{}', true);
+        $message = is_array($message) ? $message : [];
+        $messageType = self::text($message, 'notificationType') ?? '';
+        $messageId = self::text($message, 'mail', 'messageId') ?? '';
 
         $this->log("  📨 Event: {$messageType}");
 
@@ -360,7 +361,7 @@ class EmailWebhookHandler
 
         // Process event based on type
         if ($messageType === 'Bounce') {
-            $bounceType = $message['bounce']['bounceType'] ?? 'Hard';
+            $bounceType = self::text($message, 'bounce', 'bounceType') ?? 'Hard';
             $this->processEvent($emailRecord['emailID'], 'bounce', ['bounce_type' => $bounceType]);
         } elseif ($messageType === 'Complaint') {
             $this->processEvent($emailRecord['emailID'], 'complaint', $message);
@@ -373,16 +374,20 @@ class EmailWebhookHandler
         return $processedEvents;
     }
 
-    /** A value from the sender that should be text; anything else counts as none */
-    private static function text(mixed $value): string
+    /**
+     * The only way a value is read out of an event: text, or null when it is
+     * missing or of any other shape. Every part of an event is the sender's.
+     */
+    private static function text(mixed $data, string|int ...$path): ?string
     {
-        return is_string($value) ? $value : '';
-    }
+        foreach ($path as $key) {
+            if (!is_array($data)) {
+                return null;
+            }
+            $data = $data[$key] ?? null;
+        }
 
-    /** A value from the sender that should be an object or list */
-    private static function list(mixed $value): array
-    {
-        return is_array($value) ? $value : [];
+        return is_string($data) || is_int($data) || is_float($data) ? (string) $data : null;
     }
 
     /**
@@ -527,8 +532,8 @@ class EmailWebhookHandler
         );
 
         if ($email && $email['trackingToken']) {
-            $ipAddress = $eventData['ip'] ?? $eventData['user-variables']['ip'] ?? null;
-            $userAgent = $eventData['useragent'] ?? $eventData['user-agent'] ?? null;
+            $ipAddress = self::text($eventData, 'ip') ?? self::text($eventData, 'user-variables', 'ip');
+            $userAgent = self::text($eventData, 'useragent') ?? self::text($eventData, 'user-agent');
 
             EmailTracker::recordOpen($email['trackingToken'], $ipAddress, $userAgent);
             $this->log("    👁️  Recorded open");
@@ -550,9 +555,9 @@ class EmailWebhookHandler
         );
 
         if ($email && $email['trackingToken']) {
-            $clickedUrl = $eventData['url'] ?? '';
-            $ipAddress = $eventData['ip'] ?? null;
-            $userAgent = $eventData['useragent'] ?? null;
+            $clickedUrl = self::text($eventData, 'url') ?? '';
+            $ipAddress = self::text($eventData, 'ip');
+            $userAgent = self::text($eventData, 'useragent');
 
             EmailTracker::recordClick($email['trackingToken'], $clickedUrl, $ipAddress, $userAgent, null);
             $this->log("    🔗 Recorded click on: {$clickedUrl}");
@@ -634,7 +639,7 @@ class EmailWebhookHandler
     private function determineBounceType(array $eventData): string
     {
         // Check various provider-specific indicators
-        $type = $eventData['type'] ?? $eventData['bounce']['bounceType'] ?? '';
+        $type = self::text($eventData, 'type') ?? self::text($eventData, 'bounce', 'bounceType') ?? '';
 
         if (str_contains(strtolower($type), 'permanent') || str_contains(strtolower($type), 'hard')) {
             return 'hard';
@@ -653,9 +658,9 @@ class EmailWebhookHandler
      */
     private function extractBounceReason(array $eventData): string
     {
-        return $eventData['reason'] ??
-               $eventData['bounce']['bouncedRecipients'][0]['diagnosticCode'] ??
-               $eventData['delivery-status']['description'] ??
+        return self::text($eventData, 'reason') ??
+               self::text($eventData, 'bounce', 'bouncedRecipients', 0, 'diagnosticCode') ??
+               self::text($eventData, 'delivery-status', 'description') ??
                'Unknown reason';
     }
 
@@ -667,8 +672,8 @@ class EmailWebhookHandler
      */
     private function extractComplaintReason(array $eventData): string
     {
-        return $eventData['feedback-type'] ??
-               $eventData['complaint']['complaintFeedbackType'] ??
+        return self::text($eventData, 'feedback-type') ??
+               self::text($eventData, 'complaint', 'complaintFeedbackType') ??
                'Spam complaint';
     }
 
