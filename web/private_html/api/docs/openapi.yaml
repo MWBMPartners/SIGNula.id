@@ -1,0 +1,626 @@
+# =============================================================================
+# SIGNula.id: "Sign in with SIGNula.id" (public API description, OpenAPI 3.1)
+# =============================================================================
+# This is the ONLY API offered to apps: OpenID Connect sign-in. The older
+# /api/v1 account API is not offered to outside developers; it is described for
+# our administrators in openapi-internal.yaml beside this file.
+#
+# This file lives OUTSIDE the web root on purpose. The owner decided that the
+# API documentation is read by signed-in people only, so it is handed out by
+# web/public_html/api/docs/openapi.php after a sign-in check. Do not copy it
+# back into the web root.
+#
+# Every statement here is about what the code does today, and
+# _tests/e2e/spec_vs_http.py calls each address and compares the answer with
+# this file. If you change an endpoint, change this file in the same commit.
+# Account-deleted notices are not built, so they are not described.
+# =============================================================================
+openapi: 3.1.0
+
+info:
+  title: Sign in with SIGNula.id
+  summary: OpenID Connect sign-in for websites, phone apps and desktop apps.
+  version: "1.0.0"
+  description: |
+    SIGNula.id is an OpenID Connect provider. An app sends a person to
+    SIGNula.id to sign in and gets back a short-lived code, which it swaps for
+    tokens. The app never sees the person's SIGNula password.
+
+    **Rules**
+
+    - Use the authorization code flow with PKCE (`S256`). Every app must.
+    - Know a person by the pair *(issuer, `sub`)*. Never connect accounts by
+      e-mail address.
+    - Sign-in is an extra way in. Your app keeps its own accounts.
+    - The `client_id` and, for a server app, the secret come from a SIGNula
+      administrator or your partner account. There is no self-service sign-up
+      for them.
+
+    The whole sign-in service is off until the operator turns on `oidc.enabled`.
+    While it is off every address below answers `404`.
+  contact:
+    name: SIGNula.id support
+    url: https://signula.id/support
+  license:
+    name: Proprietary
+    url: https://signula.id/terms
+
+servers:
+  - url: https://signula.id
+    description: Live
+  - url: https://beta.signula.id
+    description: Beta
+  - url: https://alpha.signula.id
+    description: Alpha
+
+tags:
+  - name: Discovery
+    description: Read these first; a standard OpenID Connect library does.
+  - name: Sign in
+    description: The browser part of signing in.
+  - name: Tokens
+    description: Swap codes, refresh and revoke tokens, read the profile.
+  - name: Sign out
+    description: Signing out from your app, and SIGNula telling your app.
+
+paths:
+  /.well-known/openid-configuration:
+    get:
+      tags: [Discovery]
+      operationId: getDiscovery
+      summary: Where everything is (OpenID Connect discovery)
+      security: []
+      responses:
+        "200":
+          description: The provider's description of itself. Cached for an hour.
+          headers:
+            Cache-Control: { schema: { type: string }, description: "public, max-age=3600" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Discovery" }
+        "404": { $ref: "#/components/responses/ProviderOff" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        "500":
+          description: The description could not be built.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ShortError" }
+              example: { error: service_unavailable }
+
+  /.well-known/jwks.json:
+    get:
+      tags: [Discovery]
+      operationId: getKeys
+      summary: Public keys that check token signatures
+      description: |
+        RSA public keys (JSON Web Key Set). Pick the key whose `kid` matches the
+        token header. Cached for an hour; fetch again when you meet an unknown
+        `kid`.
+      security: []
+      responses:
+        "200":
+          description: The keys. Only public parts are ever sent.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KeySet" }
+              example:
+                keys:
+                  - { kty: RSA, use: sig, alg: RS256, kid: "2026-12-abc", n: "0vx7agoebGcQ...", e: AQAB }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        "503":
+          description: Try again later.
+          headers:
+            Retry-After: { schema: { type: integer }, description: Seconds to wait (60). }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ShortError" }
+              example: { error: temporarily_unavailable }
+
+  /oauth/authorize-idp:
+    get:
+      tags: [Sign in]
+      operationId: authorize
+      summary: Send the person here to sign in
+      description: |
+        Open this address as an ordinary page visit in the person's browser
+        (never in a hidden frame or an app's own web view). The person signs in
+        if needed, may be asked to agree, and is sent back to your
+        `redirect_uri` with `code` and `state`, or with `error` and `state`.
+
+        Our own websites are not asked to agree. Our own phone and desktop apps
+        show one "Continue" button. Everybody else's apps show what will be
+        shared and two buttons.
+
+        Problems with `client_id` or `redirect_uri` are shown to the person as a
+        page on SIGNula.id and are never sent to the address given.
+
+        `prompt=none` never shows a page. `prompt=login` or `max_age` make the
+        person sign in again; check `auth_time` in the ID token. A passkey or
+        e-mailed link cannot yet be used for that second sign-in.
+      security: []
+      parameters:
+        - { name: response_type, in: query, required: true, schema: { type: string, const: code } }
+        - { name: client_id, in: query, required: true, schema: { type: string }, description: Your app's ID. }
+        - name: redirect_uri
+          in: query
+          required: true
+          schema: { type: string, format: uri }
+          description: Must match a registered return address exactly.
+        - name: scope
+          in: query
+          required: true
+          schema: { type: string }
+          example: openid profile email offline_access
+          description: Space-separated. Must include `openid` and only scopes your app is allowed.
+        - { name: state, in: query, required: false, schema: { type: string }, description: "Random value you check on the way back. Send one." }
+        - { name: nonce, in: query, required: false, schema: { type: string, maxLength: 255 }, description: "Random value copied into the ID token. Send one." }
+        - name: code_challenge
+          in: query
+          required: true
+          schema: { type: string, minLength: 43, maxLength: 128, pattern: "^[A-Za-z0-9_-]+$" }
+          description: base64url(SHA-256(code_verifier)).
+        - { name: code_challenge_method, in: query, required: true, schema: { type: string, const: S256 } }
+        - name: prompt
+          in: query
+          required: false
+          schema: { type: string }
+          description: "`none`, `login` or `consent`. `none` cannot be combined with another value."
+        - name: max_age
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, maximum: 999999999 }
+          description: Seconds. Sign in again if the last sign-in is older.
+      responses:
+        "200":
+          description: A page asking the person to agree or continue.
+          content:
+            text/html: { schema: { type: string } }
+        "302":
+          description: |
+            Either to the sign-in (or age check, or e-mail confirmation) page,
+            or back to `redirect_uri`:
+
+            - success: `?code=...&state=...`
+            - `?error=invalid_request` (bad PKCE, `prompt` or `max_age`)
+            - `?error=unsupported_response_type`
+            - `?error=invalid_scope`
+            - `?error=access_denied` (the person said no, or a child's app is not allowed)
+            - `?error=login_required` (with `prompt=none`: nobody is signed in, or a new sign-in is needed)
+            - `?error=consent_required` (with `prompt=none`: the person has not agreed yet)
+            - `?error=interaction_required` (with `prompt=none`: an age check, e-mail confirmation or a "Continue" button is needed)
+          headers:
+            Location: { schema: { type: string }, example: "https://app.example/cb?code=SplxlOBeZQQYbYS6WxSbIA&state=af0ifjsldkj" }
+        "400":
+          description: A page saying the `client_id` or `redirect_uri` is wrong (`invalid_client`, `invalid_request`). Nothing is sent to your app.
+          content:
+            text/html: { schema: { type: string } }
+        "403":
+          description: A page saying a child's parent has not allowed the app, with a link back.
+          content:
+            text/html: { schema: { type: string } }
+        "404":
+          description: A page saying the sign-in service is off.
+          content:
+            text/html: { schema: { type: string } }
+    post:
+      tags: [Sign in]
+      operationId: authorizeDecision
+      summary: The person's answer to the agree page (used by SIGNula's own form)
+      description: Apps do not call this. The agree page posts the same fields back with `decision` and a form token.
+      security: []
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                decision: { type: string, enum: [approve, deny] }
+                csrf_token: { type: string }
+      responses:
+        "302": { description: Back to `redirect_uri` with `code` or `error=access_denied`. }
+
+  /oauth/token:
+    post:
+      tags: [Tokens]
+      operationId: token
+      summary: Swap a code or a refresh token for new tokens
+      description: |
+        Send a form body. A server app authenticates with HTTP Basic
+        (`client_id:secret`) or with `client_id` and `client_secret` in the body.
+        A phone or desktop app has no secret: send `client_id` and the PKCE
+        `code_verifier`.
+
+        A code works once, for about 60 seconds. Using it twice ends the tokens
+        it produced.
+
+        Every refresh gives a **new** refresh token: keep the newest and refresh
+        from one place at a time. If an answer never arrives, send the same
+        request again within 30 seconds. Later, or after the newer token was
+        used, an old refresh token ends that sign-in.
+      security:
+        - clientBasic: []
+        - {}
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: { $ref: "#/components/schemas/TokenRequest" }
+            examples:
+              code:
+                summary: Exchange a code
+                value:
+                  grant_type: authorization_code
+                  code: SplxlOBeZQQYbYS6WxSbIA
+                  redirect_uri: https://app.example/cb
+                  code_verifier: dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk
+                  client_id: your-client-id
+              refresh:
+                summary: Refresh
+                value: { grant_type: refresh_token, refresh_token: "0123abcd...", client_id: your-client-id }
+      responses:
+        "200":
+          description: Tokens. A refresh answers without an `id_token`.
+          headers:
+            Cache-Control: { schema: { type: string }, description: no-store }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TokenResponse" }
+              example:
+                access_token: eyJ0eXAiOiJhdCtqd3QiLCJhbGciOiJSUzI1NiJ9...
+                token_type: Bearer
+                expires_in: 900
+                scope: openid profile email offline_access
+                id_token: eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiJ9...
+                refresh_token: 3f9c2a...
+        "400":
+          description: |
+            - `invalid_request`: something is missing.
+            - `unsupported_grant_type`
+            - `invalid_grant`: the code or refresh token is unknown, used, expired,
+              issued to another app, the PKCE or `redirect_uri` does not match, or
+              the account may no longer use the app. Treat it as signed out.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OAuthError" }
+              example: { error: invalid_grant, error_description: The authorization code has expired. }
+        "401": { $ref: "#/components/responses/InvalidClient" }
+        "404": { $ref: "#/components/responses/ProviderOff" }
+        "405": { $ref: "#/components/responses/PostOnly" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /oauth/userinfo:
+    get:
+      tags: [Tokens]
+      operationId: userinfo
+      summary: Details of the signed-in person
+      description: |
+        Send the access token as `Authorization: Bearer <token>`. Which fields
+        come back depends on the scopes. An under-18 account has no
+        `family_name` and no `picture`; do not require them.
+      security:
+        - accessToken: []
+      responses:
+        "200": { $ref: "#/components/responses/UserInfo" }
+        "401": { $ref: "#/components/responses/InvalidToken" }
+        "404": { $ref: "#/components/responses/ProviderOff" }
+        "405": { $ref: "#/components/responses/GetOrPost" }
+    post:
+      tags: [Tokens]
+      operationId: userinfoPost
+      summary: The same as GET
+      security:
+        - accessToken: []
+      responses:
+        "200": { $ref: "#/components/responses/UserInfo" }
+        "401": { $ref: "#/components/responses/InvalidToken" }
+        "404": { $ref: "#/components/responses/ProviderOff" }
+        "405": { $ref: "#/components/responses/GetOrPost" }
+
+  /oauth/revoke:
+    post:
+      tags: [Tokens]
+      operationId: revoke
+      summary: Cancel a token (RFC 7009)
+      description: |
+        Revoking a refresh token ends the whole sign-in family. Only tokens your
+        app was issued are touched. The answer is `200` with no body even when
+        the token was unknown.
+      security:
+        - clientBasic: []
+        - {}
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string }
+                token_type_hint: { type: string, enum: [refresh_token, access_token] }
+                client_id: { type: string }
+                client_secret: { type: string }
+            example: { token: "3f9c2a...", token_type_hint: refresh_token, client_id: your-client-id }
+      responses:
+        "200": { description: Done (or there was nothing to do). No body. }
+        "401": { $ref: "#/components/responses/InvalidClient" }
+        "404": { $ref: "#/components/responses/ProviderOff" }
+        "405": { $ref: "#/components/responses/PostOnly" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500":
+          description: The app registry could not be read.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OAuthError" }
+              example: { error: server_error, error_description: Client registry unavailable. }
+
+  /oauth/logout:
+    get:
+      tags: [Sign out]
+      operationId: logout
+      summary: Sign the person out of SIGNula.id (RP-initiated logout)
+      description: |
+        Send the person here. SIGNula signs them out without asking only when
+        `id_token_hint` is a recent ID token (not more than 30 days past expiry
+        by default) for this person's current sign-in; otherwise it asks "Sign
+        out of SIGNula?". This signs the person out of every connected app. To
+        sign out of only your app, delete your own session and do not call this.
+      security: []
+      parameters:
+        - { name: id_token_hint, in: query, schema: { type: string } }
+        - { name: client_id, in: query, schema: { type: string } }
+        - name: post_logout_redirect_uri
+          in: query
+          schema: { type: string, format: uri }
+          description: Must be a registered after-sign-out address, or it is ignored.
+        - { name: state, in: query, schema: { type: string }, description: Returned on the redirect. }
+      responses:
+        "200":
+          description: A page (signed out, or "Sign out of SIGNula?").
+          content:
+            text/html: { schema: { type: string } }
+        "303":
+          description: Back to `post_logout_redirect_uri` with `state`.
+          headers:
+            Location: { schema: { type: string } }
+        "404":
+          description: The sign-in service is off.
+          content:
+            text/plain: { schema: { type: string, const: Not found } }
+        "405":
+          description: Only GET and POST.
+          content:
+            text/plain: { schema: { type: string } }
+    post:
+      tags: [Sign out]
+      operationId: logoutPost
+      summary: The same as GET, with the fields in a form body
+      security: []
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                id_token_hint: { type: string }
+                client_id: { type: string }
+                post_logout_redirect_uri: { type: string }
+                state: { type: string }
+      responses:
+        "200":
+          description: A page.
+          content:
+            text/html: { schema: { type: string } }
+        "303":
+          description: To the after-sign-out address, or to the GET form of this address.
+        "404":
+          description: The sign-in service is off.
+          content:
+            text/plain: { schema: { type: string } }
+
+webhooks:
+  backchannelLogout:
+    post:
+      tags: [Sign out]
+      operationId: backchannelLogout
+      summary: SIGNula tells your server that a sign-in has ended
+      description: |
+        If your app registered a back-channel logout address (https, on the
+        public internet), SIGNula posts to it. There is no cookie and no
+        `X-Requested-With` header, so do not put this address behind checks that
+        need them.
+
+        Verify the token's signature with the public keys, and `iss`, `aud`,
+        `exp`, `iat`. With a `sid`, end that sign-in; without, end every sign-in
+        this app started for that `sub`. Ignore a `jti` you have seen.
+        Answer `200` or `204` within 5 seconds.
+
+        If delivery fails it is tried again after about 1 minute, 5 minutes,
+        30 minutes, 2 hours and 12 hours, and given up after 30 days. It needs
+        the operator's five-minute scheduled job.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [logout_token]
+              properties:
+                logout_token:
+                  type: string
+                  description: Signed JWT, header `typ` `logout+jwt`, valid for two minutes.
+      responses:
+        "200": { description: Accepted. }
+        "204": { description: Accepted. }
+        "400": { description: Your app could not use the token; SIGNula tries again. }
+
+components:
+  securitySchemes:
+    clientBasic:
+      type: http
+      scheme: basic
+      description: client_id as the user name, client secret as the password (server apps).
+    accessToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: An access token from /oauth/token. It lasts 15 minutes by default.
+
+  responses:
+    ProviderOff:
+      description: The sign-in service is off.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ShortError" }
+          example: { error: not_found }
+    MethodNotAllowed:
+      description: Wrong method.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ShortError" }
+          example: { error: method_not_allowed }
+    PostOnly:
+      description: Only POST is supported.
+      headers:
+        Allow: { schema: { type: string, const: POST } }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/OAuthError" }
+          example: { error: invalid_request, error_description: Only POST is supported. }
+    GetOrPost:
+      description: Only GET and POST are supported.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/OAuthError" }
+          example: { error: invalid_request, error_description: Only GET and POST are supported. }
+    InvalidClient:
+      description: The app could not be authenticated.
+      headers:
+        WWW-Authenticate: { schema: { type: string }, description: 'Sent when HTTP Basic was used: Basic realm="SIGNula"' }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/OAuthError" }
+          example: { error: invalid_client, error_description: Client authentication failed. }
+    InvalidToken:
+      description: The access token is missing, expired, revoked, or the account may no longer use the app.
+      headers:
+        WWW-Authenticate: { schema: { type: string }, description: 'Bearer error="invalid_token"' }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ShortError" }
+          example: { error: invalid_token }
+    RateLimited:
+      description: |
+        Too many requests (by default 600 per address and per app in 15
+        minutes). Wait for the number of seconds in `Retry-After`. The code
+        `rate_limited` is SIGNula's own; the standards do not define it.
+      headers:
+        Retry-After: { schema: { type: integer }, description: Seconds to wait. }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/OAuthError" }
+          example: { error: rate_limited, error_description: Too many requests. Please try again later. }
+    UserInfo:
+      description: The claims the token's scopes allow.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/UserInfo" }
+          example:
+            sub: 1f3a9c0b5d7e
+            email: alice@example.com
+            email_verified: true
+            name: Alice Tester
+            given_name: Alice
+            family_name: Tester
+            preferred_username: alice
+
+  schemas:
+    ShortError:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+    OAuthError:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+        error_description: { type: string }
+    Discovery:
+      type: object
+      required:
+        - issuer
+        - authorization_endpoint
+        - token_endpoint
+        - userinfo_endpoint
+        - jwks_uri
+        - revocation_endpoint
+        - end_session_endpoint
+      properties:
+        issuer: { type: string, format: uri }
+        authorization_endpoint: { type: string, format: uri }
+        token_endpoint: { type: string, format: uri }
+        userinfo_endpoint: { type: string, format: uri }
+        jwks_uri: { type: string, format: uri }
+        revocation_endpoint: { type: string, format: uri }
+        end_session_endpoint: { type: string, format: uri }
+        backchannel_logout_supported: { type: boolean }
+        backchannel_logout_session_supported: { type: boolean }
+        response_types_supported: { type: array, items: { type: string } }
+        prompt_values_supported: { type: array, items: { type: string } }
+        grant_types_supported: { type: array, items: { type: string } }
+        subject_types_supported: { type: array, items: { type: string } }
+        id_token_signing_alg_values_supported: { type: array, items: { type: string } }
+        scopes_supported: { type: array, items: { type: string } }
+        token_endpoint_auth_methods_supported: { type: array, items: { type: string } }
+        code_challenge_methods_supported: { type: array, items: { type: string } }
+        claims_supported: { type: array, items: { type: string } }
+    KeySet:
+      type: object
+      required: [keys]
+      properties:
+        keys:
+          type: array
+          items:
+            type: object
+            required: [kty, use, alg, kid, n, e]
+            properties:
+              kty: { type: string, const: RSA }
+              use: { type: string }
+              alg: { type: string, const: RS256 }
+              kid: { type: string }
+              n: { type: string }
+              e: { type: string }
+    TokenRequest:
+      type: object
+      required: [grant_type]
+      properties:
+        grant_type: { type: string, enum: [authorization_code, refresh_token] }
+        code: { type: string, description: authorization_code only. }
+        redirect_uri: { type: string, description: authorization_code only. The same one used at authorize. }
+        code_verifier: { type: string, description: authorization_code only. The PKCE verifier. }
+        refresh_token: { type: string, description: refresh_token only. }
+        client_id: { type: string }
+        client_secret: { type: string }
+    TokenResponse:
+      type: object
+      required: [access_token, token_type, expires_in, scope]
+      properties:
+        access_token: { type: string }
+        token_type: { type: string, const: Bearer }
+        expires_in: { type: integer, description: Seconds. }
+        scope: { type: string }
+        id_token: { type: string, description: "Code exchange only. RS256. Claims: sub, auth_time, nonce, sid, email, email_verified, name, given_name, family_name, iss, aud, iat, exp." }
+        refresh_token: { type: string, description: Only when `offline_access` was granted. }
+    UserInfo:
+      type: object
+      required: [sub]
+      properties:
+        sub: { type: string, description: The person's ID for your app. }
+        email: { type: string }
+        email_verified: { type: boolean }
+        name: { type: string }
+        given_name: { type: string }
+        family_name: { type: string }
+        preferred_username: { type: string }
+        picture: { type: string, description: May be a path on the SIGNula site rather than a full address. }

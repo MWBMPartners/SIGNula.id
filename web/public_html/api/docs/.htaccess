@@ -1,0 +1,25 @@
+# ============================================================================
+# 🔒 API documentation: signed-in people only
+# ============================================================================
+# The pages here are PHP and check the sign-in themselves. This file makes sure
+# no STATIC copy of the documentation is ever sent: earlier versions of the site
+# kept openapi.yaml, API_DOCUMENTATION.md and .html pages in this folder, and a
+# server updated by copying files over keeps the old ones.
+#
+# Do not add RewriteRule lines here: they would switch off the parent folders'
+# clean-address rules for this folder.
+# ============================================================================
+
+<IfModule mod_dir.c>
+    DirectoryIndex index.php
+</IfModule>
+
+<FilesMatch "\.(ya?ml|json|md|html?|txt|bak|orig)$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
