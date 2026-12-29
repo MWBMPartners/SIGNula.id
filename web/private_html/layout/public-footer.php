@@ -29,15 +29,17 @@ if (!class_exists('ConsentManager')) {
         . DIRECTORY_SEPARATOR . 'ConsentManager.php';
 }
 
-// 👤 Resolve identity — an authenticated userID if there is one, otherwise
-// the anonymous visitorID cookie (issued/refreshed here so it exists before
-// the banner's own POST needs it).
+// 👤 Resolve identity — an authenticated userID if there is one, otherwise the
+// anonymous visitorID cookie IF this browser already has one. Showing a page
+// never sets it: the consent endpoint does that when a choice is saved. (It
+// used to be issued here, which reached the browser before any choice whenever
+// PHP's output_buffering was large.)
 $footerUserID = null;
 if (class_exists('Auth') && Auth::isAuthenticated()) {
     $footerCurrentUser = Auth::getCurrentUser();
     $footerUserID = isset($footerCurrentUser['userID']) ? (int) $footerCurrentUser['userID'] : null;
 }
-$footerVisitorID = ConsentCategoryService::issueOrGetVisitorID();
+$footerVisitorID = ConsentCategoryService::getVisitorID();
 
 // 🔍 Only show the banner if this subject has NO effective consent decision
 // yet. 'cookies.necessary' is ALWAYS the first category recorded on any
@@ -130,6 +132,7 @@ $footerConsentCsrfToken = $footerShowConsentBanner ? SecurityUtils::generateCSRF
                         <li><a href="<?php echo $siteBase; ?>/legal/privacy">Privacy Policy</a></li>
                         <li><a href="<?php echo $siteBase; ?>/legal/terms">Terms of Service</a></li>
                         <li><a href="<?php echo $siteBase; ?>/legal/cookies">Cookie Policy</a></li>
+                        <li><a href="<?php echo $siteBase; ?>/legal/consent">Cookie settings</a></li>
                         <li><a href="<?php echo $siteBase; ?>/legal/copyright">Copyright</a></li>
                     </ul>
                 </div>

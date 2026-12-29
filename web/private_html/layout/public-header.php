@@ -8,6 +8,7 @@
  * Expected Variables:
  * - $pageTitle (string): Page title for SEO
  * - $metaDescription (string): Meta description
+ * - $needsCaptcha (bool): true on a page with a CAPTCHA-protected form
  * - $currentPage (string): Current page identifier for active state highlighting
  * - $ogImage (string, optional): Open Graph image URL
  *
@@ -110,8 +111,9 @@ if (class_exists('Auth')) {
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://cdn.jsdelivr.net">
 
-    <!-- 🛡️ CAPTCHA Scripts (if enabled and class available) -->
-    <?php if (class_exists('CaptchaVerifier')) { echo CaptchaVerifier::getRequiredScripts(); } ?>
+    <!-- 🛡️ CAPTCHA script: ONLY for a page that sets $needsCaptcha because it has a
+         protected form. It is another company's code, so it loads nowhere else. -->
+    <?php if (!empty($needsCaptcha) && class_exists('CaptchaVerifier')) { echo CaptchaVerifier::getRequiredScripts(); } ?>
 </head>
 <body class="public-layout">
 

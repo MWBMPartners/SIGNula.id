@@ -24,6 +24,7 @@ $guides = [
     'oidc-native'         => 'Native and mobile',
     'oidc-server'         => 'Server-side',
     'oidc-security'       => 'Security checklist',
+    'signin-button'       => 'Sign-in button',
 ];
 $page = $_GET['page'] ?? '';
 $known = is_string($page) && isset($guides[$page]);

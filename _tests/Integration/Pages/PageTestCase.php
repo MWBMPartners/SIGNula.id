@@ -37,6 +37,8 @@ abstract class PageTestCase extends DatabaseTestCase
     protected const PASSWORD = 'Right-Passphrase-41!';
 
     protected static string $web = '';
+    /** Extra `php -d` options for the test web server */
+    protected const PHP_OPTIONS = [];
     protected static string $base = '';
     private static $server = null;
 
@@ -63,8 +65,11 @@ abstract class PageTestCase extends DatabaseTestCase
         $env['ENCRYPTION_KEY'] = ENCRYPTION_KEY;
 
         self::$server = proc_open(
-            [PHP_BINARY, '-d', 'sendmail_path=/bin/true', '-S', "127.0.0.1:{$port}",
-             PROJECT_ROOT . '/_tests/Fixtures/page_router.php'],
+            array_merge(
+                [PHP_BINARY, '-d', 'sendmail_path=/bin/true'],
+                array_merge([], ...array_map(static fn (string $o): array => ['-d', $o], static::PHP_OPTIONS)),
+                ['-S', "127.0.0.1:{$port}", PROJECT_ROOT . '/_tests/Fixtures/page_router.php']
+            ),
             [1 => ['file', self::$web . '/server.log', 'a'], 2 => ['file', self::$web . '/server.log', 'a']],
             $pipes,
             self::$web . '/public_html',

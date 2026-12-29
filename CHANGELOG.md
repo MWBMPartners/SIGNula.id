@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Cookies, consent and public-page fixes
+
+- The visitor cookie (`SIGNULA_VID`) is set only when a choice or opt-out is saved, never by opening a page,
+  whatever PHP's `output_buffering` is. This includes the cookie preferences and "do not sell" pages.
+- The cookie policy lists the cookies the code really sets (name, purpose, lifetime) and drops the ones it
+  does not. Footers link to "Cookie settings". The installer no longer sets a session cookie once installed.
+- The CAPTCHA provider's script loads only on pages with a protected form.
+- Blog posts dated in the future no longer show under related posts or in the category list.
+- The sign-in button's technical reference moved out of the web root to the signed-in guides
+  (`/api/docs/guides/?page=signin-button`); `.md` files are refused by the web server.
+- Odd values (`?page=0`, `?category[]=x`, `csrf_token[]`, form fields sent as lists) no longer give a 500.
+
 ### Fixes to the sign-in guides, and HTTP libraries let in
 
 - The guides now say to revoke the refresh token on sign-out: signing out of SIGNula.id does not cancel

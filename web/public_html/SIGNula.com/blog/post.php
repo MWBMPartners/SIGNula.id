@@ -13,7 +13,7 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_S
 $mysqli = Database::getConnection();
 
 // Get post slug from URL
-$slug = $_GET['slug'] ?? '';
+$slug = is_string($_GET['slug'] ?? null) ? $_GET['slug'] : '';
 
 if (empty($slug)) {
     header('Location: /blog');
@@ -74,6 +74,7 @@ $relatedQuery = "
     WHERE category = ? 
     AND postID != ? 
     AND status = 'published' 
+    AND publishedAt <= NOW()
     AND isDeleted = FALSE
     ORDER BY publishedAt DESC
     LIMIT 3

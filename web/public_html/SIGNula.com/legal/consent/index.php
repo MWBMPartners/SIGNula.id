@@ -57,7 +57,8 @@ if (class_exists('Auth') && Auth::isAuthenticated()) {
     $currentUser = Auth::getCurrentUser();
     $userID = isset($currentUser['userID']) ? (int) $currentUser['userID'] : null;
 }
-$visitorID = ConsentCategoryService::issueOrGetVisitorID();
+// Opening the page sets no cookie; saving a choice below does
+$visitorID = ConsentCategoryService::getVisitorID();
 
 $success = false;
 $error = null;
@@ -66,7 +67,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!SecurityUtils::verifyCSRFToken($_POST['csrf_token'] ?? '')) {
         $error = 'Invalid security token. Please try again.';
     } else {
-        $acceptMode = SecurityUtils::sanitizeString($_POST['accept_mode'] ?? 'custom');
+        $acceptMode = is_string($_POST['accept_mode'] ?? null) ? $_POST['accept_mode'] : 'custom';
         $categories = ConsentCategoryService::getActiveCategories();
 
         $decisions = [];
@@ -80,10 +81,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $rawCategories = $_POST['categories'] ?? [];
             if (is_array($rawCategories)) {
                 foreach ($rawCategories as $key => $value) {
-                    $decisions[(string) $key] = ConsentCategoryService::isTruthyInput($value);
+                    $decisions[(string) $key] = is_scalar($value) && ConsentCategoryService::isTruthyInput($value);
                 }
             }
         }
+
+        // Needed from here on, to remember the choice just made
+        $visitorID = ConsentCategoryService::issueOrGetVisitorID();
 
         ConsentCategoryService::recordBannerChoices($decisions, $userID, $visitorID);
 

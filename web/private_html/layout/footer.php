@@ -37,6 +37,8 @@ $footerYear = date('Y');
             <div>
                 <a href="https://signula.com/legal/privacy" class="text-muted me-3">Privacy</a>
                 <a href="https://signula.com/legal/terms" class="text-muted me-3">Terms</a>
+                <a href="https://signula.com/legal/cookies" class="text-muted me-3">Cookie Policy</a>
+                <a href="https://signula.com/legal/consent" class="text-muted me-3">Cookie settings</a>
                 <a href="https://signula.com/support" class="text-muted">Support</a>
             </div>
         </div>

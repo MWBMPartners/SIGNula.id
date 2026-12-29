@@ -55,7 +55,8 @@ if (class_exists('Auth') && Auth::isAuthenticated()) {
     $currentUser = Auth::getCurrentUser();
     $userID = isset($currentUser['userID']) ? (int) $currentUser['userID'] : null;
 }
-$visitorID = ConsentCategoryService::issueOrGetVisitorID();
+// Opening the page sets no cookie; saving a choice below does
+$visitorID = ConsentCategoryService::getVisitorID();
 
 $success = false;
 $error = null;
@@ -66,6 +67,8 @@ if ($doNotSellEnabled && $_SERVER['REQUEST_METHOD'] === 'POST') {
     } else {
         // 🚫 granted=false means "opted OUT of sale/sharing" — see
         // ConsentManager::record()'s consentType docblock + spec §3.3.
+        // Needed from here on, to remember the opt-out
+        $visitorID = ConsentCategoryService::issueOrGetVisitorID();
         ConsentManager::record($userID, $visitorID, 'do_not_sell', false, ['mechanism' => 'preference_center']);
         $success = true;
         SecurityUtils::generateCSRFToken();

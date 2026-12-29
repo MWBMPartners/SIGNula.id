@@ -55,7 +55,7 @@ if (!defined('SIGNULA_INIT')) {
         data-redirect-uri="https://app.example.com/auth/callback"&gt;
   &lt;span class="signula-btn__icon" aria-hidden="true"&gt;
     &lt;svg class="signula-btn__icon-svg" viewBox="0 0 100 100" width="20" height="20" aria-hidden="true" focusable="false"&gt;
-      &lt;!-- icon markup from /assets/signin-button/README.md --&gt;
+      &lt;!-- icon markup: see the sign-in button guide --&gt;
     &lt;/svg&gt;
   &lt;/span&gt;
   &lt;span class="signula-btn__label"&gt;Sign in with SIGNula.id&lt;/span&gt;
@@ -67,7 +67,7 @@ if (!defined('SIGNULA_INIT')) {
                     <strong>Zero dependencies:</strong> No Bootstrap, jQuery, or build
                     step required. Two CSS/JS files, native Web Crypto API, ES2017+.
                     Full technical reference at
-                    <a href="/assets/signin-button/README.md">/assets/signin-button/README.md</a>.
+                    <a href="/api/docs/guides/?page=signin-button">the button reference</a>.
                 </p>
 
                 <h3 class="h5 mt-4">Button variants</h3>
@@ -186,7 +186,7 @@ if (!is_string($code) || !is_string($codeVerifier) || !is_string($nonce) || $non
     exit;
 }
 
-// Exchange code for tokens (see /docs/signin-with-signula section 3).
+// Exchange code for tokens (see /api/docs/guides/?page=signin-with-signula section 3).
 // The client ID and redirect_uri come from YOUR settings, not the request.
 $tokens = exchangeCode($code, $codeVerifier);
 

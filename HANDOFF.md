@@ -21,6 +21,12 @@ passwords · minimum age 13 · different user ID per app.
 ## ⏱️ Jobs in flight
 None.
 
+## Just landed on `claude/alpha-wip`: cookies, consent and public pages
+- See CHANGELOG. Test: `_tests/Integration/Pages/CookiesAndScriptsTest.php`; it fails if a new `setcookie()`
+  is not added to the list in `SIGNula.com/legal/cookies.php`.
+- A page with a CAPTCHA-protected form on the website layout must set `$needsCaptcha = true`.
+- Checked on PHP 8.3, MariaDB and Apache 2.4 on a test machine; not on DreamHost. No second review yet.
+
 ## Just landed on `claude/alpha-wip`: fixes from the check of the API documentation
 - Sign-out and retry wording corrected; bot filter lets HTTP libraries reach the sign-in endpoints
   (`SecurityMiddleware::isMachineEndpoint()`, test `MachineClientsTest.php`). Not tried on DreamHost.

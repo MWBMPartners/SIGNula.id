@@ -8,8 +8,8 @@ This is the browser-side entry point into SIGNula's OAuth 2.0 / OpenID
 Connect **provider** (G-001). The full server-side flow this button starts —
 registering a client, exchanging the code, verifying the `id_token`,
 refresh/revoke — is documented in detail at
-**[`/docs/signin-with-signula`](../../SIGNula.com/docs/signin-with-signula.php)**.
-This README covers only the button/browser half; read the docs guide before
+**[the full sign-in reference](https://signula.id/api/docs/guides/?page=signin-with-signula)**.
+This page covers only the button/browser half; read the docs guide before
 building your `redirect_uri` handler.
 
 No dependencies: no Bootstrap, no FontAwesome, no jQuery, no build step. Two
@@ -17,14 +17,13 @@ files, native Web Crypto API, ES2017+.
 
 ---
 
-## Files in this directory
+## Files in `/assets/signin-button/`
 
 | File                   | Purpose                                                             |
 |------------------------|----------------------------------------------------------------------|
 | `signula-signin.css`   | Button styles — variants, sizes, states, accessibility.             |
 | `signula-signin.js`    | PKCE (S256) flow initiator — generates + navigates to the authorize URL. |
 | `demo.html`            | Visual gallery of every variant/size + a non-navigating live preview. |
-| `README.md`            | This file.                                                            |
 
 Self-host both `signula-signin.css` and `signula-signin.js` if you don't
 want to load them from `signula.id` at runtime — they have zero external
@@ -69,7 +68,7 @@ references (no `@import`, no CDN fetches, no fonts).
 That's it — `signula-signin.js` auto-wires any
 `.signula-btn[data-client-id]` element on `DOMContentLoaded`. Replace
 `YOUR_CLIENT_ID` and `data-redirect-uri` with the values from your OAuth
-client registration (`/docs/signin-with-signula#register`).
+client registration (`/api/docs/guides/?page=signin-with-signula#register`).
 
 ### Minimal / no-inline-SVG snippet
 
@@ -103,7 +102,7 @@ with JavaScript disabled, drive the same flow **server-side** instead:
 `code_verifier`/`code_challenge` generation is just `random-bytes` +
 `SHA-256`, both trivial in PHP (or any backend) — build the
 `/oauth/authorize-idp` redirect yourself per
-[`/docs/signin-with-signula`](../../SIGNula.com/docs/signin-with-signula.php)
+[`/api/docs/guides/?page=signin-with-signula`](https://signula.id/api/docs/guides/?page=signin-with-signula)
 step 2, with no client-side script involved at all.
 
 ---
@@ -115,7 +114,7 @@ Set these on the `.signula-btn` element itself:
 | Attribute              | Required | Default                     | Notes |
 |-------------------------|:--------:|------------------------------|-------|
 | `data-client-id`        | **Yes**  | —                             | Your registered OAuth/OIDC `client_id`. |
-| `data-redirect-uri`     | **Yes**  | —                             | Must match a URI registered for this client **byte-for-byte** — no wildcard, no trailing-slash normalisation (see `/docs/signin-with-signula#register`). |
+| `data-redirect-uri`     | **Yes**  | —                             | Must match a URI registered for this client **byte-for-byte** — no wildcard, no trailing-slash normalisation (see `/api/docs/guides/?page=signin-with-signula#register`). |
 | `data-scope`            | No       | `openid email profile`       | Space-delimited. `openid` is always required by the server regardless of what you send. |
 | `data-signula-base`     | No       | `https://signula.id`         | Override for a staging/self-hosted SIGNula instance. |
 | `data-prompt`           | No       | *(unset)*                    | e.g. `consent` to force the consent screen even on a repeat sign-in, or `login` to force re-authentication. |
@@ -218,7 +217,7 @@ step server-side), after SIGNula redirects back with
 
 **Full reference for steps 3–5** (confidential vs public client
 authentication, exact success/error response shapes, refresh/revoke,
-UserInfo): **[`/docs/signin-with-signula`](../../SIGNula.com/docs/signin-with-signula.php)**,
+UserInfo): **[the full sign-in reference](https://signula.id/api/docs/guides/?page=signin-with-signula)**,
 sections 2–5. This button only ever performs step 2 of that guide
 (building and navigating to the authorize URL) — everything from the code
 exchange onward is your `redirect_uri` handler's responsibility, exactly as
@@ -230,7 +229,7 @@ described there.
 
 - **PKCE is mandatory and non-negotiable** — this button only ever
   generates `S256` challenges; the server rejects `plain` by default (see
-  `/docs/signin-with-signula#security`).
+  `/api/docs/guides/?page=signin-with-signula#security`).
 - **`redirect_uri` must match your registration exactly** (byte-for-byte —
   no wildcard, no trailing-slash or scheme normalisation). A mismatch is
   rejected by the authorize endpoint before any redirect happens.

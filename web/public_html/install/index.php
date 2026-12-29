@@ -34,12 +34,6 @@ ini_set('display_startup_errors', '1');
 
 require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'SqlScript.php';
 
-// 🚀 Start session for multi-step wizard state persistence
-// @see https://www.php.net/manual/en/function.session-start.php
-if (session_status() === PHP_SESSION_NONE) {
-    session_start();
-}
-
 // ============================================================================
 // 🔒 SECURITY: Check if already installed
 // ============================================================================
@@ -52,6 +46,13 @@ if (file_exists($lockFile)) {
         . '<h1>SIGNula is already installed</h1>'
         . '<p>If you need to reinstall, please delete the <code>.installed</code> file in the install directory.</p>'
         . '<p><a href="/">Go to SIGNula</a></p></body></html>');
+}
+
+// 🚀 Start session for multi-step wizard state persistence
+// (after the lock check, so an installed site never gives a visitor this cookie)
+// @see https://www.php.net/manual/en/function.session-start.php
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
 }
 
 // ============================================================================

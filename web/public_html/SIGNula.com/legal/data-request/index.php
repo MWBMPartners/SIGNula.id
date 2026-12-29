@@ -58,6 +58,7 @@ if (!class_exists('DataRequestIntake')) {
 $pageTitle = 'Request Your Data - SIGNula';
 $metaDescription = 'Submit a data access, portability, erasure, or rectification request for your SIGNula account.';
 $currentPage = 'data-request';
+$needsCaptcha = true; // this page has a protected form
 
 // Form state variables
 $success = false;
@@ -89,9 +90,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = 'Invalid security token. Please try again.';
     } else {
         // 🧼 Sanitise inputs
-        $formData['requestType'] = SecurityUtils::sanitizeString($_POST['requestType'] ?? '');
-        $formData['email'] = SecurityUtils::sanitizeEmail($_POST['email'] ?? '') ?: '';
-        $formData['details'] = SecurityUtils::sanitizeString($_POST['details'] ?? '');
+        // A field sent as an array counts as not filled in
+        $field = static fn (string $name): string => is_string($_POST[$name] ?? null) ? $_POST[$name] : '';
+        $formData['requestType'] = SecurityUtils::sanitizeString($field('requestType'));
+        $formData['email'] = SecurityUtils::sanitizeEmail($field('email')) ?: '';
+        $formData['details'] = SecurityUtils::sanitizeString($field('details'));
 
         // ✅ Validate FORMAT only — these checks reveal nothing about whether
         // an account exists (empty/invalid email, missing/unrecognised

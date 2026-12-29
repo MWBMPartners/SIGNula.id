@@ -43,7 +43,7 @@ $metaDescription = 'Verify your identity to continue your SIGNula data request.'
 $currentPage = 'data-request';
 
 $requestID = (int) ($_GET['requestID'] ?? 0);
-$token = (string) ($_GET['token'] ?? '');
+$token = is_string($_GET['token'] ?? null) ? $_GET['token'] : '';
 
 $verified = false;
 

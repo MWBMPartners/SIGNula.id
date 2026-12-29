@@ -19,11 +19,14 @@ $mysqli = Database::getConnection();
 
 // Pagination settings
 $postsPerPage = 10;
-$currentPageNum = isset($_GET['page']) && is_numeric($_GET['page']) ? (int)$_GET['page'] : 1;
+// Clamped: page 0, negative or enormous numbers would make an invalid OFFSET
+$currentPageNum = isset($_GET['page']) && is_numeric($_GET['page'])
+    ? (int) max(1, min(1000000, (float) $_GET['page']))
+    : 1;
 $offset = ($currentPageNum - 1) * $postsPerPage;
 
 // Category filter
-$categoryFilter = isset($_GET['category']) ? trim($_GET['category']) : null;
+$categoryFilter = is_string($_GET['category'] ?? null) ? trim($_GET['category']) : null;
 
 // Build query
 $whereClause = "status = 'published' AND publishedAt <= NOW() AND isDeleted = FALSE";
@@ -82,7 +85,9 @@ $postsResult = $postsStmt->get_result();
 $posts = $postsResult->fetch_all(MYSQLI_ASSOC);
 
 // Get categories for filter
-$categoriesQuery = "SELECT DISTINCT category FROM tblBlogPosts WHERE status = 'published' ORDER BY category";
+// Only categories that have a post a visitor can read now (not future-dated or deleted ones)
+$categoriesQuery = "SELECT DISTINCT category FROM tblBlogPosts
+    WHERE status = 'published' AND publishedAt <= NOW() AND isDeleted = FALSE ORDER BY category";
 $categoriesResult = $mysqli->query($categoriesQuery);
 $categories = $categoriesResult->fetch_all(MYSQLI_ASSOC);
 

@@ -146,13 +146,13 @@ if (!defined('SIGNULA_INIT')) {
 &lt;button type="button" class="signula-btn signula-btn--light"
         data-client-id="YOUR_CLIENT_ID"
         data-redirect-uri="https://app.example.com/auth/callback"&gt;
-  &lt;!-- icon markup — full snippet in /assets/signin-button/README.md --&gt;
+  &lt;!-- icon markup — full snippet in the sign-in button guide --&gt;
   &lt;span class="signula-btn__label"&gt;Sign in with SIGNula.id&lt;/span&gt;
 &lt;/button&gt;
 
 &lt;script src="https://signula.id/assets/signin-button/signula-signin.js"&gt;&lt;/script&gt;</code></pre>
                 <p class="small text-secondary">
-                    See <code>/assets/signin-button/README.md</code> for the
+                    See <a href="/api/docs/guides/?page=signin-button">the sign-in button guide</a> for the
                     full copy-paste snippet, every <code>data-*</code>
                     option, all variants (<code>--light</code>/
                     <code>--dark</code>/<code>--brand</code>/
