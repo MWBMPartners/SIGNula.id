@@ -18,6 +18,11 @@ require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_S
 // 🔒 Require login
 requireLogin();
 
+// 🔐 A passkey is another way into the account: signed in recently only
+if (!Auth::signedInRecently((int) Auth::getCurrentUserID())) {
+    redirect(Auth::reauthUrl('/auth/passkey-register'));
+}
+
 $pageTitle = 'Add PassKey';
 $user = getCurrentUser();
 

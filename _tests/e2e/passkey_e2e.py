@@ -30,6 +30,7 @@ $setting = static fn (string $k, string $v) => Database::query(
      ON DUPLICATE KEY UPDATE settingValue = VALUES(settingValue)", [$k, $v], 'ss');
 match ($do) {
     'clear-limits' => Database::query('DELETE FROM tblRateLimits'),
+    'signed-in-long-ago' => $set("UPDATE tblUserSessions SET createdAt = NOW() - INTERVAL 1 HOUR WHERE userID = ?"),
     'suspend' => $set("UPDATE tblUsers SET accountStatus = 'suspended' WHERE userID = ?"),
     'restore' => $set("UPDATE tblUsers SET accountStatus = 'active' WHERE userID = ?"),
     'mfa' => $set("INSERT INTO tblUserMFA (userID, mfaType, mfaEnabled, isVerified) VALUES (?, 'totp', 1, 1)"),

@@ -132,6 +132,20 @@ class PasskeyApiPagesTest extends PageTestCase
         $this->assertSame($userID, (int) ($this->session('two')['user_id'] ?? 0));
     }
 
+    public function testAddingAPasskeyNeedsARecentSignIn(): void
+    {
+        $this->useLocalSite();
+        $userID = (int) $this->user()['userID'];
+        $this->login($userID);
+        $this->sql('UPDATE tblUserSessions SET createdAt = NOW() - INTERVAL 30 MINUTE WHERE userID = ?', [$userID]);
+
+        $this->assertSame(403, $this->http('GET', '/api/webauthn/register-options')['status']);
+        $this->assertSame(403, $this->http('POST', '/api/webauthn/register-verify', '{}',
+            ['Content-Type: application/json'])['status']);
+        $this->assertStringStartsWith('/login?reauth=1',
+            (string) $this->http('GET', '/auth/passkey-register')['location']);
+    }
+
     public function testAnAnswerIsRefused(): void
     {
         $this->useLocalSite();

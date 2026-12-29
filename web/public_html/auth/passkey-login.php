@@ -15,14 +15,15 @@
 // 🚀 Bootstrap the application
 require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_SEPARATOR . 'config.php';
 
-// 🔄 If already logged in, redirect to dashboard
-if (isLoggedIn()) {
+$returnTo = sanitizeRedirectUrl($_GET['redirect'] ?? null, '');
+
+// 🔄 If already logged in, redirect to dashboard (unless signing in again)
+if (isLoggedIn() && !(($_GET['reauth'] ?? null) === '1' && Auth::isReauthReturn($returnTo))) {
     header('Location: /dashboard');
     exit;
 }
 
 $pageTitle = 'PassKey Login';
-$returnTo = sanitizeRedirectUrl($_GET['redirect'] ?? null, '');
 
 // 🎨 Include header
 include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'layout' . DIRECTORY_SEPARATOR . 'header.php';

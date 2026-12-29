@@ -1042,7 +1042,8 @@ class Auth
     public static function isReauthReturn(string $returnTo): bool
     {
         return str_starts_with($returnTo, '/oauth/authorize-idp?')
-            || str_starts_with($returnTo, '/oauth/authorize?');
+            || str_starts_with($returnTo, '/oauth/authorize?')
+            || $returnTo === '/auth/passkey-register';
     }
 
     /** The sign-in page, asking somebody already signed in to prove it is them */

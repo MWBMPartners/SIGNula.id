@@ -51,6 +51,15 @@ try {
 
     Auth::stopIfSignInHeld(true); // 🎂 no new passkey before the age check (#170)
 
+    // 🔐 A passkey is another way into the account: signed in recently only
+    if (!Auth::signedInRecently((int) ($_SESSION['userID'] ?? 0))) {
+        http_response_code(403);
+        $why = 'Please sign in again before adding a passkey.';
+        echo json_encode(['success' => false, 'error' => $why, 'message' => $why, 'errors' => [$why],
+            'meta' => ['timestamp' => gmdate('c'), 'version' => 'v1', 'request_id' => bin2hex(random_bytes(16))]]);
+        exit;
+    }
+
     $userID = $_SESSION['userID'];
 
     // 🎯 Generate registration options

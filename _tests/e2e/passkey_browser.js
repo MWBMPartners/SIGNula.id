@@ -55,9 +55,17 @@ const account = (what) => execFileSync(ACCOUNT.split(' ')[0], [...ACCOUNT.split(
         });
     };
 
-    // Register
+    // Register. Signed in a while ago: asked to sign in again first
     await passwordSignIn();
+    account('signed-in-long-ago');
     await page.goto(BASE + '/auth/passkey-register');
+    check('adding one asks for a fresh sign-in', page.url().includes('/login?reauth=1'), page.url());
+    account('clear-limits');
+    await page.locator('#identifier').fill(EMAIL);
+    await page.locator('#password').fill(PASSWORD);
+    await page.waitForTimeout(4000);
+    await page.locator('#loginForm [type=submit]').click();
+    await page.waitForURL('**/auth/passkey-register');
     await page.locator('#deviceName').fill('Test device');
     await page.locator('#registerButton').click();
     let said = await settled('successfully|Failed');
@@ -85,6 +93,13 @@ const account = (what) => execFileSync(ACCOUNT.split(' ')[0], [...ACCOUNT.split(
     check('it signs in', /successful/.test(said), said);
     await page.waitForURL('**/dashboard').catch(() => {});
     check('and lands on the dashboard', page.url().endsWith('/dashboard') && (await signedIn()).user_id > 0, page.url());
+
+    account('signed-in-long-ago');
+    await page.goto(BASE + '/auth/passkey-register');
+    await page.getByRole('link', { name: 'Sign in with a passkey' }).click();
+    await page.locator('#loginButton').click();
+    await page.waitForURL('**/auth/passkey-register').catch(() => {});
+    check('a passkey also serves to sign in again', page.url().endsWith('/auth/passkey-register'), page.url());
 
     // Every gate still applies
     account('suspend');
