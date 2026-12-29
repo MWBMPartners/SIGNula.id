@@ -168,13 +168,13 @@ This quick test covers essential functionality across all phases. Use this for:
 
 **Health Check:**
 ```bash
-curl https://signulo.id/api/v1/health
+curl https://signula.id/api/v1/health
 ```
 Expected: 200 OK with {"status": "healthy"}
 
 **Login:**
 ```bash
-curl -X POST https://signulo.id/api/v1/auth/login \
+curl -X POST https://signula.id/api/v1/auth/login \
   -H "Content-Type: application/json" \
   -d '{
     "email": "quicktest@example.com",
@@ -185,7 +185,7 @@ Expected: 200 OK with access_token
 
 **Get Profile:**
 ```bash
-curl https://signulo.id/api/v1/user/profile \
+curl https://signula.id/api/v1/user/profile \
   -H "Authorization: Bearer {token_from_login}"
 ```
 Expected: 200 OK with user profile data
@@ -268,7 +268,7 @@ Expected: 200 OK with user profile data
 ### 10. API Documentation Check (2 min)
 
 **Steps:**
-1. Navigate to `https://signulo.id/api/docs/`
+1. Navigate to `https://signula.id/api/docs/`
 2. Verify page loads
 3. Test search functionality (search for "login")
 4. Click a navigation link
@@ -304,7 +304,7 @@ Expected: 200 OK with user profile data
 
 4. **API Health** (1 min)
    ```bash
-   curl https://signulo.id/api/v1/health
+   curl https://signula.id/api/v1/health
    ```
 
 5. **Settings Pages** (3 min)
@@ -379,7 +379,7 @@ Expected: 200 OK with user profile data
 **Documentation:**
 - [README.md](../README.md) - Project overview
 - [PROJECT_PROGRESS.md](../PROJECT_PROGRESS.md) - Development status
-- [API Documentation](../public_html/api/docs/index.html) - API reference
+- [API Documentation](../web/private_html/api/docs/) - API reference
 
 ---
 

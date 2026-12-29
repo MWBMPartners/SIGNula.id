@@ -1537,7 +1537,7 @@ class ExportService
         // ⚙️ Fetch each export setting from the database with sensible defaults
         // The getSetting() function reads from $GLOBALS['settings'] which is
         // populated from tblSettings at application bootstrap
-        // @see https://signulo.id/admin/settings - Admin settings management page
+        // @see https://signula.id/admin/settings - Admin settings management page
         return [
             // 📊 Google Sheets integration settings
             'google_sheets' => [

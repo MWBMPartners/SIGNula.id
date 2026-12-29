@@ -737,56 +737,18 @@ See [OAuth Integration Examples](_docs/OAUTH_INTEGRATION_EXAMPLES.md) for detail
 }
 ```
 
-### 📚 API Documentation for Partners
+### 📚 API documentation
 
-**Complete documentation available in two formats:**
+Apps are offered one API: **Sign in with SIGNula.id** (OpenID Connect). Its guide and reference are read by
+**signed-in people** at `https://signula.id/api/docs/` (Swagger: `/api/docs/swagger/`). The OpenAPI 3.1 files are in
+[web/private_html/api/docs/](web/private_html/api/docs/), outside the web root; the older `/api/v1` account API is
+described there for SIGNula administrators only and is not offered to outside developers.
 
-1. **Interactive HTML Documentation** (Recommended)
-   - Access: `https://SIGNula.id/api/docs/` ([/public_html/api/docs/index.html](public_html/api/docs/index.html))
-   - Features: Search, syntax highlighting, copy-to-clipboard, mobile responsive
-   - Comprehensive guide with examples
+We publish no packages on npm, PyPI, RubyGems or Composer. The PHP client is [clients/php/](clients/php/README.md).
+Outgoing webhooks to partners are not delivered today.
 
-2. **Markdown Documentation**
-   - File: [/public_html/api/docs/API_DOCUMENTATION.md](public_html/api/docs/API_DOCUMENTATION.md)
-   - 26KB complete reference
-   - All 31 endpoints documented
-   - Request/response examples
-   - Error codes and webhooks
-
-**Documentation Includes:**
-- ✅ Getting started guide (3 steps)
-- ✅ Authentication methods (API Key, Bearer Token, Session)
-- ✅ Rate limiting guidelines
-- ✅ Error handling
-- ✅ All 31 endpoints with examples
-- ✅ Webhook integration (10 event types)
-- ✅ SDK information (PHP, JavaScript, Python, Ruby)
-- ✅ Quick start code samples
-
-**Security Analysis:**
-- See [.claude/API_ANALYSIS.md](.claude/API_ANALYSIS.md) for comprehensive security audit
-- Security score: 80% (excellent foundation)
-- Overall API quality: 87% (B+ grade)
-
-### 🧪 Testing the API
-
-**Manual Testing:**
-Use tools like Postman, Insomnia, or cURL to test API endpoints.
-
-**Health Check:**
-```bash
-curl https://SIGNula.id/api/v1/health
-```
-
-**Example API Call:**
-```bash
-curl -X POST https://SIGNula.id/api/v1/auth/login \
-  -H "Content-Type: application/json" \
-  -d '{
-    "email": "user@example.com",
-    "password": "yourpassword"
-  }'
-```
+Check the descriptions against the code: `phpunit --bootstrap _tests/bootstrap.php _tests/Unit/API/OpenApiSpecTest.php`
+and `python3 _tests/e2e/spec_vs_http.py` (needs a throwaway database).
 
 ## 📧 Delegate Email Sending
 
@@ -852,7 +814,7 @@ EmailService::sendTemplateEmail(
     ['name' => 'John Doe'],
     null,  // No userID = application auth = FREE
     5,
-    'support@signulo.id'
+    'support@signula.id'
 );
 ```
 
@@ -1045,8 +1007,7 @@ See [PROJECT_PROGRESS.md](PROJECT_PROGRESS.md) for detailed development roadmap 
 
 ### Phase 3 Documentation (API, OAuth & Email)
 - **API Documentation:**
-  - [public_html/api/docs/index.html](public_html/api/docs/index.html) - Interactive HTML documentation
-  - [public_html/api/docs/API_DOCUMENTATION.md](public_html/api/docs/API_DOCUMENTATION.md) - Complete Markdown reference
+  - [web/private_html/api/docs/](web/private_html/api/docs/) - OpenAPI 3.1 files (served to signed-in people)
   - [.claude/API_ANALYSIS.md](.claude/API_ANALYSIS.md) - Security audit and gap analysis
   - [.claude/API_DOCUMENTATION_SUMMARY.md](.claude/API_DOCUMENTATION_SUMMARY.md) - Documentation summary
 - **Delegate Email Sending:**

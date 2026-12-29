@@ -86,10 +86,11 @@ $deliveryStats = $deliveryStmt->get_result()->fetch_assoc();
 
 // 📋 Available webhook event types
 $availableEvents = [
-    'user.created', 'user.updated', 'user.deleted', 'user.login', 'user.logout',
-    'subscription.created', 'subscription.updated', 'subscription.cancelled', 'subscription.expired',
-    'payment.completed', 'payment.failed', 'payment.refunded',
-    'mfa.enabled', 'mfa.disabled', 'oauth.linked', 'oauth.unlinked'
+    // Only names the code really raises (WebhookManager::dispatch() calls)
+    'subscription.created', 'subscription.cancelled', 'subscription.renewed',
+    'subscription.suspended', 'subscription.restored', 'subscription.plan_changed',
+    'payment.completed', 'payment.refunded',
+    'invoice.created', 'invoice.paid', 'invoice.voided',
 ];
 ?>
 <!DOCTYPE html>
@@ -377,6 +378,7 @@ $availableEvents = [
                     </div>
                     <div class="mb-3">
                         <label class="form-label fw-semibold">Events to Subscribe</label>
+                        <p class="small text-danger">Delivery to your address does not work yet: nothing is sent.</p>
                         <div class="border rounded p-3">
                             <div class="mb-2">
                                 <button class="btn btn-sm btn-outline-secondary me-1" onclick="toggleAllEvents(true)">Select All</button>

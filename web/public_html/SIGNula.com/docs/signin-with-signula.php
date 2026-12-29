@@ -78,9 +78,8 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                     <strong>Not the flow you're looking for?</strong> This page covers
                     SIGNula acting as the <em>Identity Provider</em> for YOUR app. If
                     instead you want SIGNula's own accounts to sign in <em>via</em>
-                    Google/Microsoft/Apple/etc, see the
-                    <a href="/docs/api-reference#oauth">OAuth Account Linking</a>
-                    endpoints instead — that is the opposite direction.
+                    Google/Microsoft/Apple/etc, that is the opposite direction: people set it
+                    up in their SIGNula account settings.
                 </div>
 
                 <!-- ============================================================ -->
@@ -494,11 +493,9 @@ $pairwiseUserId = $claims->sub; // your local key for this user
                 </div>
 
                 <div class="alert alert-success mt-5">
-                    <strong>Full parameter/response reference:</strong> see the
-                    <a href="/api/docs/openapi.yaml" class="alert-link">OpenAPI
-                    specification</a> (<code>OIDC Provider</code> tag) for every
-                    parameter, request/response schema, and error shape across
-                    all five endpoints.
+                    <strong>Full parameter and response reference:</strong> the
+                    <a href="https://signula.id/api/docs/" class="alert-link">developer guide and API
+                    reference</a> (sign-in needed).
                 </div>
             </div>
         </div>

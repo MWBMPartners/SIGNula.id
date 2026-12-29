@@ -1,6 +1,14 @@
 <?php
+/**
+ * SIGNula documentation: Integration Guide. Public page.
+ * Says only what exists today. The full guide and the API reference are for
+ * signed-in people (/api/docs/ on the sign-in site).
+ */
+// The shared footer needs the application's settings; without this line the
+// page stops with an error part way down.
+require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_SEPARATOR . 'config.php';
 $pageTitle = 'Integration Guide - SIGNula Documentation';
-$metaDescription = 'Step-by-step integration guides for popular frameworks and platforms.';
+$metaDescription = 'Ways to add Sign in with SIGNula.id to an app.';
 $currentPage = 'docs';
 $currentDoc = 'integration-guide';
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'layout' . DIRECTORY_SEPARATOR . 'public-header.php';
@@ -12,89 +20,18 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                 <?php require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'layout' . DIRECTORY_SEPARATOR . 'docs-sidebar.php'; ?>
             </div>
             <div class="col-lg-9">
-                <h1 class="display-5 fw-bold mb-4">Integration Guide</h1>
-                <p class="lead">Integrate SIGNula with your favorite frameworks and platforms.</p>
-                
-                <h2 class="h3 mt-5 mb-3">Web Frameworks</h2>
-                <div class="row g-3">
-                    <div class="col-md-6">
-                        <div class="card h-100">
-                            <div class="card-body">
-                                <h5><i class="fab fa-react me-2 text-primary"></i>React</h5>
-                                <p class="small">Install via npm, configure context provider, use hooks</p>
-                                <code>npm install @signula/react</code>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="col-md-6">
-                        <div class="card h-100">
-                            <div class="card-body">
-                                <h5><i class="fab fa-vuejs me-2 text-success"></i>Vue.js</h5>
-                                <p class="small">Install plugin, add to Vue instance, use composables</p>
-                                <code>npm install @signula/vue</code>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="col-md-6">
-                        <div class="card h-100">
-                            <div class="card-body">
-                                <h5><i class="fab fa-angular me-2 text-danger"></i>Angular</h5>
-                                <p class="small">Install module, import in app, use service</p>
-                                <code>npm install @signula/angular</code>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="col-md-6">
-                        <div class="card h-100">
-                            <div class="card-body">
-                                <h5><i class="fab fa-node-js me-2 text-success"></i>Node.js</h5>
-                                <p class="small">Install SDK, initialize client, make requests</p>
-                                <code>npm install @signula/node</code>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-                
-                <h2 class="h3 mt-5 mb-3">Mobile Platforms</h2>
-                <div class="row g-3">
-                    <div class="col-md-6">
-                        <div class="card h-100">
-                            <div class="card-body">
-                                <h5><i class="fab fa-apple me-2"></i>iOS (Swift)</h5>
-                                <p class="small">Install via CocoaPods or SPM</p>
-                                <code>pod 'SIGNula'</code>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="col-md-6">
-                        <div class="card h-100">
-                            <div class="card-body">
-                                <h5><i class="fab fa-android me-2 text-success"></i>Android (Kotlin)</h5>
-                                <p class="small">Install via Gradle</p>
-                                <code>implementation 'com.signula:android'</code>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-                
-                <h2 class="h3 mt-5 mb-3">Example Integration</h2>
-                <pre class="bg-dark text-white p-3 rounded"><code>import { SIGNulaClient } from '@signula/sdk';
-
-const client = new SIGNulaClient({
-  apiKey: 'your_api_key_here'
-});
-
-// Login
-const result = await client.auth.login({
-  email: 'user@example.com',
-  password: 'password'
-});
-
-console.log('Logged in:', result.user);</code></pre>
-                
-                <div class="alert alert-info mt-4">
-                    <strong>Need help?</strong> Contact our integration team at <a href="mailto:integrations@signula.com">integrations@signula.com</a>
-                </div>
+                <h1 class="display-5 fw-bold mb-4">Integration guide</h1>
+                <p class="lead">SIGNula is a standard OpenID Connect provider.</p>
+                <h2 class="h3 mt-5 mb-3">PHP</h2>
+                <p>Use our library, copied from
+                    <a href="https://github.com/MWBMPartners/signula.id/tree/alpha/clients/php">clients/php</a>
+                    in our repository. There is nothing to install with a package manager.</p>
+                <h2 class="h3 mt-5 mb-3">Other languages</h2>
+                <p>Use a maintained OpenID Connect library for your language and give it
+                    <code>https://signula.id/.well-known/openid-configuration</code>. We do not publish
+                    packages of our own on npm, PyPI, RubyGems or Composer, so do not install one that
+                    claims to be ours.</p>
+                <p><a href="https://signula.id/api/docs/">Developer guide (sign-in needed)</a></p>
             </div>
         </div>
     </div>

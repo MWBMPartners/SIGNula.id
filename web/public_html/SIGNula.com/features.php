@@ -223,7 +223,7 @@ require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                     </div>
                     <h5 class="mb-2">Easy Integration</h5>
                     <p class="text-secondary small mb-0">
-                        Simple SDK and libraries for popular frameworks
+                        Standard OpenID Connect, and a PHP library
                     </p>
                 </div>
             </div>

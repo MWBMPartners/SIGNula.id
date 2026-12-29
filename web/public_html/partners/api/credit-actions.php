@@ -697,9 +697,9 @@ function handleTopUpCredits($input, $db, $accessControl, $sessionManager, $activ
             'paymentMethod' => $paymentMethod,
             'initiatedBy'   => $userID,
             'ipAddress'     => $_SERVER['REMOTE_ADDR'] ?? null,
-            'returnUrl'     => 'https://' . ($_SERVER['HTTP_HOST'] ?? 'signulo.id')
+            'returnUrl'     => 'https://' . ($_SERVER['HTTP_HOST'] ?? 'signula.id')
                              . '/partners/admin/credits.php?partner=' . $partnerID . '&topup=success',
-            'cancelUrl'     => 'https://' . ($_SERVER['HTTP_HOST'] ?? 'signulo.id')
+            'cancelUrl'     => 'https://' . ($_SERVER['HTTP_HOST'] ?? 'signula.id')
                              . '/partners/admin/credits.php?partner=' . $partnerID . '&topup=cancelled',
         ]);
 

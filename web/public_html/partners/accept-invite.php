@@ -359,7 +359,7 @@ $csrfToken = SecurityUtils::generateCSRFToken();
                     <a href="/partners/dashboard.php" class="btn btn-primary">
                         <i class="fas fa-home me-2"></i>Go to Dashboard
                     </a>
-                    <a href="mailto:support@signulo.id" class="btn btn-outline-secondary">
+                    <a href="mailto:support@signula.id" class="btn btn-outline-secondary">
                         <i class="fas fa-envelope me-2"></i>Contact Support
                     </a>
                 </div>
@@ -368,7 +368,7 @@ $csrfToken = SecurityUtils::generateCSRFToken();
         </div>
 
         <div class="text-center mt-4">
-            <a href="https://signulo.com" class="text-white text-decoration-none">
+            <a href="https://signula.com" class="text-white text-decoration-none">
                 <small>&copy; 2025-2026 MWBM Partners Ltd (t/a MWservices). All rights reserved.</small>
             </a>
         </div>

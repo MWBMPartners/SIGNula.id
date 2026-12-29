@@ -91,18 +91,6 @@ $currentDoc = $currentDoc ?? '';
                    href="/docs/api-reference">
                     <i class="fas fa-book me-2"></i>API Documentation
                 </a>
-                <a class="nav-link" href="/docs/api-reference#authentication">
-                    <i class="fas fa-angle-right me-2"></i>Authentication
-                </a>
-                <a class="nav-link" href="/docs/api-reference#user-management">
-                    <i class="fas fa-angle-right me-2"></i>User Management
-                </a>
-                <a class="nav-link" href="/docs/api-reference#mfa">
-                    <i class="fas fa-angle-right me-2"></i>MFA Endpoints
-                </a>
-                <a class="nav-link" href="/docs/api-reference#oauth">
-                    <i class="fas fa-angle-right me-2"></i>OAuth Linking
-                </a>
             </div>
 
             <!-- Security & Best Practices -->

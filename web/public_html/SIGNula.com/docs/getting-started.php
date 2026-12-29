@@ -1,4 +1,7 @@
 <?php
+// The shared footer needs the application's settings; without this line the
+// page stops with an error part way down.
+require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_SEPARATOR . 'config.php';
 $pageTitle = 'Getting Started - SIGNula Documentation';
 $metaDescription = 'Quick start guide for integrating SIGNula universal authentication into your application.';
 $currentPage = 'docs';
@@ -16,25 +19,19 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                 <p class="lead">Get up and running with SIGNula in minutes.</p>
                 
                 <h2 class="h3 mt-5 mb-3">1. Create an Account</h2>
-                <p>Sign up for a free SIGNula account:</p>
-                <pre class="bg-dark text-white p-3 rounded"><code>Visit: https://signula.id/register
-Fill in your details and verify your email</code></pre>
-                
-                <h2 class="h3 mt-5 mb-3">2. Get API Credentials</h2>
-                <ol>
-                    <li>Log in to your account</li>
-                    <li>Navigate to Settings → API</li>
-                    <li>Click "Generate API Key"</li>
-                    <li>Save your API key securely</li>
-                </ol>
-                
-                <h2 class="h3 mt-5 mb-3">3. Make Your First API Call</h2>
+                <p>Sign up at <a href="https://signula.id/register">signula.id/register</a> and confirm your e-mail address.</p>
+
+                <h2 class="h3 mt-5 mb-3">2. Register your app</h2>
+                <p>Your app needs a client ID (and, if it has its own server, a secret). Partner organisations
+                   register apps in their partner account; for our own apps a SIGNula administrator does it.</p>
+
+                <h2 class="h3 mt-5 mb-3">3. Add the sign-in button</h2>
                 <p>Send people to SIGNula to sign in; your app never handles their SIGNula password. If your app has its own accounts, keep them: SIGNula is an extra way to sign in.
                    See <a href="/docs/signin-with-signula">Sign in with SIGNula</a>.</p>
-                
+
                 <h2 class="h3 mt-5 mb-3">Next Steps</h2>
                 <ul>
-                    <li><a href="/docs/api-reference">View complete API Reference</a></li>
+                    <li><a href="/docs/api-reference">API reference (sign-in needed)</a></li>
                     <li><a href="/docs/integration-guide">Integration Guide for your framework</a></li>
                     <li><a href="/docs/security">Security Best Practices</a></li>
                 </ul>

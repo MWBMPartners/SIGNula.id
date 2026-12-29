@@ -91,7 +91,7 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                                     <h3 class="h5 mb-0">API Reference</h3>
                                 </div>
                                 <p class="text-secondary mb-3">
-                                    Complete API documentation with endpoints, parameters, examples, and response formats.
+                                    Developer guide and API reference for signed-in developers.
                                 </p>
                                 <a href="/docs/api-reference" class="btn btn-outline-success">
                                     View API Docs <i class="fas fa-arrow-right ms-2"></i>
@@ -160,7 +160,7 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                             </a>
                         </div>
                         <div class="col-md-6">
-                            <a href="/docs/api-reference#oauth" class="text-decoration-none">
+                            <a href="/docs/api-reference" class="text-decoration-none">
                                 <div class="p-3 bg-light rounded hover-shadow">
                                     <i class="fas fa-link text-primary me-2"></i>
                                     <strong>OAuth Account Linking</strong>

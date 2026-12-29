@@ -533,7 +533,7 @@ public function processEmail(array $email): bool
 ```sql
 INSERT INTO tblSettings (settingKey, settingValue, isSensitive) VALUES
 ('email.microsoft.use_delegated_permissions', 'false', FALSE),
-('email.microsoft.delegated_redirect_uri', 'https://signulo.id/oauth/callback', FALSE);
+('email.microsoft.delegated_redirect_uri', 'https://signula.id/oauth/callback', FALSE);
 ```
 
 **Gmail API Domain Restrictions**:

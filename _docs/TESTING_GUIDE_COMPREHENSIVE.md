@@ -367,7 +367,7 @@ curl https://signulo.id/api/v1/health
 - [ ] Get API version information
 - [ ] Verify endpoint counts
 
-**See full API documentation:** [public_html/api/docs/index.html](../public_html/api/docs/index.html)
+**See full API documentation:** [web/private_html/api/docs/](../web/private_html/api/docs/)
 
 ---
 
@@ -698,7 +698,7 @@ ORDER BY createdAt DESC LIMIT 50;
 - [PROJECT_PROGRESS.md](../PROJECT_PROGRESS.md) - Development roadmap
 - [README.md](../README.md) - Project overview
 - [CHANGELOG.md](../CHANGELOG.md) - Version history
-- [API Documentation](../public_html/api/docs/index.html) - API reference
+- [API Documentation](../web/private_html/api/docs/) - API reference
 
 **Quick References:**
 - [QUICK_TEST_REFERENCE.md](../QUICK_TEST_REFERENCE.md) - Phase 1 quick test (15 min)
