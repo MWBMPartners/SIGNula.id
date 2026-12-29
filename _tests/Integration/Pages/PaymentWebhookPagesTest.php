@@ -533,4 +533,216 @@ class PaymentWebhookPagesTest extends PageTestCase
         $this->assertSame('2027-03-10', $this->periodEnd($stripe));
         $this->assertSame('2027-03-10', $this->periodEnd($paypal));
     }
+
+    private function otherTier(): int
+    {
+        $slug = 'other-' . bin2hex(random_bytes(4));
+        return $this->insertRecord('tblSubscriptionTiers', ['tierName' => $slug, 'tierSlug' => $slug,
+            'monthlyPrice' => '10.00', 'yearlyPrice' => '100.00', 'currency' => 'GBP', 'trialDays' => 14, 'features' => '[]', 'featureLimits' => '{}']);
+    }
+
+    private function coinbase(string $id, string $type, string $charge): int
+    {
+        $body = (string) json_encode(['id' => "d-{$id}", 'event' => ['id' => $id, 'type' => $type,
+            'data' => ['id' => $charge, 'code' => 'C1']]]);
+        return $this->send('coinbase', $body,
+            ['X-CC-Webhook-Signature: ' . hash_hmac('sha256', $body, self::SECRET)])['status'];
+    }
+
+    /** The message is answered "send it again" while $table cannot be written */
+    private function assertAskedForAgainWhileBroken(callable $deliver, string $when, string $table, string $condition = '1'): void
+    {
+        $this->breakWrites($when, $table, $condition);
+        try {
+            $this->assertSame(500, $deliver());
+        } finally {
+            $this->mendWrites();
+        }
+    }
+
+    public function testEachPaymentThatCannotBeCompletedIsAskedForAgain(): void
+    {
+        $user = $this->user()['userID'];
+        $checkout = $this->payment($user, 'cs_f', 'stripe');
+        $deliver = fn (): int => $this->stripe($this->event('evt_f', 'checkout.session.completed',
+            $this->checkoutSession($user, 'cs_f', 1, ['mode' => 'payment'])))['status'];
+        $this->assertAskedForAgainWhileBroken($deliver, 'UPDATE', 'tblPayments');
+        $this->assertSame(200, $deliver());
+        $this->assertSame('completed', $this->paymentStatus($checkout));
+
+        foreach (['charge:confirmed', 'charge:resolved'] as $n => $type) {
+            $payment = $this->payment($user, "charge-f{$n}", 'coinbase');
+            $deliver = fn (): int => $this->coinbase("f{$n}", $type, "charge-f{$n}");
+            $this->assertAskedForAgainWhileBroken($deliver, 'UPDATE', 'tblPayments');
+            $this->assertSame(200, $deliver(), $type);
+            $this->assertSame('completed', $this->paymentStatus($payment));
+        }
+    }
+
+    public function testMessagesAheadOfTheirRecordAreAskedForAgain(): void
+    {
+        $user = $this->user()['userID'];
+        $this->assertSame(500, $this->stripe($this->event('evt_n', 'checkout.session.completed',
+            $this->checkoutSession($user, 'cs_none', 1, ['mode' => 'payment'])))['status'], 'checkout with no payment');
+
+        $this->payment($user, 'CAP-P', 'paypal');
+        $refund = fn (string $capture): int => $this->paypal("WH-{$capture}", 'PAYMENT.CAPTURE.REFUNDED',
+            ['id' => "R-{$capture}", 'amount' => ['value' => '3.00', 'currency_code' => 'GBP'],
+                'links' => [['rel' => 'up', 'href' => "https://example.com/v2/payments/captures/{$capture}"]]]);
+        $this->assertSame(500, $refund('CAP-P'), 'refund of a payment not completed yet');
+        $this->assertSame(500, $refund('CAP-NONE'), 'refund of a payment not on record');
+
+        $this->assertSame(500, $this->paypal('WH-A', 'BILLING.SUBSCRIPTION.ACTIVATED', ['id' => 'I-NONE']), 'early activation');
+        $this->assertSame(500, $this->coinbase('r0', 'charge:resolved', 'charge-none'), 'resolved charge with no payment');
+    }
+
+    public function testAPayPalRenewalThatFailsIsAskedForAgain(): void
+    {
+        $id = $this->subscription($this->user()['userID'], 'I-R', 'paypal');
+        $deliver = fn (): int => $this->paypal('WH-PR', 'PAYMENT.SALE.COMPLETED',
+            ['id' => 'SALE-R', 'billing_agreement_id' => 'I-R', 'amount' => ['total' => '10.00', 'currency' => 'GBP']]);
+        $this->assertAskedForAgainWhileBroken($deliver, 'UPDATE', 'tblSubscriptions');
+        $this->assertSame(200, $deliver());
+        $this->assertSame('2027-03-10', $this->periodEnd($id));
+    }
+
+    public function testACompletedCheckoutSwitchesItsSubscriptionOn(): void
+    {
+        $user = $this->user()['userID'];
+        $this->payment($user, 'cs_on', 'stripe');
+        $this->assertSame(200, $this->stripe($this->event('evt_on', 'checkout.session.completed',
+            $this->checkoutSession($user, 'cs_on')))['status']);
+        $this->assertSame(1, $this->count_("tblSubscriptions WHERE paymentProviderSubscriptionID = 'sub_cs_on' AND subscriptionStatus = 'active'"));
+    }
+
+    public function testAPaymentAndItsSubscriptionAreCompletedTogether(): void
+    {
+        $user = $this->user()['userID'];
+        $id = $this->subscription($user, 'sub_t', 'stripe', 'pending');
+        $payment = $this->payment($user, 'pi_t', 'stripe');
+        $this->sql('UPDATE tblPayments SET subscriptionID = ? WHERE paymentID = ?', [$id, $payment]);
+        $deliver = fn (): int => $this->stripe($this->event('evt_t', 'payment_intent.succeeded',
+            ['id' => 'pi_t', 'amount' => 1000, 'currency' => 'gbp']))['status'];
+        $this->assertAskedForAgainWhileBroken($deliver, 'UPDATE', 'tblSubscriptions');
+        $this->assertSame('pending', $this->paymentStatus($payment), 'completed without its subscription');
+        $this->assertSame(200, $deliver());
+        $this->assertSame('completed', $this->paymentStatus($payment));
+    }
+
+    public function testARefundNeverExceedsWhatWasPaid(): void
+    {
+        $payment = $this->payment($this->user()['userID'], 'pi_cap', 'stripe');
+        $this->sql("UPDATE tblPayments SET status = 'completed'");
+        $this->assertSame(200, $this->stripe($this->event('evt_cap', 'charge.refunded',
+            ['id' => 'ch_c', 'payment_intent' => 'pi_cap', 'amount' => 1500, 'amount_refunded' => 1500, 'currency' => 'gbp']))['status']);
+        $this->assertSame('10.00', $this->value('SELECT refundAmount FROM tblPayments WHERE paymentID = ?', [$payment]));
+
+        $other = $this->payment($this->user()['userID'], 'CAP-M', 'paypal');
+        $this->sql("UPDATE tblPayments SET status = 'completed' WHERE paymentID = ?", [$other]);
+        $this->assertSame(200, $this->paypal('WH-M', 'PAYMENT.CAPTURE.REFUNDED', ['id' => 'R-M',
+            'amount' => ['value' => '15.00', 'currency_code' => 'GBP'],
+            'links' => [['rel' => 'up', 'href' => 'https://example.com/v2/payments/captures/CAP-M']]]));
+        $this->assertSame('10.00', $this->value('SELECT refundAmount FROM tblPayments WHERE paymentID = ?', [$other]));
+    }
+
+    public function testAMessageThatFailsUnexpectedlyIsAskedForAgain(): void
+    {
+        $this->payment($this->user()['userID'], 'pi_u', 'stripe');
+        $this->sql("UPDATE tblPayments SET status = 'completed'");
+        $deliver = fn (): int => $this->stripe($this->event('evt_u', 'charge.refunded',
+            ['id' => 'ch_u', 'payment_intent' => 'pi_u', 'amount' => 1000, 'amount_refunded' => 1000, 'currency' => 'gbp']))['status'];
+        $this->assertAskedForAgainWhileBroken($deliver, 'UPDATE', 'tblPayments');
+        $this->assertSame(200, $deliver());
+    }
+
+    public function testARenewalKeepsItsProofAndItsPlanChangeOrDoesNothing(): void
+    {
+        $id = $this->subscription($this->user()['userID'], 'sub_k');
+        $tier = $this->otherTier();
+        $this->sql('UPDATE tblSubscriptions SET metadata = ? WHERE subscriptionID = ?', [json_encode(
+            ['pendingTierChange' => ['newTierID' => $tier, 'newBillingCycle' => 'monthly', 'newAmount' => '10.00']]), $id]);
+        $invoice = ['id' => 'in_k', 'subscription' => 'sub_k', 'amount_paid' => 1000, 'currency' => 'gbp',
+            'billing_reason' => 'subscription_cycle'];
+        $deliver = fn (string $event = 'evt_k'): int => $this->stripe($this->event($event, 'invoice.paid', $invoice))['status'];
+
+        $this->assertAskedForAgainWhileBroken($deliver, 'INSERT', 'tblBillingAttempts');
+        $this->assertSame('2027-02-10', $this->periodEnd($id), 'renewed with no record that it was');
+        $this->assertSame(0, $this->count_('tblPayments'));
+        $this->assertAskedForAgainWhileBroken($deliver, 'UPDATE', 'tblSubscriptions', 'NEW.tierID <> OLD.tierID');
+        $this->assertSame('2027-02-10', $this->periodEnd($id), 'renewed on the old plan');
+
+        $this->assertSame(200, $deliver());
+        $this->assertSame($tier, (int) $this->value('SELECT tierID FROM tblSubscriptions WHERE subscriptionID = ?', [$id]));
+
+        // The same payment announced under another key does not move the period again
+        $this->sql("UPDATE tblBillingAttempts SET idempotencyKey = 'other-route'");
+        $this->assertSame(200, $deliver('evt_k2'));
+        $this->assertSame('2027-03-10', $this->periodEnd($id));
+    }
+
+    /**
+     * Send $body to Stripe while another connection holds a row, let that
+     * connection finish its own change, then return the answer's status.
+     */
+    private function deliverWhileRowIsHeld(string $lock, string $body, callable $meanwhile): int
+    {
+        $this->db->begin_transaction();
+        $this->sql($lock);
+        $t = time();
+        $curl = curl_init(self::$base . '/webhooks/stripe');
+        curl_setopt_array($curl, [CURLOPT_POSTFIELDS => $body, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 30,
+            CURLOPT_HTTPHEADER => ['Content-Type: application/json',
+                "Stripe-Signature: t={$t},v1=" . hash_hmac('sha256', "{$t}.{$body}", self::SECRET)]]);
+        $multi = curl_multi_init();
+        curl_multi_add_handle($multi, $curl);
+        $running = 1;
+        $pump = static function (float $seconds) use ($multi, &$running): void {
+            $until = microtime(true) + $seconds;
+            do {
+                curl_multi_exec($multi, $running);
+                curl_multi_select($multi, 0.05);
+            } while ($running && microtime(true) < $until);
+        };
+        try {
+            $pump(2.0);
+            $this->assertSame(1, $running, 'the delivery did not wait for the row');
+            $meanwhile();
+        } finally {
+            $this->db->commit();
+        }
+        $pump(30.0);
+        return (int) curl_getinfo($curl, CURLINFO_HTTP_CODE);
+    }
+
+    public function testARefundWaitsForAnotherRefundOfTheSamePayment(): void
+    {
+        $payment = $this->payment($this->user()['userID'], 'pi_w', 'stripe');
+        $this->sql("UPDATE tblPayments SET status = 'completed'");
+        $body = $this->event('evt_w', 'charge.refunded',
+            ['id' => 'ch_w', 'payment_intent' => 'pi_w', 'amount' => 1000, 'amount_refunded' => 300, 'currency' => 'gbp']);
+        $status = $this->deliverWhileRowIsHeld("SELECT * FROM tblPayments WHERE paymentID = {$payment} FOR UPDATE", $body,
+            fn () => $this->sql("UPDATE tblPayments SET status = 'partially_refunded', refundAmount = 7.00 WHERE paymentID = ?", [$payment]));
+        $this->assertSame(200, $status);
+        $this->assertSame('7.00', $this->value('SELECT refundAmount FROM tblPayments WHERE paymentID = ?', [$payment]));
+    }
+
+    public function testARenewalWaitsForAnotherDeliveryOfTheSameRenewal(): void
+    {
+        $user = $this->user()['userID'];
+        $id = $this->subscription($user, 'sub_w');
+        $body = $this->event('evt_wr', 'invoice.paid', ['id' => 'in_w', 'subscription' => 'sub_w', 'amount_paid' => 1000,
+            'currency' => 'gbp', 'billing_reason' => 'subscription_cycle']);
+        $status = $this->deliverWhileRowIsHeld("SELECT * FROM tblSubscriptions WHERE subscriptionID = {$id} FOR UPDATE", $body,
+            function () use ($user, $id): void {
+                $payment = $this->payment($user, 'in_w', 'stripe');
+                $this->sql("UPDATE tblPayments SET status = 'completed', subscriptionID = ? WHERE paymentID = ?", [$id, $payment]);
+                $this->sql("UPDATE tblSubscriptions SET currentPeriodEnd = '2027-03-10' WHERE subscriptionID = ?", [$id]);
+                $this->sql("INSERT INTO tblBillingAttempts (provider, action, mode, subscriptionID, userID, idempotencyKey, status, detail)
+                    VALUES ('stripe', 'webhook_renewal', 'test', ?, ?, 'stripe:invoice:in_w', 'succeeded', ?)",
+                    [$id, $user, json_encode(['paymentID' => $payment])]);
+            });
+        $this->assertSame(200, $status);
+        $this->assertSame('2027-03-10', $this->periodEnd($id));
+        $this->assertSame(1, $this->count_('tblPayments'));
+    }
 }
