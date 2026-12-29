@@ -113,6 +113,14 @@ $action = $_SERVER['REQUEST_METHOD'] === 'GET'
     ? ($_GET['action'] ?? '')
     : ($input['action'] ?? '');
 
+// 🛡️ Anything that is not a read must be a POST, which carries the form token
+if ($_SERVER['REQUEST_METHOD'] !== 'POST' && !(is_string($action) && str_starts_with($action, 'get_'))) {
+    http_response_code(405);
+    header('Allow: POST');
+    echo json_encode(['success' => false, 'message' => 'This action must be sent as a POST request.']);
+    exit;
+}
+
 // 🛡️ CSRF validation for POST requests — prevents cross-site request forgery
 // The CSRF token is sent either in the JSON body or as an HTTP header (X-CSRF-TOKEN)
 // @see https://owasp.org/www-community/attacks/csrf — OWASP CSRF Prevention Cheat Sheet
@@ -240,7 +248,7 @@ try {
  * Required GET params:
  *   - partnerID (int) — The partner organization ID
  *
- * @param mysqli  $db            Database connection instance
+ * @param DatabaseConnection $db            Database connection instance
  * @param object  $accessControl Access control service for permission checks
  *
  * @return void Outputs JSON with discounts array
@@ -249,7 +257,7 @@ try {
  *
  * @see https://dev.mysql.com/doc/refman/8.0/en/select.html (MySQL SELECT syntax)
  */
-function handleGetDiscounts(mysqli $db, AccessControl $accessControl): void
+function handleGetDiscounts(DatabaseConnection $db, AccessControl $accessControl): void
 {
     // 📥 Get partner ID from query string
     $partnerID = (int) ($_GET['partnerID'] ?? 0);
@@ -314,14 +322,14 @@ function handleGetDiscounts(mysqli $db, AccessControl $accessControl): void
  *   - codeID    (int) — The discount code's primary key
  *   - partnerID (int) — The partner organization ID (for ownership check)
  *
- * @param mysqli  $db            Database connection instance
+ * @param DatabaseConnection $db            Database connection instance
  * @param object  $accessControl Access control service for permission checks
  *
  * @return void Outputs JSON with single discount object
  *
  * @throws Exception If codeID or partnerID is invalid, or code not found
  */
-function handleGetDiscount(mysqli $db, AccessControl $accessControl): void
+function handleGetDiscount(DatabaseConnection $db, AccessControl $accessControl): void
 {
     // 📥 Get parameters from query string
     $codeID    = (int) ($_GET['codeID'] ?? 0);
@@ -394,7 +402,7 @@ function handleGetDiscount(mysqli $db, AccessControl $accessControl): void
  *   - codeID    (int) — The discount code's primary key
  *   - partnerID (int) — The partner organization ID
  *
- * @param mysqli  $db            Database connection instance
+ * @param DatabaseConnection $db            Database connection instance
  * @param object  $accessControl Access control service
  *
  * @return void Outputs JSON with assignments array
@@ -403,7 +411,7 @@ function handleGetDiscount(mysqli $db, AccessControl $accessControl): void
  *
  * @see https://dev.mysql.com/doc/refman/8.0/en/join.html (MySQL JOIN syntax)
  */
-function handleGetAssignments(mysqli $db, AccessControl $accessControl): void
+function handleGetAssignments(DatabaseConnection $db, AccessControl $accessControl): void
 {
     // 📥 Get parameters
     $codeID    = (int) ($_GET['codeID'] ?? 0);
@@ -491,7 +499,7 @@ function handleGetAssignments(mysqli $db, AccessControl $accessControl): void
  *   - csrf_token          (string) — CSRF token for validation
  *
  * @param array|null $input          JSON-decoded request body
- * @param mysqli     $db             Database connection
+ * @param DatabaseConnection $db             Database connection
  * @param object     $accessControl  Access control service
  * @param object     $activityLogger Activity logging service
  *
@@ -503,7 +511,7 @@ function handleGetAssignments(mysqli $db, AccessControl $accessControl): void
  */
 function handleCreateDiscount(
     ?array $input,
-    mysqli $db,
+    DatabaseConnection $db,
     AccessControl $accessControl,
     ActivityLogger $activityLogger
 ): void {
@@ -732,7 +740,7 @@ function handleCreateDiscount(
  *   - All other fields same as create_discount
  *
  * @param array|null $input          JSON-decoded request body
- * @param mysqli     $db             Database connection
+ * @param DatabaseConnection $db             Database connection
  * @param object     $accessControl  Access control service
  * @param object     $activityLogger Activity logging service
  *
@@ -742,7 +750,7 @@ function handleCreateDiscount(
  */
 function handleUpdateDiscount(
     ?array $input,
-    mysqli $db,
+    DatabaseConnection $db,
     AccessControl $accessControl,
     ActivityLogger $activityLogger
 ): void {
@@ -952,7 +960,7 @@ function handleUpdateDiscount(
  *   - csrf_token (string) — CSRF token
  *
  * @param array|null $input          JSON-decoded request body
- * @param mysqli     $db             Database connection
+ * @param DatabaseConnection $db             Database connection
  * @param object     $accessControl  Access control service
  * @param object     $activityLogger Activity logging service
  *
@@ -962,7 +970,7 @@ function handleUpdateDiscount(
  */
 function handleToggleDiscount(
     ?array $input,
-    mysqli $db,
+    DatabaseConnection $db,
     AccessControl $accessControl,
     ActivityLogger $activityLogger
 ): void {
@@ -1048,7 +1056,7 @@ function handleToggleDiscount(
  *   - csrf_token (string) — CSRF token
  *
  * @param array|null $input          JSON-decoded request body
- * @param mysqli     $db             Database connection
+ * @param DatabaseConnection $db             Database connection
  * @param object     $accessControl  Access control service
  * @param object     $activityLogger Activity logging service
  *
@@ -1058,7 +1066,7 @@ function handleToggleDiscount(
  */
 function handleAssignCode(
     ?array $input,
-    mysqli $db,
+    DatabaseConnection $db,
     AccessControl $accessControl,
     ActivityLogger $activityLogger
 ): void {
@@ -1181,7 +1189,7 @@ function handleAssignCode(
  *   - csrf_token   (string) — CSRF token
  *
  * @param array|null $input          JSON-decoded request body
- * @param mysqli     $db             Database connection
+ * @param DatabaseConnection $db             Database connection
  * @param object     $accessControl  Access control service
  * @param object     $activityLogger Activity logging service
  *
@@ -1191,7 +1199,7 @@ function handleAssignCode(
  */
 function handleRemoveAssignment(
     ?array $input,
-    mysqli $db,
+    DatabaseConnection $db,
     AccessControl $accessControl,
     ActivityLogger $activityLogger
 ): void {
@@ -1283,7 +1291,7 @@ function handleRemoveAssignment(
  *   - csrf_token (string) — CSRF token
  *
  * @param array|null $input          JSON-decoded request body
- * @param mysqli     $db             Database connection
+ * @param DatabaseConnection $db             Database connection
  * @param object     $accessControl  Access control service
  *
  * @return void Outputs JSON with generated code string
@@ -1294,7 +1302,7 @@ function handleRemoveAssignment(
  */
 function handleGenerateCode(
     ?array $input,
-    mysqli $db,
+    DatabaseConnection $db,
     AccessControl $accessControl
 ): void {
     $partnerID = (int) ($input['partnerID'] ?? 0);

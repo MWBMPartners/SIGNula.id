@@ -139,6 +139,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
 // 🛡️ CSRF VERIFICATION (POST REQUESTS ONLY)
 // ============================================================================
 
+// 🛡️ Anything that is not a read must be a POST, which carries the form token
+if ($_SERVER['REQUEST_METHOD'] !== 'POST' && !(is_string($action) && str_starts_with($action, 'get_'))) {
+    http_response_code(405);
+    header('Allow: POST');
+    echo json_encode(['success' => false, 'message' => 'This action must be sent as a POST request.']);
+    exit;
+}
+
 // 🔐 Verify CSRF token for all state-changing (POST) requests to prevent
 // cross-site request forgery attacks.
 // The token is sent either in the JSON body or as an X-CSRF-TOKEN header.
@@ -245,14 +253,14 @@ try {
  * - count   (int)    — Total number of tiers returned
  *
  * @param array         $input         Request parameters (from GET or JSON body)
- * @param Database      $db            Database singleton instance
+ * @param DatabaseConnection $db            Database singleton instance
  * @param AccessControl $accessControl Access control service for permission checks
  *
  * @return void Outputs JSON response directly
  *
  * @throws Exception If partner ID is missing or access is denied
  */
-function handleGetTiers(array $input, Database $db, AccessControl $accessControl): void
+function handleGetTiers(array $input, DatabaseConnection $db, AccessControl $accessControl): void
 {
     // 📋 Extract and validate the partner ID parameter
     $partnerID = (int)($input['partnerID'] ?? 0);
@@ -303,14 +311,14 @@ function handleGetTiers(array $input, Database $db, AccessControl $accessControl
  * - data    (object|null) — Tier object or null if not found
  *
  * @param array         $input         Request parameters (from GET or JSON body)
- * @param Database      $db            Database singleton instance
+ * @param DatabaseConnection $db            Database singleton instance
  * @param AccessControl $accessControl Access control service for permission checks
  *
  * @return void Outputs JSON response directly
  *
  * @throws Exception If tier ID or partner ID is missing
  */
-function handleGetTier(array $input, Database $db, AccessControl $accessControl): void
+function handleGetTier(array $input, DatabaseConnection $db, AccessControl $accessControl): void
 {
     // 📋 Extract and validate required parameters
     $tierID = (int)($input['tierID'] ?? 0);
@@ -399,7 +407,7 @@ function handleGetTier(array $input, Database $db, AccessControl $accessControl)
  * - message        (string)   — Success or error message
  *
  * @param array          $input          Parsed JSON request body
- * @param Database       $db             Database singleton instance
+ * @param DatabaseConnection $db             Database singleton instance
  * @param AccessControl  $accessControl  Access control service
  * @param ActivityLogger $activityLogger Activity logging service
  *
@@ -407,7 +415,7 @@ function handleGetTier(array $input, Database $db, AccessControl $accessControl)
  *
  * @throws Exception If required fields are missing or validation fails
  */
-function handleCreateTier(array $input, Database $db, AccessControl $accessControl, ActivityLogger $activityLogger): void
+function handleCreateTier(array $input, DatabaseConnection $db, AccessControl $accessControl, ActivityLogger $activityLogger): void
 {
     // 📋 Extract and validate required parameters
     $partnerID = (int)($input['partnerID'] ?? 0);
@@ -546,7 +554,7 @@ function handleCreateTier(array $input, Database $db, AccessControl $accessContr
  * - message (string) — Success or error message
  *
  * @param array          $input          Parsed JSON request body
- * @param Database       $db             Database singleton instance
+ * @param DatabaseConnection $db             Database singleton instance
  * @param AccessControl  $accessControl  Access control service
  * @param ActivityLogger $activityLogger Activity logging service
  *
@@ -554,7 +562,7 @@ function handleCreateTier(array $input, Database $db, AccessControl $accessContr
  *
  * @throws Exception If required fields are missing or ownership check fails
  */
-function handleUpdateTier(array $input, Database $db, AccessControl $accessControl, ActivityLogger $activityLogger): void
+function handleUpdateTier(array $input, DatabaseConnection $db, AccessControl $accessControl, ActivityLogger $activityLogger): void
 {
     // 📋 Extract and validate required parameters
     $tierID = (int)($input['tierID'] ?? 0);
@@ -696,7 +704,7 @@ function handleUpdateTier(array $input, Database $db, AccessControl $accessContr
  * - message (string) — Success or error message
  *
  * @param array          $input          Parsed JSON request body
- * @param Database       $db             Database singleton instance
+ * @param DatabaseConnection $db             Database singleton instance
  * @param AccessControl  $accessControl  Access control service
  * @param ActivityLogger $activityLogger Activity logging service
  *
@@ -704,7 +712,7 @@ function handleUpdateTier(array $input, Database $db, AccessControl $accessContr
  *
  * @throws Exception If required fields are missing or ownership check fails
  */
-function handleDeleteTier(array $input, Database $db, AccessControl $accessControl, ActivityLogger $activityLogger): void
+function handleDeleteTier(array $input, DatabaseConnection $db, AccessControl $accessControl, ActivityLogger $activityLogger): void
 {
     // 📋 Extract and validate required parameters
     $tierID = (int)($input['tierID'] ?? 0);
@@ -803,7 +811,7 @@ function handleDeleteTier(array $input, Database $db, AccessControl $accessContr
  * - message (string) — Success or error message
  *
  * @param array          $input          Parsed JSON request body
- * @param Database       $db             Database singleton instance
+ * @param DatabaseConnection $db             Database singleton instance
  * @param AccessControl  $accessControl  Access control service
  * @param ActivityLogger $activityLogger Activity logging service
  *
@@ -811,7 +819,7 @@ function handleDeleteTier(array $input, Database $db, AccessControl $accessContr
  *
  * @throws Exception If required fields are missing or ownership check fails
  */
-function handleActivateTier(array $input, Database $db, AccessControl $accessControl, ActivityLogger $activityLogger): void
+function handleActivateTier(array $input, DatabaseConnection $db, AccessControl $accessControl, ActivityLogger $activityLogger): void
 {
     // 📋 Extract and validate required parameters
     $tierID = (int)($input['tierID'] ?? 0);
@@ -940,7 +948,7 @@ function handleActivateTier(array $input, Database $db, AccessControl $accessCon
  * - message (string) — Success or error message
  *
  * @param array          $input          Parsed JSON request body
- * @param Database       $db             Database singleton instance
+ * @param DatabaseConnection $db             Database singleton instance
  * @param AccessControl  $accessControl  Access control service
  * @param ActivityLogger $activityLogger Activity logging service
  *
@@ -948,7 +956,7 @@ function handleActivateTier(array $input, Database $db, AccessControl $accessCon
  *
  * @throws Exception If required fields are missing or ownership check fails
  */
-function handleSetDefault(array $input, Database $db, AccessControl $accessControl, ActivityLogger $activityLogger): void
+function handleSetDefault(array $input, DatabaseConnection $db, AccessControl $accessControl, ActivityLogger $activityLogger): void
 {
     // 📋 Extract and validate required parameters
     $tierID = (int)($input['tierID'] ?? 0);

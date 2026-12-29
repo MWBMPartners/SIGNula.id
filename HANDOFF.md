@@ -21,6 +21,15 @@ passwords · minimum age 13 · different user ID per app.
 ## ⏱️ Jobs in flight
 None.
 
+## Just landed on `claude/alpha-wip`: partner API type faults (#211)
+
+- `ActivityLogger::logActivity()` now exists (this also covers #145). Test:
+  `_tests/Integration/Pages/PartnerApiActionsTest.php`.
+- Still failing on column names: discount code actions (`codeID`, `validTo` and others; the table has
+  `discountID`, `validUntil`), payout preferences (`minimumPayoutThreshold`), team invite, role change and
+  removal. Not tried: the payment "test connection" call to a real provider.
+- No second review yet.
+
 ## Just landed on `claude/alpha-wip`: payment provider webhooks (#210)
 
 - All five receivers go through `private_html/payments/InboundWebhook.php` (verify first, then one claim per

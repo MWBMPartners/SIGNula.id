@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Partner tier, usage, earnings and payment settings actions run again (#211)
+
+- The partner discount, tier, usage and earnings actions failed with an error before doing anything, and
+  several others failed just after saving. Tier and usage actions, saving payment settings and saving a
+  usage rate now work, and each change is written to the activity log.
+- Actions that change something are accepted only as `POST` (with the form token).
+- A billing summary that belongs to no partner is no longer shown to partners.
+- Still failing, because they name database columns that do not exist: most discount code actions, saving
+  payout preferences, and team invitations, role changes and removals.
+
 ### Payment provider webhooks work (#210)
 
 - The Stripe, PayPal, Coinbase Commerce, Patreon and Ko-fi webhook addresses answered every message with an

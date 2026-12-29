@@ -134,6 +134,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
 // 🛡️ CSRF TOKEN VERIFICATION (POST requests only)
 // ============================================================================
 
+// 🛡️ Anything that is not a read must be a POST, which carries the form token
+if ($_SERVER['REQUEST_METHOD'] !== 'POST' && !(is_string($action) && str_starts_with($action, 'get_'))) {
+    http_response_code(405);
+    header('Allow: POST');
+    echo json_encode(['success' => false, 'message' => 'This action must be sent as a POST request.']);
+    exit;
+}
+
 // 🔐 Verify CSRF token for state-changing POST requests to prevent CSRF attacks
 // @see https://owasp.org/www-community/attacks/csrf
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -445,7 +453,7 @@ function handleGetRemittances(array $input, AccessControl $accessControl): void
  *   - months    (int, optional): Number of months to look back (default: 6, max: 24)
  *
  * @param array         $input         Request parameters (from GET)
- * @param Database      $db            Database instance for direct queries
+ * @param DatabaseConnection $db            Database instance for direct queries
  * @param AccessControl $accessControl Access control instance for permission checks
  *
  * @return void Outputs JSON response
@@ -453,7 +461,7 @@ function handleGetRemittances(array $input, AccessControl $accessControl): void
  * @see https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_year
  * @see https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_month
  */
-function handleGetMonthlyRevenue(array $input, Database $db, AccessControl $accessControl): void
+function handleGetMonthlyRevenue(array $input, DatabaseConnection $db, AccessControl $accessControl): void
 {
     // 📋 Extract and validate the partner ID parameter
     $partnerID = (int) ($input['partnerID'] ?? 0);
@@ -569,7 +577,7 @@ function handleGetMonthlyRevenue(array $input, Database $db, AccessControl $acce
  *   - csrf_token (string, required): CSRF protection token
  *
  * @param array          $input          Request body parameters (from JSON)
- * @param Database       $db             Database instance for direct queries
+ * @param DatabaseConnection $db             Database instance for direct queries
  * @param AccessControl  $accessControl  Access control instance for permission checks
  * @param SessionManager $sessionManager Session manager for getting the current user ID
  *
@@ -580,7 +588,7 @@ function handleGetMonthlyRevenue(array $input, Database $db, AccessControl $acce
  */
 function handleSavePayoutPreferences(
     array $input,
-    Database $db,
+    DatabaseConnection $db,
     AccessControl $accessControl,
     SessionManager $sessionManager
 ): void {

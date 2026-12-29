@@ -153,6 +153,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
 // 🛡️ CSRF VERIFICATION (POST REQUESTS ONLY)
 // ============================================================================
 
+// 🛡️ Anything that is not a read must be a POST, which carries the form token
+if ($_SERVER['REQUEST_METHOD'] !== 'POST' && !(is_string($action) && str_starts_with($action, 'get_'))) {
+    http_response_code(405);
+    header('Allow: POST');
+    echo json_encode(['success' => false, 'message' => 'This action must be sent as a POST request.']);
+    exit;
+}
+
 // 🔐 Verify CSRF token for all state-changing (POST) requests to prevent
 // cross-site request forgery attacks.
 // @see https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html
@@ -316,11 +324,11 @@ try {
  * - count   (int)   — Total number of metrics returned
  *
  * @param int      $partnerID The authenticated partner's ID
- * @param Database $db        Database singleton instance
+ * @param DatabaseConnection $db        Database singleton instance
  *
  * @return void Outputs JSON response directly
  */
-function handleGetMetrics(int $partnerID, Database $db): void
+function handleGetMetrics(int $partnerID, DatabaseConnection $db): void
 {
     // 📊 Fetch all metrics that are either global or belong to this partner
     // Ordered by scope (global first) then sortOrder for consistent display
@@ -371,12 +379,12 @@ function handleGetMetrics(int $partnerID, Database $db): void
  *
  * @param int             $partnerID      The authenticated partner's ID
  * @param array           $input          Parsed JSON request body
- * @param Database        $db             Database singleton instance
+ * @param DatabaseConnection $db             Database singleton instance
  * @param ActivityLogger  $activityLogger Activity logging service
  *
  * @return void Outputs JSON response directly
  */
-function handleCreateMetric(int $partnerID, array $input, Database $db, ActivityLogger $activityLogger): void
+function handleCreateMetric(int $partnerID, array $input, DatabaseConnection $db, ActivityLogger $activityLogger): void
 {
     // 📋 Extract and validate required fields
     $metricCode = trim($input['metricCode'] ?? '');
@@ -495,12 +503,12 @@ function handleCreateMetric(int $partnerID, array $input, Database $db, Activity
  *
  * @param int             $partnerID      The authenticated partner's ID
  * @param array           $input          Parsed JSON request body
- * @param Database        $db             Database singleton instance
+ * @param DatabaseConnection $db             Database singleton instance
  * @param ActivityLogger  $activityLogger Activity logging service
  *
  * @return void Outputs JSON response directly
  */
-function handleUpdateMetric(int $partnerID, array $input, Database $db, ActivityLogger $activityLogger): void
+function handleUpdateMetric(int $partnerID, array $input, DatabaseConnection $db, ActivityLogger $activityLogger): void
 {
     $metricID = (int) ($input['metricID'] ?? 0);
 
@@ -655,12 +663,12 @@ function handleUpdateMetric(int $partnerID, array $input, Database $db, Activity
  *
  * @param int             $partnerID      The authenticated partner's ID
  * @param array           $input          Parsed JSON request body
- * @param Database        $db             Database singleton instance
+ * @param DatabaseConnection $db             Database singleton instance
  * @param ActivityLogger  $activityLogger Activity logging service
  *
  * @return void Outputs JSON response directly
  */
-function handleDeleteMetric(int $partnerID, array $input, Database $db, ActivityLogger $activityLogger): void
+function handleDeleteMetric(int $partnerID, array $input, DatabaseConnection $db, ActivityLogger $activityLogger): void
 {
     $metricID = (int) ($input['metricID'] ?? 0);
 
@@ -728,11 +736,11 @@ function handleDeleteMetric(int $partnerID, array $input, Database $db, Activity
  * tblUsageMetrics for display names.
  *
  * @param int      $partnerID The authenticated partner's ID
- * @param Database $db        Database singleton instance
+ * @param DatabaseConnection $db        Database singleton instance
  *
  * @return void Outputs JSON response directly
  */
-function handleGetRates(int $partnerID, Database $db): void
+function handleGetRates(int $partnerID, DatabaseConnection $db): void
 {
     // 💰 Fetch rates joined with tier names and metric names
     // Only returns rates where the tier belongs to this partner
@@ -792,12 +800,12 @@ function handleGetRates(int $partnerID, Database $db): void
  *
  * @param int             $partnerID      The authenticated partner's ID
  * @param array           $input          Parsed JSON request body
- * @param Database        $db             Database singleton instance
+ * @param DatabaseConnection $db             Database singleton instance
  * @param ActivityLogger  $activityLogger Activity logging service
  *
  * @return void Outputs JSON response directly
  */
-function handleCreateRate(int $partnerID, array $input, Database $db, ActivityLogger $activityLogger): void
+function handleCreateRate(int $partnerID, array $input, DatabaseConnection $db, ActivityLogger $activityLogger): void
 {
     // 📋 Extract and validate required fields
     $metricID      = (int) ($input['metricID'] ?? 0);
@@ -867,7 +875,7 @@ function handleCreateRate(int $partnerID, array $input, Database $db, ActivityLo
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
     ");
     $stmt->bind_param(
-        'iisddddsis',
+        'iisddddsss',
         $metricID,
         $tierID,
         $tierType,
@@ -923,12 +931,12 @@ function handleCreateRate(int $partnerID, array $input, Database $db, ActivityLo
  *
  * @param int             $partnerID      The authenticated partner's ID
  * @param array           $input          Parsed JSON request body
- * @param Database        $db             Database singleton instance
+ * @param DatabaseConnection $db             Database singleton instance
  * @param ActivityLogger  $activityLogger Activity logging service
  *
  * @return void Outputs JSON response directly
  */
-function handleUpdateRate(int $partnerID, array $input, Database $db, ActivityLogger $activityLogger): void
+function handleUpdateRate(int $partnerID, array $input, DatabaseConnection $db, ActivityLogger $activityLogger): void
 {
     $rateID = (int) ($input['rateID'] ?? 0);
 
@@ -1091,12 +1099,12 @@ function handleUpdateRate(int $partnerID, array $input, Database $db, ActivityLo
  *
  * @param int             $partnerID      The authenticated partner's ID
  * @param array           $input          Parsed JSON request body
- * @param Database        $db             Database singleton instance
+ * @param DatabaseConnection $db             Database singleton instance
  * @param ActivityLogger  $activityLogger Activity logging service
  *
  * @return void Outputs JSON response directly
  */
-function handleDeleteRate(int $partnerID, array $input, Database $db, ActivityLogger $activityLogger): void
+function handleDeleteRate(int $partnerID, array $input, DatabaseConnection $db, ActivityLogger $activityLogger): void
 {
     $rateID = (int) ($input['rateID'] ?? 0);
 
@@ -1170,11 +1178,11 @@ function handleDeleteRate(int $partnerID, array $input, Database $db, ActivityLo
  *
  * @param int      $partnerID The authenticated partner's ID
  * @param array    $input     Request parameters
- * @param Database $db        Database singleton instance
+ * @param DatabaseConnection $db        Database singleton instance
  *
  * @return void Outputs JSON response directly
  */
-function handleGetCustomerUsage(int $partnerID, array $input, Database $db): void
+function handleGetCustomerUsage(int $partnerID, array $input, DatabaseConnection $db): void
 {
     // 📄 Pagination parameters
     $limit  = min(100, max(1, (int) ($input['limit'] ?? 20)));
@@ -1269,11 +1277,11 @@ function handleGetCustomerUsage(int $partnerID, array $input, Database $db): voi
  *
  * @param int      $partnerID The authenticated partner's ID
  * @param array    $input     Request parameters
- * @param Database $db        Database singleton instance
+ * @param DatabaseConnection $db        Database singleton instance
  *
  * @return void Outputs JSON response directly
  */
-function handleGetCustomerSummaries(int $partnerID, array $input, Database $db): void
+function handleGetCustomerSummaries(int $partnerID, array $input, DatabaseConnection $db): void
 {
     // 📄 Pagination parameters
     $limit  = min(100, max(1, (int) ($input['limit'] ?? 20)));
@@ -1357,11 +1365,11 @@ function handleGetCustomerSummaries(int $partnerID, array $input, Database $db):
  *
  * @param int      $partnerID The authenticated partner's ID
  * @param array    $input     Request parameters
- * @param Database $db        Database singleton instance
+ * @param DatabaseConnection $db        Database singleton instance
  *
  * @return void Outputs JSON response directly
  */
-function handleGetSummaryDetail(int $partnerID, array $input, Database $db): void
+function handleGetSummaryDetail(int $partnerID, array $input, DatabaseConnection $db): void
 {
     $summaryID = (int) ($input['summaryID'] ?? 0);
 
@@ -1389,7 +1397,8 @@ function handleGetSummaryDetail(int $partnerID, array $input, Database $db): voi
     }
 
     // 🛡️ OWNERSHIP CHECK — verify the summary belongs to this partner
-    if ($summary['partnerID'] !== null && (int) $summary['partnerID'] !== $partnerID) {
+    // A summary with no partner belongs to SIGNula's own customer, not to this partner
+    if ((int) ($summary['partnerID'] ?? 0) !== $partnerID) {
         http_response_code(403);
         echo json_encode(['success' => false, 'message' => 'This billing summary does not belong to your organisation']);
         return;
@@ -1422,11 +1431,11 @@ function handleGetSummaryDetail(int $partnerID, array $input, Database $db): voi
  * - Total billing summaries count
  *
  * @param int      $partnerID The authenticated partner's ID
- * @param Database $db        Database singleton instance
+ * @param DatabaseConnection $db        Database singleton instance
  *
  * @return void Outputs JSON response directly
  */
-function handleGetStats(int $partnerID, Database $db): void
+function handleGetStats(int $partnerID, DatabaseConnection $db): void
 {
     // 📊 Count partner-specific metrics (active)
     $stmt = $db->prepare(
