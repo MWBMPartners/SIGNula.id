@@ -98,6 +98,7 @@ $enabled = class_exists('OidcDiscoveryService') && OidcDiscoveryService::isProvi
                 <li><a href="#signout">Sign out</a></li>
                 <li><a href="#errors">Errors</a></li>
                 <li><a href="#limits">Limits</a></li>
+                <li><a href="/api/docs/guides/">Step-by-step guides (web, mobile, server, security)</a></li>
                 <li><a href="/api/docs/swagger/">API reference (Swagger)</a></li>
                 <li><a href="/api/docs/openapi">OpenAPI 3.1 file</a></li>
                 <li><a href="https://github.com/MWBMPartners/signula.id/tree/alpha/clients/php">PHP client library and example app</a></li>

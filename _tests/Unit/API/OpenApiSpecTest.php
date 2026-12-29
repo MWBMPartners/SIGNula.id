@@ -37,6 +37,7 @@ class OpenApiSpecTest extends TestCase
     private const NOT_AN_API = [
         'api/v1/index.php'    => 'the router itself; testEveryRouteIsDescribed reads its routes',
         'api/docs/index.php'  => 'the developer guide page',
+        'api/docs/guides/index.php' => 'the developer guides',
         'api/docs/openapi.php' => 'hands out these description files',
         'api/docs/swagger/index.php' => 'the reference page',
         'oauth/authorize.php' => 'browser page: signing in to SIGNula WITH Google and others',

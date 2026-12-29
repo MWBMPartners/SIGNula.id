@@ -28,8 +28,7 @@ class AgeAccessGateTest extends TestCase
         'api/v1/consent/index.php', 'api/v1/export/index.php', 'api/v1/export-cloud/index.php',
         'api/v1/export-cloud/callback/google/index.php', 'api/v1/export-cloud/callback/microsoft/index.php',
         // public pages that only change what they show
-        'index.php', 'SIGNula.com/blog/post.php', 'SIGNula.com/docs/oidc-quickstart.php',
-        'SIGNula.com/docs/oidc-server.php',
+        'index.php', 'SIGNula.com/blog/post.php',
         // they send a signed-in person on to a page that checks
         'forgot-password.php', 'reset-password.php', 'auth/passkey-login.php',
         'auth/passwordless-login.php', 'auth/passwordless-request.php',

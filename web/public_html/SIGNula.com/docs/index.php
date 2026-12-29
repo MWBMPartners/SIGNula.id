@@ -11,6 +11,10 @@
  * ============================================================================
  */
 
+// The shared footer needs the application's settings; without this line the
+// page stops with an error part way down.
+require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_SEPARATOR . 'config.php';
+
 // Page configuration
 $pageTitle = 'Documentation - SIGNula Universal Authentication';
 $metaDescription = 'Complete documentation for SIGNula universal authentication system. API reference, guides, tutorials, and best practices.';
@@ -75,7 +79,7 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                                     New to SIGNula? Start here with our quick start guide and learn how to create your first integration.
                                 </p>
                                 <a href="/docs/getting-started" class="btn btn-outline-primary">
-                                    Quick Start Guide <i class="fas fa-arrow-right ms-2"></i>
+                                    Quick Start Guide (sign-in needed) <i class="fas fa-arrow-right ms-2"></i>
                                 </a>
                             </div>
                         </div>
@@ -113,7 +117,7 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                                     Step-by-step guides for integrating SIGNula with popular frameworks and platforms.
                                 </p>
                                 <a href="/docs/integration-guide" class="btn btn-outline-info">
-                                    Integration Guide <i class="fas fa-arrow-right ms-2"></i>
+                                    Integration Guide (sign-in needed) <i class="fas fa-arrow-right ms-2"></i>
                                 </a>
                             </div>
                         </div>

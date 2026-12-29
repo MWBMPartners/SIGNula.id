@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Developer guides need a sign-in (#162)
+
+- The eight website developer guides (Getting Started, Integration guide, "Sign in with SIGNula.id" and
+  the five OIDC guides) are now read at `signula.id/api/docs/guides/` by signed-in people only. The old
+  website addresses redirect there; a sign-in on the website itself cannot be seen.
+- **Deploying:** copy `web/private_html/api/docs/guides/` as well as both web roots.
+- The website's Documentation home, FAQ and Security pages no longer stop with an error at the footer.
+
 ### API documentation for signed-in people (#162)
 
 - "Sign in with SIGNula.id" has a new OpenAPI 3.1 description, a plain-HTML guide at `/api/docs/` and a

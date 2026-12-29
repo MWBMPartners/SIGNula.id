@@ -37,6 +37,7 @@ $currentDoc = $currentDoc ?? '';
                 <h6 class="nav-section-title text-uppercase fw-bold text-muted small mb-2">
                     <i class="fas fa-rocket me-2"></i>Getting Started
                 </h6>
+                <p class="small text-muted px-3 mb-1">The developer guides need a sign-in.</p>
                 <a class="nav-link <?php echo ($currentDoc === 'index') ? 'active' : ''; ?>"
                    href="/docs">
                     <i class="fas fa-home me-2"></i>Documentation Home

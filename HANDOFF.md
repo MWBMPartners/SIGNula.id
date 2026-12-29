@@ -21,16 +21,24 @@ passwords · minimum age 13 · different user ID per app.
 ## ⏱️ Jobs in flight
 None.
 
+## Just landed on `claude/alpha-wip`: developer guides need a sign-in (#162)
+- Text in `web/private_html/api/docs/guides/`, shown by `public_html/api/docs/guides/?page=…`; the old
+  website addresses redirect there. Test: `_tests/Integration/Pages/DocsSignInTest.php`
+  (run with `php -d mysqli.default_port=…` when the database is not on 3306). Not tried on Apache.
+- Still public, **owner to say**: website `/docs` (home), `/docs/faq`, `/docs/security` (has some
+  developer advice), `/docs/api-reference` (only says where the guide is). The repository is public.
+- Found, not fixed: the other website pages (home, features, pricing, about, blog, support, legal
+  terms/privacy/cookies/copyright) also never load the config, so they stop at the footer. No
+  `robots.txt` or sitemap exists.
+
 ## Just landed on `claude/alpha-wip`: API documentation (Stage B, B1 to B7)
 - Guide, Swagger page and both OpenAPI files are signed-in only; files live in
   `web/private_html/api/docs/`. Owner decisions: signed-in readers only; `/api/v1` not offered outside.
 - Change an endpoint, then change its description: `_tests/Unit/API/OpenApiSpecTest.php` (in CI) and
   `_tests/e2e/spec_vs_http.py` (run by hand, throwaway database).
 - Checked on PHP 8.3, MariaDB and Apache 2.4 on a test machine. Not on DreamHost. No second review.
-- Open: the public marketing guides under `SIGNula.com/docs/oidc-*` and `signin-with-signula` are still
-  readable signed out (owner to say); several of those pages stop with an error at the footer (they do
-  not load the config); the admin webhook screen still offers events nothing raises
-  (`WebhookService::EVENTS`); account-deleted notices are not built.
+- Open: the admin webhook screen still offers events nothing raises (`WebhookService::EVENTS`);
+  account-deleted notices are not built.
 
 ## Just landed on `claude/alpha-wip`: sign-in API hardening (Stage A, A1 to A8)
 - One commit each; see CHANGELOG. **Deploying needs migration 073**, `security.trusted_proxies`

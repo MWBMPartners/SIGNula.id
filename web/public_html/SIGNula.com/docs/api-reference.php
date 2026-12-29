@@ -24,7 +24,7 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                 <p class="lead">Apps use one API: &quot;Sign in with SIGNula.id&quot;, a standard OpenID Connect provider.</p>
                 <p>The developer guide and the API reference are for signed-in people.</p>
                 <p><a class="btn btn-primary" href="https://signula.id/api/docs/">Sign in and read the guide</a></p>
-                <p><a href="/docs/signin-with-signula">What Sign in with SIGNula.id does</a></p>
+                <p><a href="/docs/signin-with-signula">Sign in with SIGNula.id: full reference (sign-in needed)</a></p>
             </div>
         </div>
     </div>
