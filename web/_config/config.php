@@ -22,7 +22,10 @@
  */
 
 // 🚀 Mark system as initialized (prevents direct file access)
-define('SIGNULA_INIT', true);
+// Some entry points define this themselves before loading this file
+if (!defined('SIGNULA_INIT')) {
+    define('SIGNULA_INIT', true);
+}
 
 // 🧼 Everything written to a log goes through this first (#186)
 require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'utils' . DIRECTORY_SEPARATOR . 'LogScrubber.php';

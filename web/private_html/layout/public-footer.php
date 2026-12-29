@@ -92,11 +92,11 @@ $footerConsentCsrfToken = $footerShowConsentBanner ? SecurityUtils::generateCSRF
                 <div class="col-lg-2 col-md-6">
                     <h5 class="footer-heading">Product</h5>
                     <ul class="footer-links">
-                        <li><a href="/features">Features</a></li>
+                        <li><a href="<?php echo $siteBase; ?>/features">Features</a></li>
                         <li><a href="/pricing">Pricing</a></li>
-                        <li><a href="/docs/security">Security</a></li>
-                        <li><a href="/docs/api-reference">API</a></li>
-                        <li><a href="/blog">Blog</a></li>
+                        <li><a href="<?php echo $siteBase; ?>/docs/security">Security</a></li>
+                        <li><a href="<?php echo $siteBase; ?>/docs/api-reference">API</a></li>
+                        <li><a href="<?php echo $siteBase; ?>/blog">Blog</a></li>
                     </ul>
                 </div>
 
@@ -104,11 +104,11 @@ $footerConsentCsrfToken = $footerShowConsentBanner ? SecurityUtils::generateCSRF
                 <div class="col-lg-2 col-md-6">
                     <h5 class="footer-heading">Resources</h5>
                     <ul class="footer-links">
-                        <li><a href="/docs">Documentation</a></li>
-                        <li><a href="/docs/getting-started">Getting Started</a></li>
-                        <li><a href="/docs/integration-guide">Integration Guide</a></li>
-                        <li><a href="/docs/faq">FAQ</a></li>
-                        <li><a href="/support">Support</a></li>
+                        <li><a href="<?php echo $siteBase; ?>/docs">Documentation</a></li>
+                        <li><a href="<?php echo $siteBase; ?>/docs/getting-started">Getting Started</a></li>
+                        <li><a href="<?php echo $siteBase; ?>/docs/integration-guide">Integration Guide</a></li>
+                        <li><a href="<?php echo $siteBase; ?>/docs/faq">FAQ</a></li>
+                        <li><a href="<?php echo $siteBase; ?>/support">Support</a></li>
                     </ul>
                 </div>
 
@@ -116,8 +116,8 @@ $footerConsentCsrfToken = $footerShowConsentBanner ? SecurityUtils::generateCSRF
                 <div class="col-lg-2 col-md-6">
                     <h5 class="footer-heading">Company</h5>
                     <ul class="footer-links">
-                        <li><a href="/about">About Us</a></li>
-                        <li><a href="/contact">Contact</a></li>
+                        <li><a href="<?php echo $siteBase; ?>/about">About Us</a></li>
+                        <li><a href="<?php echo $siteBase; ?>/contact">Contact</a></li>
                         <li><a href="https://signula.id/register">Sign Up</a></li>
                         <li><a href="https://signula.id/login">Login</a></li>
                     </ul>
@@ -127,10 +127,10 @@ $footerConsentCsrfToken = $footerShowConsentBanner ? SecurityUtils::generateCSRF
                 <div class="col-lg-2 col-md-6">
                     <h5 class="footer-heading">Legal</h5>
                     <ul class="footer-links">
-                        <li><a href="/legal/privacy">Privacy Policy</a></li>
-                        <li><a href="/legal/terms">Terms of Service</a></li>
-                        <li><a href="/legal/cookies">Cookie Policy</a></li>
-                        <li><a href="/legal/copyright">Copyright</a></li>
+                        <li><a href="<?php echo $siteBase; ?>/legal/privacy">Privacy Policy</a></li>
+                        <li><a href="<?php echo $siteBase; ?>/legal/terms">Terms of Service</a></li>
+                        <li><a href="<?php echo $siteBase; ?>/legal/cookies">Cookie Policy</a></li>
+                        <li><a href="<?php echo $siteBase; ?>/legal/copyright">Copyright</a></li>
                     </ul>
                 </div>
             </div>
@@ -184,7 +184,7 @@ $footerConsentCsrfToken = $footerShowConsentBanner ? SecurityUtils::generateCSRF
                         <p class="mb-2">
                             <i class="fas fa-cookie-bite me-2"></i>
                             We use cookies. Some are strictly necessary; others help us improve the site or personalise your
-                            experience — you choose which. <a href="/legal/cookies" class="text-white text-decoration-underline">Learn more</a>
+                            experience — you choose which. <a href="<?php echo $siteBase; ?>/legal/cookies" class="text-white text-decoration-underline">Learn more</a>
                         </p>
                         <div class="d-flex flex-wrap gap-3">
                             <?php foreach ($footerConsentCategories as $footerCategory): ?>
@@ -224,7 +224,7 @@ $footerConsentCsrfToken = $footerShowConsentBanner ? SecurityUtils::generateCSRF
     <!-- ♿ No-JS fallback — a real, fully-working full-page preference center. -->
     <noscript>
         <div class="container mt-2 text-center">
-            <a href="/legal/consent" class="text-white">Manage your cookie preferences</a>
+            <a href="<?php echo $siteBase; ?>/legal/consent" class="text-white">Manage your cookie preferences</a>
         </div>
     </noscript>
     <script>

@@ -41,7 +41,7 @@ $enabled = class_exists('OidcDiscoveryService') && OidcDiscoveryService::isProvi
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="robots" content="noindex, nofollow">
     <title>Sign in with SIGNula.id: developer guide</title>
-    <link rel="icon" href="/favicon.ico">
+    <link rel="icon" href="/assets/images/favicon.ico">
     <style>
         /* The site's colours (assets/css/main.css), with a darker link blue so
            text contrast passes WCAG AA on white and on the pale panels */

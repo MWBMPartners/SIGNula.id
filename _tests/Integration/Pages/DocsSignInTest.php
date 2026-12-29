@@ -54,9 +54,18 @@ class DocsSignInTest extends PageTestCase
         $this->assertSame(404, $this->http('GET', '/api/docs/guides/?page=nothing')['status']);
     }
 
+    public function testTheApiReferenceNeedsSignInToo(): void
+    {
+        $answer = $this->http('GET', '/SIGNula.com/docs/api-reference');
+        $this->assertSame(302, $answer['status']);
+        $this->assertSame('https://signula.id/api/docs/', $answer['location']);
+        $this->assertSame('', $answer['body']);
+        $this->assertSame(302, $this->http('GET', '/api/docs/')['status']);
+    }
+
     public function testPublicDocumentationPagesAreWhole(): void
     {
-        foreach (['', '/faq', '/security', '/api-reference'] as $page) {
+        foreach (['', '/faq', '/security'] as $page) {
             $answer = $this->http('GET', '/SIGNula.com/docs' . ($page === '' ? '/index' : $page));
             $this->assertSame(200, $answer['status'], $page);
             $this->assertStringContainsString('</html>', $answer['body'], $page);

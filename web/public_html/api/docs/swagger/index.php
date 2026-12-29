@@ -36,7 +36,7 @@ $specUrl = '/api/docs/openapi' . ($internal ? '?file=internal' : '');
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="robots" content="noindex, nofollow">
     <title><?php echo $internal ? 'Internal API reference' : 'API reference'; ?> - SIGNula.id</title>
-    <link rel="icon" href="/favicon.ico">
+    <link rel="icon" href="/assets/images/favicon.ico">
     <link rel="stylesheet" href="/assets/lib/swagger-ui/swagger-ui.css">
     <style>
         body { margin: 0; background: #fff; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }

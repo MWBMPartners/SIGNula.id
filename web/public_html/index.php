@@ -298,9 +298,9 @@ $pageDescription = 'Secure, universal single sign-on authentication for all your
                 <h6>Quick Links</h6>
                 <ul class="list-unstyled">
                     <li><a href="https://SIGNula.com" class="text-white-50">About Us</a></li>
-                    <li><a href="/privacy" class="text-white-50">Privacy Policy</a></li>
-                    <li><a href="/terms" class="text-white-50">Terms of Service</a></li>
-                    <li><a href="/contact" class="text-white-50">Contact</a></li>
+                    <li><a href="https://signula.com/legal/privacy" class="text-white-50">Privacy Policy</a></li>
+                    <li><a href="https://signula.com/legal/terms" class="text-white-50">Terms of Service</a></li>
+                    <li><a href="https://signula.com/contact" class="text-white-50">Contact</a></li>
                 </ul>
             </div>
             <div class="col-md-3">

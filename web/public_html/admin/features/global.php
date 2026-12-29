@@ -191,7 +191,7 @@ $totalPartners = $db->query("SELECT COUNT(*) as count FROM tblPartners WHERE sta
                         <div class="col-md-5">
                             <h6 class="mb-1"><?php echo htmlspecialchars($feature['featureName']); ?></h6>
                             <small class="text-muted">
-                                <?php echo htmlspecialchars($feature['description'] ?: 'No description available'); ?>
+                                <?php echo htmlspecialchars(($feature['featureDescription'] ?? '') ?: 'No description available'); ?>
                             </small>
                             <br>
                             <small class="text-muted">

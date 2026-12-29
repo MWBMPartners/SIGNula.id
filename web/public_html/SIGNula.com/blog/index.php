@@ -12,8 +12,10 @@ $pageTitle = 'Blog - SIGNula';
 $metaDescription = 'Latest news, updates, and insights from the SIGNula team.';
 $currentPage = 'blog';
 
-// Include database configuration
-require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . 'database.php';
+// Application and database (this page used to require a file that does not
+// exist, so it never ran at all)
+require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_SEPARATOR . 'config.php';
+$mysqli = Database::getConnection();
 
 // Pagination settings
 $postsPerPage = 10;
@@ -115,23 +117,6 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                             <?php endforeach; ?>
                         </div>
 
-                        <hr class="my-4">
-
-                        <h5 class="card-title mb-3">Subscribe</h5>
-                        <p class="small text-muted">Get the latest posts delivered to your inbox.</p>
-                        <form action="/blog/subscribe" method="POST">
-                            <div class="mb-2">
-                                <input type="email" class="form-control" name="email" placeholder="Your email" required>
-                            </div>
-                            <button type="submit" class="btn btn-primary w-100">Subscribe</button>
-                        </form>
-
-                        <hr class="my-4">
-
-                        <h5 class="card-title mb-3">RSS Feed</h5>
-                        <a href="/blog/rss.xml" class="btn btn-outline-primary w-100">
-                            <i class="fas fa-rss me-2"></i>Subscribe via RSS
-                        </a>
                     </div>
                 </div>
             </div>
@@ -166,7 +151,7 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                                         </div>
 
                                         <h2 class="h4 card-title mb-3">
-                                            <a href="/blog/<?php echo htmlspecialchars($post['slug']); ?>" class="text-decoration-none text-dark">
+                                            <a href="/blog/post?slug=<?php echo urlencode($post['slug']); ?>" class="text-decoration-none text-dark">
                                                 <?php echo htmlspecialchars($post['title']); ?>
                                             </a>
                                         </h2>
@@ -197,7 +182,7 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                                                 </div>
                                             </div>
                                             
-                                            <a href="/blog/<?php echo htmlspecialchars($post['slug']); ?>" class="btn btn-outline-primary">
+                                            <a href="/blog/post?slug=<?php echo urlencode($post['slug']); ?>" class="btn btn-outline-primary">
                                                 Read More <i class="fas fa-arrow-right ms-1"></i>
                                             </a>
                                         </div>

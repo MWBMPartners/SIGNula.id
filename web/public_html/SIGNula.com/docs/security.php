@@ -1,7 +1,4 @@
 <?php
-// The shared footer needs the application's settings; without this line the
-// page stops with an error part way down.
-require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_SEPARATOR . 'config.php';
 $pageTitle = 'Security Best Practices - SIGNula Documentation';
 $metaDescription = 'Security guidelines and best practices for implementing SIGNula authentication.';
 $currentPage = 'docs';

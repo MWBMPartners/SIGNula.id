@@ -1,7 +1,7 @@
 <?php
 /**
  * Support Home Page
- * Knowledge base, FAQs, and ticket submission portal
+ * Knowledge base, FAQs and ways to contact us
  * 
  * @package SIGNula
  * @version 1.0.0
@@ -9,11 +9,13 @@
 
 // Page configuration
 $pageTitle = 'Support - SIGNula';
-$metaDescription = 'Get help with SIGNula. Browse our knowledge base, FAQs, or submit a support ticket.';
+$metaDescription = 'Get help with SIGNula. Browse our knowledge base, FAQs, or send us a message.';
 $currentPage = 'support';
 
-// Include database configuration
-require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . 'database.php';
+// Application and database (this page used to require a file that does not
+// exist, so it never ran at all)
+require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_SEPARATOR . 'config.php';
+$mysqli = Database::getConnection();
 
 // Get support categories
 $categoriesQuery = "SELECT * FROM tblSupportCategories WHERE isActive = TRUE ORDER BY displayOrder";
@@ -30,23 +32,14 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
         <div class="row mb-5">
             <div class="col-lg-8 mx-auto text-center">
                 <h1 class="display-4 fw-bold mb-3">How can we help you?</h1>
-                <p class="lead text-muted">Search our knowledge base or get in touch with our support team.</p>
+                <p class="lead text-muted">Read the answers below or get in touch with our support team.</p>
                 
-                <!-- Search Box -->
-                <div class="mt-4">
-                    <form action="/support/search" method="GET" class="d-flex gap-2 mx-auto" style="max-width: 600px;">
-                        <input type="text" class="form-control form-control-lg" name="q" placeholder="Search for help..." required>
-                        <button type="submit" class="btn btn-primary btn-lg">
-                            <i class="fas fa-search"></i>
-                        </button>
-                    </form>
-                </div>
             </div>
         </div>
 
         <!-- Quick Actions -->
         <div class="row mb-5">
-            <div class="col-md-4 mb-3">
+            <div class="col-md-6 mb-3">
                 <div class="card h-100 text-center shadow-sm hover-lift">
                     <div class="card-body">
                         <div class="display-4 text-primary mb-3">
@@ -59,28 +52,15 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                 </div>
             </div>
 
-            <div class="col-md-4 mb-3">
-                <div class="card h-100 text-center shadow-sm hover-lift">
-                    <div class="card-body">
-                        <div class="display-4 text-success mb-3">
-                            <i class="fas fa-comments"></i>
-                        </div>
-                        <h3 class="h5 card-title">Community Forum</h3>
-                        <p class="card-text text-muted">Ask questions and share ideas</p>
-                        <a href="/community" class="btn btn-outline-success">Visit Forum</a>
-                    </div>
-                </div>
-            </div>
-
-            <div class="col-md-4 mb-3">
+            <div class="col-md-6 mb-3">
                 <div class="card h-100 text-center shadow-sm hover-lift">
                     <div class="card-body">
                         <div class="display-4 text-info mb-3">
-                            <i class="fas fa-ticket-alt"></i>
+                            <i class="fas fa-life-ring"></i>
                         </div>
-                        <h3 class="h5 card-title">Submit a Ticket</h3>
+                        <h3 class="h5 card-title">Contact Support</h3>
                         <p class="card-text text-muted">Get personalized support</p>
-                        <a href="https://signula.id/support/ticket" class="btn btn-outline-info">Create Ticket</a>
+                        <a href="/contact" class="btn btn-outline-info">Send a message</a>
                     </div>
                 </div>
             </div>
@@ -101,9 +81,6 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                                     <div>
                                         <h3 class="h5 card-title mb-2"><?php echo htmlspecialchars($category['categoryName']); ?></h3>
                                         <p class="card-text text-muted small"><?php echo htmlspecialchars($category['description']); ?></p>
-                                        <a href="/support/category/<?php echo htmlspecialchars($category['categorySlug']); ?>" class="stretched-link">
-                                            View <?php echo $category['articleCount']; ?> articles <i class="fas fa-arrow-right ms-1"></i>
-                                        </a>
                                     </div>
                                 </div>
                             </div>
@@ -198,7 +175,7 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                             </h3>
                             <div id="faq2" class="accordion-collapse collapse" data-bs-parent="#supportFAQ">
                                 <div class="accordion-body">
-                                    You can <a href="https://signula.id/support/ticket">submit a support ticket</a> or email us at <a href="mailto:support@signula.com">support@signula.com</a>. Premium and Enterprise customers can call our priority support line.
+                                    You can <a href="/contact">send us a message</a> or email us at <a href="mailto:support@signula.com">support@signula.com</a>. Premium and Enterprise customers can call our priority support line.
                                 </div>
                             </div>
                         </div>
@@ -300,10 +277,7 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                         <h2 class="h3 mb-3">Still need help?</h2>
                         <p class="mb-4">Can't find what you're looking for? Our support team is here to help.</p>
                         <div class="d-flex gap-3 justify-content-center flex-wrap">
-                            <a href="https://signula.id/support/ticket" class="btn btn-light btn-lg">
-                                <i class="fas fa-ticket-alt me-2"></i>Submit a Ticket
-                            </a>
-                            <a href="/contact" class="btn btn-outline-light btn-lg">
+                            <a href="/contact" class="btn btn-light btn-lg">
                                 <i class="fas fa-envelope me-2"></i>Contact Us
                             </a>
                         </div>

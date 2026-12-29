@@ -21,15 +21,18 @@ passwords · minimum age 13 · different user ID per app.
 ## ⏱️ Jobs in flight
 None.
 
+## Just landed on `claude/alpha-wip`: every page is requested by a test
+- Website pages load to the end again (they never loaded `web/_config/config.php`). This switches on the
+  blog, support page and cookie banner for visitors. `/docs/api-reference` needs a sign-in now.
+- Test: `_tests/Integration/Pages/EveryPageLoadsTest.php`. Still-broken pages and missing website assets: #206.
+- Not tried on DreamHost or PHP 8.4; no second review yet.
+
 ## Just landed on `claude/alpha-wip`: developer guides need a sign-in (#162)
 - Text in `web/private_html/api/docs/guides/`, shown by `public_html/api/docs/guides/?page=…`; the old
   website addresses redirect there. Test: `_tests/Integration/Pages/DocsSignInTest.php`
   (run with `php -d mysqli.default_port=…` when the database is not on 3306). Not tried on Apache.
-- Still public, **owner to say**: website `/docs` (home), `/docs/faq`, `/docs/security` (has some
-  developer advice), `/docs/api-reference` (only says where the guide is). The repository is public.
-- Found, not fixed: the other website pages (home, features, pricing, about, blog, support, legal
-  terms/privacy/cookies/copyright) also never load the config, so they stop at the footer. No
-  `robots.txt` or sitemap exists.
+- Public on purpose: website `/docs` (home), `/docs/faq`, `/docs/security`. The repository is public.
+- No `robots.txt` or sitemap exists.
 
 ## Just landed on `claude/alpha-wip`: API documentation (Stage B, B1 to B7)
 - Guide, Swagger page and both OpenAPI files are signed-in only; files live in
@@ -135,9 +138,6 @@ Checked once by a second reviewer; its five findings are fixed (not re-checked).
 - **Block 8** (27f7481): Admin → Users → "Close: under age"; Terms, Privacy, support FAQ, client
   guide, API description; `_docs/DPIA_AGE_RULE_DRAFT.md` (not legally checked, controller not
   named). No button undoes a closure: SQL in `_docs/setup/SECURITY_SETUP.md`.
-- **Found, not fixed (older):** The `SIGNula.com` pages' footer uses
-  `ROOT_DIR`, which only `config.php` defines: run directly, Terms and Privacy stop with a fatal
-  error at the footer. Check they load in full on the live site.
 - Tests (PHP 8.3 + MySQL 8.0): unit 928 with the 12 older errors; integration and security file
   by file 835 with 15 errors and 2 failures (older kinds); `age_check_e2e.py` 187 of 187,
   `app_logout_e2e.py` 174 of 174, `client_library_e2e.py` 79 of 79. **Not** tried: MariaDB,

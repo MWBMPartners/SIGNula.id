@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Public pages load to the end again
+
+- The website's home, features, pricing, about and legal pages (privacy included) stopped with a PHP error
+  at the footer: they never loaded the settings file. The shared header loads it now. Blog and support
+  asked for a file that does not exist; they use the normal database connection now.
+- **Now switched on for visitors, because the pages run at last:** the blog list and posts (with a view
+  counter), the support page, the cookie consent banner (with a small consent address on the website) and
+  the signed-in header menu. **Removed**, because nothing answered them: blog subscribe form, RSS, comment
+  form, author bio, support search, forum card.
+- The blog editor and the two support ticket pages never ran; they answer "not found".
+- Broken links fixed, and errors on several signed-in and administrator pages.
+- `/docs/api-reference` needs a sign-in, like the other developer guides.
+- New test `EveryPageLoadsTest` requests every page. Pages still broken: #206.
+
 ### Developer guides need a sign-in (#162)
 
 - The eight website developer guides (Getting Started, Integration guide, "Sign in with SIGNula.id" and

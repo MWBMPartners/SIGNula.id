@@ -35,9 +35,9 @@ $footerYear = date('Y');
                 All rights reserved. &middot; SIGNula v<?php echo htmlspecialchars(defined('APP_VERSION') ? APP_VERSION : '2.0.1', ENT_QUOTES, 'UTF-8'); ?>
             </div>
             <div>
-                <a href="/legal/privacy" class="text-muted me-3">Privacy</a>
-                <a href="/legal/terms" class="text-muted me-3">Terms</a>
-                <a href="/support" class="text-muted">Support</a>
+                <a href="https://signula.com/legal/privacy" class="text-muted me-3">Privacy</a>
+                <a href="https://signula.com/legal/terms" class="text-muted me-3">Terms</a>
+                <a href="https://signula.com/support" class="text-muted">Support</a>
             </div>
         </div>
     </footer>

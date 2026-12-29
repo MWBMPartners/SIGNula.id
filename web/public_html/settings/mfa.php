@@ -414,7 +414,7 @@ include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATO
                         </div>
 
                         <div class="text-center">
-                            <a href="/auth/mfa-setup" class="btn btn-primary btn-lg">
+                            <a href="/mfa/setup" class="btn btn-primary btn-lg">
                                 <i class="fas fa-shield-alt"></i> Enable Two-Factor Authentication
                             </a>
                         </div>

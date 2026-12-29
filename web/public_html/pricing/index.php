@@ -132,7 +132,7 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                             <!-- 📋 Card Header -->
                             <div class="card-header text-center <?php echo $headerClass; ?> py-4 <?php echo $hasBadge ? 'mt-2' : ''; ?>">
                                 <h3 class="fw-bold mb-1"><?php echo htmlspecialchars($tier['tierName']); ?></h3>
-                                <p class="mb-0 opacity-75 small"><?php echo htmlspecialchars($tier['tierDescription']); ?></p>
+                                <p class="mb-0 opacity-75 small"><?php echo htmlspecialchars($tier['tierDescription'] ?? ''); ?></p>
                             </div>
 
                             <!-- 💰 Pricing Display -->

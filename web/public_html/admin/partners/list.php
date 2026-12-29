@@ -159,12 +159,12 @@ $partners = $db->query("
             <div class="card-body">
                 <div class="row align-items-center">
                     <div class="col-md-4">
-                        <h5 class="mb-1"><?php echo htmlspecialchars($partner['companyName']); ?></h5>
+                        <h5 class="mb-1"><?php echo htmlspecialchars($partner['companyName'] ?? ''); ?></h5>
                         <p class="text-muted mb-0">
-                            <i class="fas fa-envelope me-2"></i><?php echo htmlspecialchars($partner['email']); ?>
+                            <i class="fas fa-envelope me-2"></i><?php echo htmlspecialchars($partner['email'] ?? ''); ?>
                         </p>
                         <p class="text-muted mb-0">
-                            <i class="fas fa-user me-2"></i><?php echo htmlspecialchars($partner['contactName']); ?>
+                            <i class="fas fa-user me-2"></i><?php echo htmlspecialchars($partner['contactName'] ?? ''); ?>
                         </p>
                     </div>
                     <div class="col-md-3">

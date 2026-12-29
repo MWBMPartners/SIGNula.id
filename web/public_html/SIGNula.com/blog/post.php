@@ -7,8 +7,10 @@
  * @version 1.0.0
  */
 
-// Include database configuration
-require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . 'database.php';
+// Application and database (this page used to require a file that does not
+// exist, so it never ran at all)
+require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_SEPARATOR . 'config.php';
+$mysqli = Database::getConnection();
 
 // Get post slug from URL
 $slug = $_GET['slug'] ?? '';
@@ -36,8 +38,7 @@ $postQuery = "
         p.metaKeywords,
         u.userID as authorID,
         u.displayName as authorName,
-        u.email as authorEmail,
-        u.bio as authorBio
+        u.email as authorEmail
     FROM tblBlogPosts p
     LEFT JOIN tblUsers u ON p.authorID = u.userID
     WHERE p.slug = ? 
@@ -185,17 +186,17 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                     <div class="card-body">
                         <h5 class="card-title mb-3">Share this post</h5>
                         <div class="d-flex gap-2">
-                            <a href="https://twitter.com/intent/tweet?url=<?php echo urlencode('https://signula.com/blog/' . $post['slug']); ?>&text=<?php echo urlencode($post['title']); ?>" 
+                            <a href="https://twitter.com/intent/tweet?url=<?php echo urlencode('https://signula.com/blog/post?slug=' . urlencode($post['slug'])); ?>&text=<?php echo urlencode($post['title']); ?>" 
                                target="_blank" 
                                class="btn btn-outline-primary">
                                 <i class="fab fa-twitter me-2"></i>Twitter
                             </a>
-                            <a href="https://www.linkedin.com/shareArticle?mini=true&url=<?php echo urlencode('https://signula.com/blog/' . $post['slug']); ?>&title=<?php echo urlencode($post['title']); ?>" 
+                            <a href="https://www.linkedin.com/shareArticle?mini=true&url=<?php echo urlencode('https://signula.com/blog/post?slug=' . urlencode($post['slug'])); ?>&title=<?php echo urlencode($post['title']); ?>" 
                                target="_blank" 
                                class="btn btn-outline-primary">
                                 <i class="fab fa-linkedin me-2"></i>LinkedIn
                             </a>
-                            <a href="https://www.facebook.com/sharer/sharer.php?u=<?php echo urlencode('https://signula.com/blog/' . $post['slug']); ?>" 
+                            <a href="https://www.facebook.com/sharer/sharer.php?u=<?php echo urlencode('https://signula.com/blog/post?slug=' . urlencode($post['slug'])); ?>" 
                                target="_blank" 
                                class="btn btn-outline-primary">
                                 <i class="fab fa-facebook me-2"></i>Facebook
@@ -207,58 +208,10 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                     </div>
                 </div>
 
-                <!-- Author Bio -->
-                <?php if ($post['authorBio']): ?>
-                    <div class="card mb-5">
-                        <div class="card-body">
-                            <div class="d-flex">
-                                <?php
-                                    // 🖼️ Author avatar in "About the Author" section
-                                    $aboutAuthorAvatar = (class_exists('AvatarService') && !empty($post['authorID']))
-                                        ? AvatarService::resolve((int)$post['authorID'], null, 96)
-                                        : AvatarService::getGravatarUrl($post['authorEmail'] ?? '', 80);
-                                ?>
-                                <img src="<?php echo htmlspecialchars($aboutAuthorAvatar ?? ''); ?>"
-                                     class="rounded-circle me-3"
-                                     alt="<?php echo htmlspecialchars($post['authorName']); ?>"
-                                     style="width: 80px; height: 80px; object-fit: cover;">
-                                <div>
-                                    <h5 class="mb-2">About <?php echo htmlspecialchars($post['authorName']); ?></h5>
-                                    <p class="text-muted mb-0"><?php echo htmlspecialchars($post['authorBio']); ?></p>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                <?php endif; ?>
-
                 <!-- Comments Section -->
                 <?php if ($post['allowComments']): ?>
                     <div class="comments-section mb-5">
                         <h3 class="mb-4">Comments (<?php echo count($comments); ?>)</h3>
-
-                        <!-- Comment Form -->
-                        <?php if (isset($_SESSION['user_id'])): ?>
-                            <div class="card mb-4">
-                                <div class="card-body">
-                                    <form action="/blog/comment" method="POST">
-                                        <input type="hidden" name="postID" value="<?php echo $post['postID']; ?>">
-                                        <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token'] ?? ''; ?>">
-                                        
-                                        <div class="mb-3">
-                                            <textarea name="content" class="form-control" rows="4" placeholder="Share your thoughts..." required></textarea>
-                                        </div>
-                                        
-                                        <button type="submit" class="btn btn-primary">
-                                            <i class="fas fa-comment me-2"></i>Post Comment
-                                        </button>
-                                    </form>
-                                </div>
-                            </div>
-                        <?php else: ?>
-                            <div class="alert alert-info">
-                                <a href="https://signula.id/login" class="alert-link">Sign in</a> to leave a comment.
-                            </div>
-                        <?php endif; ?>
 
                         <!-- Comments List -->
                         <?php if (!empty($comments)): ?>
@@ -286,7 +239,7 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                                 </div>
                             <?php endforeach; ?>
                         <?php else: ?>
-                            <p class="text-muted">No comments yet. Be the first to share your thoughts!</p>
+                            <p class="text-muted">No comments yet.</p>
                         <?php endif; ?>
                     </div>
                 <?php endif; ?>
@@ -306,14 +259,14 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                                         <?php endif; ?>
                                         <div class="card-body">
                                             <h5 class="card-title">
-                                                <a href="/blog/<?php echo htmlspecialchars($relatedPost['slug']); ?>" class="text-decoration-none text-dark">
+                                                <a href="/blog/post?slug=<?php echo urlencode($relatedPost['slug']); ?>" class="text-decoration-none text-dark">
                                                     <?php echo htmlspecialchars($relatedPost['title']); ?>
                                                 </a>
                                             </h5>
                                             <?php if ($relatedPost['excerpt']): ?>
                                                 <p class="card-text text-muted small"><?php echo htmlspecialchars(substr($relatedPost['excerpt'], 0, 100)) . '...'; ?></p>
                                             <?php endif; ?>
-                                            <a href="/blog/<?php echo htmlspecialchars($relatedPost['slug']); ?>" class="btn btn-sm btn-outline-primary">
+                                            <a href="/blog/post?slug=<?php echo urlencode($relatedPost['slug']); ?>" class="btn btn-sm btn-outline-primary">
                                                 Read More
                                             </a>
                                         </div>

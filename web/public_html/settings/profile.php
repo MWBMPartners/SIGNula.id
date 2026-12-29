@@ -691,13 +691,13 @@ include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATO
                                 >
                             </div>
 
-                            <?php if ($user['lastLogin']): ?>
+                            <?php if ($user['lastLoginAt']): ?>
                             <div class="mb-3">
                                 <label class="form-label">Last Login</label>
                                 <input
                                     type="text"
                                     class="form-control"
-                                    value="<?php echo date('F j, Y g:i A', strtotime($user['lastLogin'])); ?>"
+                                    value="<?php echo date('F j, Y g:i A', strtotime($user['lastLoginAt'])); ?>"
                                     readonly
                                 >
                             </div>

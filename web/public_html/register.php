@@ -304,8 +304,8 @@ $pageTitle = 'Create Account - SIGNula';
                 <div class="form-check mb-4">
                     <input type="checkbox" class="form-check-input" id="agree_terms" name="agree_terms" required>
                     <label class="form-check-label" for="agree_terms">
-                        I agree to the <a href="/terms" target="_blank">Terms of Service</a> and
-                        <a href="/privacy" target="_blank">Privacy Policy</a>
+                        I agree to the <a href="https://signula.com/legal/terms" target="_blank">Terms of Service</a> and
+                        <a href="https://signula.com/legal/privacy" target="_blank">Privacy Policy</a>
                     </label>
                 </div>
 

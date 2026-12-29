@@ -1041,7 +1041,7 @@ include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATO
                             <li>Your data is encrypted both in transit and at rest</li>
                             <li>You can export or delete your data at any time</li>
                             <li>We comply with GDPR, CCPA, and other privacy regulations</li>
-                            <li>Read our <a href="/legal/privacy-policy" target="_blank">Privacy Policy</a> for more details</li>
+                            <li>Read our <a href="https://signula.com/legal/privacy" target="_blank">Privacy Policy</a> for more details</li>
                         </ul>
                     </div>
                 </div>

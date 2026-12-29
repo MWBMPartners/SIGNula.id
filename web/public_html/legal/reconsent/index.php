@@ -144,13 +144,13 @@ $pageTitle = 'Updated Terms & Privacy Policy - SIGNula';
             <ul class="list-group list-group-flush mb-4">
                 <?php if ($termsPolicy !== null): ?>
                     <li class="list-group-item d-flex justify-content-between align-items-center">
-                        <a href="/legal/terms" target="_blank" rel="noopener">Terms of Service</a>
+                        <a href="https://signula.com/legal/terms" target="_blank" rel="noopener">Terms of Service</a>
                         <span class="badge bg-primary">v<?php echo htmlspecialchars((string) $termsPolicy['version'], ENT_QUOTES, 'UTF-8'); ?></span>
                     </li>
                 <?php endif; ?>
                 <?php if ($privacyPolicy !== null): ?>
                     <li class="list-group-item d-flex justify-content-between align-items-center">
-                        <a href="/legal/privacy" target="_blank" rel="noopener">Privacy Policy</a>
+                        <a href="https://signula.com/legal/privacy" target="_blank" rel="noopener">Privacy Policy</a>
                         <span class="badge bg-primary">v<?php echo htmlspecialchars((string) $privacyPolicy['version'], ENT_QUOTES, 'UTF-8'); ?></span>
                     </li>
                 <?php endif; ?>

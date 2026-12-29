@@ -117,14 +117,14 @@ $currentPage = basename($_SERVER['PHP_SELF'], '.php');
 
         <nav class="nav flex-column">
             <a
-                href="/settings/export-data"
+                href="/settings/privacy"
                 class="nav-link text-muted"
             >
                 <span class="me-2">📦</span> Export Data
             </a>
 
             <a
-                href="/settings/delete-account"
+                href="/settings/privacy"
                 class="nav-link text-danger"
             >
                 <span class="me-2">🗑️</span> Delete Account
