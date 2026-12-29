@@ -369,8 +369,8 @@ class JwtAuthController extends BaseController
      *
      * A caller may request scopes (body `scope`, space-delimited, or a JSON
      * array). We intersect the request with DEFAULT_USER_SCOPES and NEVER widen
-     * beyond it. If nothing valid was requested, we grant the full default set
-     * (the historical, least-surprising behaviour for a first-party login).
+     * beyond it. Asking for nothing gives the full default set; asking only for
+     * permissions that do not exist gives an empty list, which the caller refuses.
      *
      * @param array<string,mixed> $body Parsed request body.
      * @return array<int,string>  The granted scope subset.
@@ -397,8 +397,7 @@ class JwtAuthController extends BaseController
             }
         }
 
-        // If the caller requested only invalid scopes, fall back to the default
-        // (do not issue a zero-scope token that would surprise the integrator).
+        // Empty when only unknown permissions were asked for
         return $granted;
     }
 
