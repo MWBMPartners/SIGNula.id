@@ -21,6 +21,8 @@ class SocialSecretTest extends PageTestCase
         $this->sql("UPDATE tblSettings SET settingValue = ? WHERE settingKey = 'oauth.google.client_secret'",
             [\SecurityUtils::encrypt('test-client-secret')]);
 
+        $this->setting('oauth.google.enabled', '1');
+
         try {
             $response = $this->http('GET', '/oauth/authorize?provider=google&purpose=signin');
 

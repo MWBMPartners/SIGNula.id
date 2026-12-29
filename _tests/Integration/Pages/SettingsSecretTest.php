@@ -44,6 +44,7 @@ class SettingsSecretTest extends PageTestCase
 
     public function testSavingASecretStoresItEncrypted(): void
     {
+        $this->setting('oauth.google.enabled', '1');
         $this->save('oauth.google.client_id', 'test-client-id');
         $this->save('oauth.google.client_secret', 'test-client-secret');
 
@@ -120,6 +121,7 @@ class SettingsSecretTest extends PageTestCase
     {
         // 64 hex characters also happen to be valid base64 of the right length
         $id = str_repeat('0123456789abcdef', 4);
+        $this->setting('oauth.google.enabled', '1');
         $this->sql("UPDATE tblSettings SET settingValue = ? WHERE settingKey = 'oauth.google.client_id'", [$id]);
         $this->sql("UPDATE tblSettings SET settingValue = ? WHERE settingKey = 'oauth.google.client_secret'",
             ['GOCSPX-plain_old-secret']);

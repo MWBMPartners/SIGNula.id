@@ -16,6 +16,7 @@ class SignInPagesTest extends PageTestCase
     public static function setUpBeforeClass(): void
     {
         parent::setUpBeforeClass();
+        self::allowFakeProvider();
         // A stand-in provider, added to the served copy only: the "code" it is
         // given is "providerUserID|email"
         file_put_contents(self::$web . '/private_html/auth/providers/FakeidpOAuth.php', <<<'PHP'
@@ -34,6 +35,12 @@ class FakeidpOAuth extends OAuth
     protected function normalizeUserData(array $rawData): array { return $rawData; }
 }
 PHP);
+    }
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->switchOnProvider('fakeidp');
     }
 
     // Each of these signs $user in by one route, as a fresh browser

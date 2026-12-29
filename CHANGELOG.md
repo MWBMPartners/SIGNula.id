@@ -20,6 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The account page shows the result of connecting a provider. It and the Connected Accounts page offer a
   "Connect" button only for a provider that is switched on and set up (the account page's buttons led to
   "Unsupported provider").
+- A sign-in provider that is switched off (`oauth.{provider}.enabled` not `1`) or not set up is now refused
+  when starting and when coming back from it, for signing in and connecting, and the sign-in and sign-up
+  pages show no button for it. **Before upgrading:** a provider that has its keys but was never switched on
+  worked until now and will stop; switch it on under Admin, Settings, OAuth.
+- When processing an e-mail provider's event fails, the answer no longer repeats the internal error text;
+  it is written to the log.
 - Renaming and removing a passkey act only on your own, with a form token.
 - Adding a passkey or connecting a sign-in provider asks you to sign in again if you signed in more than
   10 minutes ago.

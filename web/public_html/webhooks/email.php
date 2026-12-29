@@ -84,10 +84,12 @@ try {
             'events_processed' => $result['events_processed']
         ]);
     } else {
+        // The reason goes to the log only: it can quote the database
+        app_log('Webhook processing error: ' . $result['error']);
         http_response_code(500);
         echo json_encode([
             'success' => false,
-            'error' => $result['error']
+            'error' => 'Internal server error'
         ]);
     }
 

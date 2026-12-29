@@ -151,6 +151,11 @@ if ($purpose === 'email') {
             throw new RuntimeException('Invalid provider: ' . $provider);
         }
 
+        // 🚫 Switched off, or not fully set up
+        if (!Auth::canConnectProvider($provider)) {
+            throw new RuntimeException('Provider is not available: ' . $provider);
+        }
+
         // 🔌 Provider class resolution
         // Convention: provider key 'foo' -> class 'FooOAuth' in
         // providers/FooOAuth.php (GoogleOAuth, MicrosoftOAuth, YahooOAuth, …).

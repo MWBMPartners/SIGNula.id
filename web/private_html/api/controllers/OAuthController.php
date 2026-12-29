@@ -93,7 +93,7 @@ class OAuthController extends BaseController
                     'icon' => $provider['icon'],
                     'color' => $provider['color'],
                     'configured' => $isConfigured,
-                    'enabled' => $isConfigured && getSetting("oauth.{$key}.enabled", 1),
+                    'enabled' => Auth::canConnectProvider($key),
                 ];
             }
 

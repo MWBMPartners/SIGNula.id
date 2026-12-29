@@ -69,6 +69,23 @@ class EmailWebhookPagesTest extends PageTestCase
         $this->assertSame('sent', $this->queueStatus($emailID));
     }
 
+    public function testAFailureSaysNothingAboutTheDatabase(): void
+    {
+        $this->setting('email.postmark.webhook_password', 'a-long-password');
+        $this->sql('RENAME TABLE tblEmailQueue TO tblEmailQueue_away');
+        try {
+            $reply = $this->http('POST', '/webhooks/email?provider=postmark',
+                (string) json_encode(['RecordType' => 'Delivery', 'MessageID' => 'x']), ['Content-Type: application/json',
+                    'Authorization: Basic ' . base64_encode('hooks:a-long-password')]);
+        } finally {
+            $this->sql('RENAME TABLE tblEmailQueue_away TO tblEmailQueue');
+        }
+
+        $this->assertSame(500, $reply['status']);
+        $this->assertStringContainsString('Internal server error', $reply['body']);
+        $this->assertStringNotContainsStringIgnoringCase('tblEmail', $reply['body']);
+    }
+
     public function testAPostmarkSpamComplaintStopsFurtherMail(): void
     {
         $this->setting('email.postmark.webhook_password', 'a-long-password');

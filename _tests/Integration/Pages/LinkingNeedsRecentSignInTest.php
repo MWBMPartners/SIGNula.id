@@ -14,6 +14,7 @@ class LinkingNeedsRecentSignInTest extends PageTestCase
     public static function setUpBeforeClass(): void
     {
         parent::setUpBeforeClass();
+        self::allowFakeProvider();
         file_put_contents(self::$web . '/private_html/auth/providers/FakeidpOAuth.php', <<<'PHP'
 <?php
 require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'OAuth.php';
@@ -29,6 +30,12 @@ class FakeidpOAuth extends OAuth
     protected function normalizeUserData(array $rawData): array { return $rawData; }
 }
 PHP);
+    }
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->switchOnProvider('fakeidp');
     }
 
     private function memberSignedIn(int $minutesAgo): int
@@ -48,6 +55,50 @@ PHP);
 
         return (bool) $this->value(
             "SELECT COUNT(*) FROM tblOAuthAccounts WHERE userID = ? AND provider = 'fakeidp'", [$userID]);
+    }
+
+    public function testASwitchedOffProviderCannotBeStartedAndHasNoButton(): void
+    {
+        $addresses = ['google' => 'accounts.google.com', 'microsoft' => 'login.microsoftonline.com',
+            'facebook' => 'facebook.com', 'apple' => 'appleid.apple.com'];
+        foreach ($addresses as $provider => $host) {
+            $this->switchOnProvider($provider);
+        }
+        foreach (['team_id', 'key_id', 'private_key'] as $name) {
+            $this->setting("oauth.apple.{$name}", 'x');
+        }
+        foreach ($addresses as $provider => $host) {
+            $start = "/oauth/authorize?provider={$provider}&purpose=signin";
+            $this->assertStringContainsString($host, (string) $this->http('GET', $start)['location'], "{$provider} on");
+            $this->assertStringContainsString($start, html_entity_decode($this->http('GET', '/login')['body']));
+
+            $this->setting("oauth.{$provider}.enabled", '0');
+            $this->assertStringStartsWith('/login', (string) $this->http('GET', $start)['location'], "{$provider} off");
+            $this->assertStringNotContainsString("provider={$provider}&", $this->http('GET', '/login')['body']);
+            $listed = json_decode($this->http('GET', '/api/v1/oauth/providers')['body'], true);
+            $listed = array_column($listed['data']['providers'] ?? [], 'enabled', 'provider');
+            $this->assertFalse($listed[$provider] ?? null, "{$provider} listed as on");
+        }
+    }
+
+    public function testNothingComesBackFromASwitchedOffProvider(): void
+    {
+        foreach (['enabled' => '0', 'client_secret' => ''] as $name => $value) {
+            $this->switchOnProvider('fakeidp');
+            $this->setting("oauth.fakeidp.{$name}", $value);
+
+            // Connecting
+            $userID = $this->memberSignedIn(1);
+            $this->assertFalse($this->comeBack($userID, $userID), "connected with {$name} = '{$value}'");
+
+            // Signing in with an account connected earlier
+            $member = (int) $this->user()['userID'];
+            $this->insertRecord('tblOAuthAccounts',
+                ['userID' => $member, 'provider' => 'fakeidp', 'providerUserID' => "f-{$member}"]);
+            $this->http('GET', '/__oauth_state?p=fakeidp', browser: $name);
+            $this->http('GET', "/oauth/callback?state=st&code=f-{$member}", browser: $name);
+            $this->assertFalse($this->signedIn($name), "signed in with {$name} = '{$value}'");
+        }
     }
 
     public function testStartingFromAnOldSignInAsksToSignInAgain(): void

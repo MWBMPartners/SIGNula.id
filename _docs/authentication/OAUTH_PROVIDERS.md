@@ -4,6 +4,12 @@ Complete OAuth 2.0 provider integration for universal single sign-on.
 
 ## ✅ Implemented Providers
 
+A provider can be used only when `oauth.{provider}.enabled` is `1` **and** its settings are filled in:
+`client_id` and `client_secret`, plus `team_id`, `key_id` and `private_key` for Apple. Otherwise no button
+is shown and both starting and coming back from the provider are refused. The settings page under
+Admin, Settings, OAuth has the switch. Apple also needs a non-empty `oauth.apple.client_secret`, which that
+page does not offer (the value is not used to talk to Apple).
+
 ### 1. Google OAuth (Personal & Workspace)
 **File:** [`_includes/auth/providers/GoogleOAuth.php`](_includes/auth/providers/GoogleOAuth.php)
 

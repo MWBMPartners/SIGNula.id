@@ -136,3 +136,4 @@
 - Anything that adds a way into an account asks `Auth::signedInRecently()` (10 minutes) and sends people to
   `Auth::reauthUrl()`; add the return address to `Auth::isReauthReturn()`.
 - Browser test: `_tests/e2e/passkey_e2e.py`. Never run it on a live copy.
+- Use `Auth::canConnectProvider()` wherever a sign-in provider is offered, started or comes back.

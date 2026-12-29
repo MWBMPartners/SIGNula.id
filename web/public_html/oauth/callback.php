@@ -174,6 +174,18 @@ try {
     $provider = $storedState['provider'];
     unset($_SESSION['oauth_state']); // Clear state after verification
 
+    // 🚫 It may have been switched off since the person left for the provider
+    if (!Auth::canConnectProvider((string) $provider)) {
+        $unavailable = 'Signing in with that provider is not available on this site.';
+        if (Auth::isAuthenticated() && empty($storedState['reauth'])) {
+            $_SESSION['error'] = $unavailable;
+            redirect('/account?tab=linked-accounts');
+        } else {
+            redirect(signInPageUrl($returnTo, $unavailable));
+        }
+        exit;
+    }
+
     // 🔌 Provider class resolution
     // Convention: provider key 'foo' -> class 'FooOAuth' in
     // providers/FooOAuth.php (GoogleOAuth, MicrosoftOAuth, YahooOAuth, …).

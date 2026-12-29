@@ -1024,8 +1024,9 @@ class Auth
     public const SIGN_IN_PROVIDERS = ['google', 'microsoft', 'facebook', 'apple', 'oidc', 'lastpass'];
 
     /**
-     * May a "connect" button be offered for this provider? Only when it is
-     * switched on and has what it needs to start. Every such button asks here.
+     * May this provider be used, for signing in or connecting? Only when it is
+     * switched on and has what it needs to start. oauth/authorize and
+     * oauth/callback refuse on it, and every button asks it too.
      */
     public static function canConnectProvider(string $provider): bool
     {

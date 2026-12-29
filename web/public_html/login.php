@@ -373,12 +373,11 @@ $pageTitle = 'Sign In - SIGNula';
                 ],
             ];
 
-            // 🔍 Filter to only show providers that have client_id configured
+            // 🔍 Only providers that are switched on and set up
             $enabledProviders = [];
             $hoverStyles = '';
             foreach ($oauthProviders as $key => $provider) {
-                $clientId = getSetting("oauth.{$key}.client_id", '');
-                if (!empty($clientId)) {
+                if (Auth::canConnectProvider($key)) {
                     $enabledProviders[$key] = $provider;
                     $hoverStyles .= ".oauth-btn-{$key}:hover { background: {$provider['hover_bg']} !important; }\n";
                 }
