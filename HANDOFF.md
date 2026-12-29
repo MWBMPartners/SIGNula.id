@@ -49,6 +49,8 @@ Partner webhooks can be delivered, off by default (migration 074, `webhook.enabl
 - Not tried with real provider accounts (PayPal is a stand-in in the test) or on DreamHost. No second review yet.
 - Look for `status = 'failed'` rows in `tblInboundWebhooks`: nothing alerts an administrator. A Ko-fi or
   Patreon payment from an unknown e-mail ends up there, not in `tblPayments`.
+- Part refunds add up (#214); a renewal is one all-or-nothing step. Open follow-ups: #215 (currencies without
+  pence), #216 (partner revenue figure), #217 (endpoint delete message), #218 (the rest).
 - Not changed: refunds and disputes are handled only as far as each provider class already did; 3 tests in
   `_tests/Integration/Payments` (credit deposit) fail here with and without this change.
 
