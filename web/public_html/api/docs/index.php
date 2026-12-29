@@ -207,8 +207,8 @@ $who = $signula-&gt;handleReturn($_GET);
                 <code>login_required</code>, <code>consent_required</code> or
                 <code>interaction_required</code> on your return address.</li>
             <li><code>prompt=login</code>, or <code>max_age=300</code> (seconds): make the person sign in
-                again. Check <code>auth_time</code> in the ID token. A passkey or e-mailed link cannot yet
-                be used for this second sign-in.</li>
+                again. Check <code>auth_time</code> in the ID token. An e-mailed link cannot yet be used
+                for this second sign-in.</li>
             <li><code>prompt=consent</code>: show the agree page again.</li>
         </ul>
         <p>The PHP library does not send <code>prompt</code> or <code>max_age</code>.</p>

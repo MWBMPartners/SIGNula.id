@@ -259,7 +259,7 @@ All five items (see `CHANGELOG.md`). PHP 8.3 + MySQL 8: 87 client unit tests;
   registering the second one; it cannot be changed later.
 - Partner admins cannot choose a sector or the "public" ID type; new apps no longer share IDs by host.
 - Phone/desktop apps show "Continue to <app> as <name>?"; https websites still skip consent.
-- Social sign-in, sign-up + e-mail confirmation and MFA now return to the app. Passkey and e-mailed
+- Social sign-in, sign-up + e-mail confirmation and MFA now return to the app. (Then; passkeys since can.) Passkey and e-mailed
   sign-in links still go to the dashboard.
 - Where a confirmed e-mail is required, `/oauth/authorize-idp` sends an unconfirmed account to
   `/verify-required` first (and since #181 so does everything else).
