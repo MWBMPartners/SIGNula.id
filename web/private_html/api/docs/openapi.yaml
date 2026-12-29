@@ -386,11 +386,11 @@ paths:
         "404":
           description: The sign-in service is off.
           content:
-            text/plain: { schema: { type: string, const: Not found } }
+            text/html: { schema: { type: string, const: Not found } }
         "405":
           description: Only GET and POST.
           content:
-            text/plain: { schema: { type: string } }
+            text/html: { schema: { type: string } }
     post:
       tags: [Sign out]
       operationId: logoutPost
@@ -416,7 +416,7 @@ paths:
         "404":
           description: The sign-in service is off.
           content:
-            text/plain: { schema: { type: string } }
+            text/html: { schema: { type: string } }
 
 webhooks:
   backchannelLogout:
