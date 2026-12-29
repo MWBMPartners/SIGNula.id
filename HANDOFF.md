@@ -21,6 +21,16 @@ passwords · minimum age 13 · different user ID per app.
 ## ⏱️ Jobs in flight
 None.
 
+## Just landed on `claude/alpha-wip`: payment provider webhooks (#210)
+
+- All five receivers go through `private_html/payments/InboundWebhook.php` (verify first, then one claim per
+  event). Test: `_tests/Integration/Pages/PaymentWebhookPagesTest.php`.
+- Not tried with real provider accounts (PayPal is a stand-in in the test) or on DreamHost. No second review yet.
+- Look for `status = 'failed'` rows in `tblInboundWebhooks`: nothing alerts an administrator. A Ko-fi or
+  Patreon payment from an unknown e-mail ends up there, not in `tblPayments`.
+- Not changed: refunds and disputes are handled only as far as each provider class already did; 3 tests in
+  `_tests/Integration/Payments` (credit deposit) fail here with and without this change.
+
 ## Just landed on `claude/alpha-wip`: passkeys, connecting providers, small faults (#203, #204, #205)
 
 - **Upgrade check:** a sign-in provider now needs `oauth.{provider}.enabled = 1` as well as its keys; one

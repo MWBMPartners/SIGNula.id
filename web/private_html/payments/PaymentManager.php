@@ -2234,6 +2234,11 @@ class PaymentManager
                 return ['success' => false, 'message' => 'Payment not found'];
             }
 
+            // Money is completed once: no second invoice, receipt or notice
+            if (in_array($payment['status'], ['completed', 'refunded', 'partially_refunded'], true)) {
+                return ['success' => true, 'message' => 'Payment already completed'];
+            }
+
             $updates = ['status' => 'completed', 'paidAt' => date('Y-m-d H:i:s')];
             $setClauses = "status = 'completed', paidAt = NOW()";
             $params = [];
@@ -2254,7 +2259,10 @@ class PaymentManager
             $params[] = $paymentID;
             $types .= 'i';
 
-            Database::query("UPDATE tblPayments SET $setClauses WHERE paymentID = ?", $params, $types);
+            Database::query("UPDATE tblPayments SET $setClauses WHERE paymentID = ? AND status IN ('pending', 'processing', 'failed')", $params, $types);
+            if (Database::getAffectedRows() < 1) {
+                return ['success' => false, 'message' => 'Payment cannot be completed from its current state'];
+            }
 
             // ✅ If linked to subscription, activate it
             if ($payment['subscriptionID']) {

@@ -49,6 +49,7 @@ require_once $configPath;
 
 // 📚 Load required classes
 require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'PayPalProvider.php';
+require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'InboundWebhook.php';
 
 // 🔒 Only accept POST requests (PayPal always sends POST)
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
@@ -79,7 +80,6 @@ $paypalHeaders = [
 // 📝 Build signature string for logging
 $signatureForLog = 'algo=' . $paypalHeaders['auth_algo'] . ';id=' . $paypalHeaders['transmission_id'];
 
-$db = Database::getInstance();
 
 try {
     // ========================================================================
@@ -102,7 +102,7 @@ try {
     }
 
     if (!empty($missingHeaders)) {
-        logInboundWebhook($db, 'paypal', 'unknown', 'missing_headers', $rawPayload, $signatureForLog, false, 'failed', 'Missing PayPal headers: ' . implode(', ', $missingHeaders), 400, $requestIP, $requestUserAgent, $webhookStartTime);
+        InboundWebhook::record('paypal', 'unknown', 'missing_headers', $rawPayload, $signatureForLog, false, 'failed', 'Missing PayPal headers: ' . implode(', ', $missingHeaders), 400, $webhookStartTime);
 
         http_response_code(400);
         header('Content-Type: application/json');
@@ -114,10 +114,16 @@ try {
     // 🔐 STEP 2: Verify webhook signature via PayPal API
     // ========================================================================
 
-    $signatureValid = PayPalProvider::verifyWebhookSignature($rawPayload, $paypalHeaders);
+    // The provider reads the headers under PayPal's own names
+    $namedHeaders = [];
+    foreach ($paypalHeaders as $headerName => $headerValue) {
+        $namedHeaders['PAYPAL-' . str_replace('_', '-', $headerName)] = $headerValue;
+    }
+
+    $signatureValid = PayPalProvider::verifyWebhookSignature($rawPayload, $namedHeaders);
 
     if (!$signatureValid) {
-        logInboundWebhook($db, 'paypal', 'unknown', 'invalid_signature_' . time(), $rawPayload, $signatureForLog, false, 'failed', 'PayPal webhook signature verification failed', 401, $requestIP, $requestUserAgent, $webhookStartTime);
+        InboundWebhook::record('paypal', 'unknown', 'invalid_signature_' . time(), $rawPayload, $signatureForLog, false, 'failed', 'PayPal webhook signature verification failed', 401, $webhookStartTime);
 
         // 📊 Log security event
         ActivityLogger::log(
@@ -146,8 +152,8 @@ try {
 
     $event = json_decode($rawPayload, true);
 
-    if (json_last_error() !== JSON_ERROR_NONE) {
-        logInboundWebhook($db, 'paypal', 'unknown', 'invalid_json_' . time(), $rawPayload, $signatureForLog, true, 'failed', 'Invalid JSON: ' . json_last_error_msg(), 400, $requestIP, $requestUserAgent, $webhookStartTime);
+    if (json_last_error() !== JSON_ERROR_NONE || !is_array($event)) {
+        InboundWebhook::record('paypal', 'unknown', 'invalid_json_' . time(), $rawPayload, $signatureForLog, true, 'failed', 'Invalid JSON: ' . json_last_error_msg(), 400, $webhookStartTime);
 
         http_response_code(400);
         header('Content-Type: application/json');
@@ -157,84 +163,25 @@ try {
 
     // 🔍 Extract event metadata
     $eventType = $event['event_type'] ?? 'unknown';
-    $eventID = $event['id'] ?? ('paypal_' . time());
+    $eventID = $event['id'] ?? null;
 
-    // ========================================================================
-    // 🔄 STEP 4: Check for duplicate events (idempotency)
-    // ========================================================================
+    if (!is_string($eventID) || $eventID === '' || !is_string($eventType)) {
+        InboundWebhook::record('paypal', 'unknown', 'missing_id', $rawPayload, $signatureForLog, true, 'failed', 'Event identifier or type missing', 400, $webhookStartTime);
 
-    $existingWebhook = Database::fetchOne(
-        "SELECT webhookID, status FROM tblInboundWebhooks WHERE provider = ? AND eventID = ? AND status = 'processed'",
-        ['paypal', $eventID],
-        'ss'
-    );
-
-    if ($existingWebhook !== null) {
-        logInboundWebhook($db, 'paypal', $eventType, $eventID, $rawPayload, $signatureForLog, true, 'duplicate', 'Event already processed (webhookID: ' . $existingWebhook['webhookID'] . ')', 200, $requestIP, $requestUserAgent, $webhookStartTime);
-
-        http_response_code(200);
+        http_response_code(400);
         header('Content-Type: application/json');
-        echo json_encode(['status' => 'already_processed']);
+        echo json_encode(['error' => 'Invalid event']);
         exit;
     }
 
     // ========================================================================
-    // 📥 STEP 5: Log the webhook before processing
+    // ⚙️ Act on the event once (see InboundWebhook)
     // ========================================================================
 
-    $webhookID = logInboundWebhook($db, 'paypal', $eventType, $eventID, $rawPayload, $signatureForLog, true, 'pending', null, null, $requestIP, $requestUserAgent, $webhookStartTime);
-
-    // ========================================================================
-    // ⚙️ STEP 6: Process the event
-    // ========================================================================
-
-    $result = PayPalProvider::handleWebhookEvent($event);
-
-    // ========================================================================
-    // ✅ STEP 7: Update webhook log with result
-    // ========================================================================
-
-    $processingTimeMs = (int) ((hrtime(true) - $webhookStartTime) / 1_000_000);
-
-    if ($result['success'] ?? false) {
-        Database::query(
-            "UPDATE tblInboundWebhooks SET status = 'processed', processedAt = NOW(), httpStatusReturned = 200, processingTimeMs = ? WHERE webhookID = ?",
-            [$processingTimeMs, $webhookID],
-            'ii'
-        );
-
-        http_response_code(200);
-        header('Content-Type: application/json');
-        echo json_encode(['status' => 'processed', 'action' => $result['action'] ?? 'handled']);
-
-    } else {
-        $errorMsg = $result['error'] ?? 'Unknown processing error';
-        $httpStatus = ($result['retry'] ?? false) ? 500 : 200;
-
-        Database::query(
-            "UPDATE tblInboundWebhooks SET status = 'failed', errorMessage = ?, httpStatusReturned = ?, processingTimeMs = ? WHERE webhookID = ?",
-            [substr($errorMsg, 0, 1000), $httpStatus, $processingTimeMs, $webhookID],
-            'siii'
-        );
-
-        ActivityLogger::log(
-            null,
-            'webhook_processing_failed',
-            'payment',
-            'error',
-            'PayPal webhook processing failed: ' . $eventType . ' — ' . $errorMsg,
-            [
-                'event_type' => $eventType,
-                'event_id' => $eventID,
-                'error' => $errorMsg,
-                'provider' => 'paypal'
-            ]
-        );
-
-        http_response_code($httpStatus);
-        header('Content-Type: application/json');
-        echo json_encode(['status' => 'error', 'message' => 'Processing failed']);
-    }
+    InboundWebhook::process('paypal', $eventType, $eventID, $rawPayload, $signatureForLog,
+        static fn (): array => PayPalProvider::handleWebhookEvent($event),
+        $webhookStartTime
+    );
 
 } catch (\Throwable $e) {
     // ========================================================================
@@ -262,66 +209,3 @@ try {
     echo json_encode(['error' => 'Internal server error']);
 }
 
-
-// ============================================================================
-// 🛠️ HELPER FUNCTIONS
-// ============================================================================
-
-/**
- * 📥 Log an inbound webhook event to tblInboundWebhooks
- *
- * @param Database $db Database instance
- * @param string $provider Provider name
- * @param string $eventType Event type string
- * @param string $eventID Unique event identifier
- * @param string $payload Raw JSON payload
- * @param string $signature Signature info for audit trail
- * @param bool $verified Whether signature verification passed
- * @param string $status Processing status
- * @param string|null $errorMessage Error description (if any)
- * @param int|null $httpStatus HTTP status code returned
- * @param string $ipAddress Sender IP address
- * @param string $userAgent Sender User-Agent
- * @param int|float $startTime hrtime start for processing time calculation
- * @return int Inserted webhook ID
- */
-function logInboundWebhook(
-    Database $db,
-    string $provider,
-    string $eventType,
-    string $eventID,
-    string $payload,
-    string $signature,
-    bool $verified,
-    string $status,
-    ?string $errorMessage,
-    ?int $httpStatus,
-    string $ipAddress,
-    string $userAgent,
-    int|float $startTime
-): int {
-    $processingTimeMs = (int) ((hrtime(true) - $startTime) / 1_000_000);
-
-    Database::query(
-        "INSERT INTO tblInboundWebhooks
-            (provider, eventType, eventID, payload, signature, verified, status, errorMessage, httpStatusReturned, processingTimeMs, ipAddress, userAgent, processedAt)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, " . ($status === 'processed' ? 'NOW()' : 'NULL') . ")",
-        [
-            $provider,
-            substr($eventType, 0, 100),
-            substr($eventID, 0, 255),
-            $payload,
-            substr($signature, 0, 512),
-            $verified ? 1 : 0,
-            $status,
-            $errorMessage !== null ? substr($errorMessage, 0, 1000) : null,
-            $httpStatus,
-            $processingTimeMs,
-            substr($ipAddress, 0, 45),
-            substr($userAgent, 0, 500)
-        ],
-        'sssssississs'
-    );
-
-    return Database::getInstance()->getLastInsertId();
-}

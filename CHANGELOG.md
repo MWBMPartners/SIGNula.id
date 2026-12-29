@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Payment provider webhooks work (#210)
+
+- The Stripe, PayPal, Coinbase Commerce, Patreon and Ko-fi webhook addresses answered every message with an
+  error. They now check the sender and record the payment. Each event is acted on once, including when two
+  copies arrive together.
+- Also fixed on the way: PayPal signatures could never pass; Ko-fi tokens could never be checked, and are no
+  longer copied into the webhook log; a completed payment is not completed a second time; Stripe no longer
+  records money before a delayed payment arrives, or records a new subscription's first payment twice.
+- A Ko-fi or Patreon payment from someone with no account here is now marked `failed` in
+  `tblInboundWebhooks` for a person to deal with; it cannot be stored as a payment.
+
 ### Passkeys work; adding a way to sign in needs a recent sign-in
 
 - Passkeys can now be added and used: before, neither step could succeed. They are stored on the device,

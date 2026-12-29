@@ -704,39 +704,63 @@ class PatreonProvider
                         ];
                     }
 
-                    // 💾 Record the payment via PaymentManager
-                    $paymentResult = PaymentManager::recordPayment(
-                        $userID ?? 0,
-                        $pledgeAmount,
-                        self::DEFAULT_PAYMENT_METHOD,
-                        self::PROVIDER_NAME,
-                        [
-                            'currency'      => 'USD',
-                            'transactionID' => 'patreon_pledge_' . $memberId . '_' . time(),
-                            'description'   => 'Patreon Pledge from ' . $fullName
-                                . (!empty($currentTiers) ? ' (Tier: ' . $currentTiers[0]['title'] . ')' : ''),
-                            'metadata'      => [
-                                'memberId'     => $memberId,
-                                'fullName'     => $fullName,
-                                'email'        => $patronEmail,
-                                'patronStatus' => $patronStatus,
-                                'pledgeAmount' => $pledgeAmount,
-                                'tiers'        => $currentTiers,
-                                'eventType'    => $eventType,
-                            ],
-                        ]
+                    // A payment row belongs to an account. With no match there
+                    // is nothing to record it against, so leave it for a person
+                    if ($userID === null) {
+                        return [
+                            'success'   => false,
+                            'message'   => 'No account matches this pledge; it has not been recorded',
+                            'eventType' => $eventType,
+                        ];
+                    }
+
+                    // The same signed body always gives the same reference, so
+                    // one pledge cannot be recorded twice
+                    $transactionID = 'patreon_' . substr(hash('sha256', (string) json_encode($event)), 0, 40);
+                    $existing = Database::fetchOne(
+                        'SELECT paymentID FROM tblPayments WHERE transactionID = ?',
+                        [$transactionID],
+                        's'
                     );
 
-                    $paymentID = $paymentResult['paymentID'] ?? null;
+                    if ($existing !== null) {
+                        $paymentID = (int) $existing['paymentID'];
+                    } else {
+                        // 💾 Record the payment via PaymentManager
+                        $paymentResult = PaymentManager::recordPayment(
+                            $userID,
+                            $pledgeAmount,
+                            self::DEFAULT_PAYMENT_METHOD,
+                            self::PROVIDER_NAME,
+                            [
+                                'currency'      => 'USD',
+                                'transactionID' => $transactionID,
+                                'description'   => 'Patreon Pledge from ' . $fullName
+                                    . (!empty($currentTiers) ? ' (Tier: ' . $currentTiers[0]['title'] . ')' : ''),
+                                'metadata'      => [
+                                    'memberId'     => $memberId,
+                                    'fullName'     => $fullName,
+                                    'email'        => $patronEmail,
+                                    'patronStatus' => $patronStatus,
+                                    'pledgeAmount' => $pledgeAmount,
+                                    'tiers'        => $currentTiers,
+                                    'eventType'    => $eventType,
+                                ],
+                            ]
+                        );
+
+                        $paymentID = $paymentResult['paymentID'] ?? null;
+                    }
 
                     // ✅ Patreon webhooks indicate the pledge has been created,
                     // mark the payment as completed
-                    if ($paymentID) {
-                        PaymentManager::completePayment(
-                            $paymentID,
-                            'patreon_pledge_' . $memberId,
-                            null
-                        );
+                    if (!$paymentID || !(PaymentManager::completePayment((int) $paymentID, null, null)['success'] ?? false)) {
+                        return [
+                            'success'   => false,
+                            'retry'     => true,
+                            'message'   => 'The payment could not be recorded',
+                            'eventType' => $eventType,
+                        ];
                     }
 
                     ActivityLogger::log(
@@ -974,6 +998,7 @@ class PatreonProvider
 
             return [
                 'success'   => false,
+                'retry'     => true,
                 'message'   => 'Unexpected error processing webhook event',
                 'eventType' => $eventType ?? 'unknown',
             ];

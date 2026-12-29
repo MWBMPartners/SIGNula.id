@@ -1,0 +1,289 @@
+<?php
+/**
+ * 🧪 Payment provider webhook addresses: only proven messages are acted on,
+ * and each event records its money once.
+ *
+ * @package SIGNula\Tests\Integration\Pages
+ */
+
+namespace SIGNula\Tests\Integration\Pages;
+
+require_once __DIR__ . '/PageTestCase.php';
+
+class PaymentWebhookPagesTest extends PageTestCase
+{
+    private const SECRET = 'whsec_test_only';
+
+    private static $paypal = null;
+    private static string $paypalBase = '';
+
+    public static function setUpBeforeClass(): void
+    {
+        parent::setUpBeforeClass();
+
+        // A stand-in for PayPal: it approves only the signature "good"
+        $stub = self::$web . '/paypal_stub.php';
+        file_put_contents($stub, '<?php
+            $body = json_decode(file_get_contents("php://input"), true);
+            header("Content-Type: application/json");
+            if (str_contains($_SERVER["REQUEST_URI"], "oauth2/token")) {
+                echo json_encode(["access_token" => "t", "expires_in" => 3600]);
+            } else {
+                echo json_encode(["verification_status" => ($body["transmission_sig"] ?? "") === "good" ? "SUCCESS" : "FAILURE"]);
+            }');
+        $probe = stream_socket_server('tcp://127.0.0.1:0');
+        $port = (int) substr(strrchr(stream_socket_get_name($probe, false), ':'), 1);
+        fclose($probe);
+        self::$paypalBase = "http://127.0.0.1:{$port}";
+        self::$paypal = proc_open(
+            [PHP_BINARY, '-S', "127.0.0.1:{$port}", $stub],
+            [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
+            $pipes
+        );
+        for ($i = 0; $i < 100 && !($socket = @fsockopen('127.0.0.1', $port)); $i++) {
+            usleep(50000);
+        }
+
+        // Point the served copy (never the source) at the stand-in
+        $file = self::$web . '/private_html/payments/PayPalProvider.php';
+        $source = (string) file_get_contents($file);
+        $changed = str_replace('return self::SANDBOX_BASE_URL;', "return '" . self::$paypalBase . "';", $source);
+        self::assertNotSame($source, $changed);
+        file_put_contents($file, $changed);
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        if (self::$paypal) {
+            proc_terminate(self::$paypal);
+            proc_close(self::$paypal);
+            self::$paypal = null;
+        }
+        parent::tearDownAfterClass();
+    }
+
+    protected function setUp(): void
+    {
+        $this->truncateTables = array_merge($this->truncateTables,
+            ['tblInboundWebhooks', 'tblPayments', 'tblSubscriptions', 'tblBillingAttempts', 'tblInvoices']);
+        parent::setUp();
+        foreach (['payment.stripe.webhook_secret', 'payment.crypto.webhook_secret', 'payment.patreon.webhook_secret',
+            'payment.kofi.verification_token', 'payment.paypal.webhook_id', 'payment.paypal.client_id',
+            'payment.paypal.client_secret'] as $key) {
+            $this->secret($key, self::SECRET);
+        }
+        $this->setting('payment.paypal.mode', 'sandbox');
+    }
+
+    private function secret(string $key, string $value): void
+    {
+        $this->setting($key, \SecurityUtils::encrypt($value));
+        $this->sql('UPDATE tblSettings SET isSensitive = 1 WHERE settingKey = ?', [$key]);
+    }
+
+    private function payment(int $userID, string $transactionID, string $provider): int
+    {
+        return $this->insertRecord('tblPayments', [
+            'userID' => $userID, 'transactionID' => $transactionID, 'paymentMethod' => $provider === 'coinbase' ? 'crypto' : $provider,
+            'paymentProvider' => $provider === 'coinbase' ? 'coinbase_commerce' : $provider, 'amount' => '10.00', 'netAmount' => '10.00',
+            'status' => 'pending', 'ipAddress' => '127.0.0.1',
+        ]);
+    }
+
+    private function paymentStatus(int $paymentID): string
+    {
+        return (string) $this->value('SELECT status FROM tblPayments WHERE paymentID = ?', [$paymentID]);
+    }
+
+    private function count_(string $where): int
+    {
+        return (int) $this->value("SELECT COUNT(*) FROM {$where}");
+    }
+
+    private function processed(string $provider): int
+    {
+        return $this->count_("tblInboundWebhooks WHERE provider = '{$provider}' AND status = 'processed' AND verified = 1");
+    }
+
+    private function send(string $provider, string $body, array $headers = [], string $type = 'application/json'): array
+    {
+        return $this->http('POST', "/webhooks/{$provider}", $body, array_merge(["Content-Type: {$type}"], $headers));
+    }
+
+    private function stripe(string $body, string $secret = self::SECRET): array
+    {
+        $t = time();
+        return $this->send('stripe', $body, ["Stripe-Signature: t={$t},v1=" . hash_hmac('sha256', "{$t}.{$body}", $secret)]);
+    }
+
+    public function testStripe(): void
+    {
+        $user = $this->user()['userID'];
+        $paymentID = $this->payment($user, 'cs_test_1', 'stripe');
+        $event = (string) json_encode(['id' => 'evt_1', 'type' => 'checkout.session.completed', 'data' => ['object' => [
+            'id' => 'cs_test_1', 'mode' => 'payment', 'payment_intent' => 'pi_1', 'payment_status' => 'paid',
+            'amount_total' => 1000, 'currency' => 'gbp', 'metadata' => ['signula_user_id' => $user, 'signula_tier_id' => 1],
+        ]]]);
+
+        $this->assertSame(401, $this->stripe($event, 'another-secret')['status']);
+        $this->assertSame('pending', $this->paymentStatus($paymentID));
+        $this->assertSame(400, $this->send('stripe', $event)['status'], 'no signature');
+        $this->assertSame(400, $this->send('stripe', 'not json')['status']);
+        $this->assertSame(0, $this->processed('stripe'));
+
+        $answer = $this->stripe($event);
+        $this->assertSame(200, $answer['status'], $answer['body']);
+        $this->assertSame('completed', $this->paymentStatus($paymentID));
+
+        $again = $this->stripe($event);
+        $this->assertSame(200, $again['status']);
+        $this->assertStringContainsString('already_processed', $again['body']);
+        $this->assertSame(1, $this->processed('stripe'));
+        $this->assertSame(1, $this->count_('tblPayments'));
+    }
+
+    public function testStripeMoneyIsRecordedOnlyWhenPaidAndOnlyOnce(): void
+    {
+        $user = $this->user()['userID'];
+        $paymentID = $this->payment($user, 'cs_late', 'stripe');
+        $session = ['id' => 'cs_late', 'mode' => 'payment', 'payment_intent' => 'pi_late', 'payment_status' => 'unpaid',
+            'amount_total' => 1000, 'currency' => 'gbp', 'metadata' => ['signula_user_id' => $user, 'signula_tier_id' => 1]];
+        $event = static fn (string $id, string $type, array $object): string => (string) json_encode(
+            ['id' => $id, 'type' => $type, 'data' => ['object' => $object]]
+        );
+
+        $this->assertSame(200, $this->stripe($event('evt_u', 'checkout.session.completed', $session))['status']);
+        $this->assertSame('pending', $this->paymentStatus($paymentID), 'not paid yet');
+        $session['payment_status'] = 'paid';
+        $this->assertSame(200, $this->stripe($event('evt_p', 'checkout.session.async_payment_succeeded', $session))['status']);
+        $this->assertSame('completed', $this->paymentStatus($paymentID));
+
+        $this->insertRecord('tblSubscriptions', [
+            'userID' => $user, 'tierID' => 1, 'subscriptionStatus' => 'pending', 'billingCycle' => 'monthly',
+            'amount' => '10.00', 'currency' => 'GBP', 'paymentMethod' => 'stripe', 'paymentProviderSubscriptionID' => 'sub_1',
+            'startDate' => date('Y-m-d'), 'currentPeriodStart' => date('Y-m-d'), 'currentPeriodEnd' => date('Y-m-d', strtotime('+1 month')),
+        ]);
+        $invoice = ['id' => 'in_1', 'subscription' => 'sub_1', 'amount_paid' => 1000, 'currency' => 'gbp',
+            'payment_intent' => 'pi_1st', 'billing_reason' => 'subscription_create'];
+        $this->assertSame(200, $this->stripe($event('evt_i1', 'invoice.paid', $invoice))['status']);
+        $this->assertSame(1, $this->count_('tblPayments'), 'the first invoice is the checkout money');
+        $this->assertSame(1, $this->count_("tblSubscriptions WHERE subscriptionStatus = 'active'"));
+
+        $renewal = ['id' => 'in_2', 'payment_intent' => 'pi_2nd', 'billing_reason' => 'subscription_cycle'] + $invoice;
+        $this->assertSame(200, $this->stripe($event('evt_r1', 'invoice.paid', $renewal))['status']);
+        $this->assertSame(200, $this->stripe($event('evt_r2', 'invoice.payment_succeeded', $renewal))['status']);
+        $this->assertSame(2, $this->count_('tblPayments'), 'one renewal, one payment');
+    }
+
+    public function testAnEventBeingHandledElsewhereIsNotHandledTwice(): void
+    {
+        $user = $this->user()['userID'];
+        $paymentID = $this->payment($user, 'pi_busy', 'stripe');
+        $event = (string) json_encode(['id' => 'evt_busy', 'type' => 'payment_intent.succeeded',
+            'data' => ['object' => ['id' => 'pi_busy', 'amount' => 1000, 'currency' => 'gbp']]]);
+
+        // Hold the claim a second delivery of the same event would hold
+        $name = 'wh_' . substr(hash('sha256', 'stripe|evt_busy'), 0, 60);
+        $this->assertSame(1, (int) $this->value('SELECT GET_LOCK(?, 0)', [$name]));
+        try {
+            $this->assertSame(503, $this->stripe($event)['status']);
+            $this->assertSame('pending', $this->paymentStatus($paymentID));
+        } finally {
+            $this->sql('SELECT RELEASE_LOCK(?)', [$name]);
+        }
+        $this->assertSame(200, $this->stripe($event)['status']);
+        $this->assertSame('completed', $this->paymentStatus($paymentID));
+    }
+
+    public function testPayPal(): void
+    {
+        $user = $this->user()['userID'];
+        $paymentID = $this->payment($user, 'CAP-1', 'paypal');
+        $event = (string) json_encode(['id' => 'WH-1', 'event_type' => 'PAYMENT.CAPTURE.COMPLETED',
+            'resource' => ['id' => 'CAP-1', 'amount' => ['value' => '10.00', 'currency_code' => 'GBP']]]);
+        $headers = static fn (string $sig): array => ['PayPal-Auth-Algo: SHA256withRSA', 'PayPal-Cert-Url: https://example.com/c',
+            'PayPal-Transmission-Id: id-1', "PayPal-Transmission-Sig: {$sig}", 'PayPal-Transmission-Time: 2026-01-01T00:00:00Z'];
+
+        $this->assertSame(401, $this->send('paypal', $event, $headers('bad'))['status']);
+        $this->assertSame('pending', $this->paymentStatus($paymentID));
+
+        $answer = $this->send('paypal', $event, $headers('good'));
+        $this->assertSame(200, $answer['status'], $answer['body']);
+        $this->assertSame('completed', $this->paymentStatus($paymentID));
+        $this->assertStringContainsString('already_processed', $this->send('paypal', $event, $headers('good'))['body']);
+        $this->assertSame(1, $this->processed('paypal'));
+    }
+
+    public function testCoinbaseConfirmedThenResolvedCompletesOnce(): void
+    {
+        $user = $this->user()['userID'];
+        $paymentID = $this->payment($user, 'charge-1', 'coinbase');
+        $send = function (string $id, string $type, string $secret = self::SECRET): array {
+            $body = (string) json_encode(['id' => "d-{$id}", 'event' => ['id' => $id, 'type' => $type,
+                'data' => ['id' => 'charge-1', 'code' => 'C1', 'payments' => [['network' => 'bitcoin']]]]]);
+            return $this->send('coinbase', $body, ['X-CC-Webhook-Signature: ' . hash_hmac('sha256', $body, $secret)]);
+        };
+
+        $this->assertSame(401, $send('e1', 'charge:confirmed', 'wrong')['status']);
+        $this->assertSame('pending', $this->paymentStatus($paymentID));
+
+        $answer = $send('e1', 'charge:confirmed');
+        $this->assertSame(200, $answer['status'], $answer['body']);
+        $this->assertSame('completed', $this->paymentStatus($paymentID));
+        $invoices = $this->count_('tblInvoices');
+        $this->assertSame(200, $send('e2', 'charge:resolved')['status']);
+        $this->assertSame($invoices, $this->count_('tblInvoices'), 'a completed payment was completed again');
+    }
+
+    public function testPatreon(): void
+    {
+        $user = $this->user()['userID'];
+        $email = $this->value('SELECT email FROM tblUsers WHERE userID = ?', [$user]);
+        $send = function (int $pence, string $secret = self::SECRET) use ($email): array {
+            $body = (string) json_encode(['data' => ['id' => 'member-1', 'type' => 'member',
+                'attributes' => ['email' => $email, 'full_name' => 'A Person', 'pledge_amount_cents' => $pence]]]);
+            return $this->send('patreon', $body, ['X-Patreon-Event: members:pledge:create',
+                'X-Patreon-Signature: ' . hash_hmac('md5', $body, $secret)]);
+        };
+
+        $this->assertSame(401, $send(500, 'wrong')['status']);
+        $this->assertSame(0, $this->count_('tblPayments'));
+
+        $answer = $send(500);
+        $this->assertSame(200, $answer['status'], $answer['body']);
+        $this->assertSame(200, $send(500)['status']);
+        $this->assertSame(1, $this->count_("tblPayments WHERE status = 'completed'"));
+        // A later, different pledge by the same member is a new payment
+        $this->assertSame(200, $send(900)['status']);
+        $this->assertSame(2, $this->count_("tblPayments WHERE status = 'completed'"));
+    }
+
+    public function testKofi(): void
+    {
+        $user = $this->user()['userID'];
+        $email = $this->value('SELECT email FROM tblUsers WHERE userID = ?', [$user]);
+        $send = function (string $txn, string $from, string $token = self::SECRET): array {
+            $data = json_encode(['verification_token' => $token, 'type' => 'Donation', 'amount' => '3.00',
+                'currency' => 'USD', 'email' => $from, 'from_name' => 'A', 'kofi_transaction_id' => $txn]);
+            return $this->send('kofi', http_build_query(['data' => $data]), [], 'application/x-www-form-urlencoded');
+        };
+
+        $this->assertSame(401, $send('k1', $email, 'wrong')['status']);
+        $this->assertSame(0, $this->count_('tblPayments'));
+
+        $answer = $send('k1', $email);
+        $this->assertSame(200, $answer['status'], $answer['body']);
+        $this->assertSame(200, $send('k1', $email)['status']);
+        $this->assertSame(1, $this->count_("tblPayments WHERE status = 'completed'"));
+        $this->assertSame(1, $this->processed('kofi'));
+
+        // Nobody to record it against: kept for a person to deal with, not marked done
+        $this->assertSame(200, $send('k2', 'stranger@example.com')['status']);
+        $this->assertSame(1, $this->count_("tblInboundWebhooks WHERE eventID = 'k2' AND status = 'failed'"));
+        $this->assertSame(1, $this->count_('tblPayments'));
+
+        // The shared token is a secret and is not copied into the log
+        $this->assertSame(0, $this->count_("tblInboundWebhooks WHERE payload LIKE '%" . self::SECRET
+            . "%' OR signature LIKE '%" . self::SECRET . "%'"));
+    }
+}

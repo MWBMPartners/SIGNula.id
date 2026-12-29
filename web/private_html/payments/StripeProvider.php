@@ -1028,6 +1028,7 @@ class StripeProvider
                 // @see https://docs.stripe.com/api/events/types#event_types-checkout.session.completed
                 // ============================================================
                 case 'checkout.session.completed':
+                case 'checkout.session.async_payment_succeeded':
                     return self::handleCheckoutSessionCompleted($data, $eventID);
 
                 // ============================================================
@@ -1136,6 +1137,7 @@ class StripeProvider
 
             return [
                 'success' => false,
+                'retry'   => true,
                 'error'   => 'Failed to process webhook event',
             ];
         }
@@ -1828,6 +1830,12 @@ class StripeProvider
             ];
         }
 
+        // A delayed payment method reports the session before the money has
+        // arrived; checkout.session.async_payment_succeeded follows if it does
+        if ($paymentStatus === 'unpaid') {
+            return ['success' => true, 'action' => 'awaiting_payment'];
+        }
+
         // 💾 Find and complete the pending payment record in our database
         // The payment was recorded with the session ID as transactionID in createCheckoutSession()
         $pendingPayment = Database::fetchOne(
@@ -1838,15 +1846,18 @@ class StripeProvider
 
         if ($pendingPayment) {
             // ✅ Complete the payment record with the actual Payment Intent ID
-            PaymentManager::completePayment(
+            $completed = PaymentManager::completePayment(
                 (int)$pendingPayment['paymentID'],
                 is_string($paymentIntentID) ? $paymentIntentID : $stripeSessionID,
                 null // 📌 Receipt URL can be fetched later from the charge
             );
+            if (!($completed['success'] ?? false)) {
+                return ['success' => false, 'retry' => true, 'error' => 'The payment could not be completed'];
+            }
         }
 
         // 📦 Create or activate the subscription in SIGNula
-        if ($session['mode'] === 'subscription' && $tierID) {
+        if (($session['mode'] ?? '') === 'subscription' && $tierID) {
             // 🔄 Create subscription via PaymentManager.
             //
             // 🩹 B-072 (original fix): the real tblSubscriptions column is
@@ -2111,13 +2122,29 @@ class StripeProvider
             return ['success' => true, 'action' => 'ignored', 'message' => 'No matching local subscription — ignored'];
         }
 
+        // The first invoice of a new subscription is the money the Checkout
+        // session already recorded: activate, do not record it again
+        if (($invoice['billing_reason'] ?? '') === 'subscription_create') {
+            PaymentManager::applyWebhookTransition(
+                (int)$subscription['subscriptionID'],
+                'active',
+                'stripe',
+                'webhook_activated',
+                'Stripe first invoice paid',
+                'stripe:' . $eventID
+            );
+
+            return ['success' => true, 'action' => 'first_invoice', 'message' => 'First invoice of a new subscription'];
+        }
+
         $renewalResult = PaymentManager::recordSubscriptionRenewal(
             (int)$subscription['subscriptionID'],
             'stripe',
             $amountPaid / 100, // 📌 Convert from smallest unit back to major unit
             $currency,
             $invoiceID,
-            'stripe:' . $eventID,
+            // invoice.paid and invoice.payment_succeeded are one renewal
+            'stripe:' . ($invoiceID !== '' ? 'invoice:' . $invoiceID : $eventID),
             'Stripe invoice.paid (renewal)'
         );
 

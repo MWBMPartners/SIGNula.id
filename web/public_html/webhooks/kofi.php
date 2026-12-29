@@ -49,6 +49,7 @@ require_once $configPath;
 
 // 📚 Load required classes
 require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'KofiProvider.php';
+require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'InboundWebhook.php';
 
 // 🔒 Only accept POST requests (Ko-fi always sends POST)
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
@@ -66,12 +67,12 @@ $rawPayload = file_get_contents('php://input');
 // 🔍 Also check $_POST['data'] as Ko-fi sends form-encoded data
 // (application/x-www-form-urlencoded with a `data` parameter containing JSON)
 $kofiDataJson = $_POST['data'] ?? '';
+$kofiDataJson = is_string($kofiDataJson) ? $kofiDataJson : '';
 
 // 🌐 Capture request metadata for logging
 $requestIP = $_SERVER['REMOTE_ADDR'] ?? 'unknown';
 $requestUserAgent = $_SERVER['HTTP_USER_AGENT'] ?? 'Ko-fi-Webhook';
 
-$db = Database::getInstance();
 
 try {
     // ========================================================================
@@ -89,11 +90,11 @@ try {
         // 📝 If $_POST['data'] is empty, attempt to parse the raw payload manually
         // This handles edge cases where PHP may not populate $_POST correctly
         parse_str($rawPayload, $parsedBody);
-        $kofiDataJson = $parsedBody['data'] ?? '';
+        $kofiDataJson = is_string($parsedBody['data'] ?? null) ? $parsedBody['data'] : '';
     }
 
     if (empty($kofiDataJson)) {
-        logInboundWebhook($db, 'kofi', 'unknown', 'missing_data_' . time(), $rawPayload, '', false, 'failed', 'Missing data field in Ko-fi webhook payload', 400, $requestIP, $requestUserAgent, $webhookStartTime);
+        InboundWebhook::record('kofi', 'unknown', 'missing_data_' . time(), '', '', false, 'failed', 'Missing data field in Ko-fi webhook payload', 400, $webhookStartTime);
 
         http_response_code(400);
         header('Content-Type: application/json');
@@ -107,8 +108,8 @@ try {
 
     $kofiData = json_decode($kofiDataJson, true);
 
-    if (json_last_error() !== JSON_ERROR_NONE) {
-        logInboundWebhook($db, 'kofi', 'unknown', 'invalid_json_' . time(), $rawPayload, '', false, 'failed', 'Invalid JSON in data field: ' . json_last_error_msg(), 400, $requestIP, $requestUserAgent, $webhookStartTime);
+    if (json_last_error() !== JSON_ERROR_NONE || !is_array($kofiData)) {
+        InboundWebhook::record('kofi', 'unknown', 'invalid_json_' . time(), '', '', false, 'failed', 'Invalid JSON in data field: ' . json_last_error_msg(), 400, $webhookStartTime);
 
         http_response_code(400);
         header('Content-Type: application/json');
@@ -120,8 +121,13 @@ try {
     // Ko-fi provides: type (Donation, Subscription, Shop Order),
     // kofi_transaction_id, verification_token, and other fields
     $eventType = $kofiData['type'] ?? 'unknown';
-    $eventID = $kofiData['kofi_transaction_id'] ?? ('kofi_' . time());
+    $eventID = $kofiData['kofi_transaction_id'] ?? null;
     $verificationToken = $kofiData['verification_token'] ?? '';
+    $verificationToken = is_string($verificationToken) ? $verificationToken : '';
+
+    // The token is a shared secret: it is never written to the log
+    $loggedPayload = (string) json_encode(array_diff_key($kofiData, ['verification_token' => true]),
+        JSON_INVALID_UTF8_SUBSTITUTE);
 
     // ========================================================================
     // 🔐 STEP 3: Verify the verification_token
@@ -132,7 +138,7 @@ try {
     // @see https://help.ko-fi.com/hc/en-us/articles/Webhooks
 
     if (empty($verificationToken)) {
-        logInboundWebhook($db, 'kofi', $eventType, 'missing_token_' . time(), $rawPayload, '', false, 'failed', 'Missing verification_token in Ko-fi data payload', 400, $requestIP, $requestUserAgent, $webhookStartTime);
+        InboundWebhook::record('kofi', $eventType, 'missing_token_' . time(), $loggedPayload, '', false, 'failed', 'Missing verification_token in Ko-fi data payload', 400, $webhookStartTime);
 
         http_response_code(400);
         header('Content-Type: application/json');
@@ -140,10 +146,10 @@ try {
         exit;
     }
 
-    $tokenValid = KofiProvider::verifyWebhookToken($verificationToken);
+    $tokenValid = KofiProvider::verifyWebhookToken(['verification_token' => $verificationToken]);
 
     if (!$tokenValid) {
-        logInboundWebhook($db, 'kofi', $eventType, 'invalid_token_' . time(), $rawPayload, $verificationToken, false, 'failed', 'Ko-fi webhook verification token mismatch', 401, $requestIP, $requestUserAgent, $webhookStartTime);
+        InboundWebhook::record('kofi', $eventType, 'invalid_token_' . time(), $loggedPayload, '', false, 'failed', 'Ko-fi webhook verification token mismatch', 401, $webhookStartTime);
 
         ActivityLogger::log(
             null,
@@ -164,83 +170,23 @@ try {
         exit;
     }
 
-    // ========================================================================
-    // 🔄 STEP 4: Check for duplicate events (idempotency)
-    // ========================================================================
+    if (!is_string($eventID) || $eventID === '' || !is_string($eventType)) {
+        InboundWebhook::record('kofi', 'unknown', 'missing_id', $loggedPayload, '', true, 'failed', 'Event identifier or type missing', 400, $webhookStartTime);
 
-    $existingWebhook = Database::fetchOne(
-        "SELECT webhookID, status FROM tblInboundWebhooks WHERE provider = ? AND eventID = ? AND status = 'processed'",
-        ['kofi', $eventID],
-        'ss'
-    );
-
-    if ($existingWebhook !== null) {
-        logInboundWebhook($db, 'kofi', $eventType, $eventID, $rawPayload, $verificationToken, true, 'duplicate', 'Event already processed (webhookID: ' . $existingWebhook['webhookID'] . ')', 200, $requestIP, $requestUserAgent, $webhookStartTime);
-
-        http_response_code(200);
+        http_response_code(400);
         header('Content-Type: application/json');
-        echo json_encode(['status' => 'already_processed']);
+        echo json_encode(['error' => 'Invalid event']);
         exit;
     }
 
     // ========================================================================
-    // 📥 STEP 5: Log the webhook before processing
+    // ⚙️ Act on the event once (see InboundWebhook)
     // ========================================================================
 
-    $webhookID = logInboundWebhook($db, 'kofi', $eventType, $eventID, $rawPayload, $verificationToken, true, 'pending', null, null, $requestIP, $requestUserAgent, $webhookStartTime);
-
-    // ========================================================================
-    // ⚙️ STEP 6: Process the event
-    // ========================================================================
-
-    // ☕ Ko-fi data is already decoded — pass directly to the handler
-    $result = KofiProvider::handleWebhookEvent($kofiData);
-
-    // ========================================================================
-    // ✅ STEP 7: Update webhook log with result
-    // ========================================================================
-
-    $processingTimeMs = (int) ((hrtime(true) - $webhookStartTime) / 1_000_000);
-
-    if ($result['success'] ?? false) {
-        Database::query(
-            "UPDATE tblInboundWebhooks SET status = 'processed', processedAt = NOW(), httpStatusReturned = 200, processingTimeMs = ? WHERE webhookID = ?",
-            [$processingTimeMs, $webhookID],
-            'ii'
-        );
-
-        http_response_code(200);
-        header('Content-Type: application/json');
-        echo json_encode(['status' => 'processed', 'action' => $result['action'] ?? 'handled']);
-
-    } else {
-        $errorMsg = $result['error'] ?? 'Unknown processing error';
-        $httpStatus = ($result['retry'] ?? false) ? 500 : 200;
-
-        Database::query(
-            "UPDATE tblInboundWebhooks SET status = 'failed', errorMessage = ?, httpStatusReturned = ?, processingTimeMs = ? WHERE webhookID = ?",
-            [substr($errorMsg, 0, 1000), $httpStatus, $processingTimeMs, $webhookID],
-            'siii'
-        );
-
-        ActivityLogger::log(
-            null,
-            'webhook_processing_failed',
-            'payment',
-            'error',
-            'Ko-fi webhook processing failed: ' . $eventType . ' — ' . $errorMsg,
-            [
-                'event_type' => $eventType,
-                'event_id' => $eventID,
-                'error' => $errorMsg,
-                'provider' => 'kofi'
-            ]
-        );
-
-        http_response_code($httpStatus);
-        header('Content-Type: application/json');
-        echo json_encode(['status' => 'error', 'message' => 'Processing failed']);
-    }
+    InboundWebhook::process('kofi', $eventType, $eventID, $loggedPayload, '',
+        static fn (): array => KofiProvider::handleWebhookEvent($kofiData),
+        $webhookStartTime
+    );
 
 } catch (\Throwable $e) {
     // ========================================================================
@@ -268,66 +214,3 @@ try {
     echo json_encode(['error' => 'Internal server error']);
 }
 
-
-// ============================================================================
-// 🛠️ HELPER FUNCTIONS
-// ============================================================================
-
-/**
- * 📥 Log an inbound webhook event to tblInboundWebhooks
- *
- * @param Database $db Database instance
- * @param string $provider Provider name
- * @param string $eventType Event type string
- * @param string $eventID Unique event identifier
- * @param string $payload Raw payload data
- * @param string $signature Verification token value
- * @param bool $verified Whether verification passed
- * @param string $status Processing status
- * @param string|null $errorMessage Error description (if any)
- * @param int|null $httpStatus HTTP status code returned
- * @param string $ipAddress Sender IP address
- * @param string $userAgent Sender User-Agent
- * @param int|float $startTime hrtime start for processing time calculation
- * @return int Inserted webhook ID
- */
-function logInboundWebhook(
-    Database $db,
-    string $provider,
-    string $eventType,
-    string $eventID,
-    string $payload,
-    string $signature,
-    bool $verified,
-    string $status,
-    ?string $errorMessage,
-    ?int $httpStatus,
-    string $ipAddress,
-    string $userAgent,
-    int|float $startTime
-): int {
-    $processingTimeMs = (int) ((hrtime(true) - $startTime) / 1_000_000);
-
-    Database::query(
-        "INSERT INTO tblInboundWebhooks
-            (provider, eventType, eventID, payload, signature, verified, status, errorMessage, httpStatusReturned, processingTimeMs, ipAddress, userAgent, processedAt)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, " . ($status === 'processed' ? 'NOW()' : 'NULL') . ")",
-        [
-            $provider,
-            substr($eventType, 0, 100),
-            substr($eventID, 0, 255),
-            $payload,
-            substr($signature, 0, 512),
-            $verified ? 1 : 0,
-            $status,
-            $errorMessage !== null ? substr($errorMessage, 0, 1000) : null,
-            $httpStatus,
-            $processingTimeMs,
-            substr($ipAddress, 0, 45),
-            substr($userAgent, 0, 500)
-        ],
-        'sssssississs'
-    );
-
-    return Database::getInstance()->getLastInsertId();
-}
