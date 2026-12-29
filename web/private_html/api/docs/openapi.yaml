@@ -230,8 +230,9 @@ paths:
         A phone or desktop app has no secret: send `client_id` and the PKCE
         `code_verifier`.
 
-        A code works once, for about 60 seconds. Using it twice ends the tokens
-        it produced.
+        A code works once, for about 60 seconds. Using it twice ends the refresh
+        tokens it produced; an access token already issued keeps working until it
+        expires (15 minutes by default).
 
         Every refresh gives a **new** refresh token: keep the newest and refresh
         from one place at a time. If an answer never arrives, send the same
@@ -322,7 +323,10 @@ paths:
       operationId: revoke
       summary: Cancel a token (RFC 7009)
       description: |
-        Revoking a refresh token ends the whole sign-in family. Only tokens your
+        Revoking a refresh token ends the whole sign-in family. An access token
+        already issued keeps working until it expires (15 minutes by default).
+        Revoke your refresh token whenever the person signs out: signing out of
+        SIGNula does not cancel `offline_access` tokens. Only tokens your
         app was issued are touched. The answer is `200` with no body even when
         the token was unknown.
       security:
@@ -363,8 +367,11 @@ paths:
         Send the person here. SIGNula signs them out without asking only when
         `id_token_hint` is a recent ID token (not more than 30 days past expiry
         by default) for this person's current sign-in; otherwise it asks "Sign
-        out of SIGNula?". This signs the person out of every connected app. To
-        sign out of only your app, delete your own session and do not call this.
+        out of SIGNula?". This ends the SIGNula session and notifies apps that
+        registered a back-channel address. It does **not** cancel
+        `offline_access` refresh tokens: POST yours to `/oauth/revoke` first. To
+        sign out of only your app, revoke your token, delete your own session and
+        do not call this.
       security: []
       parameters:
         - { name: id_token_hint, in: query, schema: { type: string } }
@@ -431,13 +438,17 @@ webhooks:
         need them.
 
         Verify the token's signature with the public keys, and `iss`, `aud`,
-        `exp`, `iat`. With a `sid`, end that sign-in; without, end every sign-in
-        this app started for that `sub`. Ignore a `jti` you have seen.
+        `exp`, `iat`. Also check that the header `typ` is `logout+jwt`, that
+        `events` holds `http://schemas.openid.net/event/backchannel-logout` and
+        that there is no `nonce`, or an ID token could pass as a logout notice.
+        With a `sid`, end that sign-in; without, end every sign-in this app
+        started for that `sub`; revoke any refresh token you hold for it. Ignore
+        a `jti` you have seen.
         Answer `200` or `204` within 5 seconds.
 
         If delivery fails it is tried again after about 1 minute, 5 minutes,
-        30 minutes, 2 hours and 12 hours, and given up after 30 days. It needs
-        the operator's five-minute scheduled job.
+        30 minutes, 2 hours and 12 hours: six tries over about 15 hours, then it
+        is given up. It needs the operator's five-minute scheduled job.
       requestBody:
         required: true
         content:

@@ -415,7 +415,9 @@ if (!defined('SIGNULA_INIT')) {
                             <label class="form-check-label" for="check-revoke-on-logout">
                                 <strong>Revoke refresh tokens on logout:</strong>
                                 Call <code>POST /oauth/revoke</code> with the <code>refresh_token</code>
-                                when the user logs out. This revokes the entire token family.
+                                when the user logs out. This revokes the entire token family. Signing out of SIGNula
+                                does not cancel <code>offline_access</code> tokens, and an access token already issued
+                                keeps working for up to 15 minutes.
                             </label>
                         </div>
 

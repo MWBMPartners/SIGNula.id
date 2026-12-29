@@ -371,6 +371,10 @@ grant_type=refresh_token
                 <p>
                     When the user logs out, revoke the refresh token and clear storage:
                 </p>
+                <div class="alert alert-warning"><strong>Signing out of SIGNula does not cancel
+                    <code>offline_access</code> tokens.</strong> If you hold a refresh token, POST it to
+                    <code>/oauth/revoke</code> whenever the person signs out. An access token already issued
+                    keeps working until it expires (up to 15 minutes).</div>
                 <pre class="bg-dark text-white p-3 rounded"><code>// POST https://signula.id/oauth/revoke
 // Content-Type: application/x-www-form-urlencoded
 

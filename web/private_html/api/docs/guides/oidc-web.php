@@ -317,6 +317,10 @@ if (urlParams.has('error')) {
                 <!-- LOGOUT / REVOKE -->
                 <!-- ============================================================ -->
                 <h2 class="h3 mt-5 mb-3">Logout / token revocation</h2>
+                <div class="alert alert-warning"><strong>Signing out of SIGNula does not cancel
+                    <code>offline_access</code> tokens.</strong> If you hold a refresh token, POST it to
+                    <code>/oauth/revoke</code> whenever the person signs out. An access token already issued
+                    keeps working until it expires (up to 15 minutes).</div>
                 <p>
                     When the user clicks "Log Out", revoke their tokens:
                 </p>

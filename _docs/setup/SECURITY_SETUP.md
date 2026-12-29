@@ -932,7 +932,7 @@ This section documents additional security fixes applied during the automated fo
 ```sql
 -- Set the allowed origins (comma-separated, exact match)
 UPDATE tblSettings
-SET settingValue = 'https://signulo.id,https://app.signulo.id'
+SET settingValue = 'https://signula.id,https://app.signula.id'
 WHERE settingKey = 'api.cors.allowed_origins';
 ```
 

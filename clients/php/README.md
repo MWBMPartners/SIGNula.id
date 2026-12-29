@@ -76,6 +76,9 @@ Never log `$_GET` on your callback, or any token.
    approved by a parent until the parent allows it.
 7. An account can be closed at any time, including because of its owner's age.
    Handle the sign-out notice and a refused refresh as signed out.
+8. If you ask for `offline_access` and keep the refresh token, POST it to
+   `/oauth/revoke` whenever the person signs out. Signing out of SIGNula does
+   not cancel it. The library does not revoke for you.
 
 The "remembered attempt" is a short-lived `__Host-` cookie (HttpOnly, Secure,
 SameSite=Lax), so the site must be https. Two sign-ins started in two tabs: only

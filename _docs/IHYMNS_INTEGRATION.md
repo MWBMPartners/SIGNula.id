@@ -152,6 +152,9 @@ Offer "disconnect" too, but never leave an account with no way to sign in.
 ### Signing out
 
 - **Sign out of iHymns:** delete your token and cookie. SIGNula stays signed in.
+  iHymns asks for no `offline_access`, so it holds no SIGNula refresh token. If
+  that ever changes, POST the refresh token to `/oauth/revoke` on every sign-out:
+  signing out of SIGNula does not cancel it.
 - **Also sign out of SIGNula** (their choice; it signs them out of every
   connected app): after that, redirect to `signOutUrl($idToken)`. SIGNula asks
   "are you sure?" only in a few cases, for example when the ID token expired more

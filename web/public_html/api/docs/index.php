@@ -226,20 +226,31 @@ $who = $signula-&gt;handleReturn($_GET);
             refresh from one place at a time. If an answer never arrives, send the same request again
             within 30 seconds. An old refresh token used later, or after the newer one, ends that sign-in.</p>
         <p>To cancel a token, POST it to <code>/oauth/revoke</code> with your client authentication. The
-            answer is 200 even when the token was unknown.</p>
+            answer is 200 even when the token was unknown. Access tokens already issued keep working for up
+            to 15 minutes.</p>
 
         <h2 id="signout">Sign out</h2>
+        <p><strong>If you hold a refresh token, POST it to <code>/oauth/revoke</code> when the person signs
+            out</strong>, whichever way below they choose. Signing out of SIGNula ends the SIGNula session and
+            notifies apps that registered a back-channel address. It does <strong>not</strong> cancel
+            <code>offline_access</code> tokens. An access token already issued keeps working until it expires
+            (up to 15 minutes), even after you revoke.</p>
         <ul>
-            <li><strong>Sign out of your app only:</strong> delete your own session. Do nothing else.</li>
-            <li><strong>Sign out of SIGNula too</strong> (the person's choice; it signs them out of every
-                connected app): send them to <code>/oauth/logout?id_token_hint=...&amp;post_logout_redirect_uri=...&amp;state=...</code>.
+            <li><strong>Sign out of your app only:</strong> revoke your refresh token if you have one, and
+                delete your own session.</li>
+            <li><strong>Sign out of SIGNula too</strong> (the person's choice): revoke and delete as above, then
+                send them to <code>/oauth/logout?id_token_hint=...&amp;post_logout_redirect_uri=...&amp;state=...</code>.
                 The address must be a registered after-sign-out address.</li>
             <li><strong>When SIGNula ends a sign-in,</strong> it posts a signed <code>logout_token</code> to your
-                back-channel logout address (https, public). Check its signature and claims, end the
-                sign-in named by <code>sid</code> (or all of that <code>sub</code>'s sign-ins made by this
-                app if there is no <code>sid</code>), ignore a repeated <code>jti</code>, and answer 200
-                within 5 seconds. Failed deliveries are retried for up to 30 days, and need the
-                operator's scheduled job to be running.</li>
+                back-channel logout address (https, public). Check its signature, <code>iss</code>,
+                <code>aud</code>, <code>exp</code>, that the header <code>typ</code> is <code>logout+jwt</code>,
+                that <code>events</code> holds <code>http://schemas.openid.net/event/backchannel-logout</code>
+                and that there is no <code>nonce</code> (otherwise an ID token could pass as a logout notice).
+                Then end the sign-in named by <code>sid</code> (or all of that <code>sub</code>'s sign-ins made
+                by this app if there is no <code>sid</code>), revoke any refresh token you hold for it, ignore a
+                repeated <code>jti</code>, and answer 200 within 5 seconds. A failed delivery is tried again
+                after about 1 minute, 5 minutes, 30 minutes, 2 hours and 12 hours: six tries over about 15 hours,
+                then it is given up. It needs the operator's scheduled job to be running.</li>
         </ul>
         <p>Treat a <code>401</code> or <code>invalid_grant</code> as signed out: SIGNula can end a sign-in
             itself, for example after a password change or when an account is closed.</p>

@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixes to the sign-in guides, and HTTP libraries let in
+
+- The guides now say to revoke the refresh token on sign-out: signing out of SIGNula.id does not cancel
+  `offline_access` tokens, and access tokens live up to 15 minutes after a revoke.
+- A logout notice that fails is tried six times over about 15 hours (not "up to 30 days").
+- The logout-notice advice now includes the `typ` and `events` checks.
+- The bot filter no longer refuses `python-requests`, Apache HttpClient, Symfony HttpClient or Wget at
+  discovery, keys, token, userinfo and revoke. Scanners and all other addresses are as before.
+
 ### Public pages load to the end again
 
 - The website's home, features, pricing, about and legal pages (privacy included) stopped with a PHP error

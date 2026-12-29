@@ -575,6 +575,28 @@ class BotDetector
     }
 
     /**
+     * Is this "bad bot" only an ordinary HTTP client library? True only when the
+     * User-Agent matches no other bad pattern (scanners stay blocked).
+     */
+    public static function isClientLibrary(string $userAgent): bool
+    {
+        $libraries = ['/wget[\s\/]/i', '/python-requests/i', '/httpclient/i'];
+        $others = array_diff(self::getBadBotPatterns(), $libraries);
+        foreach ($others as $pattern) {
+            if (preg_match($pattern, strtolower($userAgent))) {
+                return false;
+            }
+        }
+        foreach ($libraries as $pattern) {
+            if (preg_match($pattern, $userAgent)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * 🚫 Check if a User-Agent matches any bad bot pattern
      *
      * Utility method used internally to classify bots detected by

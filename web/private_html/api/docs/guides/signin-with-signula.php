@@ -430,6 +430,10 @@ $pairwiseUserId = $claims->sub; // your local key for this user
                     signed out.
                 </p>
 
+                <div class="alert alert-warning"><strong>Signing out of SIGNula does not cancel
+                    <code>offline_access</code> tokens.</strong> If you hold a refresh token, POST it to
+                    <code>/oauth/revoke</code> whenever the person signs out. An access token already issued
+                    keeps working until it expires (up to 15 minutes).</div>
                 <h3 class="h5 mt-4">Revoking a token (e.g. on your user's logout)</h3>
                 <pre class="bg-dark text-white p-3 rounded"><code>curl -s https://signula.id/oauth/revoke \
   -u "YOUR_CLIENT_ID:YOUR_CLIENT_SECRET" \

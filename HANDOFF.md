@@ -21,6 +21,10 @@ passwords · minimum age 13 · different user ID per app.
 ## ⏱️ Jobs in flight
 None.
 
+## Just landed on `claude/alpha-wip`: fixes from the check of the API documentation
+- Sign-out and retry wording corrected; bot filter lets HTTP libraries reach the sign-in endpoints
+  (`SecurityMiddleware::isMachineEndpoint()`, test `MachineClientsTest.php`). Not tried on DreamHost.
+
 ## Just landed on `claude/alpha-wip`: every page is requested by a test
 - Website pages load to the end again (they never loaded `web/_config/config.php`). This switches on the
   blog, support page and cookie banner for visitors. `/docs/api-reference` needs a sign-in now.
