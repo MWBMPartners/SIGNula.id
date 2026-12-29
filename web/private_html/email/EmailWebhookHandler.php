@@ -252,9 +252,12 @@ class EmailWebhookHandler
         $events = $this->data;
 
         foreach ($events as $event) {
-            $eventType = $event['event'] ?? '';
-            $email = $event['email'] ?? '';
-            $messageId = $event['sg_message_id'] ?? '';
+            if (!is_array($event)) {
+                continue;
+            }
+            $eventType = self::text($event['event'] ?? '');
+            $email = self::text($event['email'] ?? '');
+            $messageId = self::text($event['sg_message_id'] ?? '');
 
             $this->log("  📨 Event: {$eventType} for {$email}");
 
@@ -282,10 +285,10 @@ class EmailWebhookHandler
     {
         $processedEvents = [];
 
-        $eventData = $this->data['event-data'] ?? [];
-        $eventType = $eventData['event'] ?? '';
-        $messageId = $eventData['message']['headers']['message-id'] ?? '';
-        $recipient = $eventData['recipient'] ?? '';
+        $eventData = self::list($this->data['event-data'] ?? []);
+        $eventType = self::text($eventData['event'] ?? '');
+        $messageId = self::text(self::list(self::list($eventData['message'] ?? [])['headers'] ?? [])['message-id'] ?? '');
+        $recipient = self::text($eventData['recipient'] ?? '');
 
         $this->log("  📨 Event: {$eventType} for {$recipient}");
 
@@ -312,9 +315,9 @@ class EmailWebhookHandler
     {
         $processedEvents = [];
 
-        $eventType = $this->data['RecordType'] ?? '';
-        $messageId = $this->data['MessageID'] ?? '';
-        $recipient = $this->data['Recipient'] ?? '';
+        $eventType = self::text($this->data['RecordType'] ?? '');
+        $messageId = self::text($this->data['MessageID'] ?? '');
+        $recipient = self::text($this->data['Recipient'] ?? '');
 
         $this->log("  📨 Event: {$eventType} for {$recipient}");
 
@@ -342,9 +345,9 @@ class EmailWebhookHandler
         $processedEvents = [];
 
         // SNS wraps the message
-        $message = json_decode($this->data['Message'] ?? '{}', true);
-        $messageType = $message['notificationType'] ?? '';
-        $messageId = $message['mail']['messageId'] ?? '';
+        $message = self::list(json_decode(self::text($this->data['Message'] ?? '{}'), true));
+        $messageType = self::text($message['notificationType'] ?? '');
+        $messageId = self::text(self::list($message['mail'] ?? [])['messageId'] ?? '');
 
         $this->log("  📨 Event: {$messageType}");
 
@@ -368,6 +371,18 @@ class EmailWebhookHandler
         $processedEvents[] = $messageType;
 
         return $processedEvents;
+    }
+
+    /** A value from the sender that should be text; anything else counts as none */
+    private static function text(mixed $value): string
+    {
+        return is_string($value) ? $value : '';
+    }
+
+    /** A value from the sender that should be an object or list */
+    private static function list(mixed $value): array
+    {
+        return is_array($value) ? $value : [];
     }
 
     /**
@@ -449,6 +464,7 @@ class EmailWebhookHandler
 
             // Postmark
             'delivery' => 'delivered',
+            'spamcomplaint' => 'complaint',
             'subscriptionchange' => 'unsubscribe',
 
             // Amazon SES

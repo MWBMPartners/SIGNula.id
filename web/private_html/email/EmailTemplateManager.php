@@ -462,7 +462,7 @@ class EmailTemplateManager
             'verificationCode' => '123456',
             'resetUrl' => 'https://SIGNula.id/reset-password?token=sample_token',
             'resetCode' => '789012',
-            'loginUrl' => 'https://SIGNula.id/passwordless-login?token=sample_token',
+            'loginUrl' => 'https://SIGNula.id/auth/passwordless-login?token=sample_token',
             'loginCode' => '345678',
             'mfaCode' => '901234',
             'expiryMinutes' => '30',

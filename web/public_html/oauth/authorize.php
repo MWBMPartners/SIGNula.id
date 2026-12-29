@@ -202,7 +202,16 @@ if ($purpose === 'email') {
         }
 
         // 🔗 Generate authorization URL
-        $authUrl = $oauth->getAuthorizationUrl();
+        // Signing in again should be a real sign-in, not a silent return: ask the
+        // provider for one. Google has no documented way to insist on the password,
+        // so it is only asked to show its account chooser; Apple takes no such ask.
+        $askAgain = match ($provider) {
+            'google' => ['prompt' => 'select_account consent'],
+            'facebook' => ['auth_type' => 'reauthenticate'],
+            'apple' => [],
+            default => ['prompt' => 'login'],
+        };
+        $authUrl = $oauth->getAuthorizationUrl($isReauth ? $askAgain : []);
 
         // 🔙 Keep where to go back to with the state, for the callback
         if ($returnTo !== '') {

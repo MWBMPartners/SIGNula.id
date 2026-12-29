@@ -69,6 +69,34 @@ class EmailWebhookPagesTest extends PageTestCase
         $this->assertSame('sent', $this->queueStatus($emailID));
     }
 
+    public function testAPostmarkSpamComplaintStopsFurtherMail(): void
+    {
+        $this->setting('email.postmark.webhook_password', 'a-long-password');
+        $emailID = $this->queued($id = 'pm-' . bin2hex(random_bytes(8)));
+        $to = 'complaint_' . bin2hex(random_bytes(6)) . '@example.com';
+        $this->sql('UPDATE tblEmailQueue SET recipientEmail = ? WHERE emailID = ?', [$to, $emailID]);
+
+        $this->assertSame(200, $this->send('postmark',
+            (string) json_encode(['RecordType' => 'SpamComplaint', 'MessageID' => $id]),
+            ['Authorization: Basic ' . base64_encode('hooks:a-long-password')]));
+
+        $this->assertSame(1, (int) $this->value(
+            "SELECT COUNT(*) FROM tblEmailTrackingEvents WHERE emailID = ? AND eventType = 'complaint'", [$emailID]));
+    }
+
+    public function testValuesOfTheWrongShapeAreIgnoredNotAServerError(): void
+    {
+        $key = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1']);
+        $this->setting('email.sendgrid.webhook_public_key',
+            preg_replace('/-----[^-]+-----|\s+/', '', openssl_pkey_get_details($key)['key']));
+        $body = (string) json_encode([['event' => 'delivered', 'sg_message_id' => ['a']], 'not an event']);
+        openssl_sign('1700000000' . $body, $signature, $key, OPENSSL_ALGO_SHA256);
+
+        $this->assertSame(200, $this->send('sendgrid', $body, [
+            'X-Twilio-Email-Event-Webhook-Timestamp: 1700000000',
+            'X-Twilio-Email-Event-Webhook-Signature: ' . base64_encode($signature)]));
+    }
+
     public function testSendGridIsCheckedWithItsKeyPair(): void
     {
         $key = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1']);

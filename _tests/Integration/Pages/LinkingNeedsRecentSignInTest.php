@@ -78,6 +78,19 @@ PHP);
         $this->assertSame($userID, $this->session()['oauth_state']['linkUser']);
     }
 
+    public function testSigningInAgainAsksTheProviderForARealSignIn(): void
+    {
+        foreach (['google' => 'prompt=select_account+consent', 'microsoft' => 'prompt=login'] as $provider => $ask) {
+            foreach (['client_id' => 'id', 'client_secret' => 'secret', 'enabled' => '1'] as $name => $value) {
+                $this->setting("oauth.{$provider}.{$name}", $value);
+            }
+            $reply = $this->http('GET', "/oauth/authorize?provider={$provider}&purpose=signin&reauth=1&redirect="
+                . urlencode('/oauth/authorize-idp?client_id=x'));
+
+            $this->assertStringContainsString($ask, (string) $reply['location'], $provider);
+        }
+    }
+
     public function testTheCallbackConnectsOnlyWhatWasStartedThatWay(): void
     {
         $userID = $this->memberSignedIn(1);
