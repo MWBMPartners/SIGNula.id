@@ -800,43 +800,51 @@ class WebAuthnHandler
     }
 
     /**
-     * 🗑️ Revoke Credential
+     * 🗑️ Revoke one of this account's credentials
      *
-     * Revokes a credential.
-     *
-     * @param int $credentialID Credential ID
-     * @param string $reason Revocation reason
-     * @return bool Success status
+     * @param int    $userID       The account that must hold it
+     * @param int    $credentialID Credential ID
+     * @param string $reason       Revocation reason
+     * @return bool True when a passkey of theirs was removed
      */
-    public function revokeCredential(int $credentialID, string $reason = 'user_request'): bool
+    public function revokeCredential(int $userID, int $credentialID, string $reason = 'user_request'): bool
     {
-        $query = "
-            UPDATE tblWebAuthnCredentials
-            SET isActive = 0, revokedAt = NOW(), revokeReason = ?
-            WHERE credentialID = ?
-        ";
+        Database::query(
+            "UPDATE tblWebAuthnCredentials
+             SET isActive = 0, revokedAt = NOW(), revokeReason = ?
+             WHERE credentialID = ? AND userID = ? AND isActive = 1",
+            [$reason, $credentialID, $userID],
+            'sii'
+        );
 
-        return (bool)Database::query($query, [$reason, $credentialID], 'si');
+        return Database::getAffectedRows() === 1;
     }
 
     /**
-     * ✏️ Rename Credential
+     * ✏️ Rename one of this account's credentials
      *
-     * Updates credential device name.
-     *
-     * @param int $credentialID Credential ID
-     * @param string $newName New device name
-     * @return bool Success status
+     * @param int    $userID       The account that must hold it
+     * @param int    $credentialID Credential ID
+     * @param string $newName      New device name
+     * @return bool True when a passkey of theirs carries the name
      */
-    public function renameCredential(int $credentialID, string $newName): bool
+    public function renameCredential(int $userID, int $credentialID, string $newName): bool
     {
-        $query = "
-            UPDATE tblWebAuthnCredentials
-            SET deviceName = ?
-            WHERE credentialID = ?
-        ";
+        $owned = Database::fetchOne(
+            "SELECT 1 AS x FROM tblWebAuthnCredentials WHERE credentialID = ? AND userID = ? AND isActive = 1",
+            [$credentialID, $userID],
+            'ii'
+        );
+        if ($owned === null) {
+            return false;
+        }
+        Database::query(
+            "UPDATE tblWebAuthnCredentials SET deviceName = ? WHERE credentialID = ? AND userID = ?",
+            [mb_substr($newName, 0, 100), $credentialID, $userID],
+            'sii'
+        );
 
-        return (bool)Database::query($query, [$newName, $credentialID], 'si');
+        return true;
     }
 
     // ========================================================================
