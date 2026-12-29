@@ -19,6 +19,7 @@ class AgeRedirectOutputTest extends PageTestCase
     public static function setUpBeforeClass(): void
     {
         parent::setUpBeforeClass();
+        self::allowFakeProvider();
         file_put_contents(
             self::$web . '/_config/config.php',
             "\nif (!empty(\$_SERVER['HTTP_X_TEST_OUTPUT_FIRST'])) { echo 'early'; while (ob_get_level()) { ob_end_flush(); } flush(); }\n",
@@ -44,6 +45,7 @@ PHP);
     protected function setUp(): void
     {
         parent::setUp();
+        $this->switchOnProvider('fakeidp');
         $this->setting('compliance.age_gate.enabled', '1');
     }
 

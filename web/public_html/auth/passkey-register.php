@@ -18,11 +18,23 @@ require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_S
 // 🔒 Require login
 requireLogin();
 
+// 🔐 A passkey is another way into the account: signed in recently only
+if (Auth::passkeysEnabled() && !Auth::signedInRecently((int) Auth::getCurrentUserID())) {
+    redirect(Auth::reauthUrl('/auth/passkey-register'));
+}
+
 $pageTitle = 'Add PassKey';
 $user = getCurrentUser();
 
 // 🎨 Include header
 include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'layout' . DIRECTORY_SEPARATOR . 'header.php';
+
+if (!Auth::passkeysEnabled()) {
+    echo '<div class="container mt-5"><div class="alert alert-warning">' . Auth::PASSKEYS_OFF
+        . ' <a href="/settings/security">Back to security settings.</a></div></div>';
+    include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'layout' . DIRECTORY_SEPARATOR . 'footer.php';
+    exit;
+}
 ?>
 
 <div class="container mt-5">
@@ -177,7 +189,9 @@ async function registerPassKey() {
         });
 
         if (!optionsResponse.ok) {
-            throw new Error('Failed to get registration options');
+            // The server says why, for example "Please sign in again"
+            const why = await optionsResponse.json().catch(() => ({}));
+            throw new Error(why.error || 'Failed to get registration options');
         }
 
         const optionsData = await optionsResponse.json();

@@ -15,8 +15,10 @@
 // 🚀 Bootstrap the application
 require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_SEPARATOR . 'config.php';
 
-// 🔄 If already logged in, redirect to dashboard
-if (isLoggedIn()) {
+$returnTo = sanitizeRedirectUrl($_GET['redirect'] ?? null, '');
+
+// 🔄 If already logged in, redirect to dashboard (unless signing in again)
+if (isLoggedIn() && !(($_GET['reauth'] ?? null) === '1' && Auth::isReauthReturn($returnTo))) {
     header('Location: /dashboard');
     exit;
 }
@@ -25,6 +27,13 @@ $pageTitle = 'PassKey Login';
 
 // 🎨 Include header
 include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'layout' . DIRECTORY_SEPARATOR . 'header.php';
+
+if (!Auth::passkeysEnabled()) {
+    echo '<div class="container mt-5"><div class="alert alert-warning">' . Auth::PASSKEYS_OFF
+        . ' <a href="/login">Sign in another way.</a></div></div>';
+    include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'layout' . DIRECTORY_SEPARATOR . 'footer.php';
+    exit;
+}
 ?>
 
 <div class="container mt-5">
@@ -224,7 +233,8 @@ async function loginWithPassKey() {
             },
             credentials: 'same-origin',
             body: JSON.stringify({
-                credential: assertionData
+                credential: assertionData,
+                redirect: <?php echo json_encode($returnTo !== '' ? $returnTo : null, JSON_HEX_TAG | JSON_HEX_AMP); ?>
             })
         });
 

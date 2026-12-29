@@ -63,19 +63,16 @@ class WebAuthnChallengeTest extends TestCase
     // ========================================================================
 
     /**
-     * generateChallenge() returns a base64 string decoding to exactly 32 bytes.
+     * generateChallenge() returns 32 bytes written as a browser writes them
+     * back (base64url without padding), since the two are compared as text.
      */
     public function testGenerateChallengeFormatAndLength(): void
     {
         $handler = new \WebAuthnHandler();
         $challenge = $this->generateChallenge($handler);
 
-        // base64_encode(random_bytes(32)) => 44 chars (32 bytes, no padding loss).
-        $this->assertSame(44, strlen($challenge), 'Encoded challenge should be 44 base64 chars');
-
-        $raw = base64_decode($challenge, true);
-        $this->assertNotFalse($raw, 'Challenge must be valid (strict) base64');
-        $this->assertSame(32, strlen($raw), 'Challenge must decode to 32 random bytes');
+        $this->assertMatchesRegularExpression('/^[A-Za-z0-9_-]{43}$/', $challenge);
+        $this->assertSame(32, strlen((string) base64_decode(strtr($challenge, '-_', '+/'))));
     }
 
     /**

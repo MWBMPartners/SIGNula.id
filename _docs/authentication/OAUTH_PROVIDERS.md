@@ -4,6 +4,13 @@ Complete OAuth 2.0 provider integration for universal single sign-on.
 
 ## ✅ Implemented Providers
 
+A provider can be used only when `oauth.{provider}.enabled` is `1` **and** its settings are filled in:
+`client_id` and `client_secret`, plus `issuer` for OpenID Connect and LastPass. Apple needs `client_id`,
+`team_id`, `key_id` and `private_key`, and no client secret. Otherwise no button is shown and both starting
+and coming back from the provider are refused. The settings page under Admin, Settings, OAuth has the switch
+and these fields. For Facebook, the App ID is `client_id` and the App Secret is `client_secret`; values saved
+earlier as `app_id` and `app_secret` are still read.
+
 ### 1. Google OAuth (Personal & Workspace)
 **File:** [`_includes/auth/providers/GoogleOAuth.php`](_includes/auth/providers/GoogleOAuth.php)
 

@@ -131,6 +131,12 @@ class AppleOAuth extends OAuth
                !empty($this->privateKey);
     }
 
+    /** Apple's secret is made from the private key for each request */
+    protected function needsClientSecret(): bool
+    {
+        return false;
+    }
+
     /**
      * 🎨 Get Provider Display Name
      *

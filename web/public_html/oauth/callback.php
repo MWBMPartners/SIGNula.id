@@ -174,6 +174,18 @@ try {
     $provider = $storedState['provider'];
     unset($_SESSION['oauth_state']); // Clear state after verification
 
+    // 🚫 It may have been switched off since the person left for the provider
+    if (!Auth::canConnectProvider((string) $provider)) {
+        $unavailable = 'Signing in with that provider is not available on this site.';
+        if (Auth::isAuthenticated() && empty($storedState['reauth'])) {
+            $_SESSION['error'] = $unavailable;
+            redirect('/account?tab=linked-accounts');
+        } else {
+            redirect(signInPageUrl($returnTo, $unavailable));
+        }
+        exit;
+    }
+
     // 🔌 Provider class resolution
     // Convention: provider key 'foo' -> class 'FooOAuth' in
     // providers/FooOAuth.php (GoogleOAuth, MicrosoftOAuth, YahooOAuth, …).
@@ -249,6 +261,12 @@ try {
         Auth::stopIfSignInHeld();
 
         $currentUserID = $currentUser['userID'];
+
+        // 🔐 Only a connection started by this account, just after signing in
+        if ((int) ($storedState['linkUser'] ?? 0) !== (int) $currentUserID) {
+            $_SESSION['error'] = 'Nothing was connected. Start again from your account page.';
+            redirect('/account?tab=linked-accounts');
+        }
 
         // ✅ Check if this provider account is already linked to another user
         $existingLink = $oauth->findUserByProviderAccount($userData['provider_id']);

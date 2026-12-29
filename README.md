@@ -441,6 +441,16 @@ Update settings in the database `tblSettings` table or via the admin interface (
 
 ### 🔑 WebAuthn/PassKeys
 
+**Rules (2026-12-29).** A passkey is stored on the device, which must check the
+person (PIN, fingerprint or face) both when adding one and when signing in. Adding
+one needs a sign-in from the last 10 minutes; so does connecting a sign-in
+provider. Signing in with a passkey follows the same account, two-step
+verification, age and e-mail rules as any other way in. Browser test:
+`_tests/e2e/passkey_e2e.py`. `auth.webauthn.require_uv = 0` drops the check of the
+person (not advised). `auth.webauthn.rp_id` and `site.url` must match the address
+people use, or nothing verifies.
+
+
 SIGNula implements the FIDO2/WebAuthn standard for passwordless authentication:
 
 - **Registration Flow:** Users can register biometric credentials (TouchID, FaceID, Windows Hello) or security keys
@@ -863,7 +873,7 @@ All configuration is managed through the database `tblSettings` table. Key setti
 - `auth.webauthn.rp_name` - Relying Party display name
 - `auth.webauthn.rp_id` - Relying Party ID (your domain)
 - `auth.webauthn.challenge_validity` - Challenge validity period (minutes)
-- `auth.webauthn.user_verification` - User verification requirement
+- `auth.webauthn.require_uv` - The device must check the person (default on)
 - `auth.passwordless.enabled` - Enable passwordless email login
 - `auth.passwordless.token_validity` - Token validity period (minutes)
 - `auth.passwordless.rate_limit_email` - Rate limit per email

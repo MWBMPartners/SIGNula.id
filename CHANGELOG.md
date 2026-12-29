@@ -9,6 +9,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Passkeys work; adding a way to sign in needs a recent sign-in
+
+- Passkeys can now be added and used: before, neither step could succeed. They are stored on the device,
+  which checks the person, and the sign-in page links to passkey sign-in.
+- The `auth.webauthn.enabled` setting now works: turned off, no passkey can be added or used, the sign-in
+  and Passkeys pages say so, and a stored passkey does not count as a way in when unlinking a provider.
+  Stored passkeys are kept and can be removed. Passkeys stay on unless an administrator turns them off;
+  running migration 005 again no longer turns them back on.
+- The account page shows the result of connecting a provider. It and the Connected Accounts page offer a
+  "Connect" button only for a provider that is switched on and set up (the account page's buttons led to
+  "Unsupported provider").
+- A sign-in provider that is switched off (`oauth.{provider}.enabled` not `1`) or not set up is now refused
+  when starting and when coming back from it, for signing in and connecting, and the sign-in and sign-up
+  pages show no button for it. **Before upgrading:** a provider that has its keys but was never switched on
+  worked until now and will stop; switch it on under Admin, Settings, OAuth.
+- Unlinking a provider or removing a passkey is refused when nothing else could sign the account in: a
+  password, a linked provider that can be used, or a passkey while passkeys are on.
+- OpenID Connect and LastPass also need an issuer before they are offered. Facebook's settings page now saves
+  the names sign-in reads (values saved earlier still count), Apple no longer needs a client secret, and the
+  OAuth settings page says "Switched off" or "Incomplete" instead of "Configured" when that is the case.
+- A sign-in setting saved empty (a Redirect URI or Scopes field left blank) now means "not set", so the
+  default applies; already saved settings are covered too. Before, a blank Redirect URI broke sign-in.
+- When processing an e-mail provider's event fails, the answer no longer repeats the internal error text;
+  it is written to the log.
+- Renaming and removing a passkey act only on your own, with a form token.
+- Adding a passkey or connecting a sign-in provider asks you to sign in again if you signed in more than
+  10 minutes ago.
+- Postmark spam complaints are recorded; a signed e-mail event with unexpected values no longer gives a 500;
+  signing in again through a provider asks it for a real sign-in where it can; the template preview's
+  sign-in link points at a real page.
+
 ### Cookies, consent and public-page fixes
 
 - The visitor cookie (`SIGNULA_VID`) is set only when a choice or opt-out is saved, never by opening a page,

@@ -21,6 +21,22 @@ passwords · minimum age 13 · different user ID per app.
 ## ⏱️ Jobs in flight
 None.
 
+## Just landed on `claude/alpha-wip`: passkeys, connecting providers, small faults (#203, #204, #205)
+
+- **Upgrade check:** a sign-in provider now needs `oauth.{provider}.enabled = 1` as well as its keys; one
+  that was set up but never switched on stops working until it is.
+- `Auth::signedInRecently()` (10 minutes) guards adding a passkey and connecting a provider; the sign-in page's
+  "sign in again" mode (`Auth::isReauthReturn()`) takes people there and back.
+- Browser test: `_tests/e2e/passkey_e2e.py` (Chromium, virtual authenticator; `localhost`).
+- Not tried on DreamHost, PHP 8.4, a real device or a real provider. An independent check asked for four
+  fixes (event values, API page, account page, tests); done, not yet re-checked.
+- Not changed: signing in again without "remember me" shortens a remembered session from 30 days to 1; removing
+  the last passkey only warns (the e-mailed link is still a way in, unless turned off).
+- `auth.webauthn.enabled` = 0 turns passkeys off (`Auth::passkeysEnabled()`); seeded on by the installer and
+  migration 005.
+- Open: Google cannot
+  be made to ask for its password again. Accounts that only use e-mailed links must sign out and back in first.
+
 ## Just landed on `claude/alpha-wip`: cookies, consent and public pages
 - See CHANGELOG. Test: `_tests/Integration/Pages/CookiesAndScriptsTest.php`; it fails if a new `setcookie()`
   is not added to the list in `SIGNula.com/legal/cookies.php`.
@@ -56,7 +72,7 @@ None.
 ## Just landed on `claude/alpha-wip`: sign-in API hardening (Stage A, A1 to A8)
 - One commit each; see CHANGELOG. **Deploying needs migration 073**, `security.trusted_proxies`
   if behind a proxy, and webhook keys before e-mail events are accepted again.
-- Not done: passkey and e-mailed-link sign-in cannot serve `prompt=login` / `max_age`; the PHP client
+- Not done: e-mailed-link sign-in cannot serve `prompt=login` / `max_age`; the PHP client
   library does not send either; Amazon SES events are refused until signature checking is written;
   `/cron/billing` still gives 500 on a wrongly shaped token. No second review yet.
 
@@ -249,7 +265,7 @@ All five items (see `CHANGELOG.md`). PHP 8.3 + MySQL 8: 87 client unit tests;
   registering the second one; it cannot be changed later.
 - Partner admins cannot choose a sector or the "public" ID type; new apps no longer share IDs by host.
 - Phone/desktop apps show "Continue to <app> as <name>?"; https websites still skip consent.
-- Social sign-in, sign-up + e-mail confirmation and MFA now return to the app. Passkey and e-mailed
+- Social sign-in, sign-up + e-mail confirmation and MFA now return to the app. (Then; passkeys since can.) Passkey and e-mailed
   sign-in links still go to the dashboard.
 - Where a confirmed e-mail is required, `/oauth/authorize-idp` sends an unconfirmed account to
   `/verify-required` first (and since #181 so does everything else).

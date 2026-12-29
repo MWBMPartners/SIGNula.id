@@ -117,8 +117,8 @@ abstract class OAuth
             // 🔍 Get configuration from database
             $prefix = "oauth.{$this->providerName}";
 
-            $this->clientId = getSetting("{$prefix}.client_id", '');
-            $this->clientSecret = getSetting("{$prefix}.client_secret", '');
+            $this->clientId = Auth::providerSetting($this->providerName, 'client_id');
+            $this->clientSecret = Auth::providerSetting($this->providerName, 'client_secret');
             $this->redirectUri = getSetting("{$prefix}.redirect_uri",
                 getSetting('app.url', 'https://SIGNula.id') . '/oauth/callback'
             );
@@ -127,7 +127,7 @@ abstract class OAuth
             // decrypted once, when settings are loaded)
 
             // ✅ Validate configuration
-            if (empty($this->clientId) || empty($this->clientSecret)) {
+            if (empty($this->clientId) || ($this->needsClientSecret() && empty($this->clientSecret))) {
                 throw new RuntimeException("OAuth configuration missing for {$this->providerName}");
             }
 
@@ -137,6 +137,12 @@ abstract class OAuth
         }
     }
 
+    /** Whether a stored client secret is part of this provider's setup */
+    protected function needsClientSecret(): bool
+    {
+        return true;
+    }
+
     /**
      * ❓ Check if Provider is Configured
      *
@@ -144,7 +150,7 @@ abstract class OAuth
      */
     public function isConfigured(): bool
     {
-        return !empty($this->clientId) && !empty($this->clientSecret);
+        return !empty($this->clientId) && (!$this->needsClientSecret() || !empty($this->clientSecret));
     }
 
     // ========================================================================

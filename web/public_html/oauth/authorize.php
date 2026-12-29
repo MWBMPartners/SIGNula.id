@@ -147,10 +147,13 @@ if ($purpose === 'email') {
         // become a working named generic-OIDC instance the moment an admin
         // fills in its issuer/client_id/client_secret, with no further code
         // change — see GenericOidcProvider.php's file-level docblock.
-        $allowedProviders = ['google', 'microsoft', 'facebook', 'apple', 'oidc', 'lastpass'];
-
-        if (!in_array($provider, $allowedProviders, true)) {
+        if (!in_array($provider, Auth::SIGN_IN_PROVIDERS, true)) {
             throw new RuntimeException('Invalid provider: ' . $provider);
+        }
+
+        // 🚫 Switched off, or not fully set up
+        if (!Auth::canConnectProvider($provider)) {
+            throw new RuntimeException('Provider is not available: ' . $provider);
         }
 
         // 🔌 Provider class resolution
@@ -189,17 +192,40 @@ if ($purpose === 'email') {
             throw new RuntimeException($oauth->getDisplayName() . ' OAuth is not configured. Please contact the administrator.');
         }
 
+        // 🔙 Where to go back to afterwards
+        $returnTo = sanitizeRedirectUrl($_GET['redirect'] ?? null, '');
+        // 🔁 Signing in again while signed in (not connecting an account)
+        $isReauth = ($_GET['reauth'] ?? null) === '1' && Auth::isReauthReturn($returnTo);
+
+        // 🔗 Signed in and not signing in again: this connects a provider to the
+        //    account, so the person must have signed in recently
+        $linking = $userID !== null && !$isReauth;
+        if ($linking && !Auth::signedInRecently((int) $userID)) {
+            redirect(Auth::reauthUrl('/oauth/authorize?provider=' . urlencode($provider) . '&purpose=signin'));
+        }
+
         // 🔗 Generate authorization URL
-        $authUrl = $oauth->getAuthorizationUrl();
+        // Signing in again should be a real sign-in, not a silent return: ask the
+        // provider for one. Google has no documented way to insist on the password,
+        // so it is only asked to show its account chooser; Apple takes no such ask.
+        $askAgain = match ($provider) {
+            'google' => ['prompt' => 'select_account consent'],
+            'facebook' => ['auth_type' => 'reauthenticate'],
+            'apple' => [],
+            default => ['prompt' => 'login'],
+        };
+        $authUrl = $oauth->getAuthorizationUrl($isReauth ? $askAgain : []);
 
         // 🔙 Keep where to go back to with the state, for the callback
-        $returnTo = sanitizeRedirectUrl($_GET['redirect'] ?? null, '');
         if ($returnTo !== '') {
             $_SESSION['oauth_state']['returnTo'] = $returnTo;
         }
-        // 🔁 Signing in again while signed in (not connecting an account)
-        if (($_GET['reauth'] ?? null) === '1' && str_starts_with($returnTo, '/oauth/authorize-idp?')) {
+        if ($isReauth) {
             $_SESSION['oauth_state']['reauth'] = true;
+        }
+        // The callback connects nothing without this
+        if ($linking) {
+            $_SESSION['oauth_state']['linkUser'] = (int) $userID;
         }
 
         // 📝 Log activity (only if user is authenticated)

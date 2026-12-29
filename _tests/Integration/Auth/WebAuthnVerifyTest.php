@@ -321,8 +321,8 @@ class WebAuthnVerifyTest extends DatabaseTestCase
             'createdAt'       => date('Y-m-d H:i:s'),
         ]);
 
-        // 🧱 Build authData (rpIdHash + UP flag + a HIGHER sign-count) and sign.
-        $authData = hash('sha256', $rpId, true) . chr(0x01) . pack('N', 6);
+        // 🧱 Build authData (rpIdHash + UP and UV flags + a HIGHER sign-count) and sign.
+        $authData = hash('sha256', $rpId, true) . chr(0x05) . pack('N', 6);
         $clientDataJSON = json_encode([
             'type'      => 'webauthn.get',
             'challenge' => $challenge,
@@ -340,6 +340,7 @@ class WebAuthnVerifyTest extends DatabaseTestCase
                 'clientDataJSON'    => base64_encode($clientDataJSON),
                 'authenticatorData' => base64_encode($authData),
                 'signature'         => base64_encode($signature),
+                'userHandle'        => base64_encode((string) $userID),
             ],
         ]);
 
@@ -414,7 +415,7 @@ class WebAuthnVerifyTest extends DatabaseTestCase
         ]);
 
         // Sign with a LOWER sign-count (5 <= stored 10) — must be rejected.
-        $authData = hash('sha256', $rpId, true) . chr(0x01) . pack('N', 5);
+        $authData = hash('sha256', $rpId, true) . chr(0x05) . pack('N', 5);
         $clientDataJSON = json_encode([
             'type'      => 'webauthn.get',
             'challenge' => $challenge,
@@ -432,6 +433,7 @@ class WebAuthnVerifyTest extends DatabaseTestCase
                 'clientDataJSON'    => base64_encode($clientDataJSON),
                 'authenticatorData' => base64_encode($authData),
                 'signature'         => base64_encode($signature),
+                'userHandle'        => base64_encode((string) $userID),
             ],
         ]);
 

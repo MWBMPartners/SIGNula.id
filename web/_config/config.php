@@ -371,6 +371,12 @@ function loadSettings(): void
             $type = $setting['settingType'];
             $isSensitive = (bool)$setting['isSensitive'];
 
+            // An empty sign-in setting means "not set", so the reader's default
+            // applies (the OAuth page saves fields left blank as empty values)
+            if (str_starts_with($key, 'oauth.') && trim((string) $value) === '') {
+                continue;
+            }
+
             // 🔓 Decrypt sensitive values — resilient: a single blank/undecryptable
             // row must NOT abort loading the rest of the settings (fresh installs
             // seed blank placeholder credential rows for unconfigured OAuth/

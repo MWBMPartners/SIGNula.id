@@ -215,9 +215,11 @@ include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATO
                                             Login with biometrics - No password needed
                                         <?php endif; ?>
                                     </p>
+                                    <?php if (Auth::passkeysEnabled() || $stats['passkeys'] > 0): ?>
                                     <a href="<?php echo $stats['passkeys'] > 0 ? '/settings/passkeys' : '/auth/passkey-register'; ?>" class="btn btn-sm btn-primary">
                                         <?php echo $stats['passkeys'] > 0 ? 'Manage PassKeys' : 'Add PassKey'; ?>
                                     </a>
+                                    <?php endif; ?>
                                 </div>
                             </div>
                         </div>
@@ -259,7 +261,7 @@ include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATO
                         </li>
                         <?php endif; ?>
 
-                        <?php if ($stats['passkeys'] === 0): ?>
+                        <?php if ($stats['passkeys'] === 0 && Auth::passkeysEnabled()): ?>
                         <li class="mt-2">
                             <strong>Add a PassKey</strong> - Login quickly and securely with biometrics
                             <a href="/auth/passkey-register" class="btn btn-sm btn-primary ms-2">Add PassKey</a>

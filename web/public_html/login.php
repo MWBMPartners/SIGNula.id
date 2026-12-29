@@ -22,7 +22,7 @@ $returnQuery = $returnTo !== '' ? '?redirect=' . urlencode($returnTo) : '';
 
 // 🔁 An app may ask a signed-in person to sign in again (prompt=login, max_age).
 //    Only on the way back to such a request.
-$reauth = ($_GET['reauth'] ?? null) === '1' && str_starts_with($returnTo, '/oauth/authorize-idp?');
+$reauth = ($_GET['reauth'] ?? null) === '1' && Auth::isReauthReturn($returnTo);
 if ($reauth) {
     $returnQuery .= '&reauth=1';
 }
@@ -45,7 +45,10 @@ if (!empty($_GET['oauth_error']) && is_string($_GET['oauth_error'])) {
 }
 
 if ($reauth && $_SERVER['REQUEST_METHOD'] === 'GET' && $error === null) {
-    $error = 'The app asks you to sign in again to continue.';
+    $error = str_starts_with($returnTo, '/oauth/authorize-idp?')
+        ? 'The app asks you to sign in again to continue.'
+        : 'Please sign in again to continue. This protects the ways into your account.'
+            . ' If you sign in by e-mailed link: sign out, sign in with a new link, then try again.';
 }
 
 // 🔍 Check for session-based info/success messages (from OAuth flows)
@@ -370,12 +373,11 @@ $pageTitle = 'Sign In - SIGNula';
                 ],
             ];
 
-            // 🔍 Filter to only show providers that have client_id configured
+            // 🔍 Only providers that are switched on and set up
             $enabledProviders = [];
             $hoverStyles = '';
             foreach ($oauthProviders as $key => $provider) {
-                $clientId = getSetting("oauth.{$key}.client_id", '');
-                if (!empty($clientId)) {
+                if (Auth::canConnectProvider($key)) {
                     $enabledProviders[$key] = $provider;
                     $hoverStyles .= ".oauth-btn-{$key}:hover { background: {$provider['hover_bg']} !important; }\n";
                 }
@@ -405,6 +407,13 @@ $pageTitle = 'Sign In - SIGNula';
 
             <!-- 📧 Passwordless Login -->
             <div class="text-center mt-4">
+                <?php if (Auth::passkeysEnabled()): ?>
+                <a href="/auth/passkey-login<?php echo htmlspecialchars($returnQuery, ENT_QUOTES, 'UTF-8'); ?>" class="btn-link">
+                    <i class="fas fa-key"></i> Sign in with a passkey
+                </a>
+                <?php else: ?>
+                <p class="text-muted small">Passkey sign-in is turned off on this site.</p>
+                <?php endif; ?>
                 <a href="/auth/passwordless-request" class="btn-link">
                     <i class="fas fa-envelope"></i> Send me a magic link instead
                 </a>

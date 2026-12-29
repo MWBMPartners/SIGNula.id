@@ -33,14 +33,21 @@ $passkeys = $handler->getUserCredentials($userID);
 $message = null;
 $messageType = null;
 
+$csrfToken = SecurityUtils::generateCSRFToken();
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = $_POST['action'] ?? '';
+    if (!SecurityUtils::verifyCSRFToken($_POST['csrf_token'] ?? '')) {
+        $message = 'Invalid security token. Please try again.';
+        $messageType = 'danger';
+        $action = '';
+    }
 
-    if ($action === 'rename' && isset($_POST['credentialID']) && isset($_POST['newName'])) {
+    if ($action === 'rename' && isset($_POST['credentialID']) && is_string($_POST['newName'] ?? null)) {
         $credentialID = (int)$_POST['credentialID'];
         $newName = trim($_POST['newName']);
 
-        if ($handler->renameCredential($credentialID, $newName)) {
+        if ($handler->renameCredential((int) $userID, $credentialID, $newName)) {
             $message = 'PassKey renamed successfully';
             $messageType = 'success';
             // Refresh data
@@ -52,7 +59,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($action === 'revoke' && isset($_POST['credentialID'])) {
         $credentialID = (int)$_POST['credentialID'];
 
-        if ($handler->revokeCredential($credentialID, 'user_request')) {
+        if (!Auth::canRemovePasskey((int) $userID, $credentialID)) {
+            $message = 'Set a password or add another sign-in method before removing this PassKey.';
+            $messageType = 'warning';
+        } elseif ($handler->revokeCredential((int) $userID, $credentialID)) {
             $message = 'PassKey removed successfully';
             $messageType = 'success';
             // Refresh data
@@ -86,10 +96,18 @@ include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATO
                                 Manage your biometric authentication methods
                             </p>
                         </div>
+                        <?php if (Auth::passkeysEnabled()): ?>
                         <a href="/auth/passkey-register" class="btn btn-primary">
                             ➕ Add PassKey
                         </a>
+                        <?php endif; ?>
                     </div>
+
+                    <?php if (!Auth::passkeysEnabled()): ?>
+                        <div class="alert alert-warning">
+                            <?php echo Auth::PASSKEYS_OFF; ?> They cannot be added or used to sign in. You can still remove yours.
+                        </div>
+                    <?php endif; ?>
 
                     <?php if ($message): ?>
                         <div class="alert alert-<?php echo $messageType; ?> alert-dismissible fade show" role="alert">
@@ -108,9 +126,11 @@ include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATO
                                 such as fingerprint, face recognition, or PIN.
                             </p>
 
+                            <?php if (Auth::passkeysEnabled()): ?>
                             <a href="/auth/passkey-register" class="btn btn-primary btn-lg">
                                 ➕ Add Your First PassKey
                             </a>
+                            <?php endif; ?>
 
                             <div class="alert alert-info mt-4 text-start">
                                 <strong>✨ Benefits of PassKeys:</strong>
@@ -200,6 +220,7 @@ include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATO
                                                 </div>
                                                 <div class="modal-body">
                                                     <input type="hidden" name="action" value="rename">
+                                                    <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken); ?>">
                                                     <input type="hidden" name="credentialID" value="<?php echo $passkey['credentialID']; ?>">
 
                                                     <div class="mb-3">
@@ -240,6 +261,7 @@ include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATO
                                                 </div>
                                                 <div class="modal-body">
                                                     <input type="hidden" name="action" value="revoke">
+                                                    <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken); ?>">
                                                     <input type="hidden" name="credentialID" value="<?php echo $passkey['credentialID']; ?>">
 
                                                     <div class="alert alert-warning">

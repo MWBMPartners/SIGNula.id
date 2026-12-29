@@ -17,7 +17,8 @@ if (str_starts_with($path, '/__')) {
     } elseif ($path === '/__csrf') {
         echo SecurityUtils::generateCSRFToken();
     } elseif ($path === '/__oauth_state') {
-        $_SESSION['oauth_state'] = ['token' => 'st', 'provider' => $_GET['p'], 'expires' => time() + 300];
+        $_SESSION['oauth_state'] = ['token' => 'st', 'provider' => $_GET['p'], 'expires' => time() + 300]
+            + (isset($_GET['linkUser']) ? ['linkUser' => (int) $_GET['linkUser']] : []);
         echo 'ok';
     } elseif ($path === '/__age_answer') {
         // An answer arriving late, as from a second browser

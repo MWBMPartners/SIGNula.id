@@ -226,7 +226,7 @@ VALUES (
     '1',
     'Enable WebAuthn/PassKey authentication',
     'authentication'
-) ON DUPLICATE KEY UPDATE settingValue = VALUES(settingValue);
+) ON DUPLICATE KEY UPDATE settingKey = settingKey; -- running this again keeps an administrator's choice
 
 -- Enable password-less login
 INSERT INTO tblSettings (settingKey, settingValue, description, settingCategory)

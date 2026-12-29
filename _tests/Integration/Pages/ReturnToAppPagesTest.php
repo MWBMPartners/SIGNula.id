@@ -46,6 +46,12 @@ class GoogleOAuth extends OAuth
 PHP);
     }
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->switchOnProvider('google');
+    }
+
     /** Start at oauth/authorize, then come back from the provider */
     private function social(string $returnTo, string $code, string $browser = 'one'): array
     {
@@ -99,8 +105,6 @@ PHP);
 
     public function testTheSignInAndSignUpPagesKeepTheAddress(): void
     {
-        $this->setting('oauth.google.enabled', '1');
-        $this->setting('oauth.google.client_id', 'x');
         $encoded = urlencode(self::APP);
         foreach (['/login', '/register'] as $path) {
             $body = $this->http('GET', "{$path}?redirect={$encoded}")['body'];

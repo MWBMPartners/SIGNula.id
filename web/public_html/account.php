@@ -22,8 +22,10 @@ Auth::requireAuth();
 $user = Auth::getCurrentUser();
 
 // 📝 Handle form submissions
-$success = null;
-$error = null;
+// Messages left for this page, for example after connecting a provider
+$success = $_SESSION['success'] ?? null;
+$error = $_SESSION['error'] ?? null;
+unset($_SESSION['success'], $_SESSION['error']);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     // 🛡️ Verify CSRF token
@@ -685,19 +687,22 @@ $pageTitle = 'Account Settings - SIGNula';
             <?php
             // 📋 Get already linked providers
             $linkedProviders = array_column($linkedAccounts, 'provider');
-            $availableProviders = [
+            $allProviders = [
                 ['id' => 'google', 'name' => 'Google', 'icon' => 'fab fa-google', 'color' => '#4285F4'],
                 ['id' => 'microsoft', 'name' => 'Microsoft', 'icon' => 'fab fa-microsoft', 'color' => '#00A4EF'],
                 ['id' => 'apple', 'name' => 'Apple', 'icon' => 'fab fa-apple', 'color' => '#000'],
                 ['id' => 'facebook', 'name' => 'Facebook', 'icon' => 'fab fa-facebook', 'color' => '#1877F2'],
             ];
+            // Only those that can actually be connected
+            $availableProviders = array_values(array_filter($allProviders,
+                static fn (array $p): bool => Auth::canConnectProvider($p['id'])));
             ?>
 
             <div class="row">
                 <?php foreach ($availableProviders as $provider): ?>
                     <?php if (!in_array($provider['id'], $linkedProviders)): ?>
                         <div class="col-md-6 mb-3">
-                            <a href="/oauth/authorize?provider=<?php echo $provider['id']; ?>&mode=link" class="btn btn-outline-secondary w-100" style="padding: 0.75rem;">
+                            <a href="/oauth/authorize?provider=<?php echo $provider['id']; ?>&amp;purpose=signin" class="btn btn-outline-secondary w-100" style="padding: 0.75rem;">
                                 <i class="<?php echo $provider['icon']; ?> me-2" style="color: <?php echo $provider['color']; ?>;"></i>
                                 Connect <?php echo $provider['name']; ?>
                             </a>
@@ -705,7 +710,11 @@ $pageTitle = 'Account Settings - SIGNula';
                     <?php endif; ?>
                 <?php endforeach; ?>
 
-                <?php if (count($linkedProviders) === count($availableProviders)): ?>
+                <?php if ($availableProviders === []): ?>
+                    <div class="col-12 text-muted">No sign-in providers are available to connect.</div>
+                <?php endif; ?>
+
+                <?php if (array_diff(array_column($availableProviders, 'id'), $linkedProviders) === [] && $availableProviders !== []): ?>
                     <div class="col-12">
                         <div class="alert alert-success">
                             <i class="fas fa-check-circle"></i>

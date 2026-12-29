@@ -318,6 +318,8 @@ $pageTitle = 'Create Account - SIGNula';
                 </button>
             </form>
 
+            <?php // 🚫 Only providers that are switched on and set up ?>
+            <?php if (array_filter(['google', 'microsoft', 'apple', 'facebook'], [Auth::class, 'canConnectProvider'])): ?>
             <!-- 🔗 Divider -->
             <div style="position: relative; text-align: center; margin: 2rem 0;">
                 <hr style="border-top: 1px solid var(--border-color);">
@@ -328,6 +330,7 @@ $pageTitle = 'Create Account - SIGNula';
 
             <!-- 🔗 OAuth Registration Buttons -->
             <div class="oauth-buttons" style="display: flex; flex-direction: column; gap: 0.75rem;">
+                <?php if (Auth::canConnectProvider('google')): ?>
                 <!-- Google Sign Up -->
                 <a href="/oauth/authorize?provider=google&amp;purpose=signin<?php echo $returnTo !== '' ? '&amp;redirect=' . urlencode($returnTo) : ''; ?>" class="oauth-btn oauth-btn-google" style="display: flex; align-items: center; justify-content: center; padding: 0.75rem 1rem; border: 1px solid #ddd; border-radius: 0.5rem; text-decoration: none; font-weight: 500; transition: all 0.2s; background: white; color: #333;">
                     <svg style="width: 20px; height: 20px; margin-right: 0.75rem;" viewBox="0 0 24 24">
@@ -338,7 +341,9 @@ $pageTitle = 'Create Account - SIGNula';
                     </svg>
                     Sign up with Google
                 </a>
+                <?php endif; ?>
 
+                <?php if (Auth::canConnectProvider('microsoft')): ?>
                 <!-- Microsoft Sign Up -->
                 <a href="/oauth/authorize?provider=microsoft&amp;purpose=signin<?php echo $returnTo !== '' ? '&amp;redirect=' . urlencode($returnTo) : ''; ?>" class="oauth-btn oauth-btn-microsoft" style="display: flex; align-items: center; justify-content: center; padding: 0.75rem 1rem; border: 1px solid #ddd; border-radius: 0.5rem; text-decoration: none; font-weight: 500; transition: all 0.2s; background: white; color: #333;">
                     <svg style="width: 20px; height: 20px; margin-right: 0.75rem;" viewBox="0 0 23 23">
@@ -349,19 +354,25 @@ $pageTitle = 'Create Account - SIGNula';
                     </svg>
                     Sign up with Microsoft
                 </a>
+                <?php endif; ?>
 
+                <?php if (Auth::canConnectProvider('apple')): ?>
                 <!-- Apple Sign Up -->
                 <a href="/oauth/authorize?provider=apple&amp;purpose=signin<?php echo $returnTo !== '' ? '&amp;redirect=' . urlencode($returnTo) : ''; ?>" class="oauth-btn oauth-btn-apple" style="display: flex; align-items: center; justify-content: center; padding: 0.75rem 1rem; border: 1px solid #000; border-radius: 0.5rem; text-decoration: none; font-weight: 500; transition: all 0.2s; background: #000; color: white;">
                     <i class="fab fa-apple" style="font-size: 20px; margin-right: 0.75rem;"></i>
                     Sign up with Apple
                 </a>
+                <?php endif; ?>
 
+                <?php if (Auth::canConnectProvider('facebook')): ?>
                 <!-- Facebook Sign Up -->
                 <a href="/oauth/authorize?provider=facebook&amp;purpose=signin<?php echo $returnTo !== '' ? '&amp;redirect=' . urlencode($returnTo) : ''; ?>" class="oauth-btn oauth-btn-facebook" style="display: flex; align-items: center; justify-content: center; padding: 0.75rem 1rem; border: 1px solid #1877f2; border-radius: 0.5rem; text-decoration: none; font-weight: 500; transition: all 0.2s; background: #1877f2; color: white;">
                     <i class="fab fa-facebook" style="font-size: 20px; margin-right: 0.75rem;"></i>
                     Sign up with Facebook
                 </a>
+                <?php endif; ?>
             </div>
+            <?php endif; ?>
 
             <style>
                 .oauth-btn:hover {

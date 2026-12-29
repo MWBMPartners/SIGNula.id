@@ -84,7 +84,7 @@ class OAuthController extends BaseController
 
             foreach (self::PROVIDERS as $key => $provider) {
                 // Check if provider is configured
-                $clientId = getSetting("oauth.{$key}.client_id", '');
+                $clientId = Auth::providerSetting($key, 'client_id');
                 $isConfigured = !empty($clientId);
 
                 $providers[] = [
@@ -93,7 +93,7 @@ class OAuthController extends BaseController
                     'icon' => $provider['icon'],
                     'color' => $provider['color'],
                     'configured' => $isConfigured,
-                    'enabled' => $isConfigured && getSetting("oauth.{$key}.enabled", 1),
+                    'enabled' => Auth::canConnectProvider($key),
                 ];
             }
 

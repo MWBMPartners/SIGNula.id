@@ -49,7 +49,18 @@ try {
         exit;
     }
 
+    Auth::refuseIfPasskeysOff();
+
     Auth::stopIfSignInHeld(true); // 🎂 no new passkey before the age check (#170)
+
+    // 🔐 A passkey is another way into the account: signed in recently only
+    if (!Auth::signedInRecently((int) ($_SESSION['userID'] ?? 0))) {
+        http_response_code(403);
+        $why = 'Please sign in again before adding a passkey.';
+        echo json_encode(['success' => false, 'error' => $why, 'message' => $why, 'errors' => [$why],
+            'meta' => ['timestamp' => gmdate('c'), 'version' => 'v1', 'request_id' => bin2hex(random_bytes(16))]]);
+        exit;
+    }
 
     // 📝 Get request data
     $rawInput = file_get_contents('php://input');
@@ -82,7 +93,9 @@ try {
 
     // ✅ Verify and store credential
     $handler = new WebAuthnHandler();
-    $result = $handler->verifyRegistration($userID, $credentialData, $deviceName);
+    $result = WebAuthnHandler::answersThisBrowser('registration', $credentialData)
+        ? $handler->verifyRegistration((int) $userID, $credentialData, $deviceName)
+        : ['success' => false, 'error' => 'Invalid or expired challenge'];
 
     if ($result['success']) {
         echo json_encode($result);

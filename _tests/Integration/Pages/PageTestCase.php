@@ -147,6 +147,24 @@ abstract class PageTestCase extends DatabaseTestCase
         return $rows ? array_values($rows[0])[0] : null;
     }
 
+    /** Add the stand-in provider 'fakeidp' to the allowed list, in the served copy only */
+    protected static function allowFakeProvider(): void
+    {
+        $file = self::$web . '/private_html/auth/Auth.php';
+        $source = (string) file_get_contents($file);
+        $changed = str_replace("SIGN_IN_PROVIDERS = ['google',", "SIGN_IN_PROVIDERS = ['fakeidp', 'google',", $source);
+        self::assertNotSame($source, $changed, 'the provider list was not found');
+        file_put_contents($file, $changed);
+    }
+
+    /** Set a sign-in provider up and switch it on, for this test only */
+    protected function switchOnProvider(string $provider): void
+    {
+        $this->setting("oauth.{$provider}.client_id", 'id');
+        $this->setting("oauth.{$provider}.client_secret", 'secret');
+        $this->setting("oauth.{$provider}.enabled", '1');
+    }
+
     /** Change a setting for this test only (stored as written) */
     protected function setting(string $key, string $value): void
     {

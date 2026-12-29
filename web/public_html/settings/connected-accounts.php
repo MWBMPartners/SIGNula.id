@@ -171,42 +171,42 @@ $availableProviders = [
         'icon' => 'fab fa-google',
         'color' => '#DB4437',
         'description' => 'Connect your Google or Google Workspace account',
-        'enabled' => getSetting('oauth.google.enabled', '0') == '1'
+        'enabled' => Auth::canConnectProvider('google')
     ],
     'microsoft' => [
         'name' => 'Microsoft',
         'icon' => 'fab fa-microsoft',
         'color' => '#00A4EF',
         'description' => 'Connect your Microsoft or Microsoft 365 account',
-        'enabled' => getSetting('oauth.microsoft.enabled', '0') == '1'
+        'enabled' => Auth::canConnectProvider('microsoft')
     ],
     'apple' => [
         'name' => 'Apple',
         'icon' => 'fab fa-apple',
         'color' => '#000000',
         'description' => 'Connect your Apple ID',
-        'enabled' => getSetting('oauth.apple.enabled', '0') == '1'
+        'enabled' => Auth::canConnectProvider('apple')
     ],
     'facebook' => [
         'name' => 'Facebook',
         'icon' => 'fab fa-facebook',
         'color' => '#1877F2',
         'description' => 'Connect your Facebook or Instagram account',
-        'enabled' => getSetting('oauth.facebook.enabled', '0') == '1'
+        'enabled' => Auth::canConnectProvider('facebook')
     ],
     'linkedin' => [
         'name' => 'LinkedIn',
         'icon' => 'fab fa-linkedin',
         'color' => '#0A66C2',
         'description' => 'Connect your LinkedIn account',
-        'enabled' => getSetting('oauth.linkedin.enabled', '0') == '1'
+        'enabled' => Auth::canConnectProvider('linkedin')
     ],
     'github' => [
         'name' => 'GitHub',
         'icon' => 'fab fa-github',
         'color' => '#181717',
         'description' => 'Connect your GitHub account',
-        'enabled' => getSetting('oauth.github.enabled', '0') == '1'
+        'enabled' => Auth::canConnectProvider('github')
     ],
     // 🔌 FG-008 (issue #99) — generic, config-driven OpenID Connect
     // connector (any standards-compliant IdP: Okta, Keycloak, Auth0, a
@@ -216,7 +216,7 @@ $availableProviders = [
         'icon' => 'fab fa-openid',
         'color' => '#F78C40',
         'description' => 'Connect any standards-compliant OpenID Connect identity provider',
-        'enabled' => getSetting('oauth.oidc.enabled', '0') == '1'
+        'enabled' => Auth::canConnectProvider('oidc')
     ],
     // 🗝️ DISABLED-by-default template (migration 049) — LastPass has no
     // consumer OAuth/OIDC API (SAML-only, enterprise). Only becomes usable
@@ -227,7 +227,7 @@ $availableProviders = [
         'icon' => 'fab fa-lastpass',
         'color' => '#D32D2D',
         'description' => 'Connect your LastPass account (enterprise SSO bridge only — see admin docs)',
-        'enabled' => getSetting('oauth.lastpass.enabled', '0') == '1'
+        'enabled' => Auth::canConnectProvider('lastpass')
     ]
 ];
 
