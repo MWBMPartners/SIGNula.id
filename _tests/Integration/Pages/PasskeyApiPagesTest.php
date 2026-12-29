@@ -121,10 +121,16 @@ class PasskeyApiPagesTest extends PageTestCase
         $client = (string) json_encode(['type' => 'webauthn.create',
             'challenge' => self::asBrowser($options['challenge']), 'origin' => 'https://signula.id']);
 
-        [$status, $answer] = $this->json('/api/webauthn/register-verify', ['credential' => [
+        $made = ['credential' => [
             'id' => self::b64url($raw), 'rawId' => base64_encode($raw), 'type' => 'public-key',
             'response' => ['clientDataJSON' => base64_encode($client),
-                'attestationObject' => base64_encode($attestation)]]]);
+                'attestationObject' => base64_encode($attestation)]]];
+        // Another browser signed in to the same account did not ask for it
+        $this->http('GET', "/__login?uid={$userID}", browser: 'two');
+        $this->assertSame(400, $this->http('POST', '/api/webauthn/register-verify', (string) json_encode($made),
+            ['Content-Type: application/json'], browser: 'two')['status']);
+
+        [$status, $answer] = $this->json('/api/webauthn/register-verify', $made);
         $this->assertSame([200, true], [$status, $answer['success'] ?? null], (string) json_encode($answer));
 
         $credential = $this->assertion($this->challenge('two'), self::b64url($raw), $key, (string) $userID);
