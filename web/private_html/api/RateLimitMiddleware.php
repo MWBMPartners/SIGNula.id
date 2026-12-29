@@ -81,16 +81,17 @@ class RateLimitMiddleware {
      * @return array [identifier, identifierType]
      */
     private function getIdentifier(): array {
-        // Check for API key in header
-        $apiKey = $_SERVER['HTTP_X_API_KEY'] ?? null;
-        if (!$apiKey) {
-            // Check in query parameter (less secure, but supported)
-            $apiKey = $_GET['api_key'] ?? null;
-        }
+        // Check for API key in header, then in the query (less secure, but supported)
+        $apiKey = $_SERVER['HTTP_X_API_KEY'] ?? $_GET['api_key'] ?? null;
 
-        if ($apiKey) {
-            // Hash the API key for privacy
-            return [hash('sha256', $apiKey), 'api_key'];
+        // A key gets its own allowance only when it is one we issued and it is
+        // still active. Anything else is counted like any other caller.
+        if (is_string($apiKey) && $apiKey !== '') {
+            $apiKey = trim($apiKey);
+            if ($this->isKnownApiKey($apiKey)) {
+                // Hash the API key for privacy
+                return [hash('sha256', $apiKey), 'api_key'];
+            }
         }
 
         // Check for authenticated user (session-based)
@@ -104,39 +105,32 @@ class RateLimitMiddleware {
     }
 
     /**
-     * Get client IP address
-     * Handles proxy headers and IPv6
+     * Is this an active API key of ours? Read-only (no "last used" update).
+     */
+    private function isKnownApiKey(string $apiKey): bool {
+        $keyHash = hash('sha256', $apiKey);
+        $stmt = $this->db->prepare('SELECT 1 FROM tblAPIKeys WHERE keyHash = ? AND isActive = 1 LIMIT 1');
+        if (!$stmt) {
+            return false;
+        }
+        $stmt->bind_param('s', $keyHash);
+        $stmt->execute();
+        $known = (bool) $stmt->get_result()->fetch_row();
+        $stmt->close();
+
+        return $known;
+    }
+
+    /**
+     * Get the client IP address.
+     *
+     * Uses the application's one rule (getClientIP() in config.php): the socket
+     * address, unless it is a proxy listed in security.trusted_proxies.
      *
      * @return string IP address
      */
     private function getClientIP(): string {
-        // Check for IP in various proxy headers (in order of trust)
-        $ipHeaders = [
-            'HTTP_CF_CONNECTING_IP',  // Cloudflare
-            'HTTP_X_REAL_IP',          // Nginx proxy
-            'HTTP_X_FORWARDED_FOR',    // Standard proxy header
-            'HTTP_CLIENT_IP',          // Rare
-            'REMOTE_ADDR'              // Direct connection
-        ];
-
-        foreach ($ipHeaders as $header) {
-            if (!empty($_SERVER[$header])) {
-                $ip = $_SERVER[$header];
-
-                // Handle comma-separated IPs (X-Forwarded-For can have multiple)
-                if (strpos($ip, ',') !== false) {
-                    $ips = explode(',', $ip);
-                    $ip = trim($ips[0]); // First IP is the client
-                }
-
-                // Validate IP
-                if (filter_var($ip, FILTER_VALIDATE_IP)) {
-                    return $ip;
-                }
-            }
-        }
-
-        return 'unknown';
+        return \getClientIP();
     }
 
     /**
@@ -169,7 +163,7 @@ class RateLimitMiddleware {
                 // Look up API key tier from database (if APIKeyManager available)
                 if (class_exists('APIKeyManager')) {
                     $apiKey = $_SERVER['HTTP_X_API_KEY'] ?? $_GET['api_key'] ?? null;
-                    if ($apiKey) {
+                    if (is_string($apiKey) && $apiKey !== '') {
                         $keyManager = new APIKeyManager($this->db);
                         $keyData = $keyManager->validateKey($apiKey);
                         if ($keyData) {

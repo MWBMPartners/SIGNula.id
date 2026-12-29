@@ -107,6 +107,8 @@ RewriteRule ^ %1 [R=301,L]
 # Add .php extension if file exists
 RewriteCond %{REQUEST_FILENAME} !-f
 RewriteCond %{REQUEST_FILENAME}.php -f
+# Not for extra path after a page's name, which would be rewritten for ever
+RewriteCond %{DOCUMENT_ROOT}/$1.php -f
 RewriteRule ^(.+?)/?$ $1.php [L]
 
 # Handle organization subdirectory

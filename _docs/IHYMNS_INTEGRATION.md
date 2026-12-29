@@ -37,6 +37,26 @@ parent, or a SIGNula administrator, with the rule on or off). It ends like any
 closed account: a sign-out notice to apps that registered for one, and refresh
 and userinfo stop working.
 
+## Silent sign-in and signing in again
+
+`/oauth/authorize-idp` honours two optional parameters:
+
+- `prompt=none` never shows a page. The answer is a code, or one of
+  `login_required`, `consent_required` or `interaction_required` on your return
+  address. Send it as an ordinary page visit, not in a hidden frame.
+- `prompt=login`, or `max_age=N` (seconds), makes the person sign in to SIGNula
+  again. If you rely on it, check `auth_time` in the ID token. Passkey and
+  e-mailed-link sign-in cannot yet be used for this second sign-in.
+
+The PHP client library does not send either of them.
+
+## Refresh tokens
+
+Every refresh gives a new refresh token; keep the newest and refresh from one
+place at a time. If an answer never arrives, send the same request again within
+30 seconds. Later than that, or once the newer token has been used, an old token
+signs that sign-in out.
+
 ## 1. Register the apps (a SIGNula administrator, on Admin → Our own apps)
 
 | | Website | Phone apps |

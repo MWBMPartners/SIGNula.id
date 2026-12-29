@@ -198,8 +198,10 @@ $clientAuth = resolveClientAuth();
 // ============================================================================
 // 🚦 RATE LIMITING (B-059) — BEFORE any DB-bound client/grant work
 // ============================================================================
-// Per IP AND, when a client_id was presented, per client, using
-// SecurityUtils::checkRateLimit() (fails open if the limiter store is down).
+// Every request counts against the caller's address. A client's own allowance
+// is counted only once the client has been identified: a confidential client by
+// its secret, a public client (no secret) together with the caller's address.
+// (checkRateLimit() fails open if the limiter store is down.)
 // These limits are separate from jwt.rate_limit.*: that one guards password
 // sign-in and is deliberately tight, while an app's server sends EVERY user's
 // code exchange and refresh from one address under one client id.
@@ -210,10 +212,15 @@ $rlMaxPerId   = (int) getSetting('oauth.rate_limit.token_per_client', 600);
 if (!SecurityUtils::checkRateLimit(getClientIP(), 'oauth_token_ip', $rlMaxPerIp, $rlWindowSecs)) {
     emitTokenError(429, 'rate_limited', 'Too many requests. Please try again later.', ['Retry-After' => (string) $rlWindowSecs]);
 }
-if ($clientAuth['client_id'] !== ''
-    && !SecurityUtils::checkRateLimit('client:' . strtolower($clientAuth['client_id']), 'oauth_token_client', $rlMaxPerId, $rlWindowSecs)
-) {
-    emitTokenError(429, 'rate_limited', 'Too many requests. Please try again later.', ['Retry-After' => (string) $rlWindowSecs]);
+$rlAuth = OAuthTokenService::authenticateClient($clientAuth);
+if (($rlAuth['ok'] ?? false) === true) {
+    $rlBucket = 'client:' . strtolower((string) $rlAuth['client']['clientIdentifier']);
+    if ((string) ($rlAuth['client']['clientType'] ?? '') !== 'confidential') {
+        $rlBucket .= '|' . getClientIP();
+    }
+    if (!SecurityUtils::checkRateLimit($rlBucket, 'oauth_token_client', $rlMaxPerId, $rlWindowSecs)) {
+        emitTokenError(429, 'rate_limited', 'Too many requests. Please try again later.', ['Retry-After' => (string) $rlWindowSecs]);
+    }
 }
 
 $params = [

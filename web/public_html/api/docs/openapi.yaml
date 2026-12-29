@@ -138,7 +138,8 @@ tags:
       **Key properties:**
       - Algorithm pinned to RS256; `alg:none` and RS256→HS256 confusion attacks rejected.
       - Refresh-token rotation is single-use: replaying a spent or revoked refresh token
-        revokes the entire token family and triggers a security alert.
+        revokes the entire token family and triggers a security alert. One exception:
+        a retry within 30 seconds, before the new token has been used, is answered.
       - Access-token revocation via a self-expiring `jti` denylist (`tblRevokedTokens`).
       - Public signing keys published at `GET /.well-known/jwks.json` (shared contract
         with G-001 relying parties).
@@ -2181,6 +2182,10 @@ paths:
         the entire token family, raises a HIGH security alert, and returns `401`. Both
         the attacker and the legitimate client are logged out.
 
+        **Retry:** the same client may present a spent token again within 30 seconds
+        (`jwt.refresh_reuse_grace_seconds`) while its replacement is unused. It gets a
+        new pair, and the unused replacement is retired.
+
         **Rate limit:** `jwt.rate_limit.refresh_per_ip` requests per
         `jwt.rate_limit.window_seconds` per IP (default 60 / 15 min).
       requestBody:
@@ -3628,7 +3633,8 @@ paths:
       operationId: webauthnAuthOptions
       summary: "Options for signing in with a passkey"
       description: |
-        No sign-in needed. Send `email` as JSON (POST) to limit the choice to one account.
+        No sign-in needed. `allowCredentials` is always empty: the device offers the
+        passkeys it holds for this site.
       security: []
       responses:
         "200":
@@ -3650,16 +3656,9 @@ paths:
       operationId: webauthnAuthOptionsForEmail
       summary: "Options for signing in with a passkey"
       description: |
-        No sign-in needed. Send `email` as JSON (POST) to limit the choice to one account.
+        No sign-in needed. `allowCredentials` is always empty: the device offers the
+        passkeys it holds for this site.
       security: []
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                email: {type: string, format: email}
       responses:
         "200":
           description: "`{success, options}` for navigator.credentials.get()"
@@ -4400,8 +4399,21 @@ paths:
           required: false
           schema:
             type: string
-            enum: [consent]
-          description: Forces the consent screen even if a covering consent already exists.
+          example: none
+          description: >
+            Space-delimited. `none`: never show a page; an error goes back
+            instead (`login_required`, `consent_required` or
+            `interaction_required`). `login`: sign in again. `consent`: show the
+            consent screen even if a covering consent exists.
+        - name: max_age
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+          description: >
+            Sign in again if the person signed in to SIGNula more than this many
+            seconds ago. Check the ID token's `auth_time`.
       responses:
         "302":
           description: >

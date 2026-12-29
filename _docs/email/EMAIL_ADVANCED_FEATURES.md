@@ -551,18 +551,16 @@ VALUES ('email.recurring_schedules.enabled', '1', 'email');
 
 ### Webhook Signature Keys
 
-Store webhook signature keys in settings:
+Events are refused (403) until the provider's key is set. Store each as an
+encrypted setting:
 
-```php
-// SendGrid
-setSetting('email.sendgrid.webhook_secret', SecurityUtils::encrypt('your_secret'));
+| Provider | Setting | Value |
+|---|---|---|
+| SendGrid | `email.sendgrid.webhook_public_key` | the event webhook's "verification key" |
+| Mailgun | `email.mailgun.webhook_signing_key` | the HTTP webhook signing key |
+| Postmark | `email.postmark.webhook_password` | a long random password, also put in the webhook address: `https://name:password@.../webhooks/email?provider=postmark` |
 
-// Mailgun
-setSetting('email.mailgun.webhook_signing_key', SecurityUtils::encrypt('your_key'));
-
-// Postmark
-setSetting('email.postmark.webhook_secret', SecurityUtils::encrypt('your_secret'));
-```
+Amazon SES events are refused until signature checking for them is written.
 
 ### Timezone Settings
 

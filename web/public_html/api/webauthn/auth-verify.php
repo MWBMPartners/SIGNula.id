@@ -35,9 +35,10 @@ RateLimitMiddleware::enforceStandalone();
 try {
     // 📝 Get request data
     $rawInput = file_get_contents('php://input');
-    $input = json_decode($rawInput, true);
+    $input = json_decode((string) $rawInput, true);
+    $input = is_array($input) ? $input : [];
 
-    if (empty($input['credential'])) {
+    if (!WebAuthnHandler::isWellFormedCredential($input['credential'] ?? null)) {
         http_response_code(400);
         // 🛡️ CAP-API Bucket B (#1): canonical keys ADDED alongside the
         // pre-existing `error` string.

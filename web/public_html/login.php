@@ -20,8 +20,15 @@ require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_SEPA
 $returnTo = sanitizeRedirectUrl($_GET['redirect'] ?? null, '');
 $returnQuery = $returnTo !== '' ? '?redirect=' . urlencode($returnTo) : '';
 
+// 🔁 An app may ask a signed-in person to sign in again (prompt=login, max_age).
+//    Only on the way back to such a request.
+$reauth = ($_GET['reauth'] ?? null) === '1' && str_starts_with($returnTo, '/oauth/authorize-idp?');
+if ($reauth) {
+    $returnQuery .= '&reauth=1';
+}
+
 // 🔄 Redirect if already logged in
-if (Auth::isAuthenticated()) {
+if (!$reauth && Auth::isAuthenticated()) {
     $redirectTo = sanitizeRedirectUrl($_GET['redirect'] ?? '/dashboard');
     // 🚧 Anything still owed (age check, e-mail) comes before going anywhere
     Auth::stopIfSignInHeld(false, $redirectTo);
@@ -35,6 +42,10 @@ $success = null;
 // 🔍 Check for OAuth error from callback redirect
 if (!empty($_GET['oauth_error']) && is_string($_GET['oauth_error'])) {
     $error = $_GET['oauth_error'];
+}
+
+if ($reauth && $_SERVER['REQUEST_METHOD'] === 'GET' && $error === null) {
+    $error = 'The app asks you to sign in again to continue.';
 }
 
 // 🔍 Check for session-based info/success messages (from OAuth flows)
@@ -374,7 +385,7 @@ $pageTitle = 'Sign In - SIGNula';
             <?php if (!empty($enabledProviders)): ?>
             <div class="oauth-buttons" style="display: flex; flex-direction: column; gap: 0.75rem;">
                 <?php foreach ($enabledProviders as $providerKey => $provider): ?>
-                    <a href="/oauth/authorize?provider=<?php echo urlencode($providerKey); ?>&amp;purpose=signin<?php echo $returnTo !== '' ? '&amp;redirect=' . urlencode($returnTo) : ''; ?>"
+                    <a href="/oauth/authorize?provider=<?php echo urlencode($providerKey); ?>&amp;purpose=signin<?php echo $returnTo !== '' ? '&amp;redirect=' . urlencode($returnTo) : ''; ?><?php echo $reauth ? '&amp;reauth=1' : ''; ?>"
                        class="oauth-btn oauth-btn-<?php echo htmlspecialchars($providerKey); ?>"
                        style="display: flex; align-items: center; justify-content: center; padding: 0.75rem 1rem; border: 1px solid <?php echo $provider['border']; ?>; border-radius: 0.5rem; text-decoration: none; font-weight: 500; transition: all 0.2s; background: <?php echo $provider['bg']; ?>; color: <?php echo $provider['color']; ?>;">
                         <?php echo $provider['icon']; ?>

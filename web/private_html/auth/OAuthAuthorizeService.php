@@ -466,6 +466,94 @@ class OAuthAuthorizeService
     // ========================================================================
 
     /**
+     * 🕰️ When the signed-in person actually signed in: the creation time of
+     * this browser's SIGNula sign-in session (a "remember me" return keeps the
+     * original time).
+     *
+     * @param int $userID The signed-in user.
+     * @return int|null Unix time, or null if there is no such session.
+     */
+    public static function signInTime(int $userID): ?int
+    {
+        $sessionID = (int) ($_SESSION['session_id'] ?? 0);
+        if ($sessionID <= 0) {
+            return null;
+        }
+        $row = Database::fetchOne(
+            "SELECT UNIX_TIMESTAMP(createdAt) AS signedInAt FROM tblUserSessions WHERE sessionID = ? AND userID = ?",
+            [$sessionID, $userID],
+            'ii'
+        );
+
+        return isset($row['signedInAt']) ? (int) $row['signedInAt'] : null;
+    }
+
+    // ========================================================================
+    // 🔁 prompt= AND max_age (OIDC Core §3.1.2.1)
+    // ========================================================================
+
+    /** @return string[] The space-separated values of a `prompt` parameter */
+    public static function promptValues(?string $prompt): array
+    {
+        return preg_split('/\s+/', (string) $prompt, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+    }
+
+    /**
+     * Must the signed-in person sign in again before this request is answered?
+     * Not once they have signed in since we asked them to (requireSignIn()).
+     *
+     * @param string   $requestKey Identifies one authorisation request.
+     * @param string[] $prompts    promptValues() of the request.
+     * @param int|null $maxAge     The request's max_age in seconds, if any.
+     */
+    public static function mustSignInAgain(string $requestKey, array $prompts, ?int $maxAge, int $userID): bool
+    {
+        $forced = in_array('login', $prompts, true) || $maxAge === 0;
+        if (!$forced && $maxAge === null) {
+            return false;
+        }
+
+        $signedInAt = self::signInTime($userID);
+        $asked = $_SESSION['oidc_reauth'][$requestKey] ?? null;
+        if (is_array($asked) && $signedInAt !== null && $signedInAt >= $asked['at']
+            && !hash_equals($asked['session'], self::sessionMark())
+        ) {
+            return false;
+        }
+
+        return $forced || $signedInAt === null || self::databaseTime() - $signedInAt > $maxAge;
+    }
+
+    /** Remember that this request is waiting for the person to sign in */
+    public static function requireSignIn(string $requestKey): void
+    {
+        $waiting = (array) ($_SESSION['oidc_reauth'] ?? []);
+        unset($waiting[$requestKey]);
+        $waiting[$requestKey] = ['at' => self::databaseTime(), 'session' => self::sessionMark()];
+        $_SESSION['oidc_reauth'] = array_slice($waiting, -10, null, true);
+    }
+
+    /** The request has been answered */
+    public static function forgetSignInRequest(string $requestKey): void
+    {
+        unset($_SESSION['oidc_reauth'][$requestKey]);
+    }
+
+    /** Which sign-in this browser holds now ('' when none) */
+    private static function sessionMark(): string
+    {
+        $token = (string) ($_SESSION['session_token'] ?? '');
+
+        return $token === '' ? '' : hash('sha256', 'oidc-reauth:' . $token);
+    }
+
+    /** The database clock, which also stamps the sign-in sessions */
+    private static function databaseTime(): int
+    {
+        return (int) (Database::fetchOne('SELECT UNIX_TIMESTAMP() AS t', [], '')['t'] ?? time());
+    }
+
+    /**
      * 🎫 Mint a single-use authorization code + (re)record consent, inside
      * one call. Called on EITHER: (a) the user submitting "Allow" on the
      * consent screen, or (b) an auto-skip because a covering consent already
@@ -492,14 +580,12 @@ class OAuthAuthorizeService
 
         // 💾 codeHash is the ONLY form of the code ever persisted — mirrors
         //    tblAPIKeys.keyHash / tblOAuthClients.clientSecretHash. authTime
-        //    is stamped NOW() (the moment of consent/auto-issue) — it becomes
-        //    the future id_token's `auth_time` claim (Stage A3); a more
-        //    precise "moment the user actually entered credentials" value
-        //    isn't tracked yet, so NOW() is the closest available proxy.
+        //    becomes the ID token's `auth_time` claim: when the person signed
+        //    in to SIGNula (NOW() only when there is no sign-in session).
         Database::query(
             "INSERT INTO tblOAuthAuthCodes
                 (codeHash, clientID, userID, redirectURI, scope, codeChallenge, codeChallengeMethod, nonce, authTime, expiresAt, ipAddress)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW(), DATE_ADD(NOW(), INTERVAL ? SECOND), ?)",
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE(FROM_UNIXTIME(?), NOW()), DATE_ADD(NOW(), INTERVAL ? SECOND), ?)",
             [
                 $codeHash,
                 $clientID,
@@ -509,10 +595,11 @@ class OAuthAuthorizeService
                 $validated['codeChallenge'],
                 $validated['codeChallengeMethod'],
                 $validated['nonce'],
+                self::signInTime($userID),
                 $ttlSeconds,
                 $ipAddress,
             ],
-            'siisssssis'
+            'siisssssiis'
         );
         $codeID = Database::getLastInsertId();
 

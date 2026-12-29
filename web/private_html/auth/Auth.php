@@ -620,38 +620,76 @@ class Auth
 
             $expiresAt = date('Y-m-d H:i:s', time() + $sessionLifetime);
 
-            $sessionQuery = "
-                INSERT INTO tblUserSessions (
-                    sessionToken, userID, deviceType, deviceName,
-                    ipAddress, userAgent, browserName, browserVersion,
-                    osName, osVersion, isMobile, expiresAt
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ";
+            // 🔁 Is this browser already signed in? (signing in again)
+            $previous = null;
+            if (!empty($_SESSION['session_id']) && !empty($_SESSION['session_token'])) {
+                $previous = Database::fetchOne(
+                    "SELECT sessionID, userID FROM tblUserSessions
+                     WHERE sessionID = ? AND sessionToken = ? AND isActive = TRUE AND expiresAt > NOW()",
+                    [(int) $_SESSION['session_id'], hash('sha256', (string) $_SESSION['session_token'])],
+                    'is'
+                );
+            }
 
-            Database::query($sessionQuery, [
-                hash('sha256', $sessionToken),
-                $userID,
-                $deviceInfo['deviceType'],
-                $deviceInfo['deviceName'],
-                getClientIP(),
-                getUserAgent(),
-                $deviceInfo['browserName'],
-                $deviceInfo['browserVersion'],
-                $deviceInfo['osName'],
-                $deviceInfo['osVersion'],
-                $deviceInfo['isMobile'],
-                $expiresAt
-            ], 'sissssssssis'); // 🐛 B-055: last char must be 's' — $expiresAt is a
-            // "Y-m-d H:i:s" DATETIME *string*, not an integer. The old 'i' caused
-            // mysqli to coerce it via PHP's leading-numeric-substring int cast
-            // (e.g. "2026-07-10 01:23:45" -> 2026), which fails strict-mode MySQL
-            // with "Incorrect datetime value: '2026'" and silently produced NO
-            // session row. Params in order: sessionToken(s), userID(i),
-            // deviceType(s), deviceName(s), ipAddress(s), userAgent(s),
-            // browserName(s), browserVersion(s), osName(s), osVersion(s),
-            // isMobile(i), expiresAt(s) => "s i ssssssss i s" = "sissssssssis" (12 chars).
+            if (!empty($previous) && (int) $previous['userID'] === $userID) {
+                // The same person: the session carries on with a new token and a
+                // new sign-in time, so apps signed in from it still follow it
+                $sessionID = (int) $previous['sessionID'];
+                Database::query(
+                    "UPDATE tblUserSessions SET sessionToken = ?, ipAddress = ?, userAgent = ?,
+                            createdAt = NOW(), expiresAt = ? WHERE sessionID = ?",
+                    [hash('sha256', $sessionToken), getClientIP(), getUserAgent(), $expiresAt, $sessionID],
+                    'ssssi'
+                );
+            } else {
+                $sessionQuery = "
+                    INSERT INTO tblUserSessions (
+                        sessionToken, userID, deviceType, deviceName,
+                        ipAddress, userAgent, browserName, browserVersion,
+                        osName, osVersion, isMobile, expiresAt
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ";
 
-            $sessionID = Database::getLastInsertId();
+                Database::query($sessionQuery, [
+                    hash('sha256', $sessionToken),
+                    $userID,
+                    $deviceInfo['deviceType'],
+                    $deviceInfo['deviceName'],
+                    getClientIP(),
+                    getUserAgent(),
+                    $deviceInfo['browserName'],
+                    $deviceInfo['browserVersion'],
+                    $deviceInfo['osName'],
+                    $deviceInfo['osVersion'],
+                    $deviceInfo['isMobile'],
+                    $expiresAt
+                ], 'sissssssssis'); // 🐛 B-055: last char must be 's' — $expiresAt is a
+                // "Y-m-d H:i:s" DATETIME *string*, not an integer. The old 'i' caused
+                // mysqli to coerce it via PHP's leading-numeric-substring int cast
+                // (e.g. "2026-07-10 01:23:45" -> 2026), which fails strict-mode MySQL
+                // with "Incorrect datetime value: '2026'" and silently produced NO
+                // session row. Params in order: sessionToken(s), userID(i),
+                // deviceType(s), deviceName(s), ipAddress(s), userAgent(s),
+                // browserName(s), browserVersion(s), osName(s), osVersion(s),
+                // isMobile(i), expiresAt(s) => "s i ssssssss i s" = "sissssssssis" (12 chars).
+
+                $sessionID = Database::getLastInsertId();
+
+                // Somebody else's session in this browser ends, as on sign-out
+                if (!empty($previous)) {
+                    Database::query(
+                        "UPDATE tblUserSessions SET isActive = FALSE WHERE sessionID = ?",
+                        [(int) $previous['sessionID']],
+                        'i'
+                    );
+                    LogoutService::sessionsEnded((int) $previous['userID'], [(int) $previous['sessionID']]);
+                    if (!$rememberMe && isset($_COOKIE['signula_session']) && !headers_sent()) {
+                        setcookie('signula_session', '', time() - 3600, '/');
+                    }
+                }
+            }
+            self::$currentUserID = null;
+            self::$currentUser = null;
 
             // 🔄 Regenerate session ID to prevent session fixation attacks
             // @see https://www.php.net/manual/en/function.session-regenerate-id.php

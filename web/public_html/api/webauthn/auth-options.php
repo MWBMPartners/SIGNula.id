@@ -31,15 +31,9 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
 RateLimitMiddleware::enforceStandalone();
 
 try {
-    // 📝 Get request data
-    $rawInput = file_get_contents('php://input');
-    $input = json_decode($rawInput, true);
-
-    $email = $input['email'] ?? null;
-
-    // 🎯 Generate authentication options
+    // 🎯 Generate authentication options. Nothing in the request changes them.
     $handler = new WebAuthnHandler();
-    $options = $handler->generateAuthenticationOptions($email);
+    $options = $handler->generateAuthenticationOptions();
 
     echo json_encode([
         'success' => true,

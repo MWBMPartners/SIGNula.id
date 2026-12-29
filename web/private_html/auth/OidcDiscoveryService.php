@@ -125,6 +125,7 @@ class OidcDiscoveryService
             'backchannel_logout_supported'            => $logoutReady,
             'backchannel_logout_session_supported'    => $logoutReady,
             'response_types_supported'                => ['code'],
+            'prompt_values_supported'                 => ['none', 'login', 'consent'],
             // ✅ refresh_token wired at /oauth/token (G-001 Stage A5) — see class doc.
             'grant_types_supported'                   => ['authorization_code', 'refresh_token'],
             'subject_types_supported'                 => ['pairwise', 'public'],

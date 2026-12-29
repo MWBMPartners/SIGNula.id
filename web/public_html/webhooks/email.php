@@ -35,7 +35,7 @@ app_log("Webhook received: " . $_SERVER['REQUEST_URI']);
 
 try {
     // 🔍 Get provider from query string
-    $provider = $_GET['provider'] ?? '';
+    $provider = is_string($_GET['provider'] ?? null) ? $_GET['provider'] : '';
 
     if (empty($provider)) {
         http_response_code(400);
@@ -56,6 +56,8 @@ try {
             $data = $_POST;
         }
     }
+
+    $data = is_array($data) ? $data : [];
 
     // 📋 Get headers
     $headers = getallheaders();

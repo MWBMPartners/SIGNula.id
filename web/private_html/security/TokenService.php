@@ -293,6 +293,56 @@ class TokenService
      */
     public static function refresh(string $refreshToken, ?int $authenticatedClientID = null): array
     {
+        // One refresh at a time per family, so that two requests sent together
+        // are answered one after the other
+        $family = Database::fetchOne(
+            "SELECT familyID FROM tblRefreshTokens WHERE tokenHash = ? LIMIT 1",
+            [self::hashRefreshToken($refreshToken)],
+            's'
+        );
+        $lock = $family === null ? null : 'rt_' . $family['familyID'];
+        if ($lock !== null) {
+            Database::fetchOne("SELECT GET_LOCK(?, 10) AS held", [$lock], 's');
+        }
+
+        try {
+            return self::rotate($refreshToken, $authenticatedClientID);
+        } finally {
+            if ($lock !== null) {
+                Database::fetchOne("SELECT RELEASE_LOCK(?) AS freed", [$lock], 's');
+            }
+        }
+    }
+
+    /**
+     * The token that replaced $tokenID, when presenting $tokenID again is taken
+     * for a retry: it was replaced within the last few seconds and its
+     * replacement has not been used. Null otherwise.
+     *
+     * Setting `jwt.refresh_reuse_grace_seconds` (default 30, 0 turns it off).
+     */
+    private static function unusedReplacement(int $tokenID): ?int
+    {
+        $seconds = (int) (function_exists('getSetting') ? getSetting('jwt.refresh_reuse_grace_seconds', 30) : 30);
+        if ($seconds <= 0) {
+            return null;
+        }
+
+        $row = Database::fetchOne(
+            "SELECT n.tokenID FROM tblRefreshTokens o
+             JOIN tblRefreshTokens n ON n.tokenID = o.replacedByID
+             WHERE o.tokenID = ? AND o.rotatedAt > NOW() - INTERVAL ? SECOND
+               AND n.rotatedAt IS NULL AND n.revoked = 0",
+            [$tokenID, $seconds],
+            'ii'
+        );
+
+        return $row === null ? null : (int) $row['tokenID'];
+    }
+
+    /** refresh(), once the family is this request's alone */
+    private static function rotate(string $refreshToken, ?int $authenticatedClientID): array
+    {
         // 🔑 1. Hash the presented plaintext and look it up. We NEVER compare the
         //    plaintext directly — only the SHA-256 hex, exactly as stored.
         $hash = self::hashRefreshToken($refreshToken);
@@ -330,7 +380,12 @@ class TokenService
         //    a match; anything else (wrong client, missing client for an
         //    RP token, or an unexpected client on a first-party token) is not.
         if ($authenticatedClientID !== $clientID) {
-            self::handleClientBindingMismatch($clientID, $authenticatedClientID, $userID, $tokenID);
+            // Somebody else's token that was already used ends the family
+            if ($row['rotatedAt'] !== null && $row['rotatedAt'] !== '') {
+                self::handleReuse($familyID, $userID, $tokenID, (int) $row['revoked'] === 1);
+            } else {
+                self::handleClientBindingMismatch($clientID, $authenticatedClientID, $userID, $tokenID);
+            }
             throw new JwtException('Refresh token client binding failed');
         }
 
@@ -338,7 +393,10 @@ class TokenService
         //    presented again. This is the theft signal. Kill the whole family.
         $isRotated = $row['rotatedAt'] !== null && $row['rotatedAt'] !== '';
         $isRevoked = (int) $row['revoked'] === 1;
-        if ($isRotated || $isRevoked) {
+        // A retry shortly after the first use (say the answer never arrived)
+        // is answered with a new token; the unused replacement is retired.
+        $retired = $isRotated && !$isRevoked ? self::unusedReplacement($tokenID) : null;
+        if ($isRevoked || ($isRotated && $retired === null)) {
             self::handleReuse($familyID, $userID, $tokenID, $isRevoked);
             throw new JwtException('Refresh token reuse detected — family revoked');
         }
@@ -379,7 +437,7 @@ class TokenService
             "UPDATE tblRefreshTokens
              SET rotatedAt = NOW()
              WHERE tokenID = ? AND rotatedAt IS NULL AND revoked = 0",
-            [$tokenID],
+            [$retired ?? $tokenID],
             'i'
         );
 
@@ -450,9 +508,9 @@ class TokenService
         Database::query(
             "UPDATE tblRefreshTokens
              SET replacedByID = ?, revokedReason = ?
-             WHERE tokenID = ?",
-            [$pair['_new_token_id'], self::REASON_ROTATED, $tokenID],
-            'isi'
+             WHERE tokenID IN (?, ?)",
+            [$pair['_new_token_id'], self::REASON_ROTATED, $tokenID, $retired ?? $tokenID],
+            'isii'
         );
 
         // 🚪 The new token stays tied to the same sign-in session

@@ -706,6 +706,14 @@ class OAuthTokenServiceTest extends DatabaseTestCase
         );
         $this->assertSame(200, $second['status']);
 
+        // Beyond the short retry window
+        \Database::query(
+            "UPDATE tblRefreshTokens SET rotatedAt = NOW() - INTERVAL 60 SECOND
+             WHERE userID = ? AND rotatedAt IS NOT NULL",
+            [$userID],
+            'i'
+        );
+
         $alertsBefore = $this->countRecords('tblSecurityAlerts');
 
         // 🦹 REPLAY the now-spent first refresh token via the SAME grant.

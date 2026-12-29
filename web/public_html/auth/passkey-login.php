@@ -62,21 +62,6 @@ include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATO
 
                     <!-- Login Options -->
                     <div id="loginOptions" style="display: none;">
-                        <!-- Option 1: Login with known email -->
-                        <div class="mb-4">
-                            <label for="email" class="form-label">Email Address (Optional)</label>
-                            <input
-                                type="email"
-                                class="form-control"
-                                id="email"
-                                placeholder="you@example.com"
-                                autocomplete="email webauthn"
-                            >
-                            <div class="form-text">
-                                Enter your email to use a specific PassKey, or leave blank for device-based authentication
-                            </div>
-                        </div>
-
                         <div class="d-grid gap-2">
                             <button id="loginButton" class="btn btn-primary btn-lg" onclick="loginWithPassKey()">
                                 <span id="loginButtonText">🔐 Login with PassKey</span>
@@ -164,7 +149,6 @@ async function loginWithPassKey() {
     const button = document.getElementById('loginButton');
     const buttonText = document.getElementById('loginButtonText');
     const buttonSpinner = document.getElementById('loginButtonSpinner');
-    const email = document.getElementById('email').value.trim() || null;
 
     try {
         // Disable button
@@ -181,7 +165,7 @@ async function loginWithPassKey() {
                 'Content-Type': 'application/json'
             },
             credentials: 'same-origin',
-            body: JSON.stringify({ email })
+            body: JSON.stringify({})
         });
 
         if (!optionsResponse.ok) {
@@ -312,13 +296,6 @@ function arrayBufferToBase64(buffer) {
     }
     return btoa(binary);
 }
-
-// Allow Enter key to trigger login
-document.getElementById('email')?.addEventListener('keypress', function(e) {
-    if (e.key === 'Enter') {
-        loginWithPassKey();
-    }
-});
 </script>
 
 <?php

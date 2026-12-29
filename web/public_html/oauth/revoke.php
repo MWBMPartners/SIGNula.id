@@ -164,25 +164,24 @@ $clientAuth = resolveRevokeClientAuth();
 // ============================================================================
 // 🚦 RATE LIMITING (B-059) — BEFORE any DB-bound client/token work
 // ============================================================================
-// Same limiter (SecurityUtils::checkRateLimit(), fail-OPEN if the limiter
-// store is unavailable) and the same reused jwt.rate_limit.* settings
-// /oauth/token uses, under their OWN distinct bucket names so revoke traffic
-// never shares a counter with the token endpoint.
-$rlWindowSecs = (int) getSetting('jwt.rate_limit.window_seconds', 900);
-// 🔧 refresh_per_ip (60) is reused here as the per-IP ceiling for revoke too —
-//    a revoke call is a lighter-weight operation than a token mint, so the
-//    existing "refresh" limit's higher allowance is the better-fitting reuse
-//    (see this file's own class doc + the task report for the naming note).
-$rlMaxPerIp = (int) getSetting('jwt.rate_limit.refresh_per_ip', 60);
-$rlMaxPerId = (int) getSetting('jwt.rate_limit.token_per_identifier', 10);
+// Same rule as /oauth/token (see there), with revoke's own settings and bucket
+// names. An app that revokes on every sign-out sends them all from one address.
+$rlWindowSecs = max(60, (int) getSetting('oauth.rate_limit.window_seconds', 900));
+$rlMaxPerIp = (int) getSetting('oauth.rate_limit.revoke_per_ip', 600);
+$rlMaxPerId = (int) getSetting('oauth.rate_limit.revoke_per_client', 600);
 
 if (!SecurityUtils::checkRateLimit(getClientIP(), 'oauth_revoke_ip', $rlMaxPerIp, $rlWindowSecs)) {
     emitRevokeError(429, 'rate_limited', 'Too many requests. Please try again later.', ['Retry-After' => (string) $rlWindowSecs]);
 }
-if ($clientAuth['client_id'] !== ''
-    && !SecurityUtils::checkRateLimit('client:' . strtolower($clientAuth['client_id']), 'oauth_revoke_client', $rlMaxPerId, $rlWindowSecs)
-) {
-    emitRevokeError(429, 'rate_limited', 'Too many requests. Please try again later.', ['Retry-After' => (string) $rlWindowSecs]);
+$rlAuth = class_exists('OAuthTokenService') ? OAuthTokenService::authenticateClient($clientAuth) : ['ok' => false];
+if (($rlAuth['ok'] ?? false) === true) {
+    $rlBucket = 'client:' . strtolower((string) $rlAuth['client']['clientIdentifier']);
+    if ((string) ($rlAuth['client']['clientType'] ?? '') !== 'confidential') {
+        $rlBucket .= '|' . getClientIP();
+    }
+    if (!SecurityUtils::checkRateLimit($rlBucket, 'oauth_revoke_client', $rlMaxPerId, $rlWindowSecs)) {
+        emitRevokeError(429, 'rate_limited', 'Too many requests. Please try again later.', ['Retry-After' => (string) $rlWindowSecs]);
+    }
 }
 
 $params = [
