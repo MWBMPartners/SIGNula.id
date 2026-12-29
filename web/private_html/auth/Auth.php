@@ -1020,6 +1020,29 @@ class Auth
         );
     }
 
+    /** The providers oauth/authorize accepts for signing in and connecting */
+    public const SIGN_IN_PROVIDERS = ['google', 'microsoft', 'facebook', 'apple', 'oidc', 'lastpass'];
+
+    /**
+     * May a "connect" button be offered for this provider? Only when it is
+     * switched on and has what it needs to start. Every such button asks here.
+     */
+    public static function canConnectProvider(string $provider): bool
+    {
+        $needs = ['client_id', 'client_secret'];
+        if ($provider === 'apple') {
+            $needs = ['client_id', 'client_secret', 'team_id', 'key_id', 'private_key'];
+        }
+        foreach ($needs as $name) {
+            if (empty(getSetting("oauth.{$provider}.{$name}", ''))) {
+                return false;
+            }
+        }
+
+        return in_array($provider, self::SIGN_IN_PROVIDERS, true)
+            && getSetting("oauth.{$provider}.enabled", '0') == '1';
+    }
+
     public const PASSKEYS_OFF = 'Passkeys are turned off on this site.';
 
     /** May passkeys be added and used? On unless an administrator turns it off */

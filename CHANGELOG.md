@@ -17,7 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and Passkeys pages say so, and a stored passkey does not count as a way in when unlinking a provider.
   Stored passkeys are kept and can be removed. Passkeys stay on unless an administrator turns them off;
   running migration 005 again no longer turns them back on.
-- The account page shows the result of connecting a provider, and its "Connect" buttons work (they led to
+- The account page shows the result of connecting a provider. It and the Connected Accounts page offer a
+  "Connect" button only for a provider that is switched on and set up (the account page's buttons led to
   "Unsupported provider").
 - Renaming and removing a passkey act only on your own, with a form token.
 - Adding a passkey or connecting a sign-in provider asks you to sign in again if you signed in more than

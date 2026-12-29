@@ -147,9 +147,7 @@ if ($purpose === 'email') {
         // become a working named generic-OIDC instance the moment an admin
         // fills in its issuer/client_id/client_secret, with no further code
         // change — see GenericOidcProvider.php's file-level docblock.
-        $allowedProviders = ['google', 'microsoft', 'facebook', 'apple', 'oidc', 'lastpass'];
-
-        if (!in_array($provider, $allowedProviders, true)) {
+        if (!in_array($provider, Auth::SIGN_IN_PROVIDERS, true)) {
             throw new RuntimeException('Invalid provider: ' . $provider);
         }
 

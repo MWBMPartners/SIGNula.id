@@ -96,6 +96,29 @@ PHP);
         $this->assertStringStartsWith('https://accounts.google.com/', (string) $reply['location']);
     }
 
+    public function testNoButtonForAProviderThatIsOffOrNotSetUp(): void
+    {
+        $set = function (string $provider, string $id, string $secret, string $enabled): void {
+            $this->setting("oauth.{$provider}.client_id", $id);
+            $this->setting("oauth.{$provider}.client_secret", $secret);
+            $this->setting("oauth.{$provider}.enabled", $enabled);
+        };
+        $set('google', 'id', 'secret', '0');  // switched off
+        $set('microsoft', '', '', '1');       // not set up
+        $set('apple', 'id', 'secret', '1');   // still missing its signing key
+        $set('facebook', 'id', 'secret', '1');
+        $set('linkedin', 'id', 'secret', '1'); // not a sign-in provider here
+        foreach (['team_id', 'key_id', 'private_key'] as $name) {
+            $this->setting("oauth.apple.{$name}", '');
+        }
+        $this->memberSignedIn(1);
+
+        foreach (['/account', '/settings/connected-accounts'] as $address) {
+            preg_match_all('#href="/oauth/authorize\?provider=(\w+)#', $this->http('GET', $address)['body'], $buttons);
+            $this->assertSame(['facebook'], $buttons[1], $address);
+        }
+    }
+
     public function testSigningInAgainAsksTheProviderForARealSignIn(): void
     {
         foreach (['google' => 'prompt=select_account+consent', 'microsoft' => 'prompt=login'] as $provider => $ask) {

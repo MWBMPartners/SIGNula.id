@@ -687,12 +687,15 @@ $pageTitle = 'Account Settings - SIGNula';
             <?php
             // 📋 Get already linked providers
             $linkedProviders = array_column($linkedAccounts, 'provider');
-            $availableProviders = [
+            $allProviders = [
                 ['id' => 'google', 'name' => 'Google', 'icon' => 'fab fa-google', 'color' => '#4285F4'],
                 ['id' => 'microsoft', 'name' => 'Microsoft', 'icon' => 'fab fa-microsoft', 'color' => '#00A4EF'],
                 ['id' => 'apple', 'name' => 'Apple', 'icon' => 'fab fa-apple', 'color' => '#000'],
                 ['id' => 'facebook', 'name' => 'Facebook', 'icon' => 'fab fa-facebook', 'color' => '#1877F2'],
             ];
+            // Only those that can actually be connected
+            $availableProviders = array_values(array_filter($allProviders,
+                static fn (array $p): bool => Auth::canConnectProvider($p['id'])));
             ?>
 
             <div class="row">
@@ -707,7 +710,11 @@ $pageTitle = 'Account Settings - SIGNula';
                     <?php endif; ?>
                 <?php endforeach; ?>
 
-                <?php if (count($linkedProviders) === count($availableProviders)): ?>
+                <?php if ($availableProviders === []): ?>
+                    <div class="col-12 text-muted">No sign-in providers are available to connect.</div>
+                <?php endif; ?>
+
+                <?php if (array_diff(array_column($availableProviders, 'id'), $linkedProviders) === [] && $availableProviders !== []): ?>
                     <div class="col-12">
                         <div class="alert alert-success">
                             <i class="fas fa-check-circle"></i>
