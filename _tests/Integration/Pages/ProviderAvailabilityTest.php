@@ -11,6 +11,24 @@ require_once __DIR__ . '/PageTestCase.php';
 
 class ProviderAvailabilityTest extends PageTestCase
 {
+    public static function setUpBeforeClass(): void
+    {
+        parent::setUpBeforeClass();
+        // In the served copy only: discovery answers without going anywhere
+        file_put_contents(self::$web . '/private_html/auth/providers/OidcOAuth.php', <<<'PHP'
+<?php
+require_once __DIR__ . DIRECTORY_SEPARATOR . 'GenericOidcProvider.php';
+class OidcOAuth extends GenericOidcProvider
+{
+    public function __construct() { parent::__construct('oidc'); }
+    protected function discover(): array {
+        return ['issuer' => 'https://idp.example', 'authorization_endpoint' => 'https://idp.example/auth',
+            'token_endpoint' => 'https://idp.example/token', 'jwks_uri' => 'https://idp.example/keys'];
+    }
+}
+PHP);
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -129,19 +147,68 @@ class ProviderAvailabilityTest extends PageTestCase
         $this->assertStringContainsString('client_id=older-id', (string) $reply['location']);
     }
 
-    public function testTheSettingsPageSaysWhatIsUsableAndSavesTheNamesSignInReads(): void
+    /** What one provider's card on the settings page says */
+    private function card(string $body, string $provider): string
     {
-        $this->setting('oauth.google.client_id', 'id');
-        $this->setting('oauth.google.client_secret', 'secret');
-        $this->setting('oauth.google.enabled', '0');
+        $pattern = "/openProviderModal\\('{$provider}'\\).*?provider-card-footer\">\\s*<span[^>]*>(.*?)<\\/span>/s";
+        $this->assertSame(1, preg_match($pattern, $body, $found), "no card for {$provider}");
+
+        return trim(strip_tags($found[1]));
+    }
+
+    public function testEachCardSaysWhatIsUsable(): void
+    {
+        $this->switchOnProvider('google');
+        $this->setting('oauth.microsoft.client_id', 'id');
+        $this->setting('oauth.microsoft.client_secret', 'secret');
+        $this->switchOnProvider('oidc');
+        $this->setting('oauth.oidc.issuer', '');
+        $this->setting('oauth.linkedin.client_id', 'id');
+        $this->setting('oauth.linkedin.enabled', '0');
         $this->login((int) $this->user(['isSuperAdmin' => 1])['userID']);
 
         $body = $this->http('GET', '/admin/settings/oauth.php')['body'];
 
+        foreach (['google' => 'Configured', 'microsoft' => 'Switched off', 'oidc' => 'Incomplete',
+            'linkedin' => 'Not used for sign-in', 'facebook' => 'Not Configured'] as $provider => $says) {
+            $this->assertSame($says, $this->card($body, $provider), $provider);
+        }
         preg_match('/const providers = (\{.*\});/', $body, $found);
         $providers = json_decode($found[1] ?? '', true);
-        $this->assertSame('off', $providers['google']['status'] ?? null);
-        $this->assertStringContainsString('Switched off', $body);
         $this->assertSame(['client_id', 'client_secret'], array_slice($providers['facebook']['fields'], 0, 2));
+    }
+
+    /** The settings page saves a field left blank as an empty value */
+    public function testBlankSavedValuesMeanNotSet(): void
+    {
+        $this->switchOnProvider('google');
+        $this->setting('oauth.google.redirect_uri', '');
+
+        $sent = $this->sentTo('google');
+
+        $this->assertStringEndsWith('/oauth/callback', $sent['redirect_uri']);
+    }
+
+    public function testBlankScopesStillAskForTheEmailAddress(): void
+    {
+        $this->switchOnProvider('oidc');
+        $this->setting('oauth.oidc.issuer', 'https://idp.example');
+        $this->setting('oauth.oidc.scopes', '');
+        $this->setting('oauth.oidc.redirect_uri', '');
+
+        $sent = $this->sentTo('oidc');
+
+        $this->assertSame('openid profile email', $sent['scope']);
+        $this->assertStringEndsWith('/oauth/callback', $sent['redirect_uri']);
+    }
+
+    /** The query the person is sent to the provider with */
+    private function sentTo(string $provider): array
+    {
+        $reply = $this->http('GET', "/oauth/authorize?provider={$provider}&purpose=signin");
+        parse_str((string) parse_url((string) $reply['location'], PHP_URL_QUERY), $sent);
+        $this->assertArrayHasKey('redirect_uri', $sent, (string) $reply['location']);
+
+        return $sent;
     }
 }

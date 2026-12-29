@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - OpenID Connect and LastPass also need an issuer before they are offered. Facebook's settings page now saves
   the names sign-in reads (values saved earlier still count), Apple no longer needs a client secret, and the
   OAuth settings page says "Switched off" or "Incomplete" instead of "Configured" when that is the case.
+- A sign-in setting saved empty (a Redirect URI or Scopes field left blank) now means "not set", so the
+  default applies; already saved settings are covered too. Before, a blank Redirect URI broke sign-in.
 - When processing an e-mail provider's event fails, the answer no longer repeats the internal error text;
   it is written to the log.
 - Renaming and removing a passkey act only on your own, with a form token.

@@ -196,9 +196,9 @@ foreach ($providers as $key => $provider) {
     // What the card says: being filled in is not enough to be usable
     $providers[$key]['status'] = match (true) {
         !$isConfigured => 'none',
-        getSetting("oauth.{$key}.enabled", '0') != '1' => 'off',
-        in_array($key, Auth::SIGN_IN_PROVIDERS, true) && !Auth::canConnectProvider($key) => 'incomplete',
         !in_array($key, Auth::SIGN_IN_PROVIDERS, true) => 'unsupported',
+        getSetting("oauth.{$key}.enabled", '0') != '1' => 'off',
+        !Auth::canConnectProvider($key) => 'incomplete',
         default => 'ready',
     };
     if ($isConfigured) {

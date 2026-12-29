@@ -19,6 +19,8 @@ class UnlinkSocialTest extends PageTestCase
 
     private function socialOnly(): int
     {
+        // Switched on, so only "it is the one being removed" keeps it from counting
+        $this->switchOnProvider('google');
         $userID = $this->user([], '')['userID'];
         $this->insertRecord('tblOAuthAccounts', [
             'userID' => $userID, 'provider' => 'google', 'providerUserID' => "g-{$userID}",
