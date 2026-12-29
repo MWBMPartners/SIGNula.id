@@ -51,6 +51,10 @@ Partner webhooks can be delivered, off by default (migration 074, `webhook.enabl
   Patreon payment from an unknown e-mail ends up there, not in `tblPayments`.
 - Part refunds add up (#214); a renewal is one all-or-nothing step. Open follow-ups: #215 (currencies without
   pence), #216 (partner revenue figure), #217 (endpoint delete message), #218 (the rest).
+- PayPal checkout (#219): records and switches on a purchase (`PaymentManager::completePurchase`). Keep PayPal
+  switched off until something ends a one-off plan at its end date (#220). Not tried with a real PayPal account.
+- Older payment faults still open: #221 (Coinbase makes no subscription), #222 (Stripe trial recorded as paid),
+  #223 (Stripe not sent tax or discount), #224 (Stripe API version not pinned).
 - Not changed: refunds and disputes are handled only as far as each provider class already did; 3 tests in
   `_tests/Integration/Payments` (credit deposit) fail here with and without this change.
 

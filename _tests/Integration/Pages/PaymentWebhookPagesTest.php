@@ -26,8 +26,17 @@ class PaymentWebhookPagesTest extends PageTestCase
         file_put_contents($stub, '<?php
             $body = json_decode(file_get_contents("php://input"), true);
             header("Content-Type: application/json");
-            if (str_contains($_SERVER["REQUEST_URI"], "oauth2/token")) {
+            $uri = $_SERVER["REQUEST_URI"];
+            if (str_contains($uri, "oauth2/token")) {
                 echo json_encode(["access_token" => "t", "expires_in" => 3600]);
+            } elseif (str_ends_with($uri, "/v2/checkout/orders")) {
+                $id = "ORDER-" . bin2hex(random_bytes(4));
+                // Kept so a capture answers with the amount that was ordered
+                file_put_contents(__DIR__ . "/$id", json_encode($body["purchase_units"][0]["amount"]));
+                echo json_encode(["id" => $id, "status" => "CREATED", "links" => [["rel" => "approve", "href" => "https://example.com/approve"]]]);
+            } elseif (preg_match("#/v2/checkout/orders/(ORDER-[0-9a-f]+)/capture$#", $uri, $m)) {
+                echo json_encode(["id" => $m[1], "status" => "COMPLETED", "purchase_units" => [["payments" => ["captures" => [
+                    ["id" => "CAP-" . $m[1], "status" => "COMPLETED", "amount" => json_decode(file_get_contents(__DIR__ . "/" . $m[1]), true)]]]]]]);
             } else {
                 echo json_encode(["verification_status" => ($body["transmission_sig"] ?? "") === "good" ? "SUCCESS" : "FAILURE"]);
             }');
@@ -65,7 +74,7 @@ class PaymentWebhookPagesTest extends PageTestCase
     protected function setUp(): void
     {
         $this->truncateTables = array_merge($this->truncateTables,
-            ['tblInboundWebhooks', 'tblPayments', 'tblSubscriptions', 'tblBillingAttempts', 'tblInvoices']);
+            ['tblInboundWebhooks', 'tblPayments', 'tblSubscriptions', 'tblBillingAttempts', 'tblInvoices', 'tblBillingSchedule']);
         parent::setUp();
         $this->mendWrites();
         foreach (['payment.stripe.webhook_secret', 'payment.crypto.webhook_secret', 'payment.patreon.webhook_secret',
@@ -403,8 +412,13 @@ class PaymentWebhookPagesTest extends PageTestCase
     private function paypal(string $id, string $type, array $resource): int
     {
         return $this->send('paypal', (string) json_encode(['id' => $id, 'event_type' => $type, 'resource' => $resource]),
-            ['PayPal-Auth-Algo: SHA256withRSA', 'PayPal-Cert-Url: https://example.com/c', 'PayPal-Transmission-Id: id-1',
-                'PayPal-Transmission-Sig: good', 'PayPal-Transmission-Time: 2026-01-01T00:00:00Z'])['status'];
+            self::paypalHeaders())['status'];
+    }
+
+    private static function paypalHeaders(): array
+    {
+        return ['PayPal-Auth-Algo: SHA256withRSA', 'PayPal-Cert-Url: https://example.com/c', 'PayPal-Transmission-Id: id-1',
+            'PayPal-Transmission-Sig: good', 'PayPal-Transmission-Time: 2026-01-01T00:00:00Z'];
     }
 
     public function testAPayPalCaptureIsAskedForAgainUntilItIsOnRecord(): void
@@ -684,15 +698,16 @@ class PaymentWebhookPagesTest extends PageTestCase
      * Send $body to Stripe while another connection holds a row, let that
      * connection finish its own change, then return the answer's status.
      */
-    private function deliverWhileRowIsHeld(string $lock, string $body, callable $meanwhile): int
+    private function deliverWhileRowIsHeld(string $lock, string $body, callable $meanwhile, string $provider = 'stripe'): int
     {
         $this->db->begin_transaction();
         $this->sql($lock);
         $t = time();
-        $curl = curl_init(self::$base . '/webhooks/stripe');
+        $curl = curl_init(self::$base . "/webhooks/{$provider}");
         curl_setopt_array($curl, [CURLOPT_POSTFIELDS => $body, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 30,
-            CURLOPT_HTTPHEADER => ['Content-Type: application/json',
-                "Stripe-Signature: t={$t},v1=" . hash_hmac('sha256', "{$t}.{$body}", self::SECRET)]]);
+            CURLOPT_HTTPHEADER => array_merge(['Content-Type: application/json'], $provider === 'paypal'
+                ? self::paypalHeaders()
+                : ["Stripe-Signature: t={$t},v1=" . hash_hmac('sha256', "{$t}.{$body}", self::SECRET)])]);
         $multi = curl_multi_init();
         curl_multi_add_handle($multi, $curl);
         $running = 1;
@@ -744,5 +759,117 @@ class PaymentWebhookPagesTest extends PageTestCase
         $this->assertSame(200, $status);
         $this->assertSame('2027-03-10', $this->periodEnd($id));
         $this->assertSame(1, $this->count_('tblPayments'));
+    }
+
+    /** Sign in and choose PayPal at the checkout */
+    private function choosePayPal(int $user): array
+    {
+        $this->setting('payment.paypal.enabled', '1');
+        $this->login($user);
+        $tier = $this->value('SELECT tierSlug FROM tblSubscriptionTiers WHERE tierID = ?', [$this->otherTier()]);
+        return $this->post('/checkout/process', ['provider' => 'paypal', 'tier' => $tier, 'cycle' => 'monthly']);
+    }
+
+    private function captured(string $order, ?string $value = null): array
+    {
+        $payment = $this->sql("SELECT amount, currency FROM tblPayments WHERE transactionID IN (?, ?)", [$order, "CAP-{$order}"])[0];
+        return ['id' => "CAP-{$order}", 'amount' => ['value' => $value ?? $payment['amount'], 'currency_code' => $payment['currency']],
+            'supplementary_data' => ['related_ids' => ['order_id' => $order]]];
+    }
+
+    private function assertOnePaidPlan(int $user): void
+    {
+        $this->assertSame(1, $this->count_("tblSubscriptions WHERE userID = {$user} AND subscriptionStatus = 'active'
+            AND autoRenew = 0 AND nextBillingDate IS NULL AND trialEndsAt IS NULL"));
+        $this->assertSame(0, $this->count_('tblBillingSchedule'), 'a renewal was scheduled for a one-off purchase');
+        $this->assertSame(1, $this->count_('tblSubscriptions'));
+        $this->assertSame(1, $this->count_("tblPayments p JOIN tblSubscriptions s ON s.subscriptionID = p.subscriptionID
+            WHERE p.userID = {$user} AND p.status = 'completed'"));
+        $this->assertSame(1, $this->count_('tblPayments'));
+    }
+
+    public function testAPayPalPurchaseIsRecordedAndSwitchedOnByTheReturnPage(): void
+    {
+        $user = $this->user()['userID'];
+        $answer = $this->choosePayPal($user);
+        $this->assertSame(302, $answer['status'], $answer['body']);
+        $order = (string) $this->value('SELECT transactionID FROM tblPayments WHERE userID = ?', [$user]);
+        $this->assertStringStartsWith('ORDER-', $order, 'the order was not recorded');
+
+        $page = $this->http('GET', '/checkout/success?provider=paypal');
+        $this->assertStringContainsString('does not renew automatically', $page['body']);
+        $this->assertOnePaidPlan($user);
+
+        // The provider's message arrives after the buyer's return
+        $this->assertSame(200, $this->paypal('WH-P1', 'PAYMENT.CAPTURE.COMPLETED', $this->captured($order)));
+        $this->assertOnePaidPlan($user);
+    }
+
+    public function testAPayPalPurchaseIsSwitchedOnByTheMessageAlone(): void
+    {
+        $user = $this->user()['userID'];
+        $this->choosePayPal($user);
+        $order = (string) $this->value('SELECT transactionID FROM tblPayments WHERE userID = ?', [$user]);
+        $capture = $this->captured($order);
+
+        $this->assertAskedForAgainWhileBroken(
+            fn (): int => $this->paypal('WH-P2', 'PAYMENT.CAPTURE.COMPLETED', $capture), 'INSERT', 'tblSubscriptions');
+        $this->assertSame(1, $this->count_("tblPayments WHERE status = 'pending'"), 'recorded without its plan');
+
+        $this->assertSame(200, $this->paypal('WH-P2', 'PAYMENT.CAPTURE.COMPLETED', $capture));
+        $this->assertOnePaidPlan($user);
+
+        // The buyer's return arrives after the message
+        $this->assertStringContainsString('does not renew automatically',
+            $this->http('GET', '/checkout/success?provider=paypal')['body']);
+        $this->assertOnePaidPlan($user);
+    }
+
+    public function testAPayPalCaptureForAnotherAmountSwitchesNothingOn(): void
+    {
+        $user = $this->user()['userID'];
+        $this->choosePayPal($user);
+        $order = (string) $this->value('SELECT transactionID FROM tblPayments WHERE userID = ?', [$user]);
+        $this->assertSame(200, $this->paypal('WH-P3', 'PAYMENT.CAPTURE.COMPLETED', $this->captured($order, '0.01')));
+        $this->assertSame(0, $this->processed('paypal'), 'marked done');
+        $this->assertSame(0, $this->count_('tblSubscriptions'));
+        $this->assertSame(1, $this->count_("tblPayments WHERE status = 'pending'"));
+    }
+
+    public function testNoPayPalPaymentIsAskedForWhenItCannotBeUsed(): void
+    {
+        $user = $this->user()['userID'];
+        $this->breakWrites('INSERT', 'tblPayments');
+        try {
+            $answer = $this->choosePayPal($user);
+        } finally {
+            $this->mendWrites();
+        }
+        $this->assertStringStartsWith('/checkout?', (string) $answer['location'], 'the buyer was sent to pay');
+
+        $this->subscription($user, 'sub_have');
+        $answer = $this->choosePayPal($user);
+        $this->assertStringStartsWith('/checkout?', (string) $answer['location'], 'sent to pay with a plan already running');
+        $this->assertSame(0, $this->count_('tblPayments'));
+    }
+
+    public function testAPayPalMessageWaitsForTheReturnPageWorkingOnTheSamePayment(): void
+    {
+        $user = $this->user()['userID'];
+        $this->choosePayPal($user);
+        $order = (string) $this->value('SELECT transactionID FROM tblPayments WHERE userID = ?', [$user]);
+        $payment = (int) $this->value('SELECT paymentID FROM tblPayments WHERE userID = ?', [$user]);
+        $body = (string) json_encode(['id' => 'WH-P4', 'event_type' => 'PAYMENT.CAPTURE.COMPLETED', 'resource' => $this->captured($order)]);
+
+        // The return page takes the account first, and so must the message
+        $status = $this->deliverWhileRowIsHeld("SELECT userID FROM tblUsers WHERE userID = {$user} FOR UPDATE", $body,
+            function () use ($user, $payment): void {
+                $id = $this->subscription($user, "ordered-{$payment}", 'paypal');
+                $this->sql('UPDATE tblSubscriptions SET autoRenew = 0, nextBillingDate = NULL WHERE subscriptionID = ?', [$id]);
+                $this->sql("UPDATE tblPayments SET status = 'completed', subscriptionID = ? WHERE paymentID = ?", [$id, $payment]);
+            }, 'paypal');
+
+        $this->assertSame(200, $status);
+        $this->assertOnePaidPlan($user);
     }
 }

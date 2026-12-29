@@ -103,23 +103,22 @@ try {
                 $captureResult = PayPalProvider::captureOrder($paypalOrderID);
 
                 if ($captureResult['success'] ?? false) {
-                    $paymentStatus = 'success';
-                    $statusMessage = 'Your PayPal payment has been processed successfully!';
-                    $statusIcon = 'fas fa-check-circle';
-                    $statusColor = 'success';
+                    // Capturing also records the money and switches the plan on
+                    $subscriptionCreated = $captureResult['subscriptionActive'] ?? false;
 
-                    // 🔗 Create subscription if applicable
-                    $tierID = $_SESSION['paypal_tier_id'] ?? null;
-                    $billingCycle = $_SESSION['paypal_billing_cycle'] ?? 'monthly';
-
-                    if ($tierID) {
-                        $subResult = PaymentManager::createSubscription(
-                            $userID,
-                            $tierID,
-                            $billingCycle,
-                            'paypal'
-                        );
-                        $subscriptionCreated = $subResult['success'] ?? false;
+                    if ($subscriptionCreated) {
+                        $paymentStatus = 'success';
+                        $statusMessage = 'Your PayPal payment has been received. It pays for one '
+                            . (($_SESSION['paypal_billing_cycle'] ?? 'monthly') === 'yearly' ? 'year' : 'month')
+                            . ' and does not renew automatically.';
+                        $statusIcon = 'fas fa-check-circle';
+                        $statusColor = 'success';
+                    } else {
+                        $paymentStatus = 'pending';
+                        $statusMessage = 'PayPal has taken your payment, but your plan is not switched on yet. '
+                            . 'If it does not appear shortly, please contact support.';
+                        $statusIcon = 'fas fa-hourglass-half';
+                        $statusColor = 'info';
                     }
 
                     // 🧹 Clean up session

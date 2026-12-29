@@ -2330,6 +2330,105 @@ class PaymentManager
     }
 
     /**
+     * 🛒 A captured checkout purchase: record the money and, where the payment
+     * carries the tier that was ordered, create and switch on its subscription.
+     *
+     * The return page and the provider's message both call this, in either order
+     * or at once; the row locks make the second caller find the work done.
+     *
+     * The purchase pays for one period. Nothing renews it: no renewal task is
+     * scheduled and autoRenew is off.
+     *
+     * @return array success (all done), retry (send it again), subscriptionActive
+     */
+    public static function completePurchase(int $paymentID, string $captureID, ?string $amount, ?string $currency): array
+    {
+        $payment = Database::fetchOne('SELECT * FROM tblPayments WHERE paymentID = ?', [$paymentID], 'i');
+        if (!$payment) {
+            return ['success' => false, 'retry' => true, 'message' => 'Payment not found'];
+        }
+
+        $metadata = json_decode((string)($payment['metadata'] ?? ''), true);
+        $tierID = (int)($metadata['tier_id'] ?? 0);
+        if ($tierID <= 0) {
+            $result = self::completePayment($paymentID, $captureID);
+            return $result + ['retry' => !$result['success'], 'subscriptionActive' => false];
+        }
+
+        if ($amount === null || number_format((float)$amount, 2, '.', '') !== number_format((float)$payment['amount'], 2, '.', '')
+            || strtoupper((string)$currency) !== strtoupper((string)$payment['currency'])) {
+            ActivityLogger::log((int)$payment['userID'], 'purchase_amount_mismatch', 'payment', 'error',
+                'Captured amount does not match the order for payment ' . $paymentID,
+                ['paymentID' => $paymentID, 'captured' => $amount . ' ' . $currency]);
+            return ['success' => false, 'retry' => false, 'message' => 'Captured amount does not match the order', 'subscriptionActive' => false];
+        }
+
+        $failed = null;
+        try {
+            Database::beginTransaction();
+            // The account first, so two purchases by one person take turns too
+            Database::fetchOne('SELECT userID FROM tblUsers WHERE userID = ? FOR UPDATE', [(int)$payment['userID']], 'i');
+            $payment = Database::fetchOne('SELECT * FROM tblPayments WHERE paymentID = ? FOR UPDATE', [$paymentID], 'i');
+
+            $open = in_array($payment['status'], ['pending', 'processing', 'failed'], true);
+            if (!$open && !in_array($payment['status'], ['completed', 'partially_refunded'], true)) {
+                Database::rollback();
+                // Refunded already: nothing to switch on
+                return ['success' => $payment['status'] === 'refunded', 'retry' => false,
+                    'message' => 'Payment is ' . $payment['status'], 'subscriptionActive' => false];
+            }
+            if ($open && !self::markPaymentCompleted($payment, $captureID, null)) {
+                throw new RuntimeException('The captured payment could not be completed');
+            }
+
+            if (empty($payment['subscriptionID'])) {
+                $created = self::createSubscription(
+                    (int)$payment['userID'],
+                    $tierID,
+                    (string)($metadata['billing_cycle'] ?? 'monthly'),
+                    (string)$payment['paymentMethod'],
+                    ['trialDays' => 0] // paid for now, so no trial
+                );
+                if ($created['success'] ?? false) {
+                    $payment['subscriptionID'] = (int)$created['subscriptionID'];
+                    Database::query(
+                        "UPDATE tblSubscriptions
+                            SET subscriptionStatus = 'active', autoRenew = 0, nextBillingDate = NULL, endDate = currentPeriodEnd
+                          WHERE subscriptionID = ?",
+                        [$payment['subscriptionID']],
+                        'i'
+                    );
+                    Database::query('UPDATE tblPayments SET subscriptionID = ? WHERE paymentID = ?',
+                        [$payment['subscriptionID'], $paymentID], 'ii');
+                } elseif ($created['retryable'] ?? false) {
+                    throw new RuntimeException('The subscription could not be created');
+                } else {
+                    // It never can be (e.g. a plan is already running): keep the
+                    // money on record and leave the message for a person
+                    $failed = $created['message'];
+                }
+            }
+            Database::commit();
+        } catch (\Throwable $e) {
+            Database::rollback();
+            app_log('🚨 [PaymentManager::completePurchase] payment ' . $paymentID . ': ' . $e->getMessage());
+            return ['success' => false, 'retry' => true, 'message' => 'The purchase could not be completed', 'subscriptionActive' => false];
+        }
+
+        if ($open) {
+            self::afterPaymentCompleted($payment, $captureID, true, true);
+        }
+        if ($failed !== null) {
+            ActivityLogger::log((int)$payment['userID'], 'purchase_without_subscription', 'payment', 'error',
+                'Payment ' . $paymentID . ' was taken but no subscription was created: ' . $failed,
+                ['paymentID' => $paymentID]);
+            return ['success' => false, 'retry' => false, 'message' => $failed, 'subscriptionActive' => false];
+        }
+
+        return ['success' => true, 'retry' => false, 'message' => 'Purchase completed', 'subscriptionActive' => true];
+    }
+
+    /**
      * The database half of completing a payment. Call it inside a transaction.
      *
      * @return bool False when the payment is not in a state that can be completed
@@ -2378,7 +2477,7 @@ class PaymentManager
      * @param bool $keepPeriod True when the caller has already set the
      *                         subscription's billing period (a renewal)
      */
-    private static function afterPaymentCompleted(array $payment, ?string $transactionID, bool $keepPeriod = false): void
+    private static function afterPaymentCompleted(array $payment, ?string $transactionID, bool $keepPeriod = false, bool $oneOff = false): void
     {
         $paymentID = (int)$payment['paymentID'];
         try {
@@ -2431,7 +2530,7 @@ class PaymentManager
             // ========================================================================
             // 🔄 v2.4.0: Handle auto-resume via BillingScheduler (if available)
             // ========================================================================
-            if ($payment['subscriptionID']) {
+            if ($payment['subscriptionID'] && !$oneOff) {
                 $billingSchedulerPath = __DIR__ . DIRECTORY_SEPARATOR . 'BillingScheduler.php';
                 if (file_exists($billingSchedulerPath)) {
                     require_once $billingSchedulerPath;

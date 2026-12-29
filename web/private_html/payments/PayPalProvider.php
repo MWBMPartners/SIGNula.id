@@ -804,6 +804,15 @@ class PayPalProvider
             );
 
             // 📝 Log the successful order creation
+            // Without a record the money could not be matched to anyone, so the
+            // buyer is not sent on to pay
+            if (!($paymentRecord['success'] ?? false)) {
+                return [
+                    'success' => false,
+                    'message' => 'The order could not be recorded, so no payment has been taken',
+                ];
+            }
+
             ActivityLogger::log(
                 $options['userID'] ?? null,
                 'paypal_order_created',
@@ -946,25 +955,26 @@ class PayPalProvider
             );
 
             // ✅ If capture was successful, update our internal payment record
+            $purchase = ['success' => false, 'subscriptionActive' => false];
             if ($captureStatus === 'COMPLETED') {
-                // 🔍 Find the internal payment record by the PayPal order ID (stored as transactionID)
+                // The provider's message may have got here first, so the row
+                // can already carry the capture ID
                 $payment = Database::fetchOne(
-                    "SELECT paymentID FROM tblPayments WHERE transactionID = ? AND status = 'pending' ORDER BY createdAt DESC LIMIT 1",
-                    [$orderID],
-                    's'
+                    "SELECT paymentID FROM tblPayments WHERE transactionID IN (?, ?) ORDER BY paymentID DESC LIMIT 1",
+                    [$orderID, (string)$transactionID],
+                    'ss'
                 );
 
                 if ($payment) {
-                    // ✅ Mark the internal payment as completed with the capture transaction ID
-                    PaymentManager::completePayment(
+                    $purchase = PaymentManager::completePurchase(
                         (int)$payment['paymentID'],
-                        $transactionID,    // The capture ID (used for refunds later)
-                        null               // No receipt URL from PayPal captures
+                        (string)$transactionID, // The capture ID (used for refunds later)
+                        $captureAmount,
+                        $captureCurrency
                     );
                 }
             }
 
-            // 📝 Log the capture result
             ActivityLogger::log(
                 null,
                 'paypal_order_captured',
@@ -986,6 +996,8 @@ class PayPalProvider
             // ✅ Return the capture result
             return [
                 'success'       => ($captureStatus === 'COMPLETED'),
+                'recorded'      => $purchase['success'],
+                'subscriptionActive' => $purchase['subscriptionActive'],
                 'orderID'       => $orderID,
                 'transactionID' => $transactionID,
                 'status'        => $captureStatus ?? ($response['status'] ?? 'UNKNOWN'),
@@ -1603,16 +1615,17 @@ class PayPalProvider
                         'sss'
                     );
 
-                    $completed = $payment === null ? ['success' => false] : PaymentManager::completePayment(
+                    $completed = $payment === null ? ['success' => false, 'retry' => true] : PaymentManager::completePurchase(
                         (int)$payment['paymentID'],
                         $captureID,
-                        null
+                        $amount,
+                        $currency
                     );
                     if (!($completed['success'] ?? false)) {
                         return [
                             'handled' => true,
                             'success' => false,
-                            'retry'   => true,
+                            'retry'   => $completed['retry'],
                             'message' => 'The captured payment could not be completed',
                         ];
                     }

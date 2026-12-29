@@ -272,6 +272,10 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                                                 <i class="fas fa-shield-alt me-1"></i>
                                                 You will be redirected to PayPal to complete payment
                                             </small>
+                                            <small class="text-muted d-block">
+                                                PayPal takes one payment now, for one <?php echo $billingCycle === 'yearly' ? 'year' : 'month'; ?>.
+                                                It does not renew automatically, and no free trial applies.
+                                            </small>
                                         </div>
                                     </div>
                                 <?php endif; ?>

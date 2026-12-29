@@ -193,6 +193,17 @@ try {
                 throw new \RuntimeException('PayPal payments are not currently available.');
             }
 
+            // Money is not taken for a plan that could not then be switched on
+            if (Database::fetchOne(
+                "SELECT subscriptionID FROM tblSubscriptions WHERE userID = ? AND subscriptionStatus IN ('active', 'trial', 'past_due')",
+                [$userID],
+                'i'
+            )) {
+                $_SESSION['checkout_error'] = 'You already have a plan, so PayPal cannot be used for this purchase. No payment has been taken.';
+                header('Location: /checkout?' . http_build_query(['tier' => $tierSlug, 'cycle' => $billingCycle]));
+                exit;
+            }
+
             $description = 'SIGNula ' . $tier['tierName'] . ' Plan (' . ucfirst($billingCycle) . ')';
 
             $result = PayPalProvider::createOrder(
@@ -200,11 +211,13 @@ try {
                 $currency,
                 $description,
                 [
-                    'user_id' => $userID,
-                    'tier_id' => (int) $tier['tierID'],
-                    'tier_slug' => $tierSlug,
-                    'billing_cycle' => $billingCycle,
-                    'discount_code' => $discountCode,
+                    'userID' => $userID,
+                    // What was ordered, read back when the money is captured
+                    'metadata' => [
+                        'tier_id' => (int) $tier['tierID'],
+                        'billing_cycle' => $billingCycle,
+                        'discount_code' => $discountCode,
+                    ],
                     'return_url' => $successURL . '?provider=paypal',
                     'cancel_url' => $cancelURL . '?provider=paypal',
                 ]

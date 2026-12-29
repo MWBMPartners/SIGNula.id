@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### PayPal checkout records the purchase and switches the plan on (#219)
+
+- A PayPal order is saved against the buyer before they are sent to PayPal; if it cannot be saved, no payment
+  is asked for. Someone who already has a plan is stopped before paying.
+- Once PayPal captures the money, the subscription is created and switched on, by the return page or PayPal's
+  message, whichever comes first. A captured amount that differs from the order switches nothing on.
+- It pays for one month or year and does not renew. Nothing ends the plan afterwards yet (#220).
+
 ### A payment message is only marked done when it has been dealt with (#210)
 
 - A completed Stripe checkout switches its subscription on. A first invoice that arrives before the checkout
