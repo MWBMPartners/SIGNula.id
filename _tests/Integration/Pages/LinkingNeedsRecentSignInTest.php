@@ -78,6 +78,24 @@ PHP);
         $this->assertSame($userID, $this->session()['oauth_state']['linkUser']);
     }
 
+    public function testTheAccountPageSaysWhatHappenedAndItsButtonsWork(): void
+    {
+        $this->setting('oauth.google.client_id', 'id');
+        $this->setting('oauth.google.client_secret', 'secret');
+        $this->setting('oauth.google.enabled', '1');
+        $userID = $this->memberSignedIn(1);
+        $this->http('GET', '/__oauth_state?p=fakeidp');
+        $back = $this->http('GET', "/oauth/callback?state=st&code=f-{$userID}")['location'];
+
+        $page = $this->http('GET', $back)['body'];
+        $this->assertStringContainsString('Nothing was connected', $page);
+        $this->assertStringNotContainsString('Nothing was connected', $this->http('GET', $back)['body'], 'once');
+
+        preg_match('#href="(/oauth/authorize\?provider=google[^"]*)"#', $page, $button);
+        $reply = $this->http('GET', html_entity_decode($button[1] ?? '/missing'));
+        $this->assertStringStartsWith('https://accounts.google.com/', (string) $reply['location']);
+    }
+
     public function testSigningInAgainAsksTheProviderForARealSignIn(): void
     {
         foreach (['google' => 'prompt=select_account+consent', 'microsoft' => 'prompt=login'] as $provider => $ask) {

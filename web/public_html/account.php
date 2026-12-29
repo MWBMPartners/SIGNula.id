@@ -22,8 +22,10 @@ Auth::requireAuth();
 $user = Auth::getCurrentUser();
 
 // 📝 Handle form submissions
-$success = null;
-$error = null;
+// Messages left for this page, for example after connecting a provider
+$success = $_SESSION['success'] ?? null;
+$error = $_SESSION['error'] ?? null;
+unset($_SESSION['success'], $_SESSION['error']);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     // 🛡️ Verify CSRF token
@@ -697,7 +699,7 @@ $pageTitle = 'Account Settings - SIGNula';
                 <?php foreach ($availableProviders as $provider): ?>
                     <?php if (!in_array($provider['id'], $linkedProviders)): ?>
                         <div class="col-md-6 mb-3">
-                            <a href="/oauth/authorize?provider=<?php echo $provider['id']; ?>&mode=link" class="btn btn-outline-secondary w-100" style="padding: 0.75rem;">
+                            <a href="/oauth/authorize?provider=<?php echo $provider['id']; ?>&amp;purpose=signin" class="btn btn-outline-secondary w-100" style="padding: 0.75rem;">
                                 <i class="<?php echo $provider['icon']; ?> me-2" style="color: <?php echo $provider['color']; ?>;"></i>
                                 Connect <?php echo $provider['name']; ?>
                             </a>
