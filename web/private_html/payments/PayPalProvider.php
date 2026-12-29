@@ -1961,7 +1961,7 @@ class PayPalProvider
         }
 
         $localSub = Database::fetchOne(
-            "SELECT subscriptionID, userID FROM tblSubscriptions WHERE paymentProviderSubscriptionID = ? ORDER BY createdAt DESC LIMIT 1",
+            "SELECT subscriptionID, userID, subscriptionStatus FROM tblSubscriptions WHERE paymentProviderSubscriptionID = ? ORDER BY createdAt DESC LIMIT 1",
             [$paypalSubID],
             's'
         );
@@ -1991,6 +1991,12 @@ class PayPalProvider
                 'success' => true,
                 'message' => 'No matching local subscription — ignored',
             ];
+        }
+
+        // PayPal never restarts a cancelled subscription, so a late or repeated
+        // activation must not switch one back on.
+        if ($targetStatus === 'active' && $localSub['subscriptionStatus'] === 'cancelled') {
+            return ['handled' => true, 'success' => true, 'message' => 'Subscription is cancelled — activation ignored'];
         }
 
         $result = PaymentManager::applyWebhookTransition(

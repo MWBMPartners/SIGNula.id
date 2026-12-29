@@ -386,6 +386,20 @@ class PaymentWebhookPagesTest extends PageTestCase
         $this->assertSame('completed', $this->paymentStatus($paymentID));
     }
 
+    public function testAFirstInvoiceSentAgainDoesNotSwitchACancelledSubscriptionBackOn(): void
+    {
+        $user = $this->user()['userID'];
+        $id = $this->subscription($user, 'sub_c', 'stripe', 'cancelled');
+        $invoice = ['id' => 'in_c', 'subscription' => 'sub_c', 'amount_paid' => 1000, 'currency' => 'gbp',
+            'billing_reason' => 'subscription_create'];
+        $this->assertSame(200, $this->stripe($this->event('evt_c', 'invoice.paid', $invoice))['status']);
+        $this->assertSame('cancelled', $this->value('SELECT subscriptionStatus FROM tblSubscriptions WHERE subscriptionID = ?', [$id]));
+
+        $paypal = $this->subscription($this->user()['userID'], 'I-C', 'paypal', 'cancelled');
+        $this->assertSame(200, $this->paypal('WH-C', 'BILLING.SUBSCRIPTION.ACTIVATED', ['id' => 'I-C']));
+        $this->assertSame('cancelled', $this->value('SELECT subscriptionStatus FROM tblSubscriptions WHERE subscriptionID = ?', [$paypal]));
+    }
+
     private function paypal(string $id, string $type, array $resource): int
     {
         return $this->send('paypal', (string) json_encode(['id' => $id, 'event_type' => $type, 'resource' => $resource]),

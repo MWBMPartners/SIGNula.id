@@ -2155,7 +2155,7 @@ class StripeProvider
         // 🔍 Find the SIGNula subscription linked to this Stripe subscription
         // (B-072 fix: paymentProviderSubscriptionID, not externalSubscriptionID)
         $subscription = Database::fetchOne(
-            "SELECT subscriptionID, userID FROM tblSubscriptions WHERE paymentProviderSubscriptionID = ? ORDER BY createdAt DESC LIMIT 1",
+            "SELECT subscriptionID, userID, subscriptionStatus FROM tblSubscriptions WHERE paymentProviderSubscriptionID = ? ORDER BY createdAt DESC LIMIT 1",
             [$stripeSubID],
             's'
         );
@@ -2178,15 +2178,18 @@ class StripeProvider
         // The first invoice of a new subscription is the money the Checkout
         // session already recorded: activate, do not record it again
         if (($invoice['billing_reason'] ?? '') === 'subscription_create') {
-            PaymentManager::applyWebhookTransition(
-                (int)$subscription['subscriptionID'],
-                'active',
-                'stripe',
-                'webhook_activated',
-                'Stripe first invoice paid',
-                'stripe:' . $eventID
-            );
-
+            // A first invoice can be delivered again much later: it only ever
+            // switches on a subscription that is still waiting to start.
+            if ($subscription['subscriptionStatus'] === 'pending') {
+                PaymentManager::applyWebhookTransition(
+                    (int)$subscription['subscriptionID'],
+                    'active',
+                    'stripe',
+                    'webhook_activated',
+                    'Stripe first invoice paid',
+                    'stripe:' . $eventID
+                );
+            }
             return ['success' => true, 'action' => 'first_invoice', 'message' => 'First invoice of a new subscription'];
         }
 
