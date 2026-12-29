@@ -49,6 +49,8 @@ try {
         exit;
     }
 
+    Auth::refuseIfPasskeysOff();
+
     Auth::stopIfSignInHeld(true); // 🎂 no new passkey before the age check (#170)
 
     // 🔐 A passkey is another way into the account: signed in recently only

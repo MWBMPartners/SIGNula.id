@@ -408,9 +408,13 @@ $pageTitle = 'Sign In - SIGNula';
 
             <!-- 📧 Passwordless Login -->
             <div class="text-center mt-4">
+                <?php if (Auth::passkeysEnabled()): ?>
                 <a href="/auth/passkey-login<?php echo htmlspecialchars($returnQuery, ENT_QUOTES, 'UTF-8'); ?>" class="btn-link">
                     <i class="fas fa-key"></i> Sign in with a passkey
                 </a>
+                <?php else: ?>
+                <p class="text-muted small">Passkey sign-in is turned off on this site.</p>
+                <?php endif; ?>
                 <a href="/auth/passwordless-request" class="btn-link">
                     <i class="fas fa-envelope"></i> Send me a magic link instead
                 </a>

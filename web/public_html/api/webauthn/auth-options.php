@@ -31,6 +31,8 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
 RateLimitMiddleware::enforceStandalone();
 
 try {
+    Auth::refuseIfPasskeysOff();
+
     // 🎯 Generate authentication options. Nothing in the request changes them.
     $handler = new WebAuthnHandler();
     $options = $handler->generateAuthenticationOptions();

@@ -155,6 +155,52 @@ class PasskeyApiPagesTest extends PageTestCase
         $this->assertStringContainsString('code=', (string) $this->http('GET', $url)['location']);
     }
 
+    public function testTurnedOffNoPasskeyIsAddedOrUsed(): void
+    {
+        $this->useLocalSite();
+        [$userID, , $id, $key] = $this->userWithPasskey();
+        $this->sql("UPDATE tblUsers SET passwordHash = '' WHERE userID = ?", [$userID]);
+        $this->insertRecord('tblOAuthAccounts', [
+            'userID' => $userID, 'provider' => 'google', 'providerUserID' => "g-{$userID}",
+        ]);
+        $credential = $this->assertion($this->challenge(), $id, $key, (string) $userID); // asked while on
+        $this->setting('auth.webauthn.enabled', '0');
+
+        $this->assertSame(403, $this->json('/api/webauthn/auth-verify', ['credential' => $credential])[0]);
+        $this->assertArrayNotHasKey('user_id', $this->session());
+        $this->assertSame(403, $this->http('POST', '/api/webauthn/auth-options', '{}',
+            ['Content-Type: application/json'])['status']);
+        $login = $this->http('GET', '/login')['body'];
+        $this->assertStringContainsString('Passkey sign-in is turned off', $login);
+        $this->assertStringNotContainsString('href="/auth/passkey-login', $login);
+        $this->assertStringContainsString('Passkeys are turned off',
+            $this->http('GET', '/auth/passkey-login')['body']);
+
+        $this->login($userID);
+        $this->assertSame(403, $this->http('GET', '/api/webauthn/register-options')['status']);
+        $this->assertSame(403, $this->http('POST', '/api/webauthn/register-verify', '{}',
+            ['Content-Type: application/json'])['status']);
+        $this->assertStringContainsString('Passkeys are turned off',
+            $this->http('GET', '/auth/passkey-register')['body']);
+
+        // A stored passkey is no way in now, so the provider must stay connected
+        $this->http('POST', '/settings/connected-accounts', http_build_query(['action' => 'unlink_account',
+            'provider' => 'google', 'providerUserID' => "g-{$userID}",
+            'csrf_token' => $this->http('GET', '/__csrf')['body']]),
+            ['Content-Type: application/x-www-form-urlencoded']);
+        $this->assertSame(1, (int) $this->value('SELECT COUNT(*) FROM tblOAuthAccounts WHERE userID = ?', [$userID]));
+
+        $page = $this->http('GET', '/settings/passkeys')['body'];
+        $this->assertStringContainsString('Passkeys are turned off', $page);
+        $this->assertStringNotContainsString('href="/auth/passkey-register"', $page);
+        $this->http('POST', '/settings/passkeys', http_build_query(['action' => 'revoke',
+            'credentialID' => $this->value('SELECT credentialID FROM tblWebAuthnCredentials WHERE userID = ?', [$userID]),
+            'csrf_token' => $this->http('GET', '/__csrf')['body']]),
+            ['Content-Type: application/x-www-form-urlencoded']);
+        $this->assertSame(0, (int) $this->value(
+            'SELECT isActive FROM tblWebAuthnCredentials WHERE userID = ?', [$userID]), 'can still be removed');
+    }
+
     public function testAddingAPasskeyNeedsARecentSignIn(): void
     {
         $this->useLocalSite();

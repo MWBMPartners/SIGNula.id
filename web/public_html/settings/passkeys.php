@@ -93,10 +93,18 @@ include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATO
                                 Manage your biometric authentication methods
                             </p>
                         </div>
+                        <?php if (Auth::passkeysEnabled()): ?>
                         <a href="/auth/passkey-register" class="btn btn-primary">
                             ➕ Add PassKey
                         </a>
+                        <?php endif; ?>
                     </div>
+
+                    <?php if (!Auth::passkeysEnabled()): ?>
+                        <div class="alert alert-warning">
+                            <?php echo Auth::PASSKEYS_OFF; ?> They cannot be added or used to sign in. You can still remove yours.
+                        </div>
+                    <?php endif; ?>
 
                     <?php if ($message): ?>
                         <div class="alert alert-<?php echo $messageType; ?> alert-dismissible fade show" role="alert">
@@ -115,9 +123,11 @@ include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATO
                                 such as fingerprint, face recognition, or PIN.
                             </p>
 
+                            <?php if (Auth::passkeysEnabled()): ?>
                             <a href="/auth/passkey-register" class="btn btn-primary btn-lg">
                                 ➕ Add Your First PassKey
                             </a>
+                            <?php endif; ?>
 
                             <div class="alert alert-info mt-4 text-start">
                                 <strong>✨ Benefits of PassKeys:</strong>

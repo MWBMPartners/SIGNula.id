@@ -33,6 +33,8 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
 RateLimitMiddleware::enforceStandalone();
 
 try {
+    Auth::refuseIfPasskeysOff();
+
     // 📝 Get request data
     $rawInput = file_get_contents('php://input');
     $input = json_decode((string) $rawInput, true);

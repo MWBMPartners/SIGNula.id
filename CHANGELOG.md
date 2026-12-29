@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Passkeys can now be added and used: before, neither step could succeed. They are stored on the device,
   which checks the person, and the sign-in page links to passkey sign-in.
+- The `auth.webauthn.enabled` setting now works: turned off, no passkey can be added or used, the sign-in
+  and Passkeys pages say so, and a stored passkey does not count as a way in when unlinking a provider.
+  Stored passkeys are kept and can be removed. Passkeys stay on unless an administrator turns them off;
+  running migration 005 again no longer turns them back on.
 - Renaming and removing a passkey act only on your own, with a form token.
 - Adding a passkey or connecting a sign-in provider asks you to sign in again if you signed in more than
   10 minutes ago.

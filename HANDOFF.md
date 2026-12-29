@@ -26,7 +26,9 @@ None.
   "sign in again" mode (`Auth::isReauthReturn()`) takes people there and back.
 - Browser test: `_tests/e2e/passkey_e2e.py` (Chromium, virtual authenticator; `localhost`).
 - Not tried on DreamHost, PHP 8.4, a real device or a real provider; no second review yet.
-- Open: `auth.webauthn.enabled` is seeded but nothing reads it, so it cannot switch passkeys off. Google cannot
+- `auth.webauthn.enabled` = 0 turns passkeys off (`Auth::passkeysEnabled()`); seeded on by the installer and
+  migration 005.
+- Open: Google cannot
   be made to ask for its password again. Accounts that only use e-mailed links must sign out and back in first.
 
 ## Just landed on `claude/alpha-wip`: cookies, consent and public pages

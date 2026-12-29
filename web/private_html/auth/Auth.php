@@ -1020,6 +1020,27 @@ class Auth
         );
     }
 
+    public const PASSKEYS_OFF = 'Passkeys are turned off on this site.';
+
+    /** May passkeys be added and used? On unless an administrator turns it off */
+    public static function passkeysEnabled(): bool
+    {
+        return filter_var(getSetting('auth.webauthn.enabled', true), FILTER_VALIDATE_BOOLEAN);
+    }
+
+    /** For the passkey addresses: refuse the request when passkeys are off */
+    public static function refuseIfPasskeysOff(): void
+    {
+        if (self::passkeysEnabled()) {
+            return;
+        }
+        http_response_code(403);
+        echo json_encode(['success' => false, 'error' => self::PASSKEYS_OFF, 'message' => self::PASSKEYS_OFF,
+            'errors' => [self::PASSKEYS_OFF], 'meta' => ['timestamp' => gmdate('c'), 'version' => 'v1',
+            'request_id' => bin2hex(random_bytes(16))]]);
+        exit;
+    }
+
     /** How long a sign-in counts as proof for adding another way to sign in */
     public const RECENT_SIGN_IN_SECONDS = 600;
 
@@ -1074,9 +1095,9 @@ class Auth
 
         return Database::fetchOne(
             "SELECT 1 AS other FROM tblOAuthAccounts WHERE userID = ? AND {$others}
-             UNION SELECT 1 FROM tblWebAuthnCredentials WHERE userID = ? AND isActive = 1 LIMIT 1",
-            [$userID, $value, $userID],
-            "i{$type}i"
+             UNION SELECT 1 FROM tblWebAuthnCredentials WHERE userID = ? AND isActive = 1 AND ? LIMIT 1",
+            [$userID, $value, $userID, (int) self::passkeysEnabled()],
+            "i{$type}ii"
         ) !== null;
     }
 

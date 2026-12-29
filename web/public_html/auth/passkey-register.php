@@ -19,7 +19,7 @@ require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_S
 requireLogin();
 
 // 🔐 A passkey is another way into the account: signed in recently only
-if (!Auth::signedInRecently((int) Auth::getCurrentUserID())) {
+if (Auth::passkeysEnabled() && !Auth::signedInRecently((int) Auth::getCurrentUserID())) {
     redirect(Auth::reauthUrl('/auth/passkey-register'));
 }
 
@@ -28,6 +28,13 @@ $user = getCurrentUser();
 
 // 🎨 Include header
 include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'layout' . DIRECTORY_SEPARATOR . 'header.php';
+
+if (!Auth::passkeysEnabled()) {
+    echo '<div class="container mt-5"><div class="alert alert-warning">' . Auth::PASSKEYS_OFF
+        . ' <a href="/settings/security">Back to security settings.</a></div></div>';
+    include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'layout' . DIRECTORY_SEPARATOR . 'footer.php';
+    exit;
+}
 ?>
 
 <div class="container mt-5">

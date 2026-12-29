@@ -27,6 +27,13 @@ $pageTitle = 'PassKey Login';
 
 // 🎨 Include header
 include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'layout' . DIRECTORY_SEPARATOR . 'header.php';
+
+if (!Auth::passkeysEnabled()) {
+    echo '<div class="container mt-5"><div class="alert alert-warning">' . Auth::PASSKEYS_OFF
+        . ' <a href="/login">Sign in another way.</a></div></div>';
+    include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'layout' . DIRECTORY_SEPARATOR . 'footer.php';
+    exit;
+}
 ?>
 
 <div class="container mt-5">
