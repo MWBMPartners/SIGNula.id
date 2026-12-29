@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   A checkout that can never succeed is kept as a failed message for a person to look at.
 - A PayPal capture is matched by its order number when it has not been recorded yet.
 - A payment and the subscription it pays for are now saved together or not at all.
+- A renewal is one step: the money is recorded and the paid period moved together, or neither is. A renewal
+  left half done earlier is finished by the next delivery, without a second payment. One PayPal sale renews once.
 
 ### Account API tokens keep to their permissions; sign-out ends them (#213)
 

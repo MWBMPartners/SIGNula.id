@@ -1387,28 +1387,54 @@ class PaymentManager
         string $idempotencyKey,
         string $reason = 'Subscription renewal'
     ): array {
+        $inTransaction = false;
+
         try {
-            // 1️⃣ Idempotency short-circuit (§4.3) — a replayed event (even
-            // bypassing the upstream tblInboundWebhooks dedup, e.g. a direct
-            // caller/test) must never issue a second invoice or advance the
-            // period twice.
-            $prior = Database::fetchOne(
-                "SELECT attemptID FROM tblBillingAttempts WHERE idempotencyKey = ? AND action = 'webhook_renewal' AND status = 'succeeded' LIMIT 1",
-                [$idempotencyKey],
-                's'
-            );
-            if ($prior) {
-                return ['success' => true, 'idempotentReplay' => true, 'message' => 'Renewal already processed for this event'];
+            // 1️⃣ The test-mode guard runs before the transaction, so a refusal
+            // keeps its audit row
+            $providerKey = strtolower(trim($provider));
+            if ($amount > 0 && in_array($providerKey, ['paypal', 'stripe', 'coinbase'], true)) {
+                require_once __DIR__ . DIRECTORY_SEPARATOR . 'BillingMode.php';
+                BillingMode::assertTestMode($providerKey);
             }
 
-            $sub = Database::fetchOne("SELECT * FROM tblSubscriptions WHERE subscriptionID = ?", [$subscriptionID], 'i');
+            // 🔒 Everything below is one step: the money is recorded and the
+            // period moved together, or neither is. The row lock makes two
+            // announcements of the same invoice take turns.
+            Database::beginTransaction();
+            $inTransaction = true;
+
+            $sub = Database::fetchOne("SELECT * FROM tblSubscriptions WHERE subscriptionID = ? FOR UPDATE", [$subscriptionID], 'i');
             if (!$sub) {
+                Database::rollback();
                 return ['success' => false, 'message' => 'Subscription not found'];
+            }
+
+            // A payment already on record for this provider transaction
+            $payment = $amount > 0 && $providerTxnID !== null && $providerTxnID !== ''
+                ? Database::fetchOne('SELECT * FROM tblPayments WHERE transactionID = ?', [$providerTxnID], 's')
+                : null;
+            if ($payment !== null && (int)$payment['subscriptionID'] !== $subscriptionID) {
+                Database::rollback();
+                return ['success' => false, 'message' => 'This transaction is already recorded against something else'];
+            }
+
+            // ♻️ Done already? Then say so without doing anything
+            $prior = Database::fetchOne(
+                "SELECT attemptID FROM tblBillingAttempts
+                  WHERE action = 'webhook_renewal' AND status = 'succeeded'
+                    AND (idempotencyKey = ? OR (subscriptionID = ? AND JSON_UNQUOTE(JSON_EXTRACT(detail, '$.paymentID')) = ?))
+                  LIMIT 1",
+                [$idempotencyKey, $subscriptionID, (string)($payment['paymentID'] ?? '')],
+                'sis'
+            );
+            if ($prior) {
+                Database::rollback();
+                return ['success' => true, 'idempotentReplay' => true, 'message' => 'Renewal already processed for this event'];
             }
 
             $userID = (int)$sub['userID'];
             $fromStatus = (string)$sub['subscriptionStatus'];
-            $providerKey = strtolower(trim($provider));
 
             // 2️⃣ Legality (mirrors SubscriptionStateMachine::transition()'s own
             // rules, checked here FIRST so a terminal-state renewal is refused
@@ -1423,6 +1449,9 @@ class PaymentManager
             $modeForLog = self::resolveProviderModeForLog($providerKey);
 
             if ($fromStatus !== 'active' && !SubscriptionStateMachine::canTransition($fromStatus, 'active')) {
+                Database::rollback();
+                $inTransaction = false;
+
                 self::recordWebhookAuditRow($subscriptionID, $userID, $providerKey, 'webhook_renewal', $modeForLog, $idempotencyKey, 'failed', [
                     'reason' => "Cannot renew from status '{$fromStatus}'",
                 ]);
@@ -1438,26 +1467,32 @@ class PaymentManager
             // period advance below.
             $paymentID = null;
             if ($amount > 0) {
-                $paymentResult = self::recordPayment($userID, $amount, $providerKey, $providerKey, [
-                    'subscriptionID' => $subscriptionID,
-                    'transactionID'  => $providerTxnID,
-                    'currency'       => $currency,
-                    'description'    => 'Subscription renewal via ' . ucfirst($providerKey),
-                    'metadata'       => ['idempotencyKey' => $idempotencyKey],
-                ]);
+                if ($payment === null) {
+                    $paymentResult = self::recordPayment($userID, $amount, $providerKey, $providerKey, [
+                        'subscriptionID' => $subscriptionID,
+                        'transactionID'  => $providerTxnID,
+                        'currency'       => $currency,
+                        'description'    => 'Subscription renewal via ' . ucfirst($providerKey),
+                        'metadata'       => ['idempotencyKey' => $idempotencyKey],
+                    ]);
 
-                if (!($paymentResult['success'] ?? false)) {
-                    self::recordWebhookAuditRow($subscriptionID, $userID, $providerKey, 'webhook_renewal', $modeForLog, $idempotencyKey, 'failed', ['reason' => 'recordPayment failed']);
-                    return ['success' => false, 'message' => 'Failed to record the renewal payment'];
+                    if (!($paymentResult['success'] ?? false)) {
+                        throw new RuntimeException('The renewal payment could not be recorded');
+                    }
+
+                    $payment = Database::fetchOne('SELECT * FROM tblPayments WHERE paymentID = ?', [(int)$paymentResult['paymentID']], 'i');
                 }
 
-                $paymentID = (int)$paymentResult['paymentID'];
-                self::completePayment($paymentID, $providerTxnID, null);
+                $paymentID = (int)$payment['paymentID'];
+
+                // An earlier attempt may have left it completed already
+                if (in_array($payment['status'], ['pending', 'processing', 'failed'], true)
+                    && !self::markPaymentCompleted($payment, $providerTxnID, null)) {
+                    throw new RuntimeException('The renewal payment could not be completed');
+                }
             }
 
-            // 4️⃣ Precise, spec-authoritative period advance — overwrites
-            // whatever step 3️⃣'s completePayment()/handlePaymentSuccess() may
-            // have already provisionally set.
+            // 4️⃣ Precise, spec-authoritative period advance
             $oldPeriodEnd = (string)$sub['currentPeriodEnd'];
             $billingCycle = (string)($sub['billingCycle'] ?? 'monthly');
             $newPeriodStart = $oldPeriodEnd;
@@ -1473,7 +1508,7 @@ class PaymentManager
 
             // 5️⃣ S2 -> S3 hand-off: apply a deferred end-of-period tier change,
             // if one is waiting in metadata.pendingTierChange.
-            $tierChangeResult = self::applyPendingTierChange($subscriptionID);
+            $tierChangeResult = self::applyPendingTierChange($subscriptionID, true);
 
             // 6️⃣ Ensure the final status is 'active' — idempotent no-op if
             // already active; correctly resolves 'grace'/'past_due' -> 'active'.
@@ -1486,7 +1521,18 @@ class PaymentManager
                 'newPeriodStart' => $newPeriodStart,
                 'newPeriodEnd'   => $newPeriodEnd,
                 'tierChanged'    => $tierChangeResult['applied'] ?? false,
-            ]);
+            ], true);
+
+            Database::commit();
+            $inTransaction = false;
+
+            // Only now, with the money and the period safely stored
+            if ($payment !== null) {
+                self::afterPaymentCompleted($payment, $providerTxnID, true);
+            }
+            if ($tierChangeResult['applied'] ?? false) {
+                self::announceTierChange($subscriptionID, $userID, $tierChangeResult);
+            }
 
             ActivityLogger::log(
                 $userID,
@@ -1525,6 +1571,9 @@ class PaymentManager
                 'message'            => 'Subscription renewed',
             ];
         } catch (\Throwable $e) {
+            if ($inTransaction) {
+                Database::rollback();
+            }
             ActivityLogger::log(
                 null,
                 'subscription_renewal_error',
@@ -1534,7 +1583,7 @@ class PaymentManager
                 ['subscriptionID' => $subscriptionID, 'provider' => $provider]
             );
 
-            return ['success' => false, 'message' => 'Failed to process subscription renewal'];
+            return ['success' => false, 'retry' => true, 'message' => 'Failed to process subscription renewal'];
         }
     }
 
@@ -1559,7 +1608,7 @@ class PaymentManager
      *
      * @return array ['applied' => bool, 'newTierID'? => int, 'newBillingCycle'? => string, 'newAmount'? => string]
      */
-    public static function applyPendingTierChange(int $subscriptionID): array
+    public static function applyPendingTierChange(int $subscriptionID, bool $inRenewal = false): array
     {
         try {
             $sub = Database::fetchOne(
@@ -1620,20 +1669,35 @@ class PaymentManager
                 ]
             );
 
-            if (class_exists('WebhookManager')) {
-                WebhookManager::dispatch('subscription.plan_changed', [
-                    'subscriptionID'  => $subscriptionID,
-                    'userID'          => $userID,
-                    'newTierID'       => $newTierID,
-                    'newBillingCycle' => $newBillingCycle,
-                    'timing'          => 'end_of_period_applied',
-                ]);
+            $applied = ['applied' => true, 'newTierID' => $newTierID, 'newBillingCycle' => $newBillingCycle, 'newAmount' => $newAmount];
+
+            // Inside a renewal the caller announces it after committing
+            if (!$inRenewal) {
+                self::announceTierChange($subscriptionID, $userID, $applied);
             }
 
-            return ['applied' => true, 'newTierID' => $newTierID, 'newBillingCycle' => $newBillingCycle, 'newAmount' => $newAmount];
+            return $applied;
         } catch (\Throwable $e) {
+            // A renewal must fail as a whole rather than lose the change
+            if ($inRenewal) {
+                throw $e;
+            }
             app_log('🚨 [PaymentManager::applyPendingTierChange] Failed: ' . $e->getMessage());
             return ['applied' => false];
+        }
+    }
+
+    /** Tell partners that a deferred plan change has taken effect */
+    private static function announceTierChange(int $subscriptionID, int $userID, array $change): void
+    {
+        if (class_exists('WebhookManager')) {
+            WebhookManager::dispatch('subscription.plan_changed', [
+                'subscriptionID'  => $subscriptionID,
+                'userID'          => $userID,
+                'newTierID'       => $change['newTierID'],
+                'newBillingCycle' => $change['newBillingCycle'],
+                'timing'          => 'end_of_period_applied',
+            ]);
         }
     }
 
@@ -1819,7 +1883,8 @@ class PaymentManager
         string $mode,
         string $idempotencyKey,
         string $status,
-        array $detail
+        array $detail,
+        bool $required = false
     ): void {
         try {
             Database::query(
@@ -1840,6 +1905,9 @@ class PaymentManager
                 'sssiissss'
             );
         } catch (\Throwable $e) {
+            if ($required) {
+                throw $e;
+            }
             app_log('🚨 [PaymentManager::recordWebhookAuditRow] Failed to write tblBillingAttempts audit row: ' . $e->getMessage());
         }
     }

@@ -423,4 +423,53 @@ class PaymentWebhookPagesTest extends PageTestCase
         $this->assertSame(0, $this->processed('paypal') + $this->processed('coinbase'));
     }
 
+    public function testARenewalThatFailsPartWayLeavesNothingAndCanBeSentAgain(): void
+    {
+        $user = $this->user()['userID'];
+        $id = $this->subscription($user, 'sub_r');
+        $invoice = ['id' => 'in_r', 'subscription' => 'sub_r', 'amount_paid' => 1000, 'currency' => 'gbp',
+            'billing_reason' => 'subscription_cycle'];
+        $body = $this->event('evt_r', 'invoice.paid', $invoice);
+
+        $this->breakWrites('UPDATE', 'tblSubscriptions', 'NEW.currentPeriodEnd <> OLD.currentPeriodEnd');
+        try {
+            $this->assertSame(500, $this->stripe($body)['status']);
+            $this->assertSame(0, $this->count_('tblPayments'), 'money recorded without the period it pays for');
+            $this->assertSame('2027-02-10', $this->periodEnd($id));
+        } finally {
+            $this->mendWrites();
+        }
+
+        $this->assertSame(200, $this->stripe($body)['status']);
+        $this->assertSame(200, $this->stripe($this->event('evt_r2', 'invoice.payment_succeeded', $invoice))['status']);
+        $this->assertSame(1, $this->count_("tblPayments WHERE status = 'completed'"));
+        $this->assertSame('2027-03-10', $this->periodEnd($id), 'the period moves once, and stays where the renewal put it');
+        $this->assertSame('2027-03-10', (string) $this->value('SELECT nextBillingDate FROM tblSubscriptions WHERE subscriptionID = ?', [$id]));
+    }
+
+    public function testARenewalLeftHalfDoneIsFinishedWithoutASecondPayment(): void
+    {
+        $user = $this->user()['userID'];
+        $id = $this->subscription($user, 'sub_h');
+        $paymentID = $this->payment($user, 'in_h', 'stripe');
+        $this->sql("UPDATE tblPayments SET status = 'completed', subscriptionID = ? WHERE paymentID = ?", [$id, $paymentID]);
+        $body = $this->event('evt_h', 'invoice.paid', ['id' => 'in_h', 'subscription' => 'sub_h', 'amount_paid' => 1000,
+            'currency' => 'gbp', 'billing_reason' => 'subscription_cycle']);
+
+        $this->assertSame(200, $this->stripe($body)['status']);
+        $this->assertSame(1, $this->count_('tblPayments'));
+        $this->assertSame('2027-03-10', $this->periodEnd($id));
+    }
+
+    public function testOnePayPalSaleRenewsOnceHoweverOftenItIsAnnounced(): void
+    {
+        $user = $this->user()['userID'];
+        $id = $this->subscription($user, 'I-1', 'paypal');
+        $sale = ['id' => 'SALE-7', 'billing_agreement_id' => 'I-1', 'amount' => ['total' => '10.00', 'currency' => 'GBP']];
+
+        $this->assertSame(200, $this->paypal('WH-A', 'PAYMENT.SALE.COMPLETED', $sale));
+        $this->assertSame(200, $this->paypal('WH-B', 'PAYMENT.SALE.COMPLETED', $sale));
+        $this->assertSame(1, $this->count_('tblPayments'));
+        $this->assertSame('2027-03-10', $this->periodEnd($id));
+    }
 }
