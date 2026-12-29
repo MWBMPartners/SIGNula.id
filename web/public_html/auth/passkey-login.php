@@ -22,6 +22,7 @@ if (isLoggedIn()) {
 }
 
 $pageTitle = 'PassKey Login';
+$returnTo = sanitizeRedirectUrl($_GET['redirect'] ?? null, '');
 
 // 🎨 Include header
 include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'layout' . DIRECTORY_SEPARATOR . 'header.php';
@@ -224,7 +225,8 @@ async function loginWithPassKey() {
             },
             credentials: 'same-origin',
             body: JSON.stringify({
-                credential: assertionData
+                credential: assertionData,
+                redirect: <?php echo json_encode($returnTo !== '' ? $returnTo : null, JSON_HEX_TAG | JSON_HEX_AMP); ?>
             })
         });
 

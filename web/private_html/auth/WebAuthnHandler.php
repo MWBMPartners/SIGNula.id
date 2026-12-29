@@ -62,11 +62,11 @@ class WebAuthnHandler
     /**
      * @var bool Whether the RP requires user verification (UV flag).
      *
-     * Registration options request userVerification:"preferred", so by default
-     * we do NOT hard-fail when UV is absent (some roaming keys only do user
-     * presence). A deployment can force UV via auth.webauthn.require_uv = true.
+     * On by default: a passkey signs somebody in with no password, so the
+     * device must have checked the person (fingerprint, face or PIN), not only
+     * that somebody touched it. auth.webauthn.require_uv = 0 turns it off.
      */
-    private bool $requireUserVerification = false;
+    private bool $requireUserVerification = true;
 
     /**
      * 🏗️ Constructor
@@ -77,7 +77,42 @@ class WebAuthnHandler
         $this->rpId = getSetting('auth.webauthn.rp_id', 'signula.id');
         $this->rpOrigin = getSetting('site.url', 'https://signula.id');
         $this->challengeValidity = (int)getSetting('auth.webauthn.challenge_validity', 5);
-        $this->requireUserVerification = (bool)getSetting('auth.webauthn.require_uv', false);
+        $this->requireUserVerification = filter_var(
+            getSetting('auth.webauthn.require_uv', true), FILTER_VALIDATE_BOOLEAN);
+    }
+
+    /** What the browser is asked for, matching what is checked afterwards */
+    private function userVerification(): string
+    {
+        return $this->requireUserVerification ? 'required' : 'preferred';
+    }
+
+    /**
+     * 🔗 Remember that this browser was given a challenge
+     *
+     * The answer is only accepted from the same browser, so nobody can send
+     * somebody else's browser an answer they made themselves.
+     */
+    public static function rememberChallenge(string $type, string $challenge): void
+    {
+        $waiting = (array) ($_SESSION['webauthn_challenges'][$type] ?? []);
+        $waiting[] = $challenge;
+        $_SESSION['webauthn_challenges'][$type] = array_slice($waiting, -5); // several tabs
+    }
+
+    /** Is this credential an answer to a challenge this browser was given? (Once only) */
+    public static function answersThisBrowser(string $type, array $credential): bool
+    {
+        $encoded = strtr((string) ($credential['response']['clientDataJSON'] ?? ''), '-_', '+/');
+        $challenge = json_decode((string) base64_decode($encoded), true)['challenge'] ?? null;
+        $waiting = (array) ($_SESSION['webauthn_challenges'][$type] ?? []);
+        $found = is_string($challenge) ? array_search($challenge, $waiting, true) : false;
+        if ($found === false) {
+            return false;
+        }
+        unset($_SESSION['webauthn_challenges'][$type][$found]);
+
+        return true;
     }
 
     /**
@@ -236,10 +271,11 @@ class WebAuthnHandler
                     ['type' => 'public-key', 'alg' => -257] // RS256
                 ],
                 'authenticatorSelection' => [
-                    'authenticatorAttachment' => 'platform', // Prefer platform authenticators
-                    'requireResidentKey' => false,
-                    'residentKey' => 'preferred',
-                    'userVerification' => 'preferred'
+                    // The passkey must be stored on the device: sign-in asks
+                    // for no address, so the device has to know whose it is
+                    'requireResidentKey' => true,
+                    'residentKey' => 'required',
+                    'userVerification' => $this->userVerification()
                 ],
                 'timeout' => 60000, // 60 seconds
                 'attestation' => 'none',
@@ -311,6 +347,10 @@ class WebAuthnHandler
             if (!is_array($clientData)
                 || !isset($clientData['type'], $clientData['challenge'], $clientData['origin'])) {
                 throw new RuntimeException('Malformed client data');
+            }
+
+            if (!empty($clientData['crossOrigin'])) {
+                throw new RuntimeException('Origin mismatch');
             }
 
             // ✅ §7.1 step 7: ceremony type must be "webauthn.create".
@@ -442,7 +482,7 @@ class WebAuthnHandler
                 'timeout' => 60000, // 60 seconds
                 'rpId' => $this->rpId,
                 'allowCredentials' => [],
-                'userVerification' => 'preferred'
+                'userVerification' => $this->userVerification()
             ];
 
         } catch (Exception $e) {
@@ -473,7 +513,7 @@ class WebAuthnHandler
 
             // ✅ Get credential from database
             $credential = Database::fetchOne(
-                "SELECT * FROM tblWebAuthnCredentials WHERE credentialPublicKeyID = ? AND isActive = 1",
+                "SELECT * FROM tblWebAuthnCredentials WHERE credentialPublicKeyID = BINARY ? AND isActive = 1",
                 [$credentialData['id']],
                 's'
             );
@@ -493,6 +533,10 @@ class WebAuthnHandler
             if (!is_array($clientData)
                 || !isset($clientData['type'], $clientData['challenge'], $clientData['origin'])) {
                 throw new RuntimeException('Malformed client data');
+            }
+
+            if (!empty($clientData['crossOrigin'])) {
+                throw new RuntimeException('Origin mismatch');
             }
 
             // ✅ §7.2 step 11: ceremony type must be "webauthn.get".
@@ -543,6 +587,15 @@ class WebAuthnHandler
 
             if (!$this->verifyAssertionSignature($authData, $clientDataJSON, $signature, $publicKey)) {
                 throw new RuntimeException('Assertion signature verification failed');
+            }
+
+            // 👤 §7.2 step 6: no address was asked for, so the device must say
+            //    whose passkey this is, and it must be the account that holds it
+            $handle = $response['userHandle'] ?? null;
+            if (!is_string($handle) || $handle === ''
+                || !hash_equals((string) $credential['userID'], $this->b64decode($handle))
+            ) {
+                throw new RuntimeException('Passkey does not match the account');
             }
 
             // 🛡️ §7.2 step 21: sign-count clone detection.
@@ -715,7 +768,7 @@ class WebAuthnHandler
             $attestationType,
             $aaguid,
             $signCount,
-            $deviceName ?? $this->detectDeviceName(),
+            mb_substr($deviceName ?? $this->detectDeviceName(), 0, 100),
             $_SERVER['HTTP_USER_AGENT'] ?? null,
             $_SERVER['REMOTE_ADDR'] ?? null
         ], 'issssisss');
@@ -795,11 +848,14 @@ class WebAuthnHandler
      *
      * Generates a cryptographically secure random challenge.
      *
-     * @return string Base64 encoded challenge
+     * Written as the browser writes it back in clientDataJSON (base64url, no
+     * "="), because the two are compared as text.
+     *
+     * @return string Base64url encoded challenge
      */
     private function generateChallenge(): string
     {
-        return base64_encode(random_bytes(32));
+        return rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
     }
 
     /**
@@ -818,14 +874,12 @@ class WebAuthnHandler
         ?string $email,
         string $type
     ): void {
-        $expiresAt = new DateTime();
-        $expiresAt->modify("+{$this->challengeValidity} minutes");
-
+        // The database clock sets and checks the expiry
         $query = "
             INSERT INTO tblWebAuthnChallenges (
                 userID, email, challenge, challengeType,
                 ipAddress, userAgent, expiresAt, validityMinutes
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, DATE_ADD(NOW(), INTERVAL ? MINUTE), ?)
         ";
 
         Database::insert($query, [
@@ -835,9 +889,9 @@ class WebAuthnHandler
             $type,
             $_SERVER['REMOTE_ADDR'] ?? null,
             $_SERVER['HTTP_USER_AGENT'] ?? null,
-            $expiresAt->format('Y-m-d H:i:s'),
+            $this->challengeValidity,
             $this->challengeValidity
-        ], 'issssssi'); // 🔧 8 binds: i,s,s,s,s,s,s,i (was 'isssssi' — one 's' short)
+        ], 'isssssii');
     }
 
     /**
@@ -872,7 +926,7 @@ class WebAuthnHandler
         $query = "
             UPDATE tblWebAuthnChallenges
             SET isUsed = 1, usedAt = NOW()
-            WHERE challenge = ?
+            WHERE challenge = BINARY ?
             AND challengeType = ?
             AND expiresAt > NOW()
             AND isUsed = 0

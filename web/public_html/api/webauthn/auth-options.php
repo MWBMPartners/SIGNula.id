@@ -34,6 +34,7 @@ try {
     // 🎯 Generate authentication options. Nothing in the request changes them.
     $handler = new WebAuthnHandler();
     $options = $handler->generateAuthenticationOptions();
+    WebAuthnHandler::rememberChallenge('authentication', $options['challenge']);
 
     echo json_encode([
         'success' => true,

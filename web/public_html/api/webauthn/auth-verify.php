@@ -60,19 +60,22 @@ try {
 
     // ✅ Verify authentication
     $handler = new WebAuthnHandler();
-    $result = $handler->verifyAuthentication($credentialData);
+    $result = WebAuthnHandler::answersThisBrowser('authentication', $credentialData)
+        ? $handler->verifyAuthentication($credentialData)
+        : ['success' => false, 'error' => 'Invalid or expired challenge'];
 
     if ($result['success']) {
         // 🔐 A verified passkey is only the first step: account status, MFA and
         //    the real session all come from the shared sign-in path.
-        $signIn = Auth::signIn((int) $result['userID'], false, '/dashboard');
+        $redirectTo = sanitizeRedirectUrl($input['redirect'] ?? null);
+        $signIn = Auth::signIn((int) $result['userID'], false, $redirectTo);
 
         if ($signIn['success']) {
             echo json_encode([
                 'success' => true,
                 'message' => $signIn['requiresMFA'] ? $signIn['message'] : 'Authentication successful',
                 'requiresMFA' => $signIn['requiresMFA'],
-                'redirectUrl' => $signIn['requiresMFA'] ? '/mfa/verify' : '/dashboard'
+                'redirectUrl' => $signIn['requiresMFA'] ? '/mfa/verify' : $redirectTo
             ]);
         } else {
             http_response_code(403);

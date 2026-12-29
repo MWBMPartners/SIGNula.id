@@ -51,26 +51,110 @@ class PasskeyApiPagesTest extends PageTestCase
         $this->assertSame($answers[0], $answers[2]);
     }
 
-    public function testAPasskeySignsInWithoutAnAddress(): void
+    private function useLocalSite(): void
     {
         $this->setting('site.url', 'https://signula.id');
         $this->setting('auth.webauthn.rp_id', 'signula.id');
-        [$userID, , $id, $key] = $this->userWithPasskey();
-        [, $data] = $this->json('/api/webauthn/auth-options', (object) []);
+    }
 
-        $client = (string) json_encode(['type' => 'webauthn.get', 'challenge' => $data['options']['challenge'],
+    /** What a browser writes back: the challenge bytes as base64url */
+    private static function asBrowser(string $challenge): string
+    {
+        return self::b64url((string) base64_decode(strtr($challenge, '-_', '+/')));
+    }
+
+    /** A sign-in answer for $challenge, as the browser would send it */
+    private function assertion(string $challenge, string $id, mixed $key, ?string $handle, int $flags = 0x05): array
+    {
+        $client = (string) json_encode(['type' => 'webauthn.get', 'challenge' => self::asBrowser($challenge),
             'origin' => 'https://signula.id']);
-        $authData = hash('sha256', 'signula.id', true) . "\x01" . pack('N', 1);
+        $authData = hash('sha256', 'signula.id', true) . chr($flags) . pack('N', 1);
         openssl_sign($authData . hash('sha256', $client, true), $signature, $key, OPENSSL_ALGO_SHA256);
 
-        [$status, $answer] = $this->json('/api/webauthn/auth-verify', ['credential' => [
-            'id' => $id, 'rawId' => $id, 'type' => 'public-key',
+        return ['id' => $id, 'rawId' => $id, 'type' => 'public-key',
             'response' => ['clientDataJSON' => base64_encode($client),
                 'authenticatorData' => base64_encode($authData), 'signature' => base64_encode($signature),
-                'userHandle' => null],
-        ]]);
+                'userHandle' => $handle === null ? null : base64_encode($handle)]];
+    }
+
+    private function challenge(string $browser = 'one'): string
+    {
+        $reply = $this->http('POST', '/api/webauthn/auth-options', '{}',
+            ['Content-Type: application/json'], browser: $browser);
+
+        return json_decode($reply['body'], true)['options']['challenge'];
+    }
+
+    public function testAPasskeySignsInWithoutAnAddress(): void
+    {
+        $this->useLocalSite();
+        [$userID, , $id, $key] = $this->userWithPasskey();
+        $credential = $this->assertion($this->challenge(), $id, $key, (string) $userID);
+
+        [$status, $answer] = $this->json('/api/webauthn/auth-verify', ['credential' => $credential]);
         $this->assertSame([200, true], [$status, $answer['success'] ?? null], (string) json_encode($answer));
         $this->assertSame($userID, (int) ($this->session()['user_id'] ?? 0));
+    }
+
+    public function testAPasskeyCanBeRegisteredAndThenUsed(): void
+    {
+        $this->useLocalSite();
+        $userID = (int) $this->user()['userID'];
+        $this->login($userID);
+        $options = json_decode($this->http('GET', '/api/webauthn/register-options')['body'], true)['options'];
+
+        $this->assertSame(['required', true, 'required'], [$options['authenticatorSelection']['residentKey'],
+            $options['authenticatorSelection']['requireResidentKey'],
+            $options['authenticatorSelection']['userVerification']]);
+
+        $key = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1']);
+        $ec = openssl_pkey_get_details($key)['ec'];
+        $raw = random_bytes(32);
+        $text = static fn (string $b): string => strlen($b) < 24 ? chr(0x40 + strlen($b)) . $b : "\x58" . chr(strlen($b)) . $b;
+        $cose = "\xa5\x01\x02\x03\x26\x20\x01\x21" . $text(str_pad($ec['x'], 32, "\0", STR_PAD_LEFT))
+            . "\x22" . $text(str_pad($ec['y'], 32, "\0", STR_PAD_LEFT));
+        $authData = hash('sha256', 'signula.id', true) . "\x45" . pack('N', 0) . str_repeat("\0", 16)
+            . pack('n', 32) . $raw . $cose;
+        $attestation = "\xa3\x63fmt\x64none\x67attStmt\xa0\x68authData\x59" . pack('n', strlen($authData)) . $authData;
+        $client = (string) json_encode(['type' => 'webauthn.create',
+            'challenge' => self::asBrowser($options['challenge']), 'origin' => 'https://signula.id']);
+
+        [$status, $answer] = $this->json('/api/webauthn/register-verify', ['credential' => [
+            'id' => self::b64url($raw), 'rawId' => base64_encode($raw), 'type' => 'public-key',
+            'response' => ['clientDataJSON' => base64_encode($client),
+                'attestationObject' => base64_encode($attestation)]]]);
+        $this->assertSame([200, true], [$status, $answer['success'] ?? null], (string) json_encode($answer));
+
+        $credential = $this->assertion($this->challenge('two'), self::b64url($raw), $key, (string) $userID);
+        $reply = $this->http('POST', '/api/webauthn/auth-verify', (string) json_encode(['credential' => $credential]),
+            ['Content-Type: application/json'], browser: 'two');
+        $this->assertSame(200, $reply['status'], $reply['body']);
+        $this->assertSame($userID, (int) ($this->session('two')['user_id'] ?? 0));
+    }
+
+    public function testAnAnswerIsRefused(): void
+    {
+        $this->useLocalSite();
+        [$userID, , $id, $key] = $this->userWithPasskey();
+
+        $refused = [
+            'for another browser' => $this->assertion($this->challenge('two'), $id, $key, (string) $userID),
+            'without saying whose' => $this->assertion($this->challenge(), $id, $key, null),
+            'for another account' => $this->assertion($this->challenge(), $id, $key, (string) ($userID + 1)),
+            'without checking the person' => $this->assertion($this->challenge(), $id, $key, (string) $userID, 0x01),
+        ];
+        foreach ($refused as $why => $credential) {
+            [$status] = $this->json('/api/webauthn/auth-verify', ['credential' => $credential]);
+            $this->assertSame(401, $status, $why);
+        }
+
+        $once = $this->assertion($this->challenge(), $id, $key, (string) $userID);
+        $this->setting('auth.webauthn.challenge_validity', '0');
+        $late = $this->assertion($this->challenge(), $id, $key, (string) $userID);
+        sleep(1);
+        $this->assertSame(401, $this->json('/api/webauthn/auth-verify', ['credential' => $late])[0], 'too late');
+        $this->assertSame(200, $this->json('/api/webauthn/auth-verify', ['credential' => $once])[0]);
+        $this->assertSame(401, $this->json('/api/webauthn/auth-verify', ['credential' => $once])[0], 'used twice');
     }
 
     public function testAWrongShapeIsRefusedNotAServerError(): void

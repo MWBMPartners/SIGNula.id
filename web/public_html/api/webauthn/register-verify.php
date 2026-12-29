@@ -82,7 +82,9 @@ try {
 
     // ✅ Verify and store credential
     $handler = new WebAuthnHandler();
-    $result = $handler->verifyRegistration($userID, $credentialData, $deviceName);
+    $result = WebAuthnHandler::answersThisBrowser('registration', $credentialData)
+        ? $handler->verifyRegistration((int) $userID, $credentialData, $deviceName)
+        : ['success' => false, 'error' => 'Invalid or expired challenge'];
 
     if ($result['success']) {
         echo json_encode($result);

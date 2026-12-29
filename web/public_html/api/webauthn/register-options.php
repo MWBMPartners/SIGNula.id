@@ -56,6 +56,7 @@ try {
     // 🎯 Generate registration options
     $handler = new WebAuthnHandler();
     $options = $handler->generateRegistrationOptions($userID);
+    WebAuthnHandler::rememberChallenge('registration', $options['challenge']);
 
     echo json_encode([
         'success' => true,

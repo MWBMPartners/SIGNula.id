@@ -64,13 +64,13 @@ PHP);
 
         $key = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1']);
         $id = 'cred' . bin2hex(random_bytes(8));
-        $challenge = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
         $this->insertRecord('tblWebAuthnCredentials', [
             'userID' => $user['userID'], 'credentialPublicKeyID' => $id,
             'credentialPublicKey' => openssl_pkey_get_details($key)['key'], 'authenticatorType' => 'platform',
         ]);
-        $this->sql("INSERT INTO tblWebAuthnChallenges (userID, challenge, challengeType, expiresAt)
-            VALUES (?, ?, 'authentication', NOW() + INTERVAL 5 MINUTE)", [$user['userID'], $challenge]);
+        $options = json_decode($this->http('POST', '/api/webauthn/auth-options', '{}',
+            ['Content-Type: application/json'])['body'], true);
+        $challenge = $options['options']['challenge'];
 
         $client = json_encode(['type' => 'webauthn.get', 'challenge' => $challenge, 'origin' => self::$base]);
         $data = hash('sha256', 'localhost', true) . chr(0x05) . pack('N', 0);
@@ -81,6 +81,7 @@ PHP);
                 'clientDataJSON' => base64_encode($client),
                 'authenticatorData' => base64_encode($data),
                 'signature' => base64_encode($signature),
+                'userHandle' => base64_encode((string) $user['userID']),
             ],
         ]]), ['Content-Type: application/json']);
     }
