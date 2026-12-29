@@ -1,0 +1,89 @@
+<?php
+/**
+ * 🧪 Connecting a sign-in provider needs a sign-in from the last few minutes.
+ *
+ * @package SIGNula\Tests\Integration\Pages
+ */
+
+namespace SIGNula\Tests\Integration\Pages;
+
+require_once __DIR__ . '/PageTestCase.php';
+
+class LinkingNeedsRecentSignInTest extends PageTestCase
+{
+    public static function setUpBeforeClass(): void
+    {
+        parent::setUpBeforeClass();
+        file_put_contents(self::$web . '/private_html/auth/providers/FakeidpOAuth.php', <<<'PHP'
+<?php
+require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'OAuth.php';
+class FakeidpOAuth extends OAuth
+{
+    public function __construct() { $this->providerName = 'fakeidp'; }
+    public function getDisplayName(): string { return 'Fake IdP'; }
+    public function exchangeCodeForToken(string $code): array { return ['access_token' => $code, 'expires_in' => 3600]; }
+    public function getUserInfo(string $accessToken): array {
+        return ['provider_id' => $accessToken, 'email' => 'x@example.com', 'email_verified' => true,
+            'name' => 'Fake Person', 'first_name' => 'Fake', 'last_name' => 'Person'];
+    }
+    protected function normalizeUserData(array $rawData): array { return $rawData; }
+}
+PHP);
+    }
+
+    private function memberSignedIn(int $minutesAgo): int
+    {
+        $userID = (int) $this->user()['userID'];
+        $this->login($userID);
+        $this->sql('UPDATE tblUserSessions SET createdAt = NOW() - INTERVAL ? MINUTE WHERE userID = ?',
+            [$minutesAgo, $userID]);
+        return $userID;
+    }
+
+    /** Comes back from the provider, as after "Connect"; true if it was connected */
+    private function comeBack(int $userID, ?int $startedBy): bool
+    {
+        $this->http('GET', '/__oauth_state?p=fakeidp' . ($startedBy ? "&linkUser={$startedBy}" : ''));
+        $this->http('GET', "/oauth/callback?state=st&code=f-{$userID}");
+
+        return (bool) $this->value(
+            "SELECT COUNT(*) FROM tblOAuthAccounts WHERE userID = ? AND provider = 'fakeidp'", [$userID]);
+    }
+
+    public function testStartingFromAnOldSignInAsksToSignInAgain(): void
+    {
+        $this->setting('oauth.google.client_id', 'id');
+        $this->setting('oauth.google.client_secret', 'secret');
+        $this->setting('oauth.google.enabled', '1');
+        $this->memberSignedIn(30);
+
+        $reply = $this->http('GET', '/oauth/authorize?provider=google&purpose=signin');
+
+        $this->assertStringStartsWith('/login?reauth=1&redirect=', (string) $reply['location']);
+        $this->assertArrayNotHasKey('oauth_state', $this->session());
+        $page = $this->http('GET', $reply['location']);
+        $this->assertStringContainsString('sign in again', $page['body']);
+    }
+
+    public function testARecentSignInGoesToTheProvider(): void
+    {
+        $this->setting('oauth.google.client_id', 'id');
+        $this->setting('oauth.google.client_secret', 'secret');
+        $this->setting('oauth.google.enabled', '1');
+        $userID = $this->memberSignedIn(1);
+
+        $reply = $this->http('GET', '/oauth/authorize?provider=google&purpose=signin');
+
+        $this->assertStringStartsWith('https://accounts.google.com/', (string) $reply['location']);
+        $this->assertSame($userID, $this->session()['oauth_state']['linkUser']);
+    }
+
+    public function testTheCallbackConnectsOnlyWhatWasStartedThatWay(): void
+    {
+        $userID = $this->memberSignedIn(1);
+
+        $this->assertFalse($this->comeBack($userID, null), 'started while signed out');
+        $this->assertFalse($this->comeBack($userID, $userID + 1), 'started by another account');
+        $this->assertTrue($this->comeBack($userID, $userID));
+    }
+}

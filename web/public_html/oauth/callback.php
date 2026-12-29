@@ -250,6 +250,12 @@ try {
 
         $currentUserID = $currentUser['userID'];
 
+        // 🔐 Only a connection started by this account, just after signing in
+        if ((int) ($storedState['linkUser'] ?? 0) !== (int) $currentUserID) {
+            $_SESSION['error'] = 'Nothing was connected. Start again from your account page.';
+            redirect('/account?tab=linked-accounts');
+        }
+
         // ✅ Check if this provider account is already linked to another user
         $existingLink = $oauth->findUserByProviderAccount($userData['provider_id']);
 

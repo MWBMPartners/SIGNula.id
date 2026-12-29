@@ -22,7 +22,7 @@ $returnQuery = $returnTo !== '' ? '?redirect=' . urlencode($returnTo) : '';
 
 // 🔁 An app may ask a signed-in person to sign in again (prompt=login, max_age).
 //    Only on the way back to such a request.
-$reauth = ($_GET['reauth'] ?? null) === '1' && str_starts_with($returnTo, '/oauth/authorize-idp?');
+$reauth = ($_GET['reauth'] ?? null) === '1' && Auth::isReauthReturn($returnTo);
 if ($reauth) {
     $returnQuery .= '&reauth=1';
 }
@@ -45,7 +45,10 @@ if (!empty($_GET['oauth_error']) && is_string($_GET['oauth_error'])) {
 }
 
 if ($reauth && $_SERVER['REQUEST_METHOD'] === 'GET' && $error === null) {
-    $error = 'The app asks you to sign in again to continue.';
+    $error = str_starts_with($returnTo, '/oauth/authorize-idp?')
+        ? 'The app asks you to sign in again to continue.'
+        : 'Please sign in again to continue. This keeps others from adding a way into your account.'
+            . ' If you sign in by e-mailed link: sign out, sign in with a new link, then try again.';
 }
 
 // 🔍 Check for session-based info/success messages (from OAuth flows)

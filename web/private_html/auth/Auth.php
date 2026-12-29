@@ -1020,6 +1020,37 @@ class Auth
         );
     }
 
+    /** How long a sign-in counts as proof for adding another way to sign in */
+    public const RECENT_SIGN_IN_SECONDS = 600;
+
+    /**
+     * Did this person sign in, in this browser, in the last few minutes?
+     * Asked before adding another way into the account. Judged on the database
+     * clock, which also stamps the sign-in.
+     */
+    public static function signedInRecently(int $userID): bool
+    {
+        return Database::fetchOne(
+            "SELECT 1 AS x FROM tblUserSessions
+             WHERE sessionID = ? AND userID = ? AND createdAt > DATE_SUB(NOW(), INTERVAL ? SECOND)",
+            [(int) ($_SESSION['session_id'] ?? 0), $userID, self::RECENT_SIGN_IN_SECONDS],
+            'iii'
+        ) !== null;
+    }
+
+    /** May a signed-in person be asked to sign in again on the way to $returnTo? */
+    public static function isReauthReturn(string $returnTo): bool
+    {
+        return str_starts_with($returnTo, '/oauth/authorize-idp?')
+            || str_starts_with($returnTo, '/oauth/authorize?');
+    }
+
+    /** The sign-in page, asking somebody already signed in to prove it is them */
+    public static function reauthUrl(string $returnTo): string
+    {
+        return '/login?reauth=1&redirect=' . urlencode($returnTo);
+    }
+
     /**
      * Would the account still have a way to sign in after unlinking a social
      * account? A password, another linked social account or a passkey that is
