@@ -3,7 +3,7 @@
 > **For every AI tool.** Read `.claude/STANDING_RULES.md`, then this file.
 > Older history: `.claude/archive/`.
 
-_Last updated: 2026-12-28 · working branch `claude/alpha-wip` (from `alpha`)_
+_Last updated: 2026-12-29 · working branch `claude/alpha-wip` (from `alpha`)_
 
 ## Where we are
 - `alpha` has the first batch of roll-out fixes (PR #169) on top of the old-branch work (#160).
@@ -20,6 +20,17 @@ passwords · minimum age 13 · different user ID per app.
 
 ## ⏱️ Jobs in flight
 None.
+
+## Just landed on `claude/alpha-wip`: API documentation (Stage B, B1 to B7)
+- Guide, Swagger page and both OpenAPI files are signed-in only; files live in
+  `web/private_html/api/docs/`. Owner decisions: signed-in readers only; `/api/v1` not offered outside.
+- Change an endpoint, then change its description: `_tests/Unit/API/OpenApiSpecTest.php` (in CI) and
+  `_tests/e2e/spec_vs_http.py` (run by hand, throwaway database).
+- Checked on PHP 8.3, MariaDB and Apache 2.4 on a test machine. Not on DreamHost. No second review.
+- Open: the public marketing guides under `SIGNula.com/docs/oidc-*` and `signin-with-signula` are still
+  readable signed out (owner to say); several of those pages stop with an error at the footer (they do
+  not load the config); the admin webhook screen still offers events nothing raises
+  (`WebhookService::EVENTS`); account-deleted notices are not built.
 
 ## Just landed on `claude/alpha-wip`: sign-in API hardening (Stage A, A1 to A8)
 - One commit each; see CHANGELOG. **Deploying needs migration 073**, `security.trusted_proxies`

@@ -2228,8 +2228,8 @@ paths:
       summary: Change email address
       description: |
         Changes the address **at once**, marks it unconfirmed and sends a
-        confirmation e-mail to the new address. The old address is not told.
-        The current password is required.
+        confirmation e-mail to the new address. The current password is
+        required.
       security:
         - BearerAuth: []
       requestBody:

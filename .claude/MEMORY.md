@@ -128,3 +128,5 @@
 - `web/private_html/auth/SignInGate.php` is the one rule for "signed in but may not be used yet"
   (age question, confirm e-mail first). A new signed-in page uses `Auth::requireAuth()` or
   `Auth::stopIfSignInHeld()`; anything issuing a token, code or assertion asks `SignInGate`.
+
+- 2026-12-29: API documentation is for signed-in people only (served through PHP from `web/private_html/api/docs/`); `/api/v1` is not offered to outside developers. Endpoint changes must update the OpenAPI file there.

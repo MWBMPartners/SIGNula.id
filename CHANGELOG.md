@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### API documentation for signed-in people (#162)
+
+- "Sign in with SIGNula.id" has a new OpenAPI 3.1 description, a plain-HTML guide at `/api/docs/` and a
+  reference page at `/api/docs/swagger/`. All need a sign-in. The older `/api/v1` is described for
+  SIGNula administrators only.
+- **Deploying:** copy `web/private_html/api/docs/` as well as the web root. Old static files left in
+  `api/docs/` are refused by its `.htaccess`.
+- The blank old docs page, the file advertising packages we never published, the wrong domain name and
+  webhook event names the code never raises are gone.
+- CI now fails when a PHP address and the descriptions disagree.
+
 ### Sign-in API hardening before first apps connect
 
 **Deploying:** run migration 073. Behind a proxy or CDN set

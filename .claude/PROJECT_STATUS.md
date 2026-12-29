@@ -1052,3 +1052,5 @@ Deploy all migrations (007-017) to staging using consolidated install plus migra
 **Last Updated:** February 24, 2026
 **Version:** 2.6.0-beta
 **Next Review:** After migration deployment and testing
+
+- 2026-12-29: API documentation is for signed-in people only (served through PHP from `web/private_html/api/docs/`); `/api/v1` is not offered to outside developers. Endpoint changes must update the OpenAPI file there.
