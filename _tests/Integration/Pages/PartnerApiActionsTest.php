@@ -19,6 +19,7 @@ class PartnerApiActionsTest extends PageTestCase
         $this->truncateTables = array_merge($this->truncateTables, [
             'tblPartners', 'tblPartnerTeamMembers', 'tblPartnerSubscriptionTiers', 'tblUsageMetrics',
             'tblUsageRates', 'tblUsageBillingSummary', 'tblPartnerPaymentConfig', 'tblSubscriptions',
+            'tblWebhookDeliveries', 'tblWebhookEndpoints',
         ]);
         parent::setUp();
         $this->partnerID = $this->partner('One');
@@ -106,6 +107,26 @@ class PartnerApiActionsTest extends PageTestCase
             'amount' => '10.00', 'currency' => 'GBP', 'startDate' => '2026-01-01',
             'currentPeriodStart' => '2026-01-01', 'currentPeriodEnd' => '2026-02-01',
         ]);
+    }
+
+    public function testWebhooks(): void
+    {
+        $this->sql("UPDATE tblSettings SET settingValue = '1' WHERE settingKey = 'webhook.enabled'");
+        try {
+            $made = $this->ok($this->send('webhook-actions', ['action' => 'create',
+                'url' => 'https://hooks.partner.invalid/in', 'events' => ['payment.completed']]));
+            $id = $made['endpointID'];
+            $this->assertSame(0, $this->ok($this->send('webhook-actions', ['action' => 'test', 'endpointID' => $id]))['dispatched']);
+            $this->assertCount(1, $this->ok($this->get('webhook-actions', "action=deliveries&endpointID={$id}"))['data']);
+            foreach (['list', 'stats'] as $action) {
+                $this->ok($this->get('webhook-actions', "action={$action}"));
+            }
+            $this->assertSame(405, $this->get('webhook-actions', "action=delete&endpointID={$id}")['status']);
+            $page = $this->http('GET', "/partners/admin/webhooks/index.php?partner={$this->partnerID}");
+            $this->assertSame(200, $page['status'], $page['body']);
+        } finally {
+            $this->sql("UPDATE tblSettings SET settingValue = '0' WHERE settingKey = 'webhook.enabled'");
+        }
     }
 
     public function testSummariesOfOthersAreRefused(): void

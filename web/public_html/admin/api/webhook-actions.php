@@ -169,10 +169,10 @@ try {
     ErrorLogger::logError(
         'webhook-actions.php',
         $e->getMessage(),
-        'error',
         __FILE__,
         __LINE__,
-        $e->getTraceAsString()
+        ['trace' => $e->getTraceAsString()],
+        'error'
     );
 
     http_response_code(500);

@@ -612,9 +612,35 @@ class LogoutService
      */
     public static function post(string $uri, array $fields, ?callable $resolve = null): ?string
     {
+        $answer = self::send($uri, http_build_query($fields),
+            ['Content-Type: application/x-www-form-urlencoded', 'Expect:'], $resolve);
+        $status = $answer['status'];
+        if ($answer['refused']) {
+            return $answer['error'];
+        }
+        if ($status === 200 || $status === 204) {
+            return null;
+        }
+
+        return $status > 0 ? self::ANSWERED . $status : ($answer['error'] !== '' ? $answer['error'] : 'No answer');
+    }
+
+    /**
+     * POST to an address somebody else typed in (back-channel logout and both
+     * kinds of webhook). Only public https addresses are reached: the name is
+     * resolved here, every answer is checked, the connection goes to those
+     * addresses only, and redirects are not followed.
+     *
+     * @param string[] $headers
+     * @return array{refused:bool,status:int,body:string,error:string} "refused"
+     *         means nothing was sent; status 0 means no HTTP answer
+     */
+    public static function send(string $uri, string $body, array $headers, ?callable $resolve = null, int $timeout = 5): array
+    {
+        $refuse = static fn (string $why): array => ['refused' => true, 'status' => 0, 'body' => '', 'error' => $why];
         $invalid = self::uriError($uri);
         if ($invalid !== null) {
-            return $invalid;
+            return $refuse($invalid);
         }
         $parts = parse_url($uri);
         $host = strtolower($parts['host']);
@@ -632,20 +658,20 @@ class LogoutService
             }
         }
         if ($addresses === []) {
-            return 'The host name could not be resolved.';
+            return $refuse('The host name could not be resolved.');
         }
         foreach ($addresses as $address) {
             if (!self::isPublicAddress($address)) {
-                return 'The host resolves to an address that is not on the public internet.';
+                return $refuse('The host resolves to an address that is not on the public internet.');
             }
         }
 
         $ch = curl_init($uri);
-        $received = 0;
+        $received = '';
         curl_setopt_array($ch, [
             CURLOPT_POST           => true,
-            CURLOPT_POSTFIELDS     => http_build_query($fields),
-            CURLOPT_HTTPHEADER     => ['Content-Type: application/x-www-form-urlencoded', 'Expect:'],
+            CURLOPT_POSTFIELDS     => $body,
+            CURLOPT_HTTPHEADER     => $headers,
             // Connect only to the addresses just checked (no second DNS answer)
             CURLOPT_RESOLVE        => filter_var($bare, FILTER_VALIDATE_IP) !== false ? [] : [
                 $host . ':' . $port . ':' . implode(',', $addresses),
@@ -656,26 +682,23 @@ class LogoutService
             CURLOPT_SSL_VERIFYPEER => true,
             CURLOPT_SSL_VERIFYHOST => 2,
             CURLOPT_CONNECTTIMEOUT => 3,
-            CURLOPT_TIMEOUT        => 5,
+            CURLOPT_TIMEOUT        => $timeout,
             CURLOPT_NOSIGNAL       => true,
             CURLOPT_WRITEFUNCTION  => static function ($ch, string $data) use (&$received): int {
-                $received += strlen($data);
-                return $received > 65536 ? 0 : strlen($data); // the body is never used
+                $received .= $data;
+                return strlen($received) > 65536 ? 0 : strlen($data); // enough to keep
             },
         ]);
-        $ok = curl_exec($ch);
+        curl_exec($ch);
         $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
         $connected = (string) curl_getinfo($ch, CURLINFO_PRIMARY_IP);
         $error = curl_error($ch);
         curl_close($ch);
 
         if ($connected !== '' && !self::isPublicAddress($connected)) {
-            return 'Connected to an address that is not on the public internet.';
-        }
-        if ($status === 200 || $status === 204) {
-            return null;
+            return $refuse('Connected to an address that is not on the public internet.');
         }
 
-        return $status > 0 ? self::ANSWERED . $status : ($ok === false ? $error : 'No answer');
+        return ['refused' => false, 'status' => $status, 'body' => $received, 'error' => $error];
     }
 }

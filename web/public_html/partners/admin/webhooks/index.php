@@ -65,7 +65,7 @@ $countStmt->execute();
 $endpointCount = $countStmt->get_result()->fetch_assoc()['count'];
 
 // 📊 Active endpoint count
-$activeStmt = $db->prepare("SELECT COUNT(*) AS count FROM tblWebhookEndpoints WHERE partnerID = ? AND isActive = 1");
+$activeStmt = $db->prepare("SELECT COUNT(*) AS count FROM tblWebhookEndpoints WHERE partnerID = ? AND status = 'active'");
 $activeStmt->bind_param('i', $selectedPartnerID);
 $activeStmt->execute();
 $activeCount = $activeStmt->get_result()->fetch_assoc()['count'];
@@ -74,8 +74,8 @@ $activeCount = $activeStmt->get_result()->fetch_assoc()['count'];
 $deliveryStmt = $db->prepare(
     "SELECT
         COUNT(*) AS total,
-        SUM(CASE WHEN statusCode BETWEEN 200 AND 299 THEN 1 ELSE 0 END) AS successful,
-        SUM(CASE WHEN statusCode NOT BETWEEN 200 AND 299 OR statusCode IS NULL THEN 1 ELSE 0 END) AS failed
+        SUM(CASE WHEN httpStatusCode BETWEEN 200 AND 299 THEN 1 ELSE 0 END) AS successful,
+        SUM(CASE WHEN httpStatusCode NOT BETWEEN 200 AND 299 OR httpStatusCode IS NULL THEN 1 ELSE 0 END) AS failed
      FROM tblWebhookDeliveries wd
      JOIN tblWebhookEndpoints we ON wd.endpointID = we.endpointID
      WHERE we.partnerID = ? AND wd.createdAt >= DATE_SUB(NOW(), INTERVAL 24 HOUR)"

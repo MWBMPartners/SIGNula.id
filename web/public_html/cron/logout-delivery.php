@@ -5,7 +5,7 @@
  * ============================================================================
  *
  * The first attempt is made when the person signs out. This retries the ones
- * an app did not accept. Run every 5 minutes:
+ * an app did not accept, and outgoing webhooks that failed. Run every 5 minutes:
  *
  *     star/5 * * * * php /path/to/web/public_html/cron/logout-delivery.php
  *     (write "star" as *)
@@ -28,3 +28,6 @@ require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_S
 
 $result = LogoutService::deliverDue();
 echo $result['delivered'] . ' delivered, ' . $result['failed'] . ' failed' . PHP_EOL;
+
+$hooks = WebhookManager::processRetries();
+echo 'Webhooks: ' . $hooks['succeeded'] . ' delivered, ' . $hooks['failed'] . ' failed' . PHP_EOL;

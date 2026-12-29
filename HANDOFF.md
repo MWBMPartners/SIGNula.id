@@ -21,6 +21,10 @@ passwords · minimum age 13 · different user ID per app.
 ## ⏱️ Jobs in flight
 None.
 
+## Just landed on `claude/alpha-wip`: outgoing webhooks (#212)
+
+Partner webhooks can be delivered, off by default (migration 074, `webhook.enabled`). Addresses are checked by `LogoutService::send()`, the one place to send to a typed-in address. Retries run from `cron/logout-delivery.php`. Not done: nothing sends `user.*` events; `WebhookService::dispatch()` and `::processRetries()` (administrator webhooks) have no caller; partner custom headers can be saved by no page.
+
 ## Just landed on `claude/alpha-wip`: partner API type faults (#211)
 
 - `ActivityLogger::logActivity()` now exists (this also covers #145). Test:

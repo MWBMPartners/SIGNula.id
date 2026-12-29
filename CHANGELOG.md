@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Outgoing webhooks can be delivered, and only to public addresses (#212)
+
+- Partner webhooks were never delivered; they now can be. They are **off** until an administrator sets `webhook.enabled` to `1` (database update 074, and the install script).
+- A partner receives only events belonging to that partner. An event belonging to no partner is sent to nobody.
+- Webhook addresses (partner and administrator ones) must be public https addresses. This is checked when saved and again at every delivery; redirects are not followed.
+- The administrator setting `webhooks.require_https` no longer has any effect: https is always required.
+- Failed partner webhooks are retried by `cron/logout-delivery.php`. A test message reaches the chosen endpoint.
+- The partner webhook actions that change something need a POST; the partner webhooks page no longer names missing columns.
+- Still not sent by anything: the `user.*` events listed in the settings.
+
 ### Partner tier, usage, earnings and payment settings actions run again (#211)
 
 - The partner discount, tier, usage and earnings actions failed with an error before doing anything, and
