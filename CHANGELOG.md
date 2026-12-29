@@ -11,13 +11,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### A payment message is only marked done when it has been dealt with (#210)
 
-- A Stripe subscription is switched on by the completed checkout, so it no longer matters which of Stripe's
-  messages arrives first. An invoice that arrives before the checkout is asked for again.
+- A completed Stripe checkout switches its subscription on. A first invoice that arrives before the checkout
+  is asked for again, and one delivered again later only switches on a subscription still waiting to start,
+  never a cancelled one (the same for a repeated PayPal activation).
 - If a payment cannot be completed, the subscription cannot be created, or money arrives that there is nothing
   yet to put against, the provider is asked to send the message again (Stripe, PayPal, Coinbase Commerce).
   A checkout that can never succeed is kept as a failed message for a person to look at.
 - A PayPal capture is matched by its order number when it has not been recorded yet.
-- A payment and the subscription it pays for are now saved together or not at all.
+- Completing a payment also switches on a subscription already linked to it, in the same step. A first Stripe
+  purchase saves the payment first and creates the subscription after; if the second part fails, the message
+  is asked for again.
 - A renewal is one step: the money is recorded and the paid period moved together, or neither is. A renewal
   left half done earlier is finished by the next delivery, without a second payment. One PayPal sale renews once.
 - Several part refunds of one payment now add up (Stripe and PayPal); each provider refund counts once. A refund
