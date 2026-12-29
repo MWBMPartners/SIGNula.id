@@ -24,8 +24,7 @@ None.
 ## Just landed on `claude/alpha-wip`: passkeys, connecting providers, small faults (#203, #204, #205)
 
 - **Upgrade check:** a sign-in provider now needs `oauth.{provider}.enabled = 1` as well as its keys; one
-  that was set up but never switched on stops working until it is. The settings page does not offer
-  Apple's `client_secret`, which Apple sign-in still requires to be non-empty (older fault, not changed).
+  that was set up but never switched on stops working until it is.
 - `Auth::signedInRecently()` (10 minutes) guards adding a passkey and connecting a provider; the sign-in page's
   "sign in again" mode (`Auth::isReauthReturn()`) takes people there and back.
 - Browser test: `_tests/e2e/passkey_e2e.py` (Chromium, virtual authenticator; `localhost`).

@@ -1030,18 +1030,35 @@ class Auth
      */
     public static function canConnectProvider(string $provider): bool
     {
-        $needs = ['client_id', 'client_secret'];
-        if ($provider === 'apple') {
-            $needs = ['client_id', 'client_secret', 'team_id', 'key_id', 'private_key'];
-        }
+        $needs = match ($provider) {
+            // Apple signs its own requests with the private key, so has no stored secret
+            'apple' => ['client_id', 'team_id', 'key_id', 'private_key'],
+            'oidc', 'lastpass' => ['client_id', 'client_secret', 'issuer'],
+            default => ['client_id', 'client_secret'],
+        };
         foreach ($needs as $name) {
-            if (empty(getSetting("oauth.{$provider}.{$name}", ''))) {
+            if (empty(self::providerSetting($provider, $name))) {
                 return false;
             }
         }
 
         return in_array($provider, self::SIGN_IN_PROVIDERS, true)
             && getSetting("oauth.{$provider}.enabled", '0') == '1';
+    }
+
+    /**
+     * A sign-in provider's setting. The settings page used to save Facebook's
+     * as app_id and app_secret, so those are still read when the usual name is empty.
+     */
+    public static function providerSetting(string $provider, string $name): string
+    {
+        $value = (string) getSetting("oauth.{$provider}.{$name}", '');
+        $older = ['client_id' => 'app_id', 'client_secret' => 'app_secret'];
+        if ($value === '' && $provider === 'facebook' && isset($older[$name])) {
+            $value = (string) getSetting("oauth.facebook.{$older[$name]}", '');
+        }
+
+        return $value;
     }
 
     public const PASSKEYS_OFF = 'Passkeys are turned off on this site.';
@@ -1099,8 +1116,10 @@ class Auth
 
     /**
      * Would the account still have a way to sign in after unlinking a social
-     * account? A password, another linked social account or a passkey that is
-     * still active counts. Every unlink route must ask this first.
+     * account? A password, another linked account whose provider can be used
+     * (canConnectProvider) or an active passkey, while passkeys are on, counts.
+     * E-mailed sign-in links are not counted: they depend on mail arriving.
+     * Every unlink route must ask this first.
      *
      * @param int      $userID    The account
      * @param string   $provider  Provider being unlinked
@@ -1109,19 +1128,46 @@ class Auth
      */
     public static function canUnlinkSocialAccount(int $userID, string $provider, ?int $accountID = null): bool
     {
-        if (self::getPasswordHash($userID) !== '') {
-            return true;
-        }
-
         [$others, $value, $type] = $accountID === null
             ? ['provider <> ?', $provider, 's']
             : ['oauthAccountID <> ?', $accountID, 'i'];
 
-        return Database::fetchOne(
-            "SELECT 1 AS other FROM tblOAuthAccounts WHERE userID = ? AND {$others}
-             UNION SELECT 1 FROM tblWebAuthnCredentials WHERE userID = ? AND isActive = 1 AND ? LIMIT 1",
-            [$userID, $value, $userID, (int) self::passkeysEnabled()],
-            "i{$type}ii"
+        return self::getPasswordHash($userID) !== ''
+            || self::hasUsableLink($userID, $others, $value, $type)
+            || self::hasUsablePasskey($userID, 0);
+    }
+
+    /** The same question before removing a passkey */
+    public static function canRemovePasskey(int $userID, int $credentialID): bool
+    {
+        // While passkeys are off a stored one is not a way in, so nothing is lost
+        return !self::passkeysEnabled()
+            || self::getPasswordHash($userID) !== ''
+            || self::hasUsableLink($userID, 'provider <> ?', '', 's')
+            || self::hasUsablePasskey($userID, $credentialID);
+    }
+
+    private static function hasUsableLink(int $userID, string $condition, string|int $value, string $type): bool
+    {
+        $links = Database::fetchAll(
+            "SELECT DISTINCT provider FROM tblOAuthAccounts WHERE userID = ? AND {$condition}",
+            [$userID, $value], "i{$type}"
+        ) ?: [];
+        foreach ($links as $link) {
+            if (self::canConnectProvider((string) $link['provider'])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function hasUsablePasskey(int $userID, int $exceptCredentialID): bool
+    {
+        return self::passkeysEnabled() && Database::fetchOne(
+            "SELECT 1 AS x FROM tblWebAuthnCredentials
+             WHERE userID = ? AND isActive = 1 AND credentialID <> ? LIMIT 1",
+            [$userID, $exceptCredentialID], 'ii'
         ) !== null;
     }
 

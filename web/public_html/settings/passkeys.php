@@ -59,7 +59,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($action === 'revoke' && isset($_POST['credentialID'])) {
         $credentialID = (int)$_POST['credentialID'];
 
-        if ($handler->revokeCredential((int) $userID, $credentialID)) {
+        if (!Auth::canRemovePasskey((int) $userID, $credentialID)) {
+            $message = 'Set a password or add another sign-in method before removing this PassKey.';
+            $messageType = 'warning';
+        } elseif ($handler->revokeCredential((int) $userID, $credentialID)) {
             $message = 'PassKey removed successfully';
             $messageType = 'success';
             // Refresh data

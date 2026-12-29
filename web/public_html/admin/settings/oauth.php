@@ -64,7 +64,8 @@ $providers = [
         'icon' => 'fab fa-facebook',
         'color' => '#1877F2',
         'description' => 'Facebook & Instagram login (Meta accounts)',
-        'fields' => ['app_id', 'app_secret', 'redirect_uri', 'scopes'],
+        'fields' => ['client_id', 'client_secret', 'redirect_uri', 'scopes'],
+        'labels' => ['client_id' => 'App ID', 'client_secret' => 'App Secret'],
         'docsUrl' => 'https://developers.facebook.com/docs/facebook-login/'
     ],
     'linkedin' => [
@@ -171,13 +172,20 @@ foreach ($oauthSettings as $setting) {
     }
 }
 
+// Facebook values saved by this page under its older names still count
+foreach (['client_id' => 'app_id', 'client_secret' => 'app_secret'] as $field => $older) {
+    if (empty($configMap['facebook'][$field]['hasValue']) && !empty($configMap['facebook'][$older]['hasValue'])) {
+        $configMap['facebook'][$field] = $configMap['facebook'][$older];
+    }
+}
+
 // 📊 Count configured vs total providers
 $configuredCount = 0;
 foreach ($providers as $key => $provider) {
     $isConfigured = false;
     if (isset($configMap[$key])) {
         // 🔍 Check if at least client_id (or app_id/team_id) has a value
-        foreach (['client_id', 'app_id', 'team_id'] as $idField) {
+        foreach (['client_id', 'team_id'] as $idField) {
             if (isset($configMap[$key][$idField]) && $configMap[$key][$idField]['hasValue']) {
                 $isConfigured = true;
                 break;
@@ -185,6 +193,14 @@ foreach ($providers as $key => $provider) {
         }
     }
     $providers[$key]['isConfigured'] = $isConfigured;
+    // What the card says: being filled in is not enough to be usable
+    $providers[$key]['status'] = match (true) {
+        !$isConfigured => 'none',
+        getSetting("oauth.{$key}.enabled", '0') != '1' => 'off',
+        in_array($key, Auth::SIGN_IN_PROVIDERS, true) && !Auth::canConnectProvider($key) => 'incomplete',
+        !in_array($key, Auth::SIGN_IN_PROVIDERS, true) => 'unsupported',
+        default => 'ready',
+    };
     if ($isConfigured) {
         $configuredCount++;
     }
@@ -327,7 +343,10 @@ foreach ($providers as $key => $provider) {
                 Sensitive values (client secrets, private keys) are encrypted at rest.
             </p>
             <ul class="mb-0">
-                <li><strong class="text-success">Configured</strong> — Provider has valid credentials and is ready for use</li>
+                <li><strong class="text-success">Configured</strong> — Switched on and filled in, so it can be used to sign in</li>
+                <li><strong class="text-warning">Switched off</strong> — Details are saved, but nobody can use it until it is switched on</li>
+                <li><strong class="text-warning">Incomplete</strong> — Switched on, but a needed value is missing</li>
+                <li><strong class="text-secondary">Not used for sign-in</strong> — SIGNula does not offer sign-in with this provider yet</li>
                 <li><strong class="text-danger">Not Configured</strong> — Provider needs credentials to be set up</li>
             </ul>
         </div>
@@ -345,9 +364,14 @@ foreach ($providers as $key => $provider) {
                         <div class="provider-description"><?php echo htmlspecialchars($provider['description']); ?></div>
                     </div>
                     <div class="provider-card-footer">
-                        <?php if ($provider['isConfigured']): ?>
+                        <?php if ($provider['status'] === 'ready'): ?>
                         <span class="status-configured">
                             <i class="fas fa-check-circle me-1"></i>Configured
+                        </span>
+                        <?php elseif ($provider['status'] !== 'none'): ?>
+                        <span class="text-muted">
+                            <i class="fas fa-pause-circle me-1"></i><?php echo ['off' => 'Switched off',
+                                'incomplete' => 'Incomplete', 'unsupported' => 'Not used for sign-in'][$provider['status']]; ?>
                         </span>
                         <?php else: ?>
                         <span class="status-not-configured">
@@ -447,6 +471,8 @@ foreach ($providers as $key => $provider) {
          * 🔧 Get human-readable label for a field
          */
         function getFieldLabel(fieldName) {
+            const own = providers[currentProvider]?.labels?.[fieldName];
+            if (own) return own;
             const labels = {
                 'client_id': 'Client ID',
                 'client_secret': 'Client Secret',

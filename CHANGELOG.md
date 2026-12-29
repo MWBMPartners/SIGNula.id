@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   when starting and when coming back from it, for signing in and connecting, and the sign-in and sign-up
   pages show no button for it. **Before upgrading:** a provider that has its keys but was never switched on
   worked until now and will stop; switch it on under Admin, Settings, OAuth.
+- Unlinking a provider or removing a passkey is refused when nothing else could sign the account in: a
+  password, a linked provider that can be used, or a passkey while passkeys are on.
+- OpenID Connect and LastPass also need an issuer before they are offered. Facebook's settings page now saves
+  the names sign-in reads (values saved earlier still count), Apple no longer needs a client secret, and the
+  OAuth settings page says "Switched off" or "Incomplete" instead of "Configured" when that is the case.
 - When processing an e-mail provider's event fails, the answer no longer repeats the internal error text;
   it is written to the log.
 - Renaming and removing a passkey act only on your own, with a form token.
