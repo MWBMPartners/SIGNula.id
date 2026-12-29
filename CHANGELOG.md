@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Account API tokens keep to their permissions; sign-out ends them (#213)
+
+- A token with `user:read` can only read; changes, and anything under two-step verification, need `user:write`.
+- Asking `/api/v1/auth/token` only for permissions that do not exist is refused (it used to give all of them).
+- `POST /api/v1/auth/logout` with a token ends that token and its refresh token. Access tokens issued before this update do not name their refresh token: for those only the access token ends.
+- A partner API key limited to a list of permissions can record usage only with `payments:write` (or `usage:write`). Keys with no list are unchanged.
+
 ### Outgoing webhooks can be delivered, and only to public addresses (#212)
 
 - Partner webhooks were never delivered; they now can be. They are **off** until an administrator sets `webhook.enabled` to `1` (database update 074, and the install script).

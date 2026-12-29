@@ -119,6 +119,11 @@ class JwtAuthController extends BaseController
         // 🎚️ Scope: honour a requested subset, but never widen beyond what a
         //    first-party user credential is allowed.
         $scope = $this->resolveRequestedScope($body);
+        if ($scope === []) {
+            // Asking only for unknown permissions must not grant all of them
+            $this->error('None of the requested permissions exist. Use: ' . implode(' ', self::DEFAULT_USER_SCOPES), Response::HTTP_BAD_REQUEST);
+            return;
+        }
 
         try {
             // 🎫 Mint the pair (new rotation family). TokenService owns the crypto
@@ -394,7 +399,7 @@ class JwtAuthController extends BaseController
 
         // If the caller requested only invalid scopes, fall back to the default
         // (do not issue a zero-scope token that would surprise the integrator).
-        return $granted === [] ? self::DEFAULT_USER_SCOPES : $granted;
+        return $granted;
     }
 
     // ========================================================================
