@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### A payment message is only marked done when it has been dealt with (#210)
+
+- A Stripe subscription is switched on by the completed checkout, so it no longer matters which of Stripe's
+  messages arrives first. An invoice that arrives before the checkout is asked for again.
+- If a payment cannot be completed, the subscription cannot be created, or money arrives that there is nothing
+  yet to put against, the provider is asked to send the message again (Stripe, PayPal, Coinbase Commerce).
+  A checkout that can never succeed is kept as a failed message for a person to look at.
+- A PayPal capture is matched by its order number when it has not been recorded yet.
+- A payment and the subscription it pays for are now saved together or not at all.
+
 ### Account API tokens keep to their permissions; sign-out ends them (#213)
 
 - A token with `user:read` can only read; changes, and anything under two-step verification, need `user:write`.

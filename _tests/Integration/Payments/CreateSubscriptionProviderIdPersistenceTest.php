@@ -212,8 +212,8 @@ class CreateSubscriptionProviderIdPersistenceTest extends DatabaseTestCase
     {
         // 🔬 Negative control: an ACTIVATED event for a provider subscription
         // id that was NEVER persisted (simulating the pre-B-073 world, where
-        // createSubscription() never wrote the column at all) must be safely
-        // ignored — proving the "found" result above is meaningful and not a
+        // createSubscription() never wrote the column at all) must change
+        // nothing and ask to be sent again — proving the "found" result above is meaningful and not a
         // false positive from some other lookup path.
         $event = [
             'id'         => 'WH-EVT-ORPHAN-1',
@@ -224,7 +224,8 @@ class CreateSubscriptionProviderIdPersistenceTest extends DatabaseTestCase
         $result = PayPalProvider::handleWebhookEvent($event);
 
         $this->assertTrue($result['handled']);
-        $this->assertTrue($result['success']);
+        $this->assertFalse($result['success']);
+        $this->assertTrue($result['retry']);
         $this->assertStringContainsString('No matching local subscription', $result['message'] ?? '');
     }
 }

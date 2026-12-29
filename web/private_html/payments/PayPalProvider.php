@@ -1595,18 +1595,26 @@ class PayPalProvider
                 // 🔍 Find the pending payment in our database by custom_id or capture's
                 // supplementary_data (PayPal may include the order ID)
                 if ($captureID) {
+                    // Until the capture is recorded the row still carries the order ID
+                    $orderID = $resource['supplementary_data']['related_ids']['order_id'] ?? $captureID;
                     $payment = Database::fetchOne(
-                        "SELECT paymentID, userID FROM tblPayments WHERE transactionID = ? AND status IN ('pending', 'processing') ORDER BY createdAt DESC LIMIT 1",
-                        [$captureID],
-                        's'
+                        "SELECT paymentID, status FROM tblPayments WHERE transactionID IN (?, ?) ORDER BY (transactionID = ?) DESC, paymentID DESC LIMIT 1",
+                        [$captureID, (string)$orderID, $captureID],
+                        'sss'
                     );
 
-                    if ($payment) {
-                        PaymentManager::completePayment(
-                            (int)$payment['paymentID'],
-                            $captureID,
-                            null
-                        );
+                    $completed = $payment === null ? ['success' => false] : PaymentManager::completePayment(
+                        (int)$payment['paymentID'],
+                        $captureID,
+                        null
+                    );
+                    if (!($completed['success'] ?? false)) {
+                        return [
+                            'handled' => true,
+                            'success' => false,
+                            'retry'   => true,
+                            'message' => 'The captured payment could not be completed',
+                        ];
                     }
                 }
 
@@ -1850,14 +1858,16 @@ class PayPalProvider
                         'paypal_webhook_subscription_not_found',
                         'payment',
                         'warning',
-                        'PayPal recurring sale event for an unknown subscription — ignored | PayPal Sub ID: ' . $paypalSubID,
+                        'PayPal recurring sale for a subscription not on record | PayPal Sub ID: ' . $paypalSubID,
                         ['eventID' => $eventID, 'paypalSubscriptionID' => $paypalSubID, 'saleID' => $saleID]
                     );
 
+                    // Money was taken and there is nothing to put it against yet
                     return [
                         'handled' => true,
-                        'success' => true,
-                        'message' => 'No matching local subscription — ignored',
+                        'success' => false,
+                        'retry'   => true,
+                        'message' => 'No matching local subscription yet',
                     ];
                 }
 
@@ -1867,13 +1877,14 @@ class PayPalProvider
                     $amount,
                     $currency,
                     $saleID,
-                    'paypal:' . $eventID,
+                    'paypal:sale:' . ($saleID ?? $eventID), // one key per sale, however often it is announced
                     'PayPal PAYMENT.SALE.COMPLETED (recurring)'
                 );
 
                 return [
                     'handled' => true,
                     'success' => $renewalResult['success'] ?? false,
+                    'retry'   => $renewalResult['retry'] ?? false,
                     'message' => $renewalResult['message'] ?? 'Subscription renewal processed',
                 ];
 
@@ -1961,6 +1972,16 @@ class PayPalProvider
                 'PayPal ' . $eventType . ' for an unknown subscription — ignored | PayPal Sub ID: ' . $paypalSubID,
                 ['eventID' => $eventID, 'eventType' => $eventType, 'paypalSubscriptionID' => $paypalSubID]
             );
+
+            // An activation may arrive before the subscription is on record
+            if ($targetStatus === 'active') {
+                return [
+                    'handled' => true,
+                    'success' => false,
+                    'retry'   => true,
+                    'message' => 'No matching local subscription yet',
+                ];
+            }
 
             return [
                 'handled' => true,

@@ -1221,6 +1221,7 @@ class CoinbaseProvider
 
                     return [
                         'success'   => false,
+                        'retry'     => true,
                         'message'   => 'No matching payment record found for confirmed charge',
                         'eventType' => $eventType,
                     ];
@@ -1441,6 +1442,7 @@ class CoinbaseProvider
 
                     return [
                         'success'   => false,
+                        'retry'     => true,
                         'message'   => 'No matching payment record found for resolved charge',
                         'eventType' => $eventType,
                     ];

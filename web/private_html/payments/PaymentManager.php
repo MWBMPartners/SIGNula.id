@@ -373,7 +373,7 @@ class PaymentManager
             ];
         } catch (\Exception $e) {
             ActivityLogger::log($userID, 'subscription_error', 'payment', 'error', 'Failed to create subscription: ' . $e->getMessage(), ['tierID' => $tierID]);
-            return ['success' => false, 'message' => 'Failed to create subscription'];
+            return ['success' => false, 'retryable' => true, 'message' => 'Failed to create subscription'];
         }
     }
 
@@ -2239,40 +2239,81 @@ class PaymentManager
                 return ['success' => true, 'message' => 'Payment already completed'];
             }
 
-            $updates = ['status' => 'completed', 'paidAt' => date('Y-m-d H:i:s')];
-            $setClauses = "status = 'completed', paidAt = NOW()";
-            $params = [];
-            $types = '';
-
-            if ($transactionID) {
-                $setClauses .= ", transactionID = ?";
-                $params[] = $transactionID;
-                $types .= 's';
+            // 🔒 The payment and the subscription it pays for change together or
+            // not at all, so a retry never finds one done without the other.
+            Database::beginTransaction();
+            try {
+                if (!self::markPaymentCompleted($payment, $transactionID, $receiptURL)) {
+                    Database::rollback();
+                    return ['success' => false, 'message' => 'Payment cannot be completed from its current state'];
+                }
+                Database::commit();
+            } catch (\Throwable $e) {
+                Database::rollback();
+                throw $e;
             }
 
-            if ($receiptURL) {
-                $setClauses .= ", receiptURL = ?";
-                $params[] = $receiptURL;
-                $types .= 's';
-            }
+            self::afterPaymentCompleted($payment, $transactionID);
 
-            $params[] = $paymentID;
-            $types .= 'i';
+            return ['success' => true, 'message' => 'Payment completed'];
+        } catch (\Exception $e) {
+            return ['success' => false, 'message' => 'Failed to complete payment'];
+        }
+    }
 
-            Database::query("UPDATE tblPayments SET $setClauses WHERE paymentID = ? AND status IN ('pending', 'processing', 'failed')", $params, $types);
-            if (Database::getAffectedRows() < 1) {
-                return ['success' => false, 'message' => 'Payment cannot be completed from its current state'];
-            }
+    /**
+     * The database half of completing a payment. Call it inside a transaction.
+     *
+     * @return bool False when the payment is not in a state that can be completed
+     */
+    private static function markPaymentCompleted(array $payment, ?string $transactionID, ?string $receiptURL): bool
+    {
+        $setClauses = "status = 'completed', paidAt = NOW()";
+        $params = [];
+        $types = '';
 
-            // ✅ If linked to subscription, activate it
-            if ($payment['subscriptionID']) {
-                Database::query(
-                    "UPDATE tblSubscriptions SET subscriptionStatus = 'active' WHERE subscriptionID = ? AND subscriptionStatus IN ('pending', 'past_due')",
-                    [(int)$payment['subscriptionID']],
-                    'i'
-                );
-            }
+        if ($transactionID) {
+            $setClauses .= ", transactionID = ?";
+            $params[] = $transactionID;
+            $types .= 's';
+        }
+        if ($receiptURL) {
+            $setClauses .= ", receiptURL = ?";
+            $params[] = $receiptURL;
+            $types .= 's';
+        }
 
+        $params[] = (int)$payment['paymentID'];
+        $types .= 'i';
+
+        Database::query("UPDATE tblPayments SET $setClauses WHERE paymentID = ? AND status IN ('pending', 'processing', 'failed')", $params, $types);
+        if (Database::getAffectedRows() < 1) {
+            return false;
+        }
+
+        // 🔄 If linked to a subscription, activate it
+        if ($payment['subscriptionID']) {
+            Database::query(
+                "UPDATE tblSubscriptions SET subscriptionStatus = 'active' WHERE subscriptionID = ? AND subscriptionStatus IN ('pending', 'past_due')",
+                [(int)$payment['subscriptionID']],
+                'i'
+            );
+        }
+
+        return true;
+    }
+
+    /**
+     * Invoice, scheduling, receipt e-mail and notification for a payment that
+     * has been completed. Each is best-effort: none may undo the payment.
+     *
+     * @param bool $keepPeriod True when the caller has already set the
+     *                         subscription's billing period (a renewal)
+     */
+    private static function afterPaymentCompleted(array $payment, ?string $transactionID, bool $keepPeriod = false): void
+    {
+        $paymentID = (int)$payment['paymentID'];
+        try {
             $userID = (int)$payment['userID'];
 
             ActivityLogger::log($userID, 'payment_completed', 'payment', 'info', 'Payment completed: ' . $payment['currency'] . ' ' . number_format((float)$payment['amount'], 2), ['paymentID' => $paymentID, 'transactionID' => $transactionID]);
@@ -2331,7 +2372,8 @@ class PaymentManager
                         try {
                             BillingScheduler::handlePaymentSuccess(
                                 (int)$payment['subscriptionID'],
-                                $paymentID
+                                $paymentID,
+                                $keepPeriod
                             );
                         } catch (\Throwable $e) {
                             // ⚠️ Billing scheduler failure should not block payment completion
@@ -2379,10 +2421,8 @@ class PaymentManager
                     'paymentContext' => $payment['paymentContext'] ?? 'signula_direct',
                 ]);
             }
-
-            return ['success' => true, 'message' => 'Payment completed'];
-        } catch (\Exception $e) {
-            return ['success' => false, 'message' => 'Failed to complete payment'];
+        } catch (\Throwable $e) {
+            app_log('🚨 [PaymentManager::afterPaymentCompleted] payment ' . $paymentID . ': ' . $e->getMessage());
         }
     }
 

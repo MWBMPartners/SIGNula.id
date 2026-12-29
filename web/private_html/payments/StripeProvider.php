@@ -1839,7 +1839,7 @@ class StripeProvider
         // 💾 Find and complete the pending payment record in our database
         // The payment was recorded with the session ID as transactionID in createCheckoutSession()
         $pendingPayment = Database::fetchOne(
-            "SELECT paymentID FROM tblPayments WHERE transactionID = ? AND status = 'pending'",
+            "SELECT paymentID FROM tblPayments WHERE transactionID = ? AND status IN ('pending', 'processing', 'failed')",
             [$stripeSessionID],
             's'
         );
@@ -1848,7 +1848,9 @@ class StripeProvider
             // ✅ Complete the payment record with the actual Payment Intent ID
             $completed = PaymentManager::completePayment(
                 (int)$pendingPayment['paymentID'],
-                is_string($paymentIntentID) ? $paymentIntentID : $stripeSessionID,
+                // Later events name the money by its intent or (subscriptions) its first invoice
+                is_string($paymentIntentID) ? $paymentIntentID
+                    : (is_string($session['invoice'] ?? null) ? $session['invoice'] : $stripeSessionID),
                 null // 📌 Receipt URL can be fetched later from the charge
             );
             if (!($completed['success'] ?? false)) {
@@ -1857,42 +1859,29 @@ class StripeProvider
         }
 
         // 📦 Create or activate the subscription in SIGNula
-        if (($session['mode'] ?? '') === 'subscription' && $tierID) {
-            // 🔄 Create subscription via PaymentManager.
-            //
-            // 🩹 B-072 (original fix): the real tblSubscriptions column is
-            // `paymentProviderSubscriptionID` — `externalSubscriptionID` has
-            // never existed (grep-confirmed, phantom column). Before that
-            // fix, EVERY Stripe subscription created via Checkout silently
-            // failed to persist its Stripe subscription id, which in turn
-            // meant every subsequent invoice.paid/customer.subscription.
-            // updated/.deleted webhook lookup for that subscription could
-            // never find it either.
-            //
-            // 🩹 B-073 (this fix): B-072 originally closed that gap with a
-            // separate follow-up UPDATE immediately after INSERT — correct,
-            // but a two-step create-then-update leaves a race window (a
-            // webhook for this exact subscription arriving between the two
-            // queries would still fail to match) and an extra round trip.
-            // PaymentManager::createSubscription() now accepts
-            // `paymentProviderSubscriptionID` directly — the already-known
-            // Stripe subscription id ($subscriptionID, from
-            // `$session['subscription']` above) is passed straight through
-            // and persisted in the SAME INSERT, atomically.
-            $subResult = PaymentManager::createSubscription(
-                $userID,
-                $tierID,
-                $billingCycle,
-                'stripe',
+        // A paid checkout must be on record before anything else happens
+        if (!$pendingPayment && (int)$amountTotal > 0) {
+            $known = Database::fetchOne(
+                'SELECT paymentID FROM tblPayments WHERE transactionID IN (?, ?, ?) LIMIT 1',
                 [
-                    'partnerID' => null,
-                    'trialDays' => 0, // 📌 Trial would have already started via Stripe
-                    'paymentProviderSubscriptionID' => $subscriptionID,
-                ]
+                    $stripeSessionID,
+                    is_string($paymentIntentID) ? $paymentIntentID : $stripeSessionID,
+                    is_string($session['invoice'] ?? null) ? $session['invoice'] : $stripeSessionID,
+                ],
+                'sss'
             );
+            if ($known === null) {
+                return ['success' => false, 'retry' => true, 'error' => 'No payment record for this checkout session'];
+            }
         }
 
-        // 📝 Log the successful checkout completion
+        if (($session['mode'] ?? '') === 'subscription' && $tierID) {
+            $failure = self::startCheckoutSubscription($userID, $tierID, $billingCycle, $subscriptionID, $stripeSessionID);
+            if ($failure !== null) {
+                return $failure;
+            }
+        }
+
         ActivityLogger::log(
             $userID,
             'stripe_checkout_completed',
@@ -1921,6 +1910,65 @@ class StripeProvider
     }
 
     /**
+     * Create and activate the local subscription for a paid checkout.
+     *
+     * Safe to run again: an existing row for the same Stripe subscription is
+     * reused. Activation happens here, so it does not depend on the order in
+     * which Stripe's other events arrive.
+     *
+     * @return array|null Null when done, otherwise the handler result to return
+     */
+    private static function startCheckoutSubscription(
+        int $userID,
+        int $tierID,
+        string $billingCycle,
+        ?string $providerSubscriptionID,
+        string $stripeSessionID
+    ): ?array {
+        $existing = $providerSubscriptionID === null ? null : Database::fetchOne(
+            'SELECT subscriptionID, subscriptionStatus FROM tblSubscriptions
+              WHERE paymentProviderSubscriptionID = ? AND userID = ? ORDER BY subscriptionID DESC LIMIT 1',
+            [$providerSubscriptionID, $userID],
+            'si'
+        );
+
+        if ($existing === null) {
+            $created = PaymentManager::createSubscription(
+                $userID,
+                $tierID,
+                $billingCycle,
+                'stripe',
+                [
+                    'partnerID' => null,
+                    'trialDays' => 0, // 📌 Trial would have already started via Stripe
+                    'paymentProviderSubscriptionID' => $providerSubscriptionID,
+                ]
+            );
+            if (!($created['success'] ?? false)) {
+                return [
+                    'success' => false,
+                    'retry'   => (bool)($created['retryable'] ?? false),
+                    'error'   => 'Subscription not created: ' . ($created['message'] ?? 'unknown reason'),
+                ];
+            }
+            $existing = ['subscriptionID' => $created['subscriptionID'], 'subscriptionStatus' => $created['status']];
+        }
+
+        if ($existing['subscriptionStatus'] === 'pending') {
+            PaymentManager::applyWebhookTransition(
+                (int)$existing['subscriptionID'],
+                'active',
+                'stripe',
+                'webhook_activated',
+                'Stripe checkout completed',
+                'stripe:checkout:' . $stripeSessionID
+            );
+        }
+
+        return null;
+    }
+
+    /**
      * ✅ Handle payment_intent.succeeded event
      *
      * Called when a Payment Intent is successfully confirmed. Completes the
@@ -1942,7 +1990,7 @@ class StripeProvider
 
         // 🔍 Find the pending payment record by transaction ID
         $pendingPayment = Database::fetchOne(
-            "SELECT paymentID FROM tblPayments WHERE transactionID = ? AND status = 'pending'",
+            "SELECT paymentID FROM tblPayments WHERE transactionID = ? AND status IN ('pending', 'processing', 'failed')",
             [$paymentIntentID],
             's'
         );
@@ -1956,11 +2004,14 @@ class StripeProvider
                 // For now, we'll leave it null and it can be fetched separately if needed
             }
 
-            PaymentManager::completePayment(
+            $completed = PaymentManager::completePayment(
                 (int)$pendingPayment['paymentID'],
                 $paymentIntentID,
                 $receiptURL
             );
+            if (!($completed['success'] ?? false)) {
+                return ['success' => false, 'retry' => true, 'error' => 'The payment could not be completed'];
+            }
         }
 
         // 📝 Log the successful payment
@@ -2115,11 +2166,13 @@ class StripeProvider
                 'stripe_subscription_not_found',
                 'payment',
                 'warning',
-                'Stripe invoice paid for an unknown subscription — ignored',
+                'Stripe invoice paid for a subscription not on record yet',
                 ['eventID' => $eventID, 'invoiceID' => $invoiceID, 'stripeSubID' => $stripeSubID]
             );
 
-            return ['success' => true, 'action' => 'ignored', 'message' => 'No matching local subscription — ignored'];
+            // Money was taken and there is nothing to put it against yet (this can
+            // arrive before the checkout event), so ask Stripe to send it again
+            return ['success' => false, 'retry' => true, 'error' => 'No matching local subscription yet'];
         }
 
         // The first invoice of a new subscription is the money the Checkout
@@ -2167,6 +2220,7 @@ class StripeProvider
 
         return [
             'success' => $renewalResult['success'] ?? false,
+            'retry'   => $renewalResult['retry'] ?? false,
             'action'  => 'invoice_paid',
             'message' => $renewalResult['message'] ?? 'Invoice paid and subscription renewed',
         ];

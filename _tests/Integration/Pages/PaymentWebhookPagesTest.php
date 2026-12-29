@@ -67,6 +67,7 @@ class PaymentWebhookPagesTest extends PageTestCase
         $this->truncateTables = array_merge($this->truncateTables,
             ['tblInboundWebhooks', 'tblPayments', 'tblSubscriptions', 'tblBillingAttempts', 'tblInvoices']);
         parent::setUp();
+        $this->mendWrites();
         foreach (['payment.stripe.webhook_secret', 'payment.crypto.webhook_secret', 'payment.patreon.webhook_secret',
             'payment.kofi.verification_token', 'payment.paypal.webhook_id', 'payment.paypal.client_id',
             'payment.paypal.client_secret'] as $key) {
@@ -286,4 +287,140 @@ class PaymentWebhookPagesTest extends PageTestCase
         $this->assertSame(0, $this->count_("tblInboundWebhooks WHERE payload LIKE '%" . self::SECRET
             . "%' OR signature LIKE '%" . self::SECRET . "%'"));
     }
+
+    /** Make the named change fail, as a database fault would */
+    private function breakWrites(string $when, string $table, string $condition = '1'): void
+    {
+        $this->assertNotFalse($this->db->query("CREATE TRIGGER test_break BEFORE {$when} ON {$table} FOR EACH ROW
+            BEGIN IF {$condition} THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'test fault'; END IF; END"));
+    }
+
+    private function mendWrites(): void
+    {
+        $this->db->query('DROP TRIGGER IF EXISTS test_break');
+    }
+
+    private function event(string $id, string $type, array $object): string
+    {
+        return (string) json_encode(['id' => $id, 'type' => $type, 'data' => ['object' => $object]]);
+    }
+
+    private function checkoutSession(int $user, string $id, int $tier = 1, array $more = []): array
+    {
+        return $more + ['id' => $id, 'mode' => 'subscription', 'payment_intent' => null, 'invoice' => "in_{$id}",
+            'subscription' => "sub_{$id}", 'payment_status' => 'paid', 'amount_total' => 1000, 'currency' => 'gbp',
+            'metadata' => ['signula_user_id' => $user, 'signula_tier_id' => $tier, 'signula_billing_cycle' => 'monthly']];
+    }
+
+    private function subscription(int $user, string $providerID, string $provider = 'stripe', string $status = 'active'): int
+    {
+        return $this->insertRecord('tblSubscriptions', [
+            'userID' => $user, 'tierID' => 1, 'subscriptionStatus' => $status, 'billingCycle' => 'monthly',
+            'amount' => '10.00', 'currency' => 'GBP', 'paymentMethod' => $provider,
+            'paymentProviderSubscriptionID' => $providerID, 'startDate' => '2027-01-10',
+            'currentPeriodStart' => '2027-01-10', 'currentPeriodEnd' => '2027-02-10',
+        ]);
+    }
+
+    private function periodEnd(int $subscriptionID): string
+    {
+        return (string) $this->value('SELECT currentPeriodEnd FROM tblSubscriptions WHERE subscriptionID = ?', [$subscriptionID]);
+    }
+
+    public function testStripeSubscriptionIsActiveWhateverOrderTheEventsArriveIn(): void
+    {
+        $user = $this->user()['userID'];
+        $this->payment($user, 'cs_o', 'stripe');
+        $invoice = ['id' => 'in_cs_o', 'subscription' => 'sub_cs_o', 'amount_paid' => 1000, 'currency' => 'gbp',
+            'billing_reason' => 'subscription_create'];
+        $paid = $this->event('evt_o1', 'invoice.paid', $invoice);
+
+        $this->assertSame(500, $this->stripe($paid)['status'], 'the sender must try again');
+        $this->assertSame(200, $this->stripe($this->event('evt_o2', 'checkout.session.completed',
+            $this->checkoutSession($user, 'cs_o')))['status']);
+        $this->assertSame(1, $this->count_("tblSubscriptions WHERE subscriptionStatus = 'active'"));
+        $this->assertSame(200, $this->stripe($paid)['status']);
+        $this->assertSame(1, $this->count_('tblPayments'));
+        $this->assertSame(1, $this->count_('tblSubscriptions'));
+    }
+
+    public function testACheckoutIsNotDoneUntilItsSubscriptionExists(): void
+    {
+        $user = $this->user()['userID'];
+        $paymentID = $this->payment($user, 'cs_f', 'stripe');
+        $body = $this->event('evt_f', 'checkout.session.completed', $this->checkoutSession($user, 'cs_f'));
+
+        $this->breakWrites('INSERT', 'tblSubscriptions');
+        try {
+            $this->assertSame(500, $this->stripe($body)['status']);
+            $this->assertSame(0, $this->processed('stripe'));
+        } finally {
+            $this->mendWrites();
+        }
+        $this->assertSame(200, $this->stripe($body)['status']);
+        $this->assertSame('completed', $this->paymentStatus($paymentID));
+        $this->assertSame(1, $this->count_("tblSubscriptions WHERE subscriptionStatus = 'active'"));
+        $this->assertSame(1, $this->count_('tblPayments'));
+
+        // One that can never succeed is kept for a person to look at
+        $this->payment($user, 'cs_g', 'stripe');
+        $this->assertSame(200, $this->stripe($this->event('evt_g', 'checkout.session.completed',
+            $this->checkoutSession($user, 'cs_g', 999999)))['status']);
+        $this->assertSame(1, $this->count_("tblInboundWebhooks WHERE eventID = 'evt_g' AND status = 'failed'"));
+    }
+
+    public function testAStripePaymentThatCannotBeCompletedIsAskedForAgain(): void
+    {
+        $user = $this->user()['userID'];
+        $paymentID = $this->payment($user, 'pi_x', 'stripe');
+        $body = $this->event('evt_x', 'payment_intent.succeeded', ['id' => 'pi_x', 'amount' => 1000, 'currency' => 'gbp']);
+
+        $this->breakWrites('UPDATE', 'tblPayments');
+        try {
+            $this->assertSame(500, $this->stripe($body)['status']);
+        } finally {
+            $this->mendWrites();
+        }
+        $this->assertSame('pending', $this->paymentStatus($paymentID));
+        $this->assertSame(200, $this->stripe($body)['status']);
+        $this->assertSame('completed', $this->paymentStatus($paymentID));
+    }
+
+    private function paypal(string $id, string $type, array $resource): int
+    {
+        return $this->send('paypal', (string) json_encode(['id' => $id, 'event_type' => $type, 'resource' => $resource]),
+            ['PayPal-Auth-Algo: SHA256withRSA', 'PayPal-Cert-Url: https://example.com/c', 'PayPal-Transmission-Id: id-1',
+                'PayPal-Transmission-Sig: good', 'PayPal-Transmission-Time: 2026-01-01T00:00:00Z'])['status'];
+    }
+
+    public function testAPayPalCaptureIsAskedForAgainUntilItIsOnRecord(): void
+    {
+        $user = $this->user()['userID'];
+        // Not yet captured on our side: the row still carries the order ID
+        $paymentID = $this->payment($user, 'ORDER-9', 'paypal');
+        $capture = ['id' => 'CAP-9', 'amount' => ['value' => '10.00', 'currency_code' => 'GBP'],
+            'supplementary_data' => ['related_ids' => ['order_id' => 'ORDER-9']]];
+
+        $this->breakWrites('UPDATE', 'tblPayments');
+        try {
+            $this->assertSame(500, $this->paypal('WH-9', 'PAYMENT.CAPTURE.COMPLETED', $capture));
+        } finally {
+            $this->mendWrites();
+        }
+        $this->assertSame(200, $this->paypal('WH-9', 'PAYMENT.CAPTURE.COMPLETED', $capture));
+        $this->assertSame('completed', $this->paymentStatus($paymentID));
+        $this->assertSame(500, $this->paypal('WH-10', 'PAYMENT.CAPTURE.COMPLETED', ['id' => 'CAP-UNKNOWN']));
+    }
+
+    public function testMoneyWithNothingToPutItAgainstIsNotMarkedDone(): void
+    {
+        $this->assertSame(500, $this->paypal('WH-S', 'PAYMENT.SALE.COMPLETED',
+            ['id' => 'SALE-1', 'billing_agreement_id' => 'I-NONE', 'amount' => ['total' => '10.00', 'currency' => 'GBP']]));
+        $body = (string) json_encode(['id' => 'd-c', 'event' => ['id' => 'c', 'type' => 'charge:confirmed',
+            'data' => ['id' => 'charge-none', 'code' => 'C9']]]);
+        $this->assertSame(500, $this->send('coinbase', $body,
+            ['X-CC-Webhook-Signature: ' . hash_hmac('sha256', $body, self::SECRET)])['status']);
+        $this->assertSame(0, $this->processed('paypal') + $this->processed('coinbase'));
+    }
+
 }

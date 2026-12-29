@@ -40,6 +40,10 @@ Partner webhooks can be delivered, off by default (migration 074, `webhook.enabl
 
 ## Just landed on `claude/alpha-wip`: payment provider webhooks (#210)
 
+- A handler answers success only when everything it must do is done; otherwise `retry` (500), and running it
+  again must not count anything twice. A provider stops retrying after a few days: then only the failed row is left.
+  An invoice arriving before its checkout leaves failed rows that a later delivery clears; that is expected.
+  Still marked done: a subscription cancellation or status change for a subscription not on record.
 - All five receivers go through `private_html/payments/InboundWebhook.php` (verify first, then one claim per
   event). Test: `_tests/Integration/Pages/PaymentWebhookPagesTest.php`.
 - Not tried with real provider accounts (PayPal is a stand-in in the test) or on DreamHost. No second review yet.
