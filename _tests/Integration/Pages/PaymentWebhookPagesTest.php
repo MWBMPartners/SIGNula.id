@@ -502,4 +502,21 @@ class PaymentWebhookPagesTest extends PageTestCase
         $this->assertSame(200, $back('WH-R3', 'R2'));   // the same refund announced again
         $this->assertSame(['status' => 'partially_refunded', 'refundAmount' => '6.00'], $refunded($paypal));
     }
+
+    public function testARenewalWithNothingToPayStillMovesThePeriodOnlyOnce(): void
+    {
+        $user = $this->user()['userID'];
+        $stripe = $this->subscription($user, 'sub_z');
+        $paypal = $this->subscription($this->user()['userID'], 'I-Z', 'paypal');
+        $invoice = ['id' => 'in_z', 'subscription' => 'sub_z', 'amount_paid' => 0, 'currency' => 'gbp',
+            'billing_reason' => 'subscription_cycle'];
+        $sale = ['id' => 'SALE-Z', 'billing_agreement_id' => 'I-Z', 'amount' => ['total' => '0.00', 'currency' => 'GBP']];
+
+        $this->assertSame(200, $this->stripe($this->event('evt_z1', 'invoice.paid', $invoice))['status']);
+        $this->assertSame(200, $this->stripe($this->event('evt_z2', 'invoice.payment_succeeded', $invoice))['status']);
+        $this->assertSame(200, $this->paypal('WH-Z1', 'PAYMENT.SALE.COMPLETED', $sale));
+        $this->assertSame(200, $this->paypal('WH-Z2', 'PAYMENT.SALE.COMPLETED', $sale));
+        $this->assertSame('2027-03-10', $this->periodEnd($stripe));
+        $this->assertSame('2027-03-10', $this->periodEnd($paypal));
+    }
 }

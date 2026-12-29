@@ -168,4 +168,56 @@ class PartnerApiActionsTest extends PageTestCase
         $this->assertStringNotContainsString('sk_test_not_real', $this->get('payment-config-actions', 'action=get_configs')['body']);
         $this->assertStringNotContainsString('sk_test_not_real', (string) $this->value('SELECT apiSecret FROM tblPartnerPaymentConfig'));
     }
+
+    public function testAnotherPartnersDataCannotBeReached(): void
+    {
+        $mine = $this->partnerID;
+        $other = $this->partner('Other');
+        $tier = $this->insertRecord('tblPartnerSubscriptionTiers', [
+            'partnerID' => $other, 'tierName' => 'Theirs', 'tierSlug' => 'theirs', 'features' => '[]',
+        ]);
+        $endpoint = $this->insertRecord('tblWebhookEndpoints', [
+            'partnerID' => $other, 'url' => 'https://theirs.partner.invalid/in', 'secret' => 'x',
+            'events' => '["payment.completed"]',
+        ]);
+        $snapshot = fn (): array => [
+            $this->sql('SELECT * FROM tblPartnerSubscriptionTiers'), $this->sql('SELECT * FROM tblUsageMetrics'),
+            $this->sql('SELECT * FROM tblWebhookEndpoints'), $this->sql('SELECT * FROM tblWebhookDeliveries'),
+        ];
+        $before = $snapshot();
+        $this->partnerID = $other;
+        $this->sql("UPDATE tblSettings SET settingValue = '1' WHERE settingKey = 'webhook.enabled'");
+
+        try {
+            $refused = function (string $file, string $action, array $fields = [], bool $post = true): void {
+                $answer = $post
+                    ? $this->send($file, ['action' => $action] + $fields)
+                    : $this->get($file, http_build_query(['action' => $action] + $fields));
+                $this->assertContains($answer['status'], [400, 403], "{$file} {$action}: {$answer['body']}");
+                $this->assertMatchesRegularExpression('/admin access|access denied/i', $answer['body'], "{$file} {$action}");
+            };
+
+            $refused('tier-actions', 'get_tiers', [], false);
+            $refused('tier-actions', 'get_tier', ['tierID' => $tier], false);
+            $refused('tier-actions', 'create_tier', ['tierData' => ['tierName' => 'New', 'tierSlug' => 'new', 'monthlyPrice' => 1]]);
+            $refused('tier-actions', 'update_tier', ['tierID' => $tier, 'tierData' => ['tierName' => 'Taken']]);
+            $refused('tier-actions', 'delete_tier', ['tierID' => $tier]);
+            $refused('tier-actions', 'activate_tier', ['tierID' => $tier]);
+            $refused('tier-actions', 'set_default', ['tierID' => $tier]);
+            $refused('usage-actions', 'get_metrics', [], false);
+            $refused('usage-actions', 'create_metric', ['metricCode' => 'theirs', 'metricName' => 'Theirs']);
+            $refused('webhook-actions', 'list', [], false);
+            $refused('webhook-actions', 'create', ['url' => 'https://mine.partner.invalid/in', 'events' => ['payment.completed']]);
+            $refused('webhook-actions', 'update', ['endpointID' => $endpoint, 'url' => 'https://mine.partner.invalid/in']);
+            $refused('webhook-actions', 'delete', ['endpointID' => $endpoint]);
+            $refused('webhook-actions', 'regenerate_secret', ['endpointID' => $endpoint]);
+            $refused('webhook-actions', 'test', ['endpointID' => $endpoint]);
+            $refused('webhook-actions', 'deliveries', ['endpointID' => $endpoint], false);
+            $refused('webhook-actions', 'stats', [], false);
+            $this->assertSame($before, $snapshot());
+        } finally {
+            $this->sql("UPDATE tblSettings SET settingValue = '0' WHERE settingKey = 'webhook.enabled'");
+            $this->partnerID = $mine;
+        }
+    }
 }
