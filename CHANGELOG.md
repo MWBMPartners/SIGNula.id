@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A payment and the subscription it pays for are now saved together or not at all.
 - A renewal is one step: the money is recorded and the paid period moved together, or neither is. A renewal
   left half done earlier is finished by the next delivery, without a second payment. One PayPal sale renews once.
+- Several part refunds of one payment now add up (Stripe and PayPal); each provider refund counts once. A refund
+  of a Stripe subscription payment is now matched by its invoice.
 
 ### Account API tokens keep to their permissions; sign-out ends them (#213)
 

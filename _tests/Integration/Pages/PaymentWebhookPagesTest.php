@@ -472,4 +472,34 @@ class PaymentWebhookPagesTest extends PageTestCase
         $this->assertSame(1, $this->count_('tblPayments'));
         $this->assertSame('2027-03-10', $this->periodEnd($id));
     }
+
+    public function testPartRefundsAddUpAndEachCountsOnce(): void
+    {
+        $user = $this->user()['userID'];
+        $stripe = $this->payment($user, 'in_back', 'stripe');
+        $paypal = $this->payment($user, 'CAP-B', 'paypal');
+        $refunded = fn (int $id): array => $this->sql('SELECT status, refundAmount FROM tblPayments WHERE paymentID = ?', [$id])[0];
+        $charge = fn (string $id, int $soFar): int => $this->stripe($this->event($id, 'charge.refunded',
+            ['id' => 'ch_1', 'payment_intent' => 'pi_x1', 'invoice' => 'in_back', 'amount' => 1000,
+                'amount_refunded' => $soFar, 'currency' => 'gbp']))['status'];
+
+        // Not completed yet: asked for again
+        $this->assertSame(500, $charge('evt_b0', 300));
+        $this->sql("UPDATE tblPayments SET status = 'completed'");
+
+        $this->assertSame(200, $charge('evt_b1', 300));
+        $this->assertSame(200, $charge('evt_b2', 700));
+        $this->assertSame(200, $charge('evt_b0', 300));   // an older total arriving late
+        $this->assertSame(['status' => 'partially_refunded', 'refundAmount' => '7.00'], $refunded($stripe));
+        $this->assertSame(200, $charge('evt_b3', 1000));
+        $this->assertSame(['status' => 'refunded', 'refundAmount' => '10.00'], $refunded($stripe));
+
+        $back = fn (string $event, string $refund): int => $this->paypal($event, 'PAYMENT.CAPTURE.REFUNDED',
+            ['id' => $refund, 'amount' => ['value' => '3.00', 'currency_code' => 'GBP'],
+                'links' => [['rel' => 'up', 'href' => 'https://example.com/v2/payments/captures/CAP-B']]]);
+        $this->assertSame(200, $back('WH-R1', 'R1'));
+        $this->assertSame(200, $back('WH-R2', 'R2'));
+        $this->assertSame(200, $back('WH-R3', 'R2'));   // the same refund announced again
+        $this->assertSame(['status' => 'partially_refunded', 'refundAmount' => '6.00'], $refunded($paypal));
+    }
 }

@@ -1703,23 +1703,26 @@ class PayPalProvider
                 }
 
                 // 🔍 Find the original payment and mark as refunded
-                if ($captureID) {
-                    $payment = Database::fetchOne(
-                        "SELECT paymentID, amount FROM tblPayments WHERE transactionID = ? ORDER BY createdAt DESC LIMIT 1",
-                        [$captureID],
-                        's'
-                    );
+                $payment = $captureID === null ? null : Database::fetchOne(
+                    'SELECT paymentID FROM tblPayments WHERE transactionID = ? LIMIT 1',
+                    [$captureID],
+                    's'
+                );
+                $total = $resource['seller_payable_breakdown']['total_refunded_amount']['value'] ?? null;
 
-                    if ($payment && $amount !== null) {
-                        $isPartial = ((float)$amount < (float)$payment['amount']);
-                        $status = $isPartial ? 'partially_refunded' : 'refunded';
-
-                        Database::query(
-                            "UPDATE tblPayments SET status = ?, refundedAt = NOW(), refundAmount = ? WHERE paymentID = ?",
-                            [$status, (float)$amount, (int)$payment['paymentID']],
-                            'sdi'
-                        );
-                    }
+                if ($payment === null || $amount === null || !PaymentManager::recordProviderRefund(
+                    (int)$payment['paymentID'],
+                    $total === null ? null : (float)$total,
+                    (float)$amount,
+                    (string)($refundID ?? $eventID),
+                    'Refunded via PayPal'
+                )) {
+                    return [
+                        'handled' => true,
+                        'success' => false,
+                        'retry'   => true,
+                        'message' => 'No completed payment to record this refund against yet',
+                    ];
                 }
 
                 ActivityLogger::log(

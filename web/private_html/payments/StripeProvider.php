@@ -2476,27 +2476,31 @@ class StripeProvider
         $isFullRefund = ($amountRefunded >= $amountTotal);
 
         // 🔍 Find the payment record by the Payment Intent ID
-        if ($paymentIntentID) {
+        // A subscription payment is on record under its invoice instead
+        $references = array_values(array_filter(
+            [$paymentIntentID, $charge['invoice'] ?? null],
+            static fn ($reference): bool => is_string($reference) && $reference !== ''
+        ));
+
+        if ($references !== []) {
             $payment = Database::fetchOne(
-                "SELECT paymentID, userID, amount FROM tblPayments WHERE transactionID = ? AND status = 'completed'",
-                [$paymentIntentID],
-                's'
+                'SELECT paymentID, amount FROM tblPayments WHERE transactionID IN (?, ?) LIMIT 1',
+                [$references[0], $references[1] ?? $references[0]],
+                'ss'
             );
 
-            if ($payment) {
-                // 💸 Process the refund via PaymentManager
-                // Convert from smallest unit back to major currency unit
-                $refundAmountMajor = $amountRefunded / 100;
-
-                PaymentManager::refundPayment(
-                    (int)$payment['paymentID'],
-                    $isFullRefund ? null : $refundAmountMajor, // 📌 null = full refund
-                    'Refund processed via Stripe webhook'
-                );
+            // 📌 amount_refunded is Stripe's running total for the charge
+            if ($payment === null || !PaymentManager::recordProviderRefund(
+                (int)$payment['paymentID'],
+                $isFullRefund ? (float)$payment['amount'] : $amountRefunded / 100,
+                0.0,
+                null,
+                'Refund processed via Stripe webhook'
+            )) {
+                return ['success' => false, 'retry' => true, 'error' => 'No completed payment to record this refund against yet'];
             }
         }
 
-        // 📝 Log the refund
         ActivityLogger::log(
             null,
             'stripe_charge_refunded',

@@ -2495,6 +2495,91 @@ class PaymentManager
     }
 
     /**
+     * Record money a payment provider says it has given back.
+     *
+     * The stored figure is the running total for the payment. It never goes
+     * down, never passes the amount paid, and one provider refund counts once,
+     * so the same message can be handled any number of times.
+     *
+     * @param int         $paymentID Payment that was refunded
+     * @param float|null  $total     Everything refunded so far, when the provider says
+     * @param float       $part      Otherwise, the amount of this one refund
+     * @param string|null $refundID  Provider's reference for this one refund
+     *
+     * @return bool False when the payment is not one that can be refunded yet
+     * @throws \RuntimeException On a database fault (nothing is changed)
+     */
+    public static function recordProviderRefund(
+        int $paymentID,
+        ?float $total,
+        float $part = 0.0,
+        ?string $refundID = null,
+        string $reason = ''
+    ): bool {
+        Database::beginTransaction();
+        try {
+            $payment = Database::fetchOne('SELECT * FROM tblPayments WHERE paymentID = ? FOR UPDATE', [$paymentID], 'i');
+            if (!$payment || !in_array($payment['status'], ['completed', 'partially_refunded', 'refunded'], true)) {
+                Database::rollback();
+                return false;
+            }
+
+            $metadata = json_decode((string)($payment['metadata'] ?? ''), true);
+            $metadata = is_array($metadata) ? $metadata : [];
+            $seen = (array)($metadata['providerRefunds'] ?? []);
+            if ($refundID !== null && in_array($refundID, $seen, true)) {
+                Database::rollback();
+                return true;
+            }
+            if ($refundID !== null) {
+                $metadata['providerRefunds'] = array_merge($seen, [$refundID]);
+            }
+
+            $paid = (float)$payment['amount'];
+            $before = (float)($payment['refundAmount'] ?? 0);
+            $after = round(min($paid, max($before, $total ?? $before + $part)), 2);
+            if ($after <= 0) {
+                Database::rollback();
+                return true;
+            }
+            $status = $after < $paid ? 'partially_refunded' : 'refunded';
+
+            Database::query(
+                'UPDATE tblPayments SET status = ?, refundAmount = ?, refundedAt = NOW(), refundReason = ?, metadata = ?
+                  WHERE paymentID = ?',
+                [$status, $after, $reason, json_encode($metadata), $paymentID],
+                'sdssi'
+            );
+            Database::commit();
+        } catch (\Throwable $e) {
+            Database::rollback();
+            throw $e;
+        }
+
+        if ($after > $before) {
+            ActivityLogger::log(
+                (int)$payment['userID'],
+                'payment_refunded',
+                'payment',
+                'warning',
+                'Refunded so far: ' . $payment['currency'] . ' ' . number_format($after, 2),
+                ['paymentID' => $paymentID, 'refundAmount' => $after, 'reason' => $reason]
+            );
+            if (class_exists('WebhookManager')) {
+                WebhookManager::dispatch('payment.refunded', [
+                    'paymentID' => $paymentID,
+                    'userID' => (int)$payment['userID'],
+                    'refundAmount' => $after,
+                    'isPartial' => $status === 'partially_refunded',
+                    'reason' => $reason,
+                ]);
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * 💸 Process a refund
      *
      * @param int $paymentID Payment ID
