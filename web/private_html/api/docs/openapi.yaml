@@ -135,7 +135,7 @@ paths:
         page on SIGNula.id and are never sent to the address given.
 
         `prompt=none` never shows a page. `prompt=login` or `max_age` make the
-        person sign in again; check `auth_time` in the ID token. A passkey or
+        person sign in again; check `auth_time` in the ID token. An
         e-mailed link cannot yet be used for that second sign-in.
       security: []
       parameters:

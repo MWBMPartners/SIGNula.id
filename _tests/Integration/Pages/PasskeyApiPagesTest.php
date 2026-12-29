@@ -9,6 +9,8 @@ namespace SIGNula\Tests\Integration\Pages;
 
 require_once __DIR__ . '/PageTestCase.php';
 
+requireSource('private_html/auth/OAuthClientManager.php');
+
 class PasskeyApiPagesTest extends PageTestCase
 {
     private function json(string $path, mixed $body): array
@@ -130,6 +132,27 @@ class PasskeyApiPagesTest extends PageTestCase
             ['Content-Type: application/json'], browser: 'two');
         $this->assertSame(200, $reply['status'], $reply['body']);
         $this->assertSame($userID, (int) ($this->session('two')['user_id'] ?? 0));
+    }
+
+    public function testAPasskeyAnswersAnAppThatAsksForANewSignIn(): void
+    {
+        $this->useLocalSite();
+        $this->setting('oidc.enabled', '1');
+        [$userID, , $id, $key] = $this->userWithPasskey();
+        $app = \OAuthClientManager::registerClient(null, 'Passkey test', 'public', ['https://app.example.com/cb'],
+            ['openid'], ['isFirstParty' => true]);
+        $url = '/oauth/authorize-idp?' . http_build_query(['response_type' => 'code',
+            'client_id' => $app['clientIdentifier'], 'redirect_uri' => 'https://app.example.com/cb',
+            'scope' => 'openid', 'state' => 's1', 'code_challenge' => str_repeat('a', 43),
+            'code_challenge_method' => 'S256', 'prompt' => 'login']);
+        $this->login($userID);
+        $this->assertStringStartsWith('/login?reauth=1', (string) $this->http('GET', $url)['location']);
+        sleep(1);
+
+        [$status, $answer] = $this->json('/api/webauthn/auth-verify',
+            ['credential' => $this->assertion($this->challenge(), $id, $key, (string) $userID), 'redirect' => $url]);
+        $this->assertSame([200, $url], [$status, $answer['redirectUrl'] ?? null]);
+        $this->assertStringContainsString('code=', (string) $this->http('GET', $url)['location']);
     }
 
     public function testAddingAPasskeyNeedsARecentSignIn(): void

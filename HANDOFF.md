@@ -21,6 +21,14 @@ passwords · minimum age 13 · different user ID per app.
 ## ⏱️ Jobs in flight
 None.
 
+## Just landed on `claude/alpha-wip`: passkeys, connecting providers, small faults (#203, #204, #205)
+- `Auth::signedInRecently()` (10 minutes) guards adding a passkey and connecting a provider; the sign-in page's
+  "sign in again" mode (`Auth::isReauthReturn()`) takes people there and back.
+- Browser test: `_tests/e2e/passkey_e2e.py` (Chromium, virtual authenticator; `localhost`).
+- Not tried on DreamHost, PHP 8.4, a real device or a real provider; no second review yet.
+- Open: `auth.webauthn.enabled` is seeded but nothing reads it, so it cannot switch passkeys off. Google cannot
+  be made to ask for its password again. Accounts that only use e-mailed links must sign out and back in first.
+
 ## Just landed on `claude/alpha-wip`: cookies, consent and public pages
 - See CHANGELOG. Test: `_tests/Integration/Pages/CookiesAndScriptsTest.php`; it fails if a new `setcookie()`
   is not added to the list in `SIGNula.com/legal/cookies.php`.
@@ -56,7 +64,7 @@ None.
 ## Just landed on `claude/alpha-wip`: sign-in API hardening (Stage A, A1 to A8)
 - One commit each; see CHANGELOG. **Deploying needs migration 073**, `security.trusted_proxies`
   if behind a proxy, and webhook keys before e-mail events are accepted again.
-- Not done: passkey and e-mailed-link sign-in cannot serve `prompt=login` / `max_age`; the PHP client
+- Not done: e-mailed-link sign-in cannot serve `prompt=login` / `max_age`; the PHP client
   library does not send either; Amazon SES events are refused until signature checking is written;
   `/cron/billing` still gives 500 on a wrongly shaped token. No second review yet.
 

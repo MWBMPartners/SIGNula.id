@@ -3063,7 +3063,8 @@ paths:
       operationId: webauthnRegisterOptions
       summary: "Options for creating a passkey"
       description: |
-        Signed-in browser session required.
+        Signed-in browser session required, signed in within the last 10 minutes.
+        The answer is accepted only from the same browser session that asked.
       security:
         - SessionCookie: []
       responses:
@@ -3071,6 +3072,12 @@ paths:
           description: "`{success, options}` for navigator.credentials.create()"
         "401":
           description: "Not signed in"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: "Sign in again first, or something is owed on the account"
           content:
             application/json:
               schema:
@@ -3101,7 +3108,8 @@ paths:
       operationId: webauthnRegisterVerify
       summary: "Save a new passkey"
       description: |
-        Signed-in browser session required.
+        Signed-in browser session required, signed in within the last 10 minutes.
+        The answer is accepted only from the same browser session that asked.
       security:
         - SessionCookie: []
       requestBody:
@@ -3125,6 +3133,12 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "401":
           description: "Not signed in"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: "Sign in again first, or something is owed on the account"
           content:
             application/json:
               schema:
@@ -3211,6 +3225,9 @@ paths:
       summary: "Sign in with a passkey"
       description: |
         Starts a browser session. `requiresMFA` means a second step on the website.
+        The same browser session must have asked for the options, the device must
+        have checked the person (PIN, fingerprint or face), and
+        `response.userHandle` must name the account that holds the passkey.
       security: []
       requestBody:
         required: true
@@ -3221,6 +3238,7 @@ paths:
               required: [credential]
               properties:
                 credential: {type: object, description: "id, rawId, type and response from the browser, binary values as base64"}
+                redirect: {type: [string, "null"], description: "A path on this site to continue to"}
       responses:
         "200":
           description: "`{success, message, requiresMFA, redirectUrl}`"

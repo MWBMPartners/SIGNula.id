@@ -20,6 +20,15 @@ Phase 1 adds modern, passwordless authentication methods to SIGNula, making it e
 
 ## 🔐 1. WebAuthn/PassKey Authentication
 
+**Rules (2026-12-29).** A passkey is stored on the device, which must check the
+person (PIN, fingerprint or face) both when adding one and when signing in. Adding
+one needs a sign-in from the last 10 minutes; so does connecting a sign-in
+provider. Signing in with a passkey follows the same account, two-step
+verification, age and e-mail rules as any other way in. Browser test:
+`_tests/e2e/passkey_e2e.py`. `auth.webauthn.require_uv = 0` drops the check of the
+person (not advised). `auth.webauthn.rp_id` and `site.url` must match the address
+people use, or nothing verifies.
+
 ### What is it?
 
 PassKeys use the WebAuthn standard (FIDO2) to allow users to log in using their device's biometric authentication (fingerprint, face recognition, etc.) or a hardware security key.

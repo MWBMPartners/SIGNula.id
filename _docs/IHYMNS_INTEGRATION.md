@@ -45,8 +45,8 @@ and userinfo stop working.
   `login_required`, `consent_required` or `interaction_required` on your return
   address. Send it as an ordinary page visit, not in a hidden frame.
 - `prompt=login`, or `max_age=N` (seconds), makes the person sign in to SIGNula
-  again. If you rely on it, check `auth_time` in the ID token. Passkey and
-  e-mailed-link sign-in cannot yet be used for this second sign-in.
+  again. If you rely on it, check `auth_time` in the ID token. E-mailed-link
+  sign-in cannot yet be used for this second sign-in.
 
 The PHP client library does not send either of them.
 

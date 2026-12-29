@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Passkeys work; adding a way to sign in needs a recent sign-in
+
+- Passkeys can now be added and used: before, neither step could succeed. They are stored on the device,
+  which checks the person, and the sign-in page links to passkey sign-in.
+- Renaming and removing a passkey act only on your own, with a form token.
+- Adding a passkey or connecting a sign-in provider asks you to sign in again if you signed in more than
+  10 minutes ago.
+- Postmark spam complaints are recorded; a signed e-mail event with unexpected values no longer gives a 500;
+  signing in again through a provider asks it for a real sign-in where it can; the template preview's
+  sign-in link points at a real page.
+
 ### Cookies, consent and public-page fixes
 
 - The visitor cookie (`SIGNULA_VID`) is set only when a choice or opt-out is saved, never by opening a page,

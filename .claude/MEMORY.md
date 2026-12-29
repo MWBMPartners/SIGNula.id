@@ -130,3 +130,9 @@
   `Auth::stopIfSignInHeld()`; anything issuing a token, code or assertion asks `SignInGate`.
 
 - 2026-12-29: API documentation is for signed-in people only (served through PHP from `web/private_html/api/docs/`); `/api/v1` is not offered to outside developers. Endpoint changes must update the OpenAPI file there.
+
+## Signing in (#203, #204)
+- Passkeys are discoverable and check the person; challenges are base64url and tied to the browser session.
+- Anything that adds a way into an account asks `Auth::signedInRecently()` (10 minutes) and sends people to
+  `Auth::reauthUrl()`; add the return address to `Auth::isReauthReturn()`.
+- Browser test: `_tests/e2e/passkey_e2e.py`. Never run it on a live copy.
