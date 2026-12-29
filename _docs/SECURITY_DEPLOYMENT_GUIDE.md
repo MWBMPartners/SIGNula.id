@@ -503,7 +503,7 @@ After successful deployment:
 ## 📚 Documentation
 
 - [Security Enhancements Roadmap](_docs/SECURITY_ENHANCEMENTS_ROADMAP.md)
-- [API Documentation](public_html/api/docs/API_DOCUMENTATION.md)
+- [API Documentation](../web/private_html/api/docs/)
 - [Database Schema](_database/README.md)
 
 ---

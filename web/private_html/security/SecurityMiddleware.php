@@ -114,7 +114,8 @@ class SecurityMiddleware
         if (class_exists('BotDetector') && BotDetector::isEnabled()) {
             $userAgent = $_SERVER['HTTP_USER_AGENT'] ?? '';
 
-            if (BotDetector::shouldBlock($userAgent)) {
+            if (BotDetector::shouldBlock($userAgent)
+                && !(self::isMachineEndpoint() && BotDetector::isClientLibrary($userAgent))) {
                 // 📋 Log the blocked bot
                 if (class_exists('ActivityLogger')) {
                     $botInfo = BotDetector::detect($userAgent);
@@ -211,6 +212,20 @@ class SecurityMiddleware
                 return;
             }
         }
+    }
+
+    /**
+     * Addresses that other people's servers and apps call with ordinary HTTP
+     * libraries (python-requests, Apache-HttpClient ...), which the bot filter
+     * would otherwise refuse. Judged from the file that is running, not from the
+     * address asked for, so nothing in a request can claim to be one of them.
+     * The IP blocklist, IP reputation and the handlers' rate limits still apply.
+     */
+    private static function isMachineEndpoint(): bool
+    {
+        $file = str_replace('\\', '/', (string) ($_SERVER['SCRIPT_FILENAME'] ?? ''));
+
+        return preg_match('#/public_html/(oauth/(token|userinfo|revoke)|\.well-known/[^/]+/index)\.php$#', $file) === 1;
     }
 
     /**

@@ -17,7 +17,7 @@
   This file is a DEMO only — it is not itself part of the drop-in a partner
   ships. The actual copy-paste artifact is signula-signin.css +
   signula-signin.js + the button markup shown in the "Copy-paste snippet"
-  section below (and documented in README.md).
+  section below (and documented in the sign-in button guide).
   ============================================================================
 -->
 <link rel="stylesheet" href="signula-signin.css">
@@ -174,9 +174,9 @@
 &lt;script src="https://signula.id/assets/signin-button/signula-signin.js"&gt;&lt;/script&gt;</code></pre>
         <p>
             Swap <code>data-client-id</code> / <code>data-redirect-uri</code> for
-            your own registered values (see README.md), and self-host the two
+            your own registered values (see the sign-in button guide), and self-host the two
             asset files if you prefer not to load them from signula.id. Full
-            <code>data-*</code> option reference is in README.md.
+            <code>data-*</code> option reference is in the sign-in button guide.
         </p>
     </section>
 
@@ -410,8 +410,8 @@
                 <code>?code=...&amp;state=...</code>.</li>
             <li><strong>Your backend</strong> verifies <code>state</code>,
                 looks up the stored <code>code_verifier</code>, and exchanges
-                the code at <code>POST /oauth/token</code> — see README.md
-                and <a href="/docs/signin-with-signula">/docs/signin-with-signula</a>
+                the code at <code>POST /oauth/token</code> — see the sign-in button guide
+                and <a href="/api/docs/guides/?page=signin-with-signula">the full sign-in reference</a> (sign-in needed)
                 for that half of the flow.</li>
         </ol>
     </section>
@@ -457,7 +457,7 @@
 
     <footer class="page-foot">
         SIGNula.id &middot; IB1 drop-in demo &middot;
-        See <code>README.md</code> in this directory for the full
+        See <a href="/api/docs/guides/?page=signin-button">sign-in button guide</a> (sign-in needed) for the full
         <code>data-*</code> option reference and redirect-handling guide.
     </footer>
 </div>

@@ -52,7 +52,7 @@ This comprehensive testing guide covers all implemented features of SIGNula acro
 
 6. **API Health Check** (2 min)
    ```bash
-   curl https://signulo.id/api/v1/health
+   curl https://signula.id/api/v1/health
    ```
 
 7. **Delegate Email Setup** (3 min)
@@ -250,7 +250,7 @@ This comprehensive testing guide covers all implemented features of SIGNula acro
 
 **POST /api/v1/auth/register**
 ```bash
-curl -X POST https://signulo.id/api/v1/auth/register \
+curl -X POST https://signula.id/api/v1/auth/register \
   -H "Content-Type: application/json" \
   -d '{
     "email": "test@example.com",
@@ -264,7 +264,7 @@ curl -X POST https://signulo.id/api/v1/auth/register \
 
 **POST /api/v1/auth/login**
 ```bash
-curl -X POST https://signulo.id/api/v1/auth/login \
+curl -X POST https://signula.id/api/v1/auth/login \
   -H "Content-Type: application/json" \
   -d '{
     "email": "test@example.com",
@@ -288,7 +288,7 @@ curl -X POST https://signulo.id/api/v1/auth/login \
 
 **GET /api/v1/user/profile**
 ```bash
-curl https://signulo.id/api/v1/user/profile \
+curl https://signula.id/api/v1/user/profile \
   -H "Authorization: Bearer {token}"
 ```
 - [ ] Get profile with valid token
@@ -357,7 +357,7 @@ curl https://signulo.id/api/v1/user/profile \
 
 **GET /api/v1/health**
 ```bash
-curl https://signulo.id/api/v1/health
+curl https://signula.id/api/v1/health
 ```
 - [ ] Verify 200 OK response
 - [ ] Check database connectivity
@@ -367,7 +367,7 @@ curl https://signulo.id/api/v1/health
 - [ ] Get API version information
 - [ ] Verify endpoint counts
 
-**See full API documentation:** [public_html/api/docs/index.html](../public_html/api/docs/index.html)
+**See full API documentation:** [web/private_html/api/docs/](../web/private_html/api/docs/)
 
 ---
 
@@ -408,7 +408,7 @@ EmailService::sendTemplateEmail(
     ['name' => 'John Doe'],
     null,  // No userID = application auth
     5,
-    'support@signulo.id'
+    'support@signula.id'
 );
 ```
 - [ ] Send email without userID
@@ -478,7 +478,7 @@ EmailService::sendTemplateEmail(
 #### 3.3.1 HTML Documentation (`/api/docs/`)
 
 **Navigation:**
-- [ ] Open `https://signulo.id/api/docs/`
+- [ ] Open `https://signula.id/api/docs/`
 - [ ] Verify page loads successfully
 - [ ] Check sidebar visible
 - [ ] Test collapsible sidebar (mobile)
@@ -698,7 +698,7 @@ ORDER BY createdAt DESC LIMIT 50;
 - [PROJECT_PROGRESS.md](../PROJECT_PROGRESS.md) - Development roadmap
 - [README.md](../README.md) - Project overview
 - [CHANGELOG.md](../CHANGELOG.md) - Version history
-- [API Documentation](../public_html/api/docs/index.html) - API reference
+- [API Documentation](../web/private_html/api/docs/) - API reference
 
 **Quick References:**
 - [QUICK_TEST_REFERENCE.md](../QUICK_TEST_REFERENCE.md) - Phase 1 quick test (15 min)

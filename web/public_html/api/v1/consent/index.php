@@ -120,7 +120,7 @@ $emitError = static function (string $message, int $statusCode) use ($wantsJsonR
         jsonResponse(false, $message, [], $statusCode);
     }
 
-    $returnTo = sanitizeRedirectUrl((string) ($input['return_to'] ?? '/'), '/');
+    $returnTo = sanitizeRedirectUrl(is_string($input['return_to'] ?? null) ? $input['return_to'] : '/', '/');
     $separator = str_contains($returnTo, '?') ? '&' : '?';
     redirect($returnTo . $separator . 'consent=error');
 };
@@ -167,7 +167,7 @@ if ($acceptMode === 'all') {
     $rawCategories = $input['categories'] ?? [];
     if (is_array($rawCategories)) {
         foreach ($rawCategories as $key => $value) {
-            $decisions[(string) $key] = ConsentCategoryService::isTruthyInput($value);
+            $decisions[(string) $key] = is_scalar($value) && ConsentCategoryService::isTruthyInput($value);
         }
     }
 }
@@ -190,6 +190,6 @@ if ($wantsJsonResponse) {
     jsonResponse(true, 'Consent preferences saved.', ['visitorID' => $visitorID]);
 }
 
-$returnTo = sanitizeRedirectUrl((string) ($input['return_to'] ?? '/'), '/');
+$returnTo = sanitizeRedirectUrl(is_string($input['return_to'] ?? null) ? $input['return_to'] : '/', '/');
 $separator = str_contains($returnTo, '?') ? '&' : '?';
 redirect($returnTo . $separator . 'consent=saved');

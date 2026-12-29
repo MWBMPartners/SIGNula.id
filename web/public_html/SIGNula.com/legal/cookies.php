@@ -20,7 +20,45 @@ $ogImage = '/assets/images/og-legal.png';
 // Include header component
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'layout' . DIRECTORY_SEPARATOR . 'public-header.php';
 
-$lastUpdated = '2026-02-03';
+$lastUpdated = '2026-12-29';
+
+// The lifetimes are read from the same settings the code uses, so they stay true
+$duration = static function (int $seconds): string {
+    foreach ([86400 => 'day', 3600 => 'hour', 60 => 'minute'] as $size => $unit) {
+        if ($seconds >= $size && $seconds % $size === 0) {
+            $n = intdiv($seconds, $size);
+            return $n . ' ' . $unit . ($n === 1 ? '' : 's');
+        }
+    }
+    return $seconds . ' seconds';
+};
+$visitorDays = (int) getSetting('consent.visitor_cookie.ttl_days', 365);
+
+// EVERY cookie our code sets. Add, change or remove one in the code and change
+// this list too (_tests/Integration/Pages/CookiesAndScriptsTest.php checks names).
+// [name, set on, purpose, lifetime, extra]
+$cookies = [
+    ['SIGNULA_SESSION', 'signula.com and signula.id',
+        'Keeps you signed in as you move between pages, and protects forms from being sent by another website.',
+        $duration((int) getSetting('security.session.lifetime', 86400)) . ', renewed while you use the site'],
+    ['signula_session', 'signula.id', 'Set only if you tick "Remember me" when signing in.',
+        $duration((int) getSetting('security.session.remember_lifetime', 2592000))],
+    ['mfa_trust_(your account number)', 'signula.id',
+        'Set only if you tick "trust this device" at the second sign-in step.', '30 days'],
+    [(string) getSetting('consent.visitor_cookie.name', 'SIGNULA_VID'), 'signula.com and signula.id',
+        'A random number that lets us remember your cookie choices or your "do not sell or share" request. '
+        . 'Set only when you save one, including when you refuse.',
+        $duration(($visitorDays >= 1 ? $visitorDays : 365) * 86400)],
+    ['SIGNULA_PARENT_ASK', 'signula.id',
+        'Set only if you use a form that asks a parent for permission. Limits how often it can be used.', '30 days'],
+    ['SIGNULA_AGE_WAIT', 'signula.id',
+        'Set only if the age question shows you are too young to sign up. Stops the question being answered again straight away.',
+        '24 hours'],
+    ['SIGNULA_RECOVER', 'signula.id',
+        'Set only on the emergency recovery page used by administrators. Protects its form.',
+        'Until you close the browser'],
+];
+
 ?>
 
 <!-- ========================================================================
@@ -61,153 +99,35 @@ $lastUpdated = '2026-02-03';
                         </p>
                     </section>
 
-                    <!-- Types of Cookies -->
+                    <!-- Our Cookies -->
                     <section class="mb-5">
-                        <h2 class="h3 mb-3">Types of Cookies We Use</h2>
-
-                        <div class="accordion" id="cookieAccordion">
-                            <!-- Essential Cookies -->
-                            <div class="accordion-item">
-                                <h3 class="accordion-header">
-                                    <button class="accordion-button" type="button" data-bs-toggle="collapse" data-bs-target="#essential">
-                                        <i class="fas fa-shield-alt me-2 text-success"></i>
-                                        <strong>1. Essential Cookies</strong>
-                                        <span class="badge bg-success ms-2">Required</span>
-                                    </button>
-                                </h3>
-                                <div id="essential" class="accordion-collapse collapse show" data-bs-parent="#cookieAccordion">
-                                    <div class="accordion-body">
-                                        <p><strong>Purpose:</strong> These cookies are necessary for the website to function and cannot be disabled.</p>
-                                        <table class="table table-sm">
-                                            <thead>
-                                                <tr>
-                                                    <th>Cookie Name</th>
-                                                    <th>Purpose</th>
-                                                    <th>Duration</th>
-                                                </tr>
-                                            </thead>
-                                            <tbody>
-                                                <tr>
-                                                    <td><code>session_id</code></td>
-                                                    <td>Maintains your login session</td>
-                                                    <td>Session</td>
-                                                </tr>
-                                                <tr>
-                                                    <td><code>csrf_token</code></td>
-                                                    <td>Security protection against cross-site request forgery</td>
-                                                    <td>Session</td>
-                                                </tr>
-                                                <tr>
-                                                    <td><code>cookie_consent</code></td>
-                                                    <td>Remembers your cookie preferences</td>
-                                                    <td>1 year</td>
-                                                </tr>
-                                            </tbody>
-                                        </table>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <!-- Functional Cookies -->
-                            <div class="accordion-item">
-                                <h3 class="accordion-header">
-                                    <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#functional">
-                                        <i class="fas fa-cog me-2 text-primary"></i>
-                                        <strong>2. Functional Cookies</strong>
-                                        <span class="badge bg-primary ms-2">Optional</span>
-                                    </button>
-                                </h3>
-                                <div id="functional" class="accordion-collapse collapse" data-bs-parent="#cookieAccordion">
-                                    <div class="accordion-body">
-                                        <p><strong>Purpose:</strong> These cookies enable enhanced functionality and personalization.</p>
-                                        <table class="table table-sm">
-                                            <thead>
-                                                <tr>
-                                                    <th>Cookie Name</th>
-                                                    <th>Purpose</th>
-                                                    <th>Duration</th>
-                                                </tr>
-                                            </thead>
-                                            <tbody>
-                                                <tr>
-                                                    <td><code>language_pref</code></td>
-                                                    <td>Remembers your language preference</td>
-                                                    <td>1 year</td>
-                                                </tr>
-                                                <tr>
-                                                    <td><code>theme</code></td>
-                                                    <td>Stores your theme preference (light/dark)</td>
-                                                    <td>1 year</td>
-                                                </tr>
-                                                <tr>
-                                                    <td><code>timezone</code></td>
-                                                    <td>Remembers your timezone setting</td>
-                                                    <td>1 year</td>
-                                                </tr>
-                                            </tbody>
-                                        </table>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <!-- Analytics Cookies -->
-                            <div class="accordion-item">
-                                <h3 class="accordion-header">
-                                    <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#analytics">
-                                        <i class="fas fa-chart-line me-2 text-info"></i>
-                                        <strong>3. Analytics Cookies</strong>
-                                        <span class="badge bg-info ms-2">Optional</span>
-                                    </button>
-                                </h3>
-                                <div id="analytics" class="accordion-collapse collapse" data-bs-parent="#cookieAccordion">
-                                    <div class="accordion-body">
-                                        <p><strong>Purpose:</strong> These cookies help us understand how visitors interact with our website.</p>
-                                        <table class="table table-sm">
-                                            <thead>
-                                                <tr>
-                                                    <th>Cookie Name</th>
-                                                    <th>Purpose</th>
-                                                    <th>Duration</th>
-                                                </tr>
-                                            </thead>
-                                            <tbody>
-                                                <tr>
-                                                    <td><code>_ga</code></td>
-                                                    <td>Google Analytics - tracks user interactions</td>
-                                                    <td>2 years</td>
-                                                </tr>
-                                                <tr>
-                                                    <td><code>_gid</code></td>
-                                                    <td>Google Analytics - distinguishes users</td>
-                                                    <td>24 hours</td>
-                                                </tr>
-                                                <tr>
-                                                    <td><code>_gat</code></td>
-                                                    <td>Google Analytics - throttles request rate</td>
-                                                    <td>1 minute</td>
-                                                </tr>
-                                            </tbody>
-                                        </table>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <!-- Marketing Cookies -->
-                            <div class="accordion-item">
-                                <h3 class="accordion-header">
-                                    <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#marketing">
-                                        <i class="fas fa-bullhorn me-2 text-warning"></i>
-                                        <strong>4. Marketing Cookies</strong>
-                                        <span class="badge bg-warning ms-2">Optional</span>
-                                    </button>
-                                </h3>
-                                <div id="marketing" class="accordion-collapse collapse" data-bs-parent="#cookieAccordion">
-                                    <div class="accordion-body">
-                                        <p><strong>Purpose:</strong> These cookies are used to deliver relevant advertisements.</p>
-                                        <p class="mb-2"><strong>We currently do NOT use marketing cookies.</strong> If we implement them in the future, we will update this policy and request your consent.</p>
-                                    </div>
-                                </div>
-                            </div>
+                        <h2 class="h3 mb-3">The Cookies We Set</h2>
+                        <p>
+                            Every cookie we set is strictly necessary: it makes the site, signing in, or a choice you
+                            made work. We set <strong>no analytics, advertising or preference cookies</strong>. If we add
+                            any, we will list them here and ask for your consent first.
+                        </p>
+                        <div class="table-responsive">
+                            <table class="table table-sm">
+                                <thead>
+                                    <tr>
+                                        <th>Cookie name</th>
+                                        <th>Where</th>
+                                        <th>Purpose</th>
+                                        <th>Lifetime</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <?php foreach ($cookies as [$name, $where, $purpose, $lifetime]): ?>
+                                    <tr>
+                                        <td><code><?php echo htmlspecialchars($name, ENT_QUOTES, 'UTF-8'); ?></code></td>
+                                        <td><?php echo htmlspecialchars($where, ENT_QUOTES, 'UTF-8'); ?></td>
+                                        <td><?php echo htmlspecialchars($purpose, ENT_QUOTES, 'UTF-8'); ?></td>
+                                        <td><?php echo htmlspecialchars($lifetime, ENT_QUOTES, 'UTF-8'); ?></td>
+                                    </tr>
+                                    <?php endforeach; ?>
+                                </tbody>
+                            </table>
                         </div>
                     </section>
 
@@ -218,7 +138,7 @@ $lastUpdated = '2026-02-03';
                         <h4 class="h5 mt-4 mb-3">On Our Website</h4>
                         <p>You can manage your cookie preferences by:</p>
                         <ul>
-                            <li>Clicking the cookie settings button (usually in the footer)</li>
+                            <li>Using <a href="/legal/consent">Cookie settings</a>, also linked at the foot of every page</li>
                             <li>Visiting your <a href="https://signula.id/settings/privacy">Privacy Settings</a> when logged in</li>
                         </ul>
 
@@ -279,7 +199,10 @@ $lastUpdated = '2026-02-03';
 
                         <h4 class="h5 mt-4 mb-3">Local Storage</h4>
                         <p>
-                            We use browser local storage to save user preferences and improve performance. This data remains on your device and is not transmitted to our servers.
+                            Your browser can also keep small items that are not cookies and are not sent to us:
+                            <code>cookie_consent</code> (that you answered the cookie banner), <code>signula_theme</code>
+                            (light or dark, if you change it) and <code>signula_discount_code</code> (a discount code
+                            you entered on the pricing page, until you close the tab).
                         </p>
 
                         <h4 class="h5 mt-4 mb-3">Web Beacons</h4>
@@ -296,6 +219,12 @@ $lastUpdated = '2026-02-03';
                     <!-- Third-Party Cookies -->
                     <section class="mb-5">
                         <h2 class="h3 mb-3">Third-Party Cookies</h2>
+                        <p>
+                            Where an anti-robot check is switched on, forms protected by it load a script from Cloudflare
+                            (Turnstile) or Google (reCAPTCHA), and that company may set its own cookies. It loads on no
+                            other page. See the <a href="https://www.cloudflare.com/privacypolicy/" target="_blank" rel="noopener">Cloudflare</a>
+                            and Google privacy policies.
+                        </p>
                         <p>
                             When you link OAuth accounts (Google, Microsoft, Apple, etc.), those services may set their own cookies. We do not control these third-party cookies. Please review their privacy policies:
                         </p>

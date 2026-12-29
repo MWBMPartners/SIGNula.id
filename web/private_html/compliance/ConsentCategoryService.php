@@ -138,7 +138,22 @@ class ConsentCategoryService
     // ========================================================================
 
     /**
-     * 🍪 Issue Or Get The Anonymous Visitor ID
+     * 🔎 The visitor ID this browser already has, or null. Never sets a cookie.
+     *
+     * Pages that are only being LOOKED AT must use this: the cookie is not
+     * allowed before the person has made a choice (UK/EU cookie rules).
+     */
+    public static function getVisitorID(): ?string
+    {
+        $existing = $_COOKIE[self::visitorCookieName()] ?? null;
+
+        return is_string($existing) && self::isValidUuidV4($existing) ? $existing : null;
+    }
+
+    /**
+     * 🍪 Issue Or Get The Anonymous Visitor ID — call ONLY when saving a
+     * choice the person has just made.
+     *
      *
      * Reads the visitor-identity cookie (name configurable via
      * consent.visitor_cookie.name) if present and a syntactically valid
@@ -160,8 +175,8 @@ class ConsentCategoryService
     {
         $cookieName = self::visitorCookieName();
 
-        $existing = $_COOKIE[$cookieName] ?? null;
-        if (is_string($existing) && self::isValidUuidV4($existing)) {
+        $existing = self::getVisitorID();
+        if ($existing !== null) {
             return $existing;
         }
 

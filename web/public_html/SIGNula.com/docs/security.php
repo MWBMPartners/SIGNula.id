@@ -29,10 +29,10 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                 <h2 class="h3 mt-5 mb-3">HTTPS/TLS</h2>
                 <p>Always use HTTPS for all API requests. SIGNula enforces HTTPS in production.</p>
                 <pre class="bg-dark text-white p-3 rounded"><code>// Good
-https://signula.id/api/v1/auth/login
+https://signula.id/oauth/token
 
 // Bad - will be rejected
-http://signula.id/api/v1/auth/login</code></pre>
+http://signula.id/oauth/token</code></pre>
                 
                 <h2 class="h3 mt-5 mb-3" id="passkeys">PassKeys & Biometrics</h2>
                 <p>For maximum security, enable PassKeys/WebAuthn:</p>

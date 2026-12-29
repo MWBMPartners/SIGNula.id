@@ -358,11 +358,6 @@ $todayStats = Database::fetchOne("
                                     <i class="fas fa-plus"></i> Create New Template
                                 </a>
                             </div>
-                            <div class="col-md-4">
-                                <a href="/admin/email-analytics" class="btn btn-info w-100 mb-2">
-                                    <i class="fas fa-chart-bar"></i> View Analytics
-                                </a>
-                            </div>
                         </div>
                     </div>
                 </div>

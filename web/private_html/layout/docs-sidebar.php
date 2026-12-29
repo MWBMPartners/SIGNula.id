@@ -37,6 +37,7 @@ $currentDoc = $currentDoc ?? '';
                 <h6 class="nav-section-title text-uppercase fw-bold text-muted small mb-2">
                     <i class="fas fa-rocket me-2"></i>Getting Started
                 </h6>
+                <p class="small text-muted px-3 mb-1">The developer guides need a sign-in.</p>
                 <a class="nav-link <?php echo ($currentDoc === 'index') ? 'active' : ''; ?>"
                    href="/docs">
                     <i class="fas fa-home me-2"></i>Documentation Home
@@ -90,18 +91,6 @@ $currentDoc = $currentDoc ?? '';
                 <a class="nav-link <?php echo ($currentDoc === 'api-reference') ? 'active' : ''; ?>"
                    href="/docs/api-reference">
                     <i class="fas fa-book me-2"></i>API Documentation
-                </a>
-                <a class="nav-link" href="/docs/api-reference#authentication">
-                    <i class="fas fa-angle-right me-2"></i>Authentication
-                </a>
-                <a class="nav-link" href="/docs/api-reference#user-management">
-                    <i class="fas fa-angle-right me-2"></i>User Management
-                </a>
-                <a class="nav-link" href="/docs/api-reference#mfa">
-                    <i class="fas fa-angle-right me-2"></i>MFA Endpoints
-                </a>
-                <a class="nav-link" href="/docs/api-reference#oauth">
-                    <i class="fas fa-angle-right me-2"></i>OAuth Linking
                 </a>
             </div>
 

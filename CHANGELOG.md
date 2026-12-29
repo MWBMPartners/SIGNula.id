@@ -9,6 +9,60 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Cookies, consent and public-page fixes
+
+- The visitor cookie (`SIGNULA_VID`) is set only when a choice or opt-out is saved, never by opening a page,
+  whatever PHP's `output_buffering` is. This includes the cookie preferences and "do not sell" pages.
+- The cookie policy lists the cookies the code really sets (name, purpose, lifetime) and drops the ones it
+  does not. Footers link to "Cookie settings". The installer no longer sets a session cookie once installed.
+- The CAPTCHA provider's script loads only on pages with a protected form.
+- Blog posts dated in the future no longer show under related posts or in the category list.
+- The sign-in button's technical reference moved out of the web root to the signed-in guides
+  (`/api/docs/guides/?page=signin-button`); `.md` files are refused by the web server.
+- Odd values (`?page=0`, `?category[]=x`, `csrf_token[]`, form fields sent as lists) no longer give a 500.
+
+### Fixes to the sign-in guides, and HTTP libraries let in
+
+- The guides now say to revoke the refresh token on sign-out: signing out of SIGNula.id does not cancel
+  `offline_access` tokens, and access tokens live up to 15 minutes after a revoke.
+- A logout notice that fails is tried six times over about 15 hours (not "up to 30 days").
+- The logout-notice advice now includes the `typ` and `events` checks.
+- The bot filter no longer refuses `python-requests`, Apache HttpClient, Symfony HttpClient or Wget at
+  discovery, keys, token, userinfo and revoke. Scanners and all other addresses are as before.
+
+### Public pages load to the end again
+
+- The website's home, features, pricing, about and legal pages (privacy included) stopped with a PHP error
+  at the footer: they never loaded the settings file. The shared header loads it now. Blog and support
+  asked for a file that does not exist; they use the normal database connection now.
+- **Now switched on for visitors, because the pages run at last:** the blog list and posts (with a view
+  counter), the support page, the cookie consent banner (with a small consent address on the website) and
+  the signed-in header menu. **Removed**, because nothing answered them: blog subscribe form, RSS, comment
+  form, author bio, support search, forum card.
+- The blog editor and the two support ticket pages never ran; they answer "not found".
+- Broken links fixed, and errors on several signed-in and administrator pages.
+- `/docs/api-reference` needs a sign-in, like the other developer guides.
+- New test `EveryPageLoadsTest` requests every page. Pages still broken: #206.
+
+### Developer guides need a sign-in (#162)
+
+- The eight website developer guides (Getting Started, Integration guide, "Sign in with SIGNula.id" and
+  the five OIDC guides) are now read at `signula.id/api/docs/guides/` by signed-in people only. The old
+  website addresses redirect there; a sign-in on the website itself cannot be seen.
+- **Deploying:** copy `web/private_html/api/docs/guides/` as well as both web roots.
+- The website's Documentation home, FAQ and Security pages no longer stop with an error at the footer.
+
+### API documentation for signed-in people (#162)
+
+- "Sign in with SIGNula.id" has a new OpenAPI 3.1 description, a plain-HTML guide at `/api/docs/` and a
+  reference page at `/api/docs/swagger/`. All need a sign-in. The older `/api/v1` is described for
+  SIGNula administrators only.
+- **Deploying:** copy `web/private_html/api/docs/` as well as the web root. Old static files left in
+  `api/docs/` are refused by its `.htaccess`.
+- The blank old docs page, the file advertising packages we never published, the wrong domain name and
+  webhook event names the code never raises are gone.
+- CI now fails when a PHP address and the descriptions disagree.
+
 ### Sign-in API hardening before first apps connect
 
 **Deploying:** run migration 073. Behind a proxy or CDN set

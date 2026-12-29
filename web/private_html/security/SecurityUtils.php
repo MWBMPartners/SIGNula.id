@@ -538,8 +538,11 @@ class SecurityUtils
      * }
      * ```
      */
-    public static function verifyCSRFToken(?string $token, int $maxAge = 3600): bool
+    public static function verifyCSRFToken(mixed $token, int $maxAge = 3600): bool
     {
+        // A form field sent as an array (csrf_token[]) is simply a wrong token
+        $token = is_string($token) ? $token : '';
+
         if (session_status() === PHP_SESSION_NONE) {
             session_start();
         }

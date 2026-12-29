@@ -1131,7 +1131,7 @@ class Auth
         $query = "
             SELECT userID, userUUID, username, email, firstName, lastName,
                    displayName, profilePicture, phoneNumber, locale, timezone,
-                   accountStatus, accountTier, emailVerified, lastLoginAt,
+                   accountStatus, accountTier, emailVerified, lastLoginAt, createdAt,
                    isSuperAdmin
             FROM tblUsers
             WHERE userID = ? AND deletedAt IS NULL

@@ -82,6 +82,8 @@ RewriteRule "^_logs/" - [F,L]
 
 # Block access to sensitive files
 RewriteRule "^(README|LICENSE|CHANGELOG|\.env|\.htaccess|\.htpasswd)" - [F,L]
+# Nor any Markdown file in a folder below (notes for developers, not web pages)
+RewriteRule "\.md$" - [NC,F,L]
 
 # ----------------------------------------------------------------------------
 # 🔧 CLEAN URLs: Remove .php extension

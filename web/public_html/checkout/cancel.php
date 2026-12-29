@@ -84,7 +84,7 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                     </h5>
                     <p class="text-muted mb-0">
                         If you experienced any issues during checkout, please
-                        <a href="/docs/faq">check our FAQ</a> or contact our support team.
+                        <a href="https://signula.com/docs/faq">check our FAQ</a> or contact our support team.
                     </p>
                 </div>
 

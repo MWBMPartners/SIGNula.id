@@ -250,7 +250,7 @@ require_once INCLUDES_DIR . '/layout/header.php';
     "password": "",
     "privateKeyPath": "~/.ssh/id_rsa",
     "passphrase": "",
-    "remotePath": "/home/username/signulo.id",
+    "remotePath": "/home/username/signula.id",
     "uploadOnSave": false,
     "useTempFile": false,
     "openSsh": false,

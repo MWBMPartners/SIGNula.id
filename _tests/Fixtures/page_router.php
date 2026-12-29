@@ -42,6 +42,7 @@ $file = $root . $path;
 foreach ([rtrim($file, '/') . '/index.php', $file . '.php', $file] as $candidate) {
     if (str_ends_with($candidate, '.php') && is_file($candidate)) {
         chdir(dirname($candidate));
+        $_SERVER['SCRIPT_FILENAME'] = $candidate; // as under Apache; php -S names this router
         require $candidate;
         return true;
     }

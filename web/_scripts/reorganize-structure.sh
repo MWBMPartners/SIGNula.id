@@ -174,7 +174,7 @@ cat > "$PROJECT_ROOT/web/.vscode/sftp.json.example" << 'EOF'
     "password": "",
     "privateKeyPath": "~/.ssh/id_rsa",
     "passphrase": "",
-    "remotePath": "/home/username/signulo.id",
+    "remotePath": "/home/username/signula.id",
     "uploadOnSave": false,
     "useTempFile": false,
     "openSsh": false,

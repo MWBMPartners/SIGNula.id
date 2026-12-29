@@ -510,7 +510,7 @@ curl -X POST https://account.signula.id/api/v1/webhooks \
   -H "Content-Type: application/json" \
   -d '{
     "url": "https://yourapp.com/webhooks/signula",
-    "events": ["user.created", "user.updated", "session.created"],
+    "events": ["subscription.created", "payment.completed"],
     "secret": "your_webhook_secret"
   }'
 ```
@@ -526,35 +526,9 @@ curl -X POST https://account.signula.id/api/v1/webhooks \
 
 ### 8.2 Webhook Event Types
 
-| Event | Trigger |
-|-------|---------|
-| `user.created` | New user registration |
-| `user.updated` | Profile update |
-| `user.deleted` | Account deletion |
-| `user.email.verified` | Email verification completed |
-| `user.mfa.enabled` | MFA enabled |
-| `user.mfa.disabled` | MFA disabled |
-| `oauth.linked` | Third-party account linked |
-| `oauth.unlinked` | Third-party account unlinked |
-| `session.created` | User login (new session) |
-| `session.ended` | User logout (session terminated) |
-
-- [ ] Trigger each event type and verify webhook is sent
-  - **Expected:** POST request sent to webhook URL with event payload
-- [ ] Verify payload structure matches documentation:
-
-```json
-{
-  "event": "user.created",
-  "timestamp": "2026-02-18T12:00:00Z",
-  "data": {
-    "user_id": "usr_abc123",
-    "email": "john@example.com",
-    "created_at": "2026-02-18T12:00:00Z"
-  },
-  "signature": "sha256=abc123..."
-}
-```
+Outgoing webhooks are **not delivered today** (the delivery query fails), and no `user.*`, `mfa.*`, `oauth.*` or
+`session.*` event is raised. The names the code does raise are for payments, e.g. `subscription.created`,
+`payment.completed`, `invoice.paid`. Test delivery after the fault is fixed.
 
 ### 8.3 Signature Verification
 
@@ -1093,8 +1067,7 @@ Before going live with your SIGNula API integration, verify the following:
 - [TESTING_THIRD_PARTY_LINKING.md](TESTING_THIRD_PARTY_LINKING.md) -- OAuth provider linking tests
 - [../TESTING_GUIDE_COMPREHENSIVE.md](../TESTING_GUIDE_COMPREHENSIVE.md) -- Overall testing guide
 - [../SECURITY_TESTING_GUIDE.md](../SECURITY_TESTING_GUIDE.md) -- Security-specific testing
-- [../../web/public_html/api/docs/API_DOCUMENTATION.md](../../web/public_html/api/docs/API_DOCUMENTATION.md) -- Full API reference
-- [../../web/public_html/api/docs/swagger/](../../web/public_html/api/docs/swagger/) -- Interactive Swagger UI
+- [../../web/private_html/api/docs/](../../web/private_html/api/docs/) -- OpenAPI files (read at `/api/docs/` when signed in)
 
 ---
 

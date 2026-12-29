@@ -8,6 +8,7 @@
  * Expected Variables:
  * - $pageTitle (string): Page title for SEO
  * - $metaDescription (string): Meta description
+ * - $needsCaptcha (bool): true on a page with a CAPTCHA-protected form
  * - $currentPage (string): Current page identifier for active state highlighting
  * - $ogImage (string, optional): Open Graph image URL
  *
@@ -17,7 +18,18 @@
  * ============================================================================
  */
 
+// The header and footer need the application (settings, sign-in, database). It
+// is loaded HERE, once, so no page has to remember to: the public website pages
+// did not, and every one of them stopped with an error at the footer. It must
+// come before any output because it starts the session and sends headers.
+// require_once: pages that already loaded it are unaffected.
+require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_SEPARATOR . 'config.php';
+
 // Set defaults if not provided
+// The checkout pages on the sign-in site use this header and footer too, and
+// most of the pages linked here exist only on the website.
+$siteBase = str_contains(str_replace('\\', '/', $_SERVER['SCRIPT_FILENAME'] ?? ''), '/SIGNula.com/') ? '' : 'https://signula.com';
+
 $pageTitle = $pageTitle ?? 'SIGNula - Universal Authentication System';
 $metaDescription = $metaDescription ?? 'SIGNula provides secure, universal single sign-on authentication for web and mobile applications.';
 $currentPage = $currentPage ?? '';
@@ -99,8 +111,9 @@ if (class_exists('Auth')) {
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://cdn.jsdelivr.net">
 
-    <!-- 🛡️ CAPTCHA Scripts (if enabled and class available) -->
-    <?php if (class_exists('CaptchaVerifier')) { echo CaptchaVerifier::getRequiredScripts(); } ?>
+    <!-- 🛡️ CAPTCHA script: ONLY for a page that sets $needsCaptcha because it has a
+         protected form. It is another company's code, so it loads nowhere else. -->
+    <?php if (!empty($needsCaptcha) && class_exists('CaptchaVerifier')) { echo CaptchaVerifier::getRequiredScripts(); } ?>
 </head>
 <body class="public-layout">
 
@@ -130,7 +143,7 @@ if (class_exists('Auth')) {
                         </li>
                         <li class="nav-item">
                             <a class="nav-link <?php echo ($currentPage === 'features') ? 'active' : ''; ?>"
-                               href="/features">Features</a>
+                               href="<?php echo $siteBase; ?>/features">Features</a>
                         </li>
                         <li class="nav-item">
                             <a class="nav-link <?php echo ($currentPage === 'pricing') ? 'active' : ''; ?>"
@@ -143,26 +156,26 @@ if (class_exists('Auth')) {
                                 Documentation
                             </a>
                             <ul class="dropdown-menu" aria-labelledby="docsDropdown">
-                                <li><a class="dropdown-item" href="/docs">
+                                <li><a class="dropdown-item" href="<?php echo $siteBase; ?>/docs">
                                     <i class="fas fa-book me-2"></i>Overview</a></li>
-                                <li><a class="dropdown-item" href="/docs/getting-started">
+                                <li><a class="dropdown-item" href="<?php echo $siteBase; ?>/docs/getting-started">
                                     <i class="fas fa-rocket me-2"></i>Getting Started</a></li>
-                                <li><a class="dropdown-item" href="/docs/api-reference">
+                                <li><a class="dropdown-item" href="<?php echo $siteBase; ?>/docs/api-reference">
                                     <i class="fas fa-code me-2"></i>API Reference</a></li>
-                                <li><a class="dropdown-item" href="/docs/integration-guide">
+                                <li><a class="dropdown-item" href="<?php echo $siteBase; ?>/docs/integration-guide">
                                     <i class="fas fa-plug me-2"></i>Integration Guide</a></li>
                                 <li><hr class="dropdown-divider"></li>
-                                <li><a class="dropdown-item" href="/docs/faq">
+                                <li><a class="dropdown-item" href="<?php echo $siteBase; ?>/docs/faq">
                                     <i class="fas fa-question-circle me-2"></i>FAQ</a></li>
                             </ul>
                         </li>
                         <li class="nav-item">
                             <a class="nav-link <?php echo ($currentPage === 'about') ? 'active' : ''; ?>"
-                               href="/about">About</a>
+                               href="<?php echo $siteBase; ?>/about">About</a>
                         </li>
                         <li class="nav-item">
                             <a class="nav-link <?php echo ($currentPage === 'contact') ? 'active' : ''; ?>"
-                               href="/contact">Contact</a>
+                               href="<?php echo $siteBase; ?>/contact">Contact</a>
                         </li>
                     </ul>
 

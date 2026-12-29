@@ -137,7 +137,7 @@ include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATO
             <div class="text-center mt-3">
                 <p class="text-muted small">
                     Don't have an account?
-                    <a href="/auth/register">Create one now</a>
+                    <a href="/register">Create one now</a>
                 </p>
             </div>
         </div>

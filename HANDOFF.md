@@ -3,7 +3,7 @@
 > **For every AI tool.** Read `.claude/STANDING_RULES.md`, then this file.
 > Older history: `.claude/archive/`.
 
-_Last updated: 2026-12-28 · working branch `claude/alpha-wip` (from `alpha`)_
+_Last updated: 2026-12-29 · working branch `claude/alpha-wip` (from `alpha`)_
 
 ## Where we are
 - `alpha` has the first batch of roll-out fixes (PR #169) on top of the old-branch work (#160).
@@ -20,6 +20,38 @@ passwords · minimum age 13 · different user ID per app.
 
 ## ⏱️ Jobs in flight
 None.
+
+## Just landed on `claude/alpha-wip`: cookies, consent and public pages
+- See CHANGELOG. Test: `_tests/Integration/Pages/CookiesAndScriptsTest.php`; it fails if a new `setcookie()`
+  is not added to the list in `SIGNula.com/legal/cookies.php`.
+- A page with a CAPTCHA-protected form on the website layout must set `$needsCaptcha = true`.
+- Checked on PHP 8.3, MariaDB and Apache 2.4 on a test machine; not on DreamHost. No second review yet.
+
+## Just landed on `claude/alpha-wip`: fixes from the check of the API documentation
+- Sign-out and retry wording corrected; bot filter lets HTTP libraries reach the sign-in endpoints
+  (`SecurityMiddleware::isMachineEndpoint()`, test `MachineClientsTest.php`). Not tried on DreamHost.
+
+## Just landed on `claude/alpha-wip`: every page is requested by a test
+- Website pages load to the end again (they never loaded `web/_config/config.php`). This switches on the
+  blog, support page and cookie banner for visitors. `/docs/api-reference` needs a sign-in now.
+- Test: `_tests/Integration/Pages/EveryPageLoadsTest.php`. Still-broken pages and missing website assets: #206.
+- Not tried on DreamHost or PHP 8.4; no second review yet.
+
+## Just landed on `claude/alpha-wip`: developer guides need a sign-in (#162)
+- Text in `web/private_html/api/docs/guides/`, shown by `public_html/api/docs/guides/?page=…`; the old
+  website addresses redirect there. Test: `_tests/Integration/Pages/DocsSignInTest.php`
+  (run with `php -d mysqli.default_port=…` when the database is not on 3306). Not tried on Apache.
+- Public on purpose: website `/docs` (home), `/docs/faq`, `/docs/security`. The repository is public.
+- No `robots.txt` or sitemap exists.
+
+## Just landed on `claude/alpha-wip`: API documentation (Stage B, B1 to B7)
+- Guide, Swagger page and both OpenAPI files are signed-in only; files live in
+  `web/private_html/api/docs/`. Owner decisions: signed-in readers only; `/api/v1` not offered outside.
+- Change an endpoint, then change its description: `_tests/Unit/API/OpenApiSpecTest.php` (in CI) and
+  `_tests/e2e/spec_vs_http.py` (run by hand, throwaway database).
+- Checked on PHP 8.3, MariaDB and Apache 2.4 on a test machine. Not on DreamHost. No second review.
+- Open: the admin webhook screen still offers events nothing raises (`WebhookService::EVENTS`);
+  account-deleted notices are not built.
 
 ## Just landed on `claude/alpha-wip`: sign-in API hardening (Stage A, A1 to A8)
 - One commit each; see CHANGELOG. **Deploying needs migration 073**, `security.trusted_proxies`
@@ -116,9 +148,6 @@ Checked once by a second reviewer; its five findings are fixed (not re-checked).
 - **Block 8** (27f7481): Admin → Users → "Close: under age"; Terms, Privacy, support FAQ, client
   guide, API description; `_docs/DPIA_AGE_RULE_DRAFT.md` (not legally checked, controller not
   named). No button undoes a closure: SQL in `_docs/setup/SECURITY_SETUP.md`.
-- **Found, not fixed (older):** The `SIGNula.com` pages' footer uses
-  `ROOT_DIR`, which only `config.php` defines: run directly, Terms and Privacy stop with a fatal
-  error at the footer. Check they load in full on the live site.
 - Tests (PHP 8.3 + MySQL 8.0): unit 928 with the 12 older errors; integration and security file
   by file 835 with 15 errors and 2 failures (older kinds); `age_check_e2e.py` 187 of 187,
   `app_logout_e2e.py` 174 of 174, `client_library_e2e.py` 79 of 79. **Not** tried: MariaDB,

@@ -38,7 +38,8 @@ sends it a `POST` with one form field, `logout_token`.
 - Answer `200` or `204`. Anything else, or no answer within 5 seconds, is tried
   again (after 1 minute, 5 minutes, 30 minutes, 2 hours and 12 hours). While
   your address gives no answer at all, other messages for you wait too. A
-  message still unsent after 30 days is dropped.
+  delivery is given up after the sixth failed try (about 15 hours). A message
+  never tried (the scheduled job not running) is dropped after 30 days.
 - Redirects are not followed, and the address must be on the public internet.
 
 Also stop using that person's access token. A SIGNula refresh token you hold may

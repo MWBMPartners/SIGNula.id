@@ -23,7 +23,7 @@
  *              plain SVG presentation attributes across renderers).
  *
  * Icon:        The inline SVG markup that ships with this button (see
- *              README.md / demo.html for the exact snippet) reuses the same
+ *              the sign-in button guide / demo.html for the exact snippet) reuses the same
  *              key + lock + checkmark geometry as /assets/brand/symbol-
  *              mono.svg, flattened to a STATIC (non-animated) rendering and
  *              stripped of <mask>/<linearGradient>/id-bearing <defs> — a
@@ -173,7 +173,7 @@
     width: 100%;
     height: 100%;
 }
-/* Data-URI <img> fallback path (used instead of inline <svg> — see README
+/* Data-URI <img> fallback path (used instead of inline <svg> — see the sign-in button guide
    "Minimal / no-inline-SVG snippet"). Sized identically to the inline icon. */
 .signula-btn__icon img {
     display: block;

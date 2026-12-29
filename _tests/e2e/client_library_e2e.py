@@ -549,8 +549,8 @@ def main():
           not re.search(r'SIGNula (sign-in|logout|app sign-in): .*(eyJ|[A-Za-z0-9_-]{30})', logs))
 
 def samples(page):
-    """The PHP examples printed on a public docs page, without their tags"""
-    with open(os.path.join(WEB, 'public_html', 'SIGNula.com', 'docs', page + '.php')) as f:
+    """The PHP examples printed in a developer guide, without their tags"""
+    with open(os.path.join(WEB, 'private_html', 'api', 'docs', 'guides', page + '.php')) as f:
         found = re.findall(r'<code>(&lt;\?php.*?)</code>', f.read(), re.S)
     return [re.sub(r'^<\?php|\?>\s*$', '', html.unescape(x)) for x in found]
 

@@ -296,7 +296,7 @@ foreach ($features as $feature) {
                     </div>
                 </div>
                 <div class="mt-3">
-                    <a href="mailto:support@signulo.id" class="btn btn-outline-primary">
+                    <a href="mailto:support@signula.id" class="btn btn-outline-primary">
                         <i class="fas fa-envelope me-2"></i>Contact Support
                     </a>
                 </div>

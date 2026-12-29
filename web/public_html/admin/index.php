@@ -145,18 +145,6 @@ $stats = [
                     </div>
                 </a>
             </div>
-            <div class="col-md-4 mb-3">
-                <a href="system/test-security.php" class="text-decoration-none">
-                    <div class="feature-card">
-                        <div class="feature-icon bg-info text-white">
-                            <i class="fas fa-vial"></i>
-                        </div>
-                        <h5>Security Testing</h5>
-                        <p class="text-muted">Test rate limiting, API keys, and security features from the UI.</p>
-                        <span class="badge bg-info">Run Tests</span>
-                    </div>
-                </a>
-            </div>
         </div>
 
         <!-- Partner & Security Management -->
@@ -270,13 +258,13 @@ $stats = [
                 </a>
             </div>
             <div class="col-md-3 mb-3">
-                <a href="logs/" class="text-decoration-none">
+                <a href="audit-log/" class="text-decoration-none">
                     <div class="feature-card">
                         <div class="feature-icon text-white" style="background: linear-gradient(135deg, #eb3349, #f45c43);">
                             <i class="fas fa-file-alt"></i>
                         </div>
-                        <h5>System Logs</h5>
-                        <p class="text-muted">View activity, error, and admin audit logs with filtering.</p>
+                        <h5>Audit Log</h5>
+                        <p class="text-muted">View the audit log with filtering.</p>
                         <span class="badge bg-danger">View Logs</span>
                     </div>
                 </a>

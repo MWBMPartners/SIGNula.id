@@ -405,7 +405,7 @@ $pageTitle = 'Sign In - SIGNula';
 
             <!-- 📧 Passwordless Login -->
             <div class="text-center mt-4">
-                <a href="/passwordless-login" class="btn-link">
+                <a href="/auth/passwordless-request" class="btn-link">
                     <i class="fas fa-envelope"></i> Send me a magic link instead
                 </a>
             </div>

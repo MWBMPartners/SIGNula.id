@@ -24,7 +24,8 @@ $user = Auth::getCurrentUser();
 // 🏢 Check for organization membership
 $organization = null;
 $organizationRole = null;
-if ($user['organizationID']) {
+// getCurrentUser() does not return an organisation yet, so this block is skipped
+if (!empty($user['organizationID'])) {
     try {
         $organization = Database::fetchOne(
             "SELECT * FROM tblOrganizations WHERE organizationID = ?",
@@ -312,7 +313,7 @@ $pageTitle = 'Dashboard - SIGNula';
                             </a>
                         </div>
                         <div class="col-md-4 mb-3">
-                            <a href="/linked-accounts" class="btn btn-outline-primary btn-block" style="height: 100px; display: flex; flex-direction: column; align-items: center; justify-content: center;">
+                            <a href="/settings/connected-accounts" class="btn btn-outline-primary btn-block" style="height: 100px; display: flex; flex-direction: column; align-items: center; justify-content: center;">
                                 <i class="fas fa-link" style="font-size: 2rem; margin-bottom: 0.5rem;"></i>
                                 <span>Linked Accounts</span>
                             </a>
@@ -367,7 +368,7 @@ $pageTitle = 'Dashboard - SIGNula';
                         </div>
                     </div>
                     <p class="text-center text-muted" style="margin: 0; font-size: 0.875rem;">
-                        <a href="/activity">View all activity</a>
+                        <a href="/settings/activity">View all activity</a>
                     </p>
                 </div>
             </div>

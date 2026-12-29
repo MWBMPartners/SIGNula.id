@@ -1,75 +1,46 @@
-# ============================================================================
-# SIGNula API - OpenAPI 3.0 Specification
-# ============================================================================
-# This specification documents all public REST API endpoints for SIGNula,
-# the universal single sign-on and identity management platform.
+# =============================================================================
+# SIGNula: the INTERNAL API description (SIGNula administrators only)
+# =============================================================================
+# Outside developers are offered "Sign in with SIGNula.id" only: that is
+# openapi.yaml beside this file. Everything here (/api/v1, passkey, consent,
+# export, webhook receivers, SAML) is used by our own pages, our providers or
+# our partners, is not offered to anybody else, and is served only to SIGNula
+# administrators by web/public_html/api/docs/openapi.php. It lives outside the
+# web root for that reason.
 #
-# Swagger UI:  https://signula.id/api/docs/swagger/
-# Markdown:    https://signula.id/api/docs/
-# Base URL:    https://signula.id/api/v1
-#
-# Version:     2.0.0
-# Last Updated: 2026-12-23
-# ============================================================================
+# _tests/Unit/API/OpenApiSpecTest.php fails when a PHP address is in neither
+# file, or a file describes an address that is not there.
+# =============================================================================
 
-openapi: "3.0.3"
+openapi: 3.1.0
 
-# ============================================================================
-# API Metadata
-# ============================================================================
 info:
-  title: SIGNula API
+  title: SIGNula internal API
   version: "2.0.0"
   description: |
-    ## Overview
+    Internal reference for SIGNula administrators. **Not offered to outside
+    developers.** Apps sign people in with OpenID Connect, described in the
+    public description, not here.
 
-    SIGNula provides a comprehensive RESTful API for integrating universal
-    authentication, user management, and identity services into your
-    applications. A single SIGNula ID gives users seamless access across
-    all integrated first-party and third-party services.
-
-    ### Key Features
-
-    - **Universal Authentication** &mdash; OAuth 2.0, social login, passwordless auth
-    - **Multi-Factor Authentication** &mdash; TOTP, SMS, email, push notifications, backup codes
-    - **User Management** &mdash; Profiles, preferences, activity tracking
-    - **Account Linking** &mdash; Connect Google, Microsoft, Apple, Facebook, LinkedIn and more
-    - **PassKey / WebAuthn Support** &mdash; FIDO2 biometric authentication
-    - **Webhook System** &mdash; Real-time event notifications with HMAC-SHA256 signatures
-    - **Partner API Keys** &mdash; Server-to-server integration with scoped permissions
-    - **Payment & Subscriptions** &mdash; Multi-tier billing with PayPal, Stripe, crypto and more
-    - **Usage-Based Billing** &mdash; Track usage metrics, projected costs, hybrid billing with tier caps
-    - **6 Subscription Tiers** &mdash; Free, Basic, Premium, Pro, Platinum, Enterprise + custom tiers
-    - **Data Export** &mdash; CSV, Excel, PDF, Google Sheets, Excel Online
-
-    ### Getting Started
-
-    1. Create an account at [signula.id/register](https://signula.id/register)
-    2. Generate an API key from **Settings > API Keys**
-    3. Make your first request (see the Health Check endpoint below)
-
-    ### Response Envelope
-
-    Every response follows a standard JSON envelope:
+    Most `/api/v1` answers use one envelope:
 
     ```json
     {
       "success": true,
       "message": "Human-readable message",
-      "data": { ... },
-      "errors": { ... },
-      "meta": {
-        "timestamp": "2026-02-18T12:00:00Z",
-        "version": "v1",
-        "request_id": "550e8400-e29b-41d4-a716-446655440000"
-      }
+      "data": {},
+      "meta": { "timestamp": "2026-12-29T12:00:00Z", "version": "v1", "request_id": "..." }
     }
     ```
+
+    **Outgoing webhooks:** partners can register addresses, but today nothing is
+    delivered to them (the delivery query fails, and no `user.*` event is ever
+    raised). Do not build anything on them.
 
   termsOfService: https://signula.id/terms
   contact:
     name: SIGNula API Support
-    email: api@signula.id
+    email: support@signula.id
     url: https://signula.id/support
   license:
     name: Proprietary
@@ -124,10 +95,6 @@ tags:
     description: |
       Export usage data, billing history, and reports in CSV, Excel (XLSX), PDF,
       Google Sheets, and Excel Online formats.
-  - name: Webhooks
-    description: |
-      Webhook event reference and signature verification guide.
-      Partners can configure webhook endpoints via the dashboard or Partner API.
   - name: JWT Auth
     description: |
       RS256 JWT bearer-token issuance, rotation, and revocation for SPA and mobile
@@ -149,38 +116,10 @@ tags:
       - Refresh token: store in an `httpOnly; Secure; SameSite=Strict` cookie or
         OS-level secure storage. Never `localStorage`.
       - Transmit over HTTPS only.
-  - name: OIDC Provider
-    description: |
-      SIGNula acting as an OAuth 2.0 / OpenID Connect **Provider** — "Sign in
-      with SIGNula.id" (G-001). Lets a registered Relying-Party (RP)
-      application delegate its own login to a user's SIGNula ID via the
-      standard Authorization Code flow with **mandatory PKCE (S256)**.
-
-      **Distinct from "OAuth Account Linking" above** — that group is SIGNula
-      acting as a Relying Party CONSUMING Google/Microsoft/etc. This group is
-      the OPPOSITE direction: SIGNula issuing tokens as the Identity Provider
-      to a third-party RP.
-
-      **Base path — read carefully:** unlike every other group in this
-      document, these endpoints are **NOT** under `/api/v1`. They live at the
-      SIGNula root, e.g. `https://signula.id/oauth/authorize-idp` (mirrors how
-      `GET /.well-known/jwks.json` above is already documented outside
-      `/api/v1`).
-
-      **Register a client first:** obtain a `client_id` (and, for confidential
-      clients, a `client_secret`, shown once) from the partner-admin OAuth
-      Clients page (`/partners/admin/oauth-clients`) before calling any of
-      these endpoints.
-
-      **Master switch:** the entire provider surface returns `404` on every
-      endpoint until an operator sets `oidc.enabled = 1` in `tblSettings`
-      (ships **OFF** by default) — see the OIDC Provider section of
-      `SECURITY_SETUP.md`.
-
-      **Pairwise subjects:** by default, a NEW client registration gets
-      `subjectType = pairwise` — the `sub` claim is a per-client opaque,
-      salted, one-way hash, not the user's raw internal ID, so two RPs cannot
-      correlate the same user via a shared identifier.
+  - name: Provider webhooks
+    description: Addresses our payment and e-mail providers post to.
+  - name: SAML
+    description: SIGNula as a SAML identity provider. Off by default.
 
 # ============================================================================
 # Security Schemes
@@ -201,7 +140,7 @@ components:
     SessionCookie:
       type: apiKey
       in: cookie
-      name: signula_session
+      name: SIGNULA_SESSION
       description: The browser session cookie set when someone signs in on the website.
 
     APIKeyAuth:
@@ -228,43 +167,6 @@ components:
         GET /api/v1/health?api_key=sk_live_abc123xyz789
         ```
 
-    OidcAuthorizationCode:
-      type: oauth2
-      description: |
-        SIGNula acting as an OIDC **Provider** (G-001) — the flow a Relying
-        Party (RP) uses to let a user sign in with their SIGNula ID.
-
-        **PKCE (RFC 7636, S256) is REQUIRED** on every code exchange — always
-        for public clients (SPA/native/mobile; no usable client_secret), and
-        for confidential clients too whenever the `oidc.require_pkce` policy
-        is on (the default). `code_challenge_method=plain` is rejected unless
-        an operator has explicitly enabled `oidc.allow_plain_pkce` (default
-        off — not recommended).
-      flows:
-        authorizationCode:
-          authorizationUrl: https://signula.id/oauth/authorize-idp
-          tokenUrl: https://signula.id/oauth/token
-          refreshUrl: https://signula.id/oauth/token
-          scopes:
-            openid: "Confirm it's really you — required on every request"
-            email: "Your email address and its verified status"
-            profile: "Your name and basic profile information"
-            offline_access: "Issue a refresh token for continued access when you're not actively using the app"
-
-    OidcClientSecretBasic:
-      type: http
-      scheme: basic
-      description: |
-        RFC 6749 §2.3.1 `client_secret_basic` — send
-        `Authorization: Basic base64(client_id:client_secret)`. Required for
-        **confidential** clients on `/oauth/token` and `/oauth/revoke`.
-
-        **Public** clients (PKCE-only, no usable secret) omit this header
-        entirely and instead authenticate via `client_id` in the request body
-        with no `client_secret` (`token_endpoint_auth_methods_supported`
-        includes `"none"`). A body-supplied `client_secret_post` pair
-        (`client_id` + `client_secret` fields, no Basic header) is also
-        accepted for confidential clients.
 
   # --------------------------------------------------------------------------
   # Reusable Schemas
@@ -771,9 +673,8 @@ components:
           type: boolean
           example: false
         used_at:
-          type: string
+          type: [string, "null"]
           format: date-time
-          nullable: true
           example: null
 
     RegenerateBackupCodesRequest:
@@ -1019,33 +920,26 @@ components:
           type: object
           properties:
             api_calls:
-              type: integer
-              nullable: true
+              type: [integer, "null"]
             team_members:
-              type: integer
-              nullable: true
+              type: [integer, "null"]
             storage_gb:
-              type: number
-              nullable: true
+              type: [number, "null"]
         usage_limits:
-          type: object
-          nullable: true
+          type: [object, "null"]
           description: Per-metric usage limits for this tier
         billing_mode:
           type: string
           enum: [fixed, usage, hybrid]
           example: "fixed"
         team_member_limit:
-          type: integer
-          nullable: true
+          type: [integer, "null"]
           example: 50
         api_calls_per_month:
-          type: integer
-          nullable: true
+          type: [integer, "null"]
           example: 200000
         storage_gb:
-          type: number
-          nullable: true
+          type: [number, "null"]
           example: 100.00
         display_order:
           type: integer
@@ -1061,39 +955,11 @@ components:
           type: integer
           example: 14
         badge:
-          type: string
-          nullable: true
+          type: [string, "null"]
           example: "Best Value"
         badge_color:
-          type: string
-          nullable: true
+          type: [string, "null"]
           example: "success"
-
-    # -- Webhook Payload ---------------------------------------------------------
-
-    WebhookPayload:
-      type: object
-      description: Payload delivered to webhook endpoints
-      properties:
-        event:
-          type: string
-          description: Event type identifier
-          example: "user.created"
-        timestamp:
-          type: string
-          format: date-time
-          example: "2026-02-18T12:00:00Z"
-        data:
-          type: object
-          description: Event-specific data
-          example:
-            user_id: "usr_abc123"
-            email: "john@example.com"
-            created_at: "2026-02-18T12:00:00Z"
-        signature:
-          type: string
-          description: "HMAC-SHA256 signature: `sha256=<hex>`"
-          example: "sha256=abc123def456..."
 
     # -- Generic success response ---------------------------------------------
 
@@ -1304,353 +1170,6 @@ components:
               n: "0vx7agoebGcQSuuPiLJXZp..."
               e: "AQAB"
 
-    # -- OIDC Provider schemas (G-001) -----------------------------------------
-    # NOTE: unlike the rest of this document, the OIDC Provider endpoints do
-    # NOT use the {success,message,data,meta} house envelope — their shapes
-    # are dictated by RFC 6749 / RFC 7009 / OIDC Core, not this codebase's
-    # convention. See the "OIDC Provider" tag description above.
-
-    OAuthErrorResponse:
-      type: object
-      description: >
-        Raw RFC 6749 §5.2 / RFC 6750 §3 error body used by every OIDC Provider
-        endpoint (`/oauth/authorize-idp` redirect errors, `/oauth/token`,
-        `/oauth/userinfo`, `/oauth/revoke`).
-      required:
-        - error
-      properties:
-        error:
-          type: string
-          description: >
-            An RFC 6749/6750 error code. Seen from these endpoints:
-            `invalid_request`, `invalid_client`, `invalid_grant`,
-            `invalid_scope`, `invalid_token`, `unsupported_grant_type`,
-            `unsupported_response_type`, `access_denied`, `rate_limited`,
-            `temporarily_unavailable`, `not_found`.
-          example: "invalid_grant"
-        error_description:
-          type: string
-          description: >
-            Human-readable detail. Deliberately generic on grant/token
-            failures (e.g. an expired code, a replayed code, and a
-            wrong-client code all return the SAME message) so the response
-            never discloses which specific check failed.
-          example: "The authorization code is invalid or has already been used."
-
-    OidcAuthorizeConsentRequest:
-      type: object
-      description: >
-        `POST /oauth/authorize-idp` — submits the user's Allow/Deny decision
-        from the consent screen. Every field mirrors the original GET
-        request's (already-validated) parameters, carried forward as hidden
-        form fields and RE-VALIDATED in full on submit — nothing from an
-        earlier GET is trusted as-is.
-      required:
-        - csrf_token
-        - client_id
-        - redirect_uri
-        - response_type
-        - scope
-        - decision
-      properties:
-        csrf_token:
-          type: string
-          description: CSRF token from the rendered consent screen.
-        client_id:
-          type: string
-          example: "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6"
-        redirect_uri:
-          type: string
-          format: uri
-          example: "https://app.example.com/auth/callback"
-        response_type:
-          type: string
-          enum: [code]
-        scope:
-          type: string
-          example: "openid profile email"
-        state:
-          type: string
-        code_challenge:
-          type: string
-        code_challenge_method:
-          type: string
-          enum: [S256, plain]
-        nonce:
-          type: string
-        decision:
-          type: string
-          enum: [approve, deny]
-          description: >
-            ANY value other than exactly `approve` (including a missing or
-            tampered field) is treated as a denial — a code is never issued
-            unless the user explicitly clicked Allow.
-          example: "approve"
-
-    OidcTokenRequest:
-      type: object
-      description: |
-        `POST /oauth/token` request body (`application/x-www-form-urlencoded`,
-        RFC 6749 §4.1.3 / §6). Two grants are accepted:
-
-        1. **`authorization_code`** — exchange a Stage-A2 code for tokens.
-           Requires `code` and `redirect_uri` (byte-exact match to the
-           original authorization request); `code_verifier` is required
-           whenever the code carries a `code_challenge` (i.e. always, for
-           PKCE-mandatory clients).
-        2. **`refresh_token`** — rotate a refresh token. Requires
-           `refresh_token`. The presented token must belong to the
-           AUTHENTICATED client — a token minted for a different client (or a
-           first-party token) is rejected with `invalid_grant`.
-
-        **Client authentication** (RFC 6749 §2.3): HTTP Basic
-        (`client_secret_basic`, see the `OidcClientSecretBasic` security
-        scheme) is tried first; `client_id`/`client_secret` body fields
-        (`client_secret_post`) are the fallback. Public clients present
-        `client_id` only (`none`).
-      required:
-        - grant_type
-      properties:
-        grant_type:
-          type: string
-          enum: [authorization_code, refresh_token]
-        code:
-          type: string
-          description: Required for `authorization_code`. Single-use — a replay revokes the token family it originally minted.
-        redirect_uri:
-          type: string
-          format: uri
-          description: Required for `authorization_code`. Must byte-exact match the value sent to `/oauth/authorize-idp` — no normalisation.
-        code_verifier:
-          type: string
-          description: PKCE verifier (RFC 7636 §4.1). Required whenever the code carries a `code_challenge`.
-        refresh_token:
-          type: string
-          description: Required for `refresh_token`. Opaque, single-use rotating token.
-        client_id:
-          type: string
-          description: Required unless supplied via HTTP Basic.
-        client_secret:
-          type: string
-          description: Confidential clients only; omit for public (PKCE-only) clients.
-
-    OidcTokenResponse:
-      type: object
-      description: >
-        Successful `POST /oauth/token` response (RFC 6749 §5.1 / OIDC Core
-        §3.1.3.3). `Cache-Control: no-store` and `Pragma: no-cache` are always
-        set on this response.
-      required:
-        - access_token
-        - token_type
-        - expires_in
-        - scope
-      properties:
-        access_token:
-          type: string
-          description: >
-            RS256 JWT access token (`typ: at+jwt`). Its `sub` is the OIDC
-            pairwise (or public, per client policy) subject — never the raw
-            userID. Lifetime controlled by `oidc.access_ttl` (default 900 s).
-          example: "eyJhbGciOiJSUzI1NiIsInR5cCI6ImF0K2p3dCIsImtpZCI6IjIwMjYwNy0xYTJiM2M0ZCJ9..."
-        token_type:
-          type: string
-          enum: [Bearer]
-          example: "Bearer"
-        expires_in:
-          type: integer
-          description: Access-token lifetime in seconds.
-          example: 900
-        scope:
-          type: string
-          description: Space-delimited scopes actually granted.
-          example: "openid email profile offline_access"
-        id_token:
-          type: string
-          description: >
-            OIDC id_token (RS256 JWT: `iss`, `sub`, `aud=client_id`, `exp`,
-            `iat`, `nbf`, `auth_time`, the echoed `nonce` if one was supplied,
-            plus profile/email claims gated by the granted scope — never a
-            `scope` claim). Present on the `authorization_code` grant;
-            OMITTED from `refresh_token` grant responses (OIDC Core §12.2
-            does not require re-minting it on refresh).
-          example: "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9..."
-        refresh_token:
-          type: string
-          description: >
-            Opaque, single-use rotating refresh token. Present ONLY when the
-            `offline_access` scope was granted (`oidc.refresh_enabled` must
-            also be on). Always re-issued on a `refresh_token` grant response.
-          example: "a3f8c2d1e4b5..."
-
-    OidcRevokeRequest:
-      type: object
-      description: >
-        `POST /oauth/revoke` request body (`application/x-www-form-urlencoded`,
-        RFC 7009 §2.1). Client authentication is identical to `/oauth/token`.
-      required:
-        - token
-      properties:
-        token:
-          type: string
-          description: The refresh token OR access token (compact JWT) to revoke.
-        token_type_hint:
-          type: string
-          enum: [refresh_token, access_token]
-          description: >
-            Optional hint only — an incorrect or absent hint still works (the
-            shape of the token itself is checked).
-        client_id:
-          type: string
-        client_secret:
-          type: string
-
-    OidcUserInfoResponse:
-      type: object
-      description: >
-        `GET`/`POST /oauth/userinfo` response (OIDC Core §5.3.2). Claims are
-        STRICTLY gated by the presented access token's GRANTED scope: `sub` is
-        always present; `email`/`email_verified` require the `email` scope;
-        `name`/`given_name`/`family_name`/`preferred_username`/`picture`
-        require the `profile` scope. A token minted with `openid` alone
-        returns `sub` and nothing else. While the age rule is on, an under-18
-        has no `family_name` or `picture`, and `name` is the first name or the
-        username (the same in the id_token). An app not marked first-party is
-        refused for a child approved by a parent who has not allowed it.
-        A closed account, including one closed because of its owner's age, is
-        signed out: its tokens stop working.
-      required:
-        - sub
-      properties:
-        sub:
-          type: string
-          description: >
-            OIDC pairwise (or public, per client policy) subject — the SAME
-            opaque value the id_token carried for this user+client.
-          example: "3f9b1c8e2a7d4f6b0c1e5a8d9f2b3c4e5d6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c"
-        email:
-          type: string
-          format: email
-          example: "john@example.com"
-        email_verified:
-          type: boolean
-          example: true
-        name:
-          type: string
-          example: "John Doe"
-        given_name:
-          type: string
-          example: "John"
-        family_name:
-          type: string
-          example: "Doe"
-        preferred_username:
-          type: string
-          example: "johndoe"
-        picture:
-          type: string
-          format: uri
-          example: "https://signula.id/avatar/3f9b1c8e2a7d/256"
-
-    OidcDiscoveryResponse:
-      type: object
-      description: >
-        OpenID Provider Metadata (OpenID Connect Discovery 1.0 §3), published
-        at `GET /.well-known/openid-configuration`. Every endpoint URL is
-        derived from the `oidc.issuer` setting — never hardcoded.
-      required:
-        - issuer
-        - authorization_endpoint
-        - token_endpoint
-        - userinfo_endpoint
-        - jwks_uri
-        - revocation_endpoint
-        - response_types_supported
-        - grant_types_supported
-        - subject_types_supported
-        - id_token_signing_alg_values_supported
-        - scopes_supported
-        - token_endpoint_auth_methods_supported
-        - code_challenge_methods_supported
-        - claims_supported
-      properties:
-        end_session_endpoint:
-          type: string
-          format: uri
-          example: "https://signula.id/oauth/logout"
-        backchannel_logout_supported:
-          type: boolean
-          description: >
-            SIGNula POSTs a signed `logout_token` (form field) to an app's registered
-            https back-channel address when a session ends. See `_docs/APP_LOGOUT.md`.
-        backchannel_logout_session_supported:
-          type: boolean
-          description: >
-            ID tokens carry `sid`, and so does a logout token for one session. A logout
-            token that ends every session (password reset or account closure) has no `sid`.
-            Both fields are false until database update 063 is applied.
-        issuer:
-          type: string
-          example: "https://signula.id"
-        authorization_endpoint:
-          type: string
-          example: "https://signula.id/oauth/authorize-idp"
-        token_endpoint:
-          type: string
-          example: "https://signula.id/oauth/token"
-        userinfo_endpoint:
-          type: string
-          example: "https://signula.id/oauth/userinfo"
-        jwks_uri:
-          type: string
-          example: "https://signula.id/.well-known/jwks.json"
-        revocation_endpoint:
-          type: string
-          example: "https://signula.id/oauth/revoke"
-        response_types_supported:
-          type: array
-          items:
-            type: string
-          example: ["code"]
-        grant_types_supported:
-          type: array
-          items:
-            type: string
-          example: ["authorization_code", "refresh_token"]
-        subject_types_supported:
-          type: array
-          items:
-            type: string
-          example: ["pairwise", "public"]
-        id_token_signing_alg_values_supported:
-          type: array
-          items:
-            type: string
-          example: ["RS256"]
-        scopes_supported:
-          type: array
-          items:
-            type: string
-          example: ["openid", "email", "profile", "offline_access"]
-        token_endpoint_auth_methods_supported:
-          type: array
-          items:
-            type: string
-          example: ["client_secret_basic", "client_secret_post", "none"]
-        code_challenge_methods_supported:
-          type: array
-          items:
-            type: string
-          example: ["S256"]
-        claims_supported:
-          type: array
-          items:
-            type: string
-          example: ["sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "email", "email_verified", "name", "given_name", "family_name", "preferred_username", "picture"]
-
-  # --------------------------------------------------------------------------
-  # Reusable Parameters
-  # --------------------------------------------------------------------------
   parameters:
     PageParam:
       name: page
@@ -2386,7 +1905,6 @@ paths:
       security:
         - BearerAuth: []
         - SessionCookie: []
-        - APIKeyAuth: []
       responses:
         "200":
           description: Profile
@@ -2709,8 +2227,9 @@ paths:
       operationId: changeEmail
       summary: Change email address
       description: |
-        Initiate an email change. A verification email is sent to the new address.
-        The email is only updated after the user verifies the new address.
+        Changes the address **at once**, marks it unconfirmed and sends a
+        confirmation e-mail to the new address. The current password is
+        required.
       security:
         - BearerAuth: []
       requestBody:
@@ -2721,14 +2240,18 @@ paths:
               $ref: "#/components/schemas/ChangeEmailRequest"
       responses:
         "200":
-          description: Verification email sent to new address
+          description: The address has been changed
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/SuccessMessage"
               example:
                 success: true
-                message: "Verification email sent to newemail@example.com. Please verify to complete email change."
+                message: "Email changed successfully. Please verify your new email address."
+                data:
+                  new_email: newemail@example.com
+                  email_verified: false
+                  verification_sent: true
         "401":
           description: Password is incorrect
           content:
@@ -2773,7 +2296,7 @@ paths:
               properties:
                 file:
                   type: string
-                  format: binary
+                  contentMediaType: application/octet-stream
                   description: The image file to upload (becomes the user's active avatar).
       responses:
         "200":
@@ -2946,8 +2469,7 @@ paths:
                         type: string
                         format: uri
                       uploaded_avatar:
-                        type: object
-                        nullable: true
+                        type: [object, "null"]
                         properties:
                           avatar_id:
                             type: integer
@@ -3591,7 +3113,7 @@ paths:
               required: [credential]
               properties:
                 credential: {type: object, description: "id, rawId, type and response from the browser, binary values as base64"}
-                deviceName: {type: string, nullable: true}
+                deviceName: {type: [string, "null"]}
       responses:
         "200":
           description: Passkey saved
@@ -3758,7 +3280,7 @@ paths:
                 user_id: {type: integer}
                 metric_code: {type: string, maxLength: 100}
                 quantity: {type: number, minimum: 0}
-                metadata: {type: object, nullable: true}
+                metadata: {type: [object, "null"]}
       responses:
         "201":
           description: Recorded
@@ -3772,7 +3294,12 @@ paths:
                   data:
                     type: object
                     properties:
-                      record_id: {type: integer}
+                      record_id:
+                        type: object
+                        description: The tracker's own answer, not a number.
+                        properties:
+                          success: {type: boolean}
+                          recordID: {type: integer}
                       user_id: {type: integer}
                       metric_code: {type: string}
                       quantity: {type: number}
@@ -3813,7 +3340,7 @@ paths:
               required: [user_id, items]
               properties:
                 user_id: {type: integer}
-                items: {type: array, items: {type: object, required: [metric_code, quantity], properties: {metric_code: {type: string}, quantity: {type: number, minimum: 0}, metadata: {type: object, nullable: true}}}}
+                items: {type: array, items: {type: object, required: [metric_code, quantity], properties: {metric_code: {type: string}, quantity: {type: number, minimum: 0}, metadata: {type: [object, "null"]}}}}
       responses:
         "201":
           description: Recorded
@@ -4152,11 +3679,11 @@ paths:
             application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
               schema:
                 type: string
-                format: binary
+                contentMediaType: application/octet-stream
             application/pdf:
               schema:
                 type: string
-                format: binary
+                contentMediaType: application/octet-stream
         "400":
           description: Invalid format or missing data
         "401":
@@ -4198,1008 +3725,231 @@ paths:
           description: Authentication required
 
   # ==========================================================================
-  # WEBHOOKS (Documentation Only)
-  # ==========================================================================
-  # Webhook endpoints are configured via the partner dashboard.
-  # This section documents the event types and payload format.
-
-  # ==========================================================================
   # JWT AUTH — JWKS (public signing keys, well-known path)
   # ==========================================================================
 
-  /.well-known/jwks.json:
+  /consent:
     servers:
-      - url: https://signula.id
-        description: Production
-      - url: https://beta.signula.id
-        description: Beta / Staging
-      - url: https://alpha.signula.id
-        description: Alpha / Development
+      - url: https://signula.id/api/v1
+    post:
+      tags: [User Management]
+      operationId: saveConsent
+      summary: "Save a cookie consent choice (form token required)"
+      security: []
+      responses:
+        "200": { description: "Saved" }
+        "500": { description: "Refused form token (should be 403)" }
+
+  /export-cloud/callback/google:
+    servers:
+      - url: https://signula.id/api/v1
     get:
-      tags: [JWT Auth]
-      operationId: getJwks
-      summary: JSON Web Key Set (public signing keys)
-      description: |
-        Returns the public JWK Set (RFC 7517) for SIGNula's JWT signing keys.
-        Use this endpoint to fetch the RS256 public key(s) needed to **verify**
-        SIGNula access tokens without holding any shared secret.
-
-        **Key properties:**
-        - Contains all currently-valid public keys: the active key plus any recently
-          rotated key still within the maximum access-token TTL window.
-        - Only public RSA components (`kty`, `use`, `alg`, `kid`, `n`, `e`) are
-          published. Private key material is never included.
-        - No authentication required — public verifiability is the design intent.
-        - Cacheable: `Cache-Control: public, max-age=3600`. Verifiers should refetch
-          on encountering an unknown `kid` in a token header.
-
-        **Shared contract with G-001:** this endpoint is the foundation for future
-        OIDC/OAuth 2.0 relying-party integrations. The JWK structure is stable.
-
-        **Verifying a token (example with `firebase/php-jwt`):**
-        ```php
-        $jwks = json_decode(file_get_contents('https://signula.id/.well-known/jwks.json'), true);
-        $keySet = Firebase\JWT\JWK::parseKeySet($jwks);
-        $claims = Firebase\JWT\JWT::decode($accessToken, $keySet);
-        ```
-      security: []
+      tags: [Data Export]
+      operationId: exportCloudGoogle
+      summary: "Google sends the person back here"
+      security: [{ SessionCookie: [] }]
       responses:
-        "200":
-          description: Public JWKS document
-          headers:
-            Cache-Control:
-              schema:
-                type: string
-                example: "public, max-age=3600"
-            X-Content-Type-Options:
-              schema:
-                type: string
-                example: "nosniff"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/JwksResponse"
-              example:
-                keys:
-                  - kty: "RSA"
-                    use: "sig"
-                    alg: "RS256"
-                    kid: "202607-1a2b3c4d5e6f"
-                    n: "0vx7agoebGcQSuuPiLJXZp..."
-                    e: "AQAB"
-        "503":
-          description: The keys could not be read. Not cacheable; try again and keep any copy already held.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  error:
-                    type: string
-                    example: temporarily_unavailable
-        "405":
-          description: Method not allowed (only GET and HEAD are accepted)
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
+        "200": { description: "Page" }
+        "302": { description: "Redirect" }
 
-  # ==========================================================================
-  # OIDC PROVIDER — "Sign in with SIGNula.id" (G-001)
-  # ==========================================================================
-  # ⚠️ NOT under /api/v1 — these 5 paths resolve against the SIGNula root
-  # (e.g. https://signula.id/oauth/authorize-idp), exactly like
-  # /.well-known/jwks.json above. See the "OIDC Provider" tag description.
-  # All 5 endpoints refuse with 404 (`{"error":"not_found"}`) while the
-  # `oidc.enabled` master switch is off (ships OFF by default).
-  # ==========================================================================
-
-  /oauth/authorize-idp:
+  /export-cloud/callback/microsoft:
     servers:
-      - url: https://signula.id
-        description: Production
-      - url: https://beta.signula.id
-        description: Beta / Staging
-      - url: https://alpha.signula.id
-        description: Alpha / Development
+      - url: https://signula.id/api/v1
     get:
-      tags: [OIDC Provider]
-      operationId: oidcAuthorize
-      summary: Authorization endpoint (RFC 6749 §4.1.1, OIDC Core §3.1.2.1)
-      description: |
-        Validates an authorization request from a Relying Party (RP) and
-        either auto-issues a code (a covering, non-revoked consent already
-        exists or the app is first-party, `prompt=consent` was not forced, and
-        `redirect_uri` is an https website), or renders an HTML page: the
-        consent screen (Allow/Deny), or, for a custom-scheme or loopback
-        `redirect_uri` that needs no consent, a one-tap "Continue as ..." page.
-
-        **Not a JSON endpoint** — this is a browser-navigated page. Success
-        and redirectable errors both end in a `302` back to `redirect_uri`;
-        a "fatal" validation failure (unknown/inactive `client_id`, or a
-        `redirect_uri` that failed the exact-match allowlist check) renders a
-        LOCAL, non-redirectable HTML error page instead — no proven-safe
-        redirect target exists yet, so it is never safe to redirect an
-        unknown client anywhere (open-redirect defence).
-
-        **`redirect_uri` matching is EXACT (byte-for-byte)** — no substring
-        match, no trailing-slash or scheme normalisation. It must be
-        byte-identical to one of the client's registered URIs.
-
-        **PKCE is mandatory** for public clients, for any client with
-        `pkceRequired=1`, and globally whenever `oidc.require_pkce` is on
-        (the default) — `code_challenge` + `code_challenge_method=S256` are
-        then required. `scope` must include `openid`.
-
-        **Unauthenticated caller:** redirected to `/login?redirect=...` and
-        returned here after sign-in by password, social sign-in or a new
-        account (MFA and e-mail confirmation included). Passkey and e-mailed-link
-        sign-in go to the dashboard instead.
-      security: []
-      parameters:
-        - name: client_id
-          in: query
-          required: true
-          schema:
-            type: string
-          example: "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6"
-        - name: redirect_uri
-          in: query
-          required: true
-          schema:
-            type: string
-            format: uri
-          description: Must byte-exact match a URI registered for this client.
-          example: "https://app.example.com/auth/callback"
-        - name: response_type
-          in: query
-          required: true
-          schema:
-            type: string
-            enum: [code]
-        - name: scope
-          in: query
-          required: true
-          schema:
-            type: string
-          description: Space-delimited; must include `openid`.
-          example: "openid profile email offline_access"
-        - name: state
-          in: query
-          required: false
-          schema:
-            type: string
-          description: Opaque RP value, echoed back verbatim.
-        - name: code_challenge
-          in: query
-          required: false
-          schema:
-            type: string
-          description: >
-            PKCE challenge (RFC 7636). REQUIRED for public/`pkceRequired`
-            clients or when `oidc.require_pkce` is on (default).
-        - name: code_challenge_method
-          in: query
-          required: false
-          schema:
-            type: string
-            enum: [S256, plain]
-          description: >
-            Required whenever `code_challenge` is present — no implicit
-            "plain" fallback. `plain` is only accepted when
-            `oidc.allow_plain_pkce` is explicitly on.
-        - name: nonce
-          in: query
-          required: false
-          schema:
-            type: string
-          description: Echoed verbatim into the resulting `id_token`.
-        - name: prompt
-          in: query
-          required: false
-          schema:
-            type: string
-          example: none
-          description: >
-            Space-delimited. `none`: never show a page; an error goes back
-            instead (`login_required`, `consent_required` or
-            `interaction_required`). `login`: sign in again. `consent`: show the
-            consent screen even if a covering consent exists.
-        - name: max_age
-          in: query
-          required: false
-          schema:
-            type: integer
-            minimum: 0
-          description: >
-            Sign in again if the person signed in to SIGNula more than this many
-            seconds ago. Check the ID token's `auth_time`.
+      tags: [Data Export]
+      operationId: exportCloudMicrosoft
+      summary: "Microsoft sends the person back here"
+      security: [{ SessionCookie: [] }]
       responses:
-        "302":
-          description: >
-            Either a code was auto-issued/approved (`?code=...&state=...`), or
-            a redirectable error was safely returned to `redirect_uri`
-            (`?error=...&error_description=...&state=...` — e.g.
-            `access_denied` if the user later denies on the consent screen,
-            `invalid_scope`, `unsupported_response_type`).
-          headers:
-            Location:
-              schema:
-                type: string
-                format: uri
-        "200":
-          description: HTML consent screen (Allow/Deny) or one-tap "Continue" page rendered for the signed-in user.
-          content:
-            text/html:
-              schema:
-                type: string
-        "400":
-          description: >
-            LOCAL, non-redirectable HTML error page — unknown/inactive
-            `client_id`, or `redirect_uri` failed the exact-match allowlist.
-            Never a redirect (open-redirect defence).
-          content:
-            text/html:
-              schema:
-                type: string
-        "404":
-          description: The OIDC provider is disabled (`oidc.enabled = 0`) — a LOCAL HTML error page, so a disabled provider does not even confirm this endpoint exists.
-          content:
-            text/html:
-              schema:
-                type: string
-    post:
-      tags: [OIDC Provider]
-      operationId: oidcAuthorizeSubmit
-      summary: Submit the user's consent decision (Allow / Deny)
-      description: |
-        Submits the Allow/Deny decision from the consent screen rendered by
-        `GET /oauth/authorize-idp`. Every field is RE-VALIDATED in full on
-        this POST — nothing carried over from an earlier GET is trusted as-is.
-        CSRF-protected. ANY `decision` value other than exactly `approve`
-        (including a tampered or missing field) is treated as a denial —
-        fail-closed.
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/x-www-form-urlencoded:
-            schema:
-              $ref: "#/components/schemas/OidcAuthorizeConsentRequest"
-      responses:
-        "302":
-          description: >
-            `302` to `redirect_uri` — `?code=...&state=...` on `decision=approve`,
-            or `?error=access_denied&error_description=...&state=...` otherwise.
-          headers:
-            Location:
-              schema:
-                type: string
-                format: uri
-        "400":
-          description: LOCAL HTML error page — invalid/expired CSRF token, or a fatal validation failure (see the GET operation).
-          content:
-            text/html:
-              schema:
-                type: string
-        "404":
-          description: The OIDC provider is disabled (`oidc.enabled = 0`).
-          content:
-            text/html:
-              schema:
-                type: string
+        "200": { description: "Page" }
+        "302": { description: "Redirect" }
 
-  /oauth/token:
+  /export-cloud/success:
     servers:
-      - url: https://signula.id
-        description: Production
-      - url: https://beta.signula.id
-        description: Beta / Staging
-      - url: https://alpha.signula.id
-        description: Alpha / Development
-    post:
-      tags: [OIDC Provider]
-      operationId: oidcToken
-      summary: Token endpoint (RFC 6749 §4.1.3 / §6, OIDC Core §3.1.3)
-      description: |
-        Exchanges a Stage-A2 authorization code for an access token + OIDC
-        `id_token` (+ refresh token, when `offline_access` was granted), or
-        rotates a refresh token. See `OidcTokenRequest` for the two grants.
-
-        **Not part of the `/api/v1` JSON envelope** — this is a raw RFC 6749
-        JSON API called by RP backends (or, for a public client, the RP's own
-        front-end). Response headers always include
-        `Cache-Control: no-store`, `Pragma: no-cache`,
-        `X-Content-Type-Options: nosniff`.
-
-        **Client authentication FIRST** — an unauthenticated/unknown client
-        learns nothing about a code's or refresh token's existence or
-        validity before its own credentials are checked.
-
-        **Single-use code consumption:** the code is atomically consumed
-        (`consumedAt`) bound to the AUTHENTICATED client; a REPLAY of an
-        already-consumed code revokes the exact token family that code's
-        first legitimate exchange minted and raises a HIGH security alert.
-
-        **PKCE S256 verification** uses a constant-time comparison.
-        `redirect_uri` must be byte-exact identical to the value recorded at
-        `/oauth/authorize-idp` time.
-
-        **Rate limiting (B-059):** per-IP AND, when a `client_id` was
-        presented, per-client — separate buckets from `/auth/token`'s own
-        (reuses the `jwt.rate_limit.*` settings, G-003).
-      security:
-        - OidcClientSecretBasic: []
-        - {}
-      requestBody:
-        required: true
-        content:
-          application/x-www-form-urlencoded:
-            schema:
-              $ref: "#/components/schemas/OidcTokenRequest"
-            examples:
-              authorization_code:
-                summary: Exchange a code (confidential client, HTTP Basic)
-                value:
-                  grant_type: "authorization_code"
-                  code: "9f8e7d6c5b4a..."
-                  redirect_uri: "https://app.example.com/auth/callback"
-                  code_verifier: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
-              refresh_token:
-                summary: Rotate a refresh token
-                value:
-                  grant_type: "refresh_token"
-                  refresh_token: "a3f8c2d1e4b5..."
-      responses:
-        "200":
-          description: Tokens issued/rotated successfully.
-          headers:
-            Cache-Control:
-              schema:
-                type: string
-                example: "no-store"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/OidcTokenResponse"
-        "400":
-          description: >
-            `invalid_request` (missing/malformed parameter),
-            `invalid_grant` (code/refresh token invalid, expired, reused, or
-            not owned by this client — reason never disclosed), or
-            `unsupported_grant_type`.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/OAuthErrorResponse"
-        "401":
-          description: Client authentication failed (`invalid_client`).
-          headers:
-            WWW-Authenticate:
-              schema:
-                type: string
-                example: 'Basic realm="SIGNula"'
-              description: Present only when the client attempted HTTP Basic authentication.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/OAuthErrorResponse"
-        "404":
-          description: The OIDC provider is disabled (`oidc.enabled = 0`).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/OAuthErrorResponse"
-              example:
-                error: "not_found"
-        "405":
-          description: Method not allowed (POST only).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/OAuthErrorResponse"
-        "429":
-          $ref: "#/components/responses/OidcRateLimited"
-
-  /oauth/userinfo:
-    servers:
-      - url: https://signula.id
-        description: Production
-      - url: https://beta.signula.id
-        description: Beta / Staging
-      - url: https://alpha.signula.id
-        description: Alpha / Development
+      - url: https://signula.id/api/v1
     get:
-      tags: [OIDC Provider]
-      operationId: oidcUserInfoGet
-      summary: UserInfo endpoint (OIDC Core §5.3)
-      description: |
-        Returns identity claims for the user the presented access token was
-        issued to, STRICTLY gated by that token's GRANTED scope — see
-        `OidcUserInfoResponse`. `Authorization: Bearer <access_token>` is
-        primary; a body/query `access_token` parameter is accepted as a
-        fallback (RFC 6750 §2.2/§2.3), but the header always wins.
-
-        A first-party (non-RP) access token is correctly refused here —
-        this endpoint is an RP-facing OIDC surface, not a general
-        resource-server endpoint.
-      security:
-        - OidcAuthorizationCode: [openid]
+      tags: [Data Export]
+      operationId: exportCloudSuccess
+      summary: "Page shown after a cloud export"
+      security: [{ SessionCookie: [] }]
       responses:
-        "200":
-          description: Identity claims for the token's subject.
-          headers:
-            Cache-Control:
-              schema:
-                type: string
-                example: "no-store"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/OidcUserInfoResponse"
-        "401":
-          description: Missing, malformed, expired, or otherwise invalid access token.
-          headers:
-            WWW-Authenticate:
-              schema:
-                type: string
-                example: 'Bearer error="invalid_token"'
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/OAuthErrorResponse"
-              example:
-                error: "invalid_token"
-        "404":
-          description: The OIDC provider is disabled (`oidc.enabled = 0`).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/OAuthErrorResponse"
-        "405":
-          description: Method not allowed (GET and POST only).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/OAuthErrorResponse"
-    post:
-      tags: [OIDC Provider]
-      operationId: oidcUserInfoPost
-      summary: UserInfo endpoint (POST form, OIDC Core §5.3.1)
-      description: Identical to the GET operation — OIDC Core §5.3.1 permits either method. Useful when the Bearer token is supplied as a form field instead of the `Authorization` header.
-      security:
-        - OidcAuthorizationCode: [openid]
-      responses:
-        "200":
-          description: Identity claims for the token's subject.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/OidcUserInfoResponse"
-        "401":
-          description: Missing, malformed, expired, or otherwise invalid access token.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/OAuthErrorResponse"
-        "404":
-          description: The OIDC provider is disabled (`oidc.enabled = 0`).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/OAuthErrorResponse"
+        "200": { description: "Page" }
 
-  /oauth/revoke:
+  /notification-actions:
     servers:
-      - url: https://signula.id
-        description: Production
-      - url: https://beta.signula.id
-        description: Beta / Staging
-      - url: https://alpha.signula.id
-        description: Alpha / Development
-    post:
-      tags: [OIDC Provider]
-      operationId: oidcRevoke
-      summary: Revocation endpoint (RFC 7009)
-      description: |
-        Lets an authenticated RP proactively revoke a refresh token's whole
-        rotation family, or denylist a still-live access token's `jti`,
-        before its natural expiry (e.g. because the RP's own user logged out).
-
-        **No cross-client revoke:** a token is revoked ONLY if it belongs to
-        the client that just authenticated — Client A can never use this to
-        kill Client B's (or SIGNula's first-party) tokens.
-
-        **No validity oracle (RFC 7009 §2.2):** once the CLIENT itself
-        authenticates successfully, this ALWAYS returns `200` with an empty
-        body — an unknown token, an already-revoked token, and someone else's
-        token (silently refused per the rule above) are all indistinguishable.
-        Only a client-authentication failure gets a different (`401`) response.
-
-        **Rate limiting (B-059):** per-IP and, when a `client_id` was
-        presented, per-client — separate buckets from `/oauth/token`'s own.
-      security:
-        - OidcClientSecretBasic: []
-        - {}
-      requestBody:
-        required: true
-        content:
-          application/x-www-form-urlencoded:
-            schema:
-              $ref: "#/components/schemas/OidcRevokeRequest"
-            examples:
-              revoke_refresh:
-                summary: Revoke a refresh token family
-                value:
-                  token: "a3f8c2d1e4b5..."
-                  token_type_hint: "refresh_token"
-              revoke_access:
-                summary: Denylist an access token's jti
-                value:
-                  token: "eyJhbGciOiJSUzI1NiIs..."
-                  token_type_hint: "access_token"
-      responses:
-        "200":
-          description: >
-            Revocation accepted — ALWAYS returned once the client itself
-            authenticates, per RFC 7009 §2.2 (no validity oracle). Body is
-            intentionally empty (not even `{}`).
-        "401":
-          description: Client authentication failed (`invalid_client`).
-          headers:
-            WWW-Authenticate:
-              schema:
-                type: string
-                example: 'Basic realm="SIGNula"'
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/OAuthErrorResponse"
-        "404":
-          description: The OIDC provider is disabled (`oidc.enabled = 0`).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/OAuthErrorResponse"
-        "405":
-          description: Method not allowed (POST only).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/OAuthErrorResponse"
-        "429":
-          $ref: "#/components/responses/OidcRateLimited"
-
-  /.well-known/openid-configuration:
-    servers:
-      - url: https://signula.id
-        description: Production
-      - url: https://beta.signula.id
-        description: Beta / Staging
-      - url: https://alpha.signula.id
-        description: Alpha / Development
+      - url: https://signula.id/api
     get:
-      tags: [OIDC Provider]
-      operationId: getOidcDiscovery
-      summary: OpenID Provider Metadata (OIDC Discovery 1.0 §3)
-      description: |
-        Publishes SIGNula's OIDC Provider metadata so any standard
-        OIDC-compliant RP client library can auto-configure itself —
-        discover the authorize/token/userinfo/revocation endpoints, the JWKS
-        location, and the supported scopes/algorithms/PKCE methods — from
-        this one well-known URL. No authentication required.
-
-        Served from `web/public_html/.well-known/openid-configuration/index.php`
-        (a directory literally named `openid-configuration`), exactly the
-        same convention `/.well-known/jwks.json` above already uses.
-      security: []
+      tags: [User Management]
+      operationId: notificationActions
+      summary: "Notification centre used by our own pages"
+      security: [{ SessionCookie: [] }]
       responses:
-        "200":
-          description: OIDC discovery document.
-          headers:
-            Cache-Control:
-              schema:
-                type: string
-                example: "public, max-age=3600"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/OidcDiscoveryResponse"
-        "404":
-          description: The OIDC provider is disabled (`oidc.enabled = 0`) — no endpoints are worth discovering.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  error:
-                    type: string
-                    example: "not_found"
-        "405":
-          description: Method not allowed (GET and HEAD only).
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  error:
-                    type: string
-                    example: "method_not_allowed"
+        "200": { description: "JSON" }
+        "401": { description: "Not signed in" }
+    post:
+      tags: [User Management]
+      operationId: notificationActionsPost
+      summary: "Notification centre used by our own pages"
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200": { description: "JSON" }
+        "401": { description: "Not signed in" }
 
-  /oauth/logout:
+  /oauth/disconnect:
+    servers:
+      - url: https://signula.id/api
+    post:
+      tags: [OAuth Account Linking]
+      operationId: oauthDisconnect
+      summary: "Unlink a social account (used by our own pages)"
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200": { description: "JSON" }
+        "401": { description: "Not signed in" }
+        "405": { description: "Only POST" }
+
+  /webhooks/stripe:
     servers:
       - url: https://signula.id
-        description: Production
-      - url: https://beta.signula.id
-        description: Beta / Staging
-      - url: https://alpha.signula.id
-        description: Alpha / Development
+    post:
+      tags: [Provider webhooks]
+      operationId: webhookStripe
+      summary: "Stripe payment messages (signature checked)"
+      security: []
+      responses:
+        "200": { description: "Processed" }
+        "400": { description: "Bad message" }
+        "401": { description: "Bad signature" }
+        "405": { description: "Only POST" }
+        "500": { description: "Error" }
+
+  /webhooks/paypal:
+    servers:
+      - url: https://signula.id
+    post:
+      tags: [Provider webhooks]
+      operationId: webhookPaypal
+      summary: "Paypal payment messages (signature checked)"
+      security: []
+      responses:
+        "200": { description: "Processed" }
+        "400": { description: "Bad message" }
+        "401": { description: "Bad signature" }
+        "405": { description: "Only POST" }
+        "500": { description: "Error" }
+
+  /webhooks/coinbase:
+    servers:
+      - url: https://signula.id
+    post:
+      tags: [Provider webhooks]
+      operationId: webhookCoinbase
+      summary: "Coinbase payment messages (signature checked)"
+      security: []
+      responses:
+        "200": { description: "Processed" }
+        "400": { description: "Bad message" }
+        "401": { description: "Bad signature" }
+        "405": { description: "Only POST" }
+        "500": { description: "Error" }
+
+  /webhooks/patreon:
+    servers:
+      - url: https://signula.id
+    post:
+      tags: [Provider webhooks]
+      operationId: webhookPatreon
+      summary: "Patreon payment messages (signature checked)"
+      security: []
+      responses:
+        "200": { description: "Processed" }
+        "400": { description: "Bad message" }
+        "401": { description: "Bad signature" }
+        "405": { description: "Only POST" }
+        "500": { description: "Error" }
+
+  /webhooks/kofi:
+    servers:
+      - url: https://signula.id
+    post:
+      tags: [Provider webhooks]
+      operationId: webhookKofi
+      summary: "Kofi payment messages (signature checked)"
+      security: []
+      responses:
+        "200": { description: "Processed" }
+        "400": { description: "Bad message" }
+        "401": { description: "Bad signature" }
+        "405": { description: "Only POST" }
+        "500": { description: "Error" }
+
+  /webhooks/email:
+    servers:
+      - url: https://signula.id
+    post:
+      tags: [Provider webhooks]
+      operationId: webhookEmail
+      summary: "E-mail delivery events; the sender is checked for every provider"
+      security: []
+      responses:
+        "200": { description: "Accepted" }
+        "400": { description: "Bad message" }
+        "403": { description: "Sender not verified" }
+        "500": { description: "Error" }
+
+  /saml/metadata:
+    servers:
+      - url: https://signula.id
     get:
-      tags: [OIDC Provider]
-      operationId: oidcEndSession
-      summary: End session (OpenID Connect RP-Initiated Logout 1.0)
-      description: |
-        A browser page, not a JSON API. With a valid `id_token_hint` for the
-        signed-in person and this session, they are signed out at once.
-        Otherwise (no hint, or an invalid, old or other person's hint) they
-        are asked to confirm. Apps used in the session are then told through
-        back-channel logout.
+      tags: [SAML]
+      operationId: samlMetadata
+      summary: "SAML identity provider metadata (XML)"
       security: []
-      parameters:
-        - {name: id_token_hint, in: query, required: false, schema: {type: string}, description: An ID token SIGNula issued to this app for this person. May have expired (up to 30 days by default).}
-        - {name: client_id, in: query, required: false, schema: {type: string}, description: The app. If sent with a hint, it must match the hint's audience.}
-        - {name: post_logout_redirect_uri, in: query, required: false, schema: {type: string, format: uri}, description: Where to send the browser afterwards. Must be registered for the app and match exactly, otherwise it is ignored.}
-        - {name: state, in: query, required: false, schema: {type: string}, description: Returned unchanged on the redirect.}
       responses:
-        "200":
-          description: A page asking the person to confirm, or saying they are signed out.
-          content:
-            text/html:
-              schema: {type: string}
-        "303":
-          description: Signed out; redirect to the registered address, with `state`.
-        "404":
-          description: The OIDC provider is disabled (`oidc.enabled = 0`).
-    post:
-      tags: [OIDC Provider]
-      operationId: oidcEndSessionPost
-      summary: End session (form POST)
-      description: |
-        The same parameters as a form. A cross-site POST (which arrives without
-        the sign-in cookie) is answered `303` to the GET form. The confirmation
-        page posts back here with `action` and a CSRF token.
+        "200": { description: "XML" }
+        "404": { description: "SAML is off" }
+        "405": { description: "Only GET" }
+
+  /saml/sso:
+    servers:
+      - url: https://signula.id
+    get:
+      tags: [SAML]
+      operationId: samlSso
+      summary: "SAML single sign-on"
       security: []
-      requestBody:
-        required: false
-        content:
-          application/x-www-form-urlencoded:
-            schema:
-              type: object
-              properties:
-                id_token_hint: {type: string}
-                client_id: {type: string}
-                post_logout_redirect_uri: {type: string, format: uri}
-                state: {type: string}
       responses:
-        "200":
-          description: A page asking the person to confirm, or saying they are signed out.
-          content:
-            text/html:
-              schema: {type: string}
-        "303":
-          description: Redirect to the GET form, or to the registered address once signed out.
-        "404":
-          description: The OIDC provider is disabled (`oidc.enabled = 0`).
-
-# ============================================================================
-# Webhook Event Catalogue (x-webhooks extension for documentation)
-# ============================================================================
-x-webhooks:
-
-  user.created:
+        "200": { description: "Page" }
+        "400": { description: "Bad request" }
+        "404": { description: "SAML is off" }
     post:
-      tags: [Webhooks]
-      operationId: webhookUserCreated
-      summary: "user.created"
-      description: Fired when a new user registers.
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/WebhookPayload"
-            example:
-              event: "user.created"
-              timestamp: "2026-02-18T12:00:00Z"
-              data:
-                user_id: "usr_abc123"
-                email: "john@example.com"
-                created_at: "2026-02-18T12:00:00Z"
+      tags: [SAML]
+      operationId: samlSsoPost
+      summary: "SAML single sign-on"
+      security: []
       responses:
-        "200":
-          description: Webhook acknowledged
+        "200": { description: "Page" }
+        "400": { description: "Bad request" }
+        "404": { description: "SAML is off" }
 
-  user.updated:
-    post:
-      tags: [Webhooks]
-      operationId: webhookUserUpdated
-      summary: "user.updated"
-      description: Fired when a user's profile is updated.
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/WebhookPayload"
+  /saml/slo:
+    servers:
+      - url: https://signula.id
+    get:
+      tags: [SAML]
+      operationId: samlSlo
+      summary: "SAML single logout"
+      security: []
       responses:
-        "200":
-          description: Webhook acknowledged
-
-  user.deleted:
+        "200": { description: "Page" }
+        "400": { description: "Bad request" }
+        "404": { description: "SAML is off" }
     post:
-      tags: [Webhooks]
-      operationId: webhookUserDeleted
-      summary: "user.deleted"
-      description: Fired when a user account is deleted.
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/WebhookPayload"
+      tags: [SAML]
+      operationId: samlSloPost
+      summary: "SAML single logout"
+      security: []
       responses:
-        "200":
-          description: Webhook acknowledged
-
-  user.email.verified:
-    post:
-      tags: [Webhooks]
-      operationId: webhookEmailVerified
-      summary: "user.email.verified"
-      description: Fired when a user verifies their email address.
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/WebhookPayload"
-      responses:
-        "200":
-          description: Webhook acknowledged
-
-  user.mfa.enabled:
-    post:
-      tags: [Webhooks]
-      operationId: webhookMFAEnabled
-      summary: "user.mfa.enabled"
-      description: Fired when a user enables MFA.
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/WebhookPayload"
-      responses:
-        "200":
-          description: Webhook acknowledged
-
-  user.mfa.disabled:
-    post:
-      tags: [Webhooks]
-      operationId: webhookMFADisabled
-      summary: "user.mfa.disabled"
-      description: Fired when a user disables MFA.
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/WebhookPayload"
-      responses:
-        "200":
-          description: Webhook acknowledged
-
-  oauth.linked:
-    post:
-      tags: [Webhooks]
-      operationId: webhookOAuthLinked
-      summary: "oauth.linked"
-      description: Fired when an OAuth account is linked.
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/WebhookPayload"
-            example:
-              event: "oauth.linked"
-              timestamp: "2026-02-18T12:00:00Z"
-              data:
-                user_id: "usr_abc123"
-                provider: "google"
-                provider_user_id: "google_12345"
-      responses:
-        "200":
-          description: Webhook acknowledged
-
-  oauth.unlinked:
-    post:
-      tags: [Webhooks]
-      operationId: webhookOAuthUnlinked
-      summary: "oauth.unlinked"
-      description: Fired when an OAuth account is unlinked.
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/WebhookPayload"
-      responses:
-        "200":
-          description: Webhook acknowledged
-
-  session.created:
-    post:
-      tags: [Webhooks]
-      operationId: webhookSessionCreated
-      summary: "session.created"
-      description: Fired on user login (new session created).
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/WebhookPayload"
-      responses:
-        "200":
-          description: Webhook acknowledged
-
-  session.ended:
-    post:
-      tags: [Webhooks]
-      operationId: webhookSessionEnded
-      summary: "session.ended"
-      description: Fired on user logout or session expiry.
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/WebhookPayload"
-      responses:
-        "200":
-          description: Webhook acknowledged
-
-  subscription.created:
-    post:
-      tags: [Webhooks]
-      operationId: webhookSubscriptionCreated
-      summary: "subscription.created"
-      description: Fired when a new subscription is created.
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/WebhookPayload"
-      responses:
-        "200":
-          description: Webhook acknowledged
-
-  subscription.updated:
-    post:
-      tags: [Webhooks]
-      operationId: webhookSubscriptionUpdated
-      summary: "subscription.updated"
-      description: Fired when a subscription is modified (tier change, etc.).
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/WebhookPayload"
-      responses:
-        "200":
-          description: Webhook acknowledged
-
-  subscription.cancelled:
-    post:
-      tags: [Webhooks]
-      operationId: webhookSubscriptionCancelled
-      summary: "subscription.cancelled"
-      description: Fired when a subscription is cancelled.
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/WebhookPayload"
-      responses:
-        "200":
-          description: Webhook acknowledged
-
-  subscription.renewed:
-    post:
-      tags: [Webhooks]
-      operationId: webhookSubscriptionRenewed
-      summary: "subscription.renewed"
-      description: Fired when a subscription renews automatically.
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/WebhookPayload"
-      responses:
-        "200":
-          description: Webhook acknowledged
-
-  payment.completed:
-    post:
-      tags: [Webhooks]
-      operationId: webhookPaymentCompleted
-      summary: "payment.completed"
-      description: Fired when a payment is successfully processed.
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/WebhookPayload"
-            example:
-              event: "payment.completed"
-              timestamp: "2026-02-18T12:00:00Z"
-              data:
-                payment_id: "pay_abc123"
-                user_id: "usr_abc123"
-                amount: 9.99
-                currency: "USD"
-                payment_method: "paypal"
-      responses:
-        "200":
-          description: Webhook acknowledged
-
-  payment.failed:
-    post:
-      tags: [Webhooks]
-      operationId: webhookPaymentFailed
-      summary: "payment.failed"
-      description: Fired when a payment fails.
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/WebhookPayload"
-      responses:
-        "200":
-          description: Webhook acknowledged
-
-  payment.refunded:
-    post:
-      tags: [Webhooks]
-      operationId: webhookPaymentRefunded
-      summary: "payment.refunded"
-      description: Fired when a payment is refunded.
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/WebhookPayload"
-      responses:
-        "200":
-          description: Webhook acknowledged
-
-  partner.api_key_created:
-    post:
-      tags: [Webhooks]
-      operationId: webhookAPIKeyCreated
-      summary: "partner.api_key_created"
-      description: Fired when a new API key is generated for a partner.
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/WebhookPayload"
-      responses:
-        "200":
-          description: Webhook acknowledged
-
-  partner.api_key_revoked:
-    post:
-      tags: [Webhooks]
-      operationId: webhookAPIKeyRevoked
-      summary: "partner.api_key_revoked"
-      description: Fired when a partner API key is revoked.
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/WebhookPayload"
-      responses:
-        "200":
-          description: Webhook acknowledged
+        "200": { description: "Page" }
+        "400": { description: "Bad request" }
+        "404": { description: "SAML is off" }

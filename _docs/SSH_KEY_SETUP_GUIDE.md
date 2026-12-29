@@ -190,7 +190,7 @@ Update your `web/.vscode/sftp.json`:
     "password": "",
     "privateKeyPath": "~/.ssh/id_ed25519",
     "passphrase": "your-passphrase-if-you-set-one",
-    "remotePath": "/home/your-username/signulo.id",
+    "remotePath": "/home/your-username/signula.id",
     "uploadOnSave": false
 }
 ```
@@ -205,7 +205,7 @@ Update your `web/.vscode/sftp.json`:
     "password": "",
     "privateKeyPath": "~/.ssh/id_rsa",
     "passphrase": "your-passphrase-if-you-set-one",
-    "remotePath": "/home/your-username/signulo.id",
+    "remotePath": "/home/your-username/signula.id",
     "uploadOnSave": false
 }
 ```
@@ -382,7 +382,7 @@ ssh signula@server.dreamhost.com
     "password": "",
     "privateKeyPath": "~/.ssh/id_ed25519",
     "passphrase": "your-passphrase",
-    "remotePath": "/home/signula/signulo.id",
+    "remotePath": "/home/signula/signula.id",
     "uploadOnSave": false
 }
 ```

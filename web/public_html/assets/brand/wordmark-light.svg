@@ -6,7 +6,7 @@
   Text-based wordmark (not converted to outlines) using the same system font
   stack as the rest of the SIGNula web app, so it always renders in a font
   that is actually installed on the visitor's device. ".id" is set in the
-  accent colour and full weight to nod at the SIGNulo.id domain used for the
+  accent colour and full weight to nod at the signula.id domain used for the
   "behind the scenes" side of the product (sign-in, account hub, API).
 
   Follow-up note: for a print/vector-perfect wordmark that never depends on

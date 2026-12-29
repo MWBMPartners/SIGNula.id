@@ -6,8 +6,8 @@
  * Purpose:     Starts the OAuth 2.0 Authorization Code + PKCE (S256) flow
  *              against SIGNula's OIDC provider (G-001), from a partner
  *              (Relying Party) page — the browser-side half of the flow
- *              documented in full at /docs/signin-with-signula (see also
- *              README.md in this directory). Framework-free, ES2017+,
+ *              documented in full at /api/docs/guides/?page=signin-with-signula (see also
+ *              the sign-in button guide (/api/docs/guides/?page=signin-button)). Framework-free, ES2017+,
  *              zero dependencies (Web Crypto API only).
  *
  * Endpoint driven:
@@ -39,7 +39,7 @@
  *     { codeVerifier, nonce, redirectUri, clientId, signulaBase, createdAt }
  *   `signula:pkce:latest`  → the most recently generated `state` value
  *     (a convenience pointer ONLY — you must still key your lookup by the
- *     `state` query parameter SIGNula actually returns, see README.md
+ *     `state` query parameter SIGNula actually returns, see the sign-in button guide
  *     "What to verify on redirect"; never trust `latest` on its own as your
  *     CSRF check).
  *
@@ -104,7 +104,7 @@
     /**
      * 🧵 base64url-encode an ArrayBuffer/TypedArray (no padding, URL-safe).
      * Mirrors the exact technique already published in the partner guide at
-     * /docs/signin-with-signula (Step 1 code sample) for consistency between
+     * /api/docs/guides/?page=signin-with-signula (Step 1 code sample) for consistency between
      * the docs and this drop-in.
      * @param {ArrayBuffer|Uint8Array} buffer
      * @returns {string}
@@ -136,7 +136,7 @@
      * 🔑 Generate a PKCE code_verifier — RFC 7636 §4.1 requires 43-128
      * characters from the unreserved URL-safe charset. 32 random bytes,
      * base64url-encoded, yields exactly 43 characters — the same choice
-     * used in the /docs/signin-with-signula sample.
+     * used in the /api/docs/guides/?page=signin-with-signula sample.
      * @returns {string}
      */
     function generateCodeVerifier() {
@@ -247,7 +247,7 @@
                 // (a) verify `state` (CSRF), (b) verify `nonce` inside the
                 // returned id_token, and (c) complete the token exchange with
                 // the raw code_verifier. See the header comment above for the
-                // exact key format and README.md for the retrieval snippet.
+                // exact key format and the sign-in button guide for the retrieval snippet.
                 try {
                     var record = {
                         codeVerifier: codeVerifier,
@@ -298,7 +298,7 @@
     // ========================================================================
     // 🖱️ Auto-wiring — any `.signula-btn[data-client-id]` element gets a
     // click handler for free; no extra script required beyond the tag copied
-    // from README.md / demo.html.
+    // from the sign-in button guide / demo.html.
     // ========================================================================
 
     /**

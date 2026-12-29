@@ -11,6 +11,7 @@
  * ============================================================================
  */
 
+
 // Page configuration
 $pageTitle = 'Documentation - SIGNula Universal Authentication';
 $metaDescription = 'Complete documentation for SIGNula universal authentication system. API reference, guides, tutorials, and best practices.';
@@ -75,7 +76,7 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                                     New to SIGNula? Start here with our quick start guide and learn how to create your first integration.
                                 </p>
                                 <a href="/docs/getting-started" class="btn btn-outline-primary">
-                                    Quick Start Guide <i class="fas fa-arrow-right ms-2"></i>
+                                    Quick Start Guide (sign-in needed) <i class="fas fa-arrow-right ms-2"></i>
                                 </a>
                             </div>
                         </div>
@@ -91,7 +92,7 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                                     <h3 class="h5 mb-0">API Reference</h3>
                                 </div>
                                 <p class="text-secondary mb-3">
-                                    Complete API documentation with endpoints, parameters, examples, and response formats.
+                                    Developer guide and API reference for signed-in developers.
                                 </p>
                                 <a href="/docs/api-reference" class="btn btn-outline-success">
                                     View API Docs <i class="fas fa-arrow-right ms-2"></i>
@@ -113,7 +114,7 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                                     Step-by-step guides for integrating SIGNula with popular frameworks and platforms.
                                 </p>
                                 <a href="/docs/integration-guide" class="btn btn-outline-info">
-                                    Integration Guide <i class="fas fa-arrow-right ms-2"></i>
+                                    Integration Guide (sign-in needed) <i class="fas fa-arrow-right ms-2"></i>
                                 </a>
                             </div>
                         </div>
@@ -160,7 +161,7 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                             </a>
                         </div>
                         <div class="col-md-6">
-                            <a href="/docs/api-reference#oauth" class="text-decoration-none">
+                            <a href="/docs/api-reference" class="text-decoration-none">
                                 <div class="p-3 bg-light rounded hover-shadow">
                                     <i class="fas fa-link text-primary me-2"></i>
                                     <strong>OAuth Account Linking</strong>

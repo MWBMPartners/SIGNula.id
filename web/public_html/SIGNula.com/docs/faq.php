@@ -22,7 +22,7 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                         </h2>
                         <div id="faq1" class="accordion-collapse collapse show" data-bs-parent="#faqAccordion">
                             <div class="accordion-body">
-                                Create a free account, get your API credentials, and follow our <a href="/docs/getting-started">Getting Started guide</a>.
+                                Create a free account, register your app, and follow our <a href="/docs/getting-started">Getting Started guide</a>.
                             </div>
                         </div>
                     </div>

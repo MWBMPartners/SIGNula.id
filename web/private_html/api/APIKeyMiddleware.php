@@ -394,7 +394,7 @@ class APIKeyMiddleware {
             'error' => [
                 'code' => 'UNAUTHORIZED',
                 'message' => $message,
-                'documentation' => 'https://docs.signulo.id/api/authentication'
+                'documentation' => 'https://signula.id/api/docs/'
             ],
             'meta' => [
                 'timestamp' => date('c'),
@@ -445,7 +445,7 @@ class APIKeyMiddleware {
             'error' => [
                 'code' => 'FORBIDDEN',
                 'message' => $message,
-                'documentation' => 'https://docs.signulo.id/api/permissions'
+                'documentation' => 'https://signula.id/api/docs/'
             ],
             'meta' => [
                 'timestamp' => date('c'),

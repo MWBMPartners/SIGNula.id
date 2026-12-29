@@ -346,9 +346,9 @@ class WebhookManager
      * 📤 Dispatch an event to all subscribed partner endpoints
      *
      * This is the primary method to trigger webhook delivery. Call it when
-     * a significant event occurs (e.g. user.created, payment.completed).
+     * a significant event occurs (e.g. payment.completed).
      *
-     * @param string $eventType Event type identifier (e.g. 'user.created')
+     * @param string $eventType Event type identifier (e.g. 'payment.completed')
      * @param array $data Event payload data
      * @param int|null $specificPartnerID Only deliver to this partner (NULL = all subscribed)
      * @return array ['dispatched' => int, 'errors' => int]

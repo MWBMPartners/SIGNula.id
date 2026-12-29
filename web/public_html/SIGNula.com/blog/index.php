@@ -12,16 +12,21 @@ $pageTitle = 'Blog - SIGNula';
 $metaDescription = 'Latest news, updates, and insights from the SIGNula team.';
 $currentPage = 'blog';
 
-// Include database configuration
-require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . 'database.php';
+// Application and database (this page used to require a file that does not
+// exist, so it never ran at all)
+require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_SEPARATOR . 'config.php';
+$mysqli = Database::getConnection();
 
 // Pagination settings
 $postsPerPage = 10;
-$currentPageNum = isset($_GET['page']) && is_numeric($_GET['page']) ? (int)$_GET['page'] : 1;
+// Clamped: page 0, negative or enormous numbers would make an invalid OFFSET
+$currentPageNum = isset($_GET['page']) && is_numeric($_GET['page'])
+    ? (int) max(1, min(1000000, (float) $_GET['page']))
+    : 1;
 $offset = ($currentPageNum - 1) * $postsPerPage;
 
 // Category filter
-$categoryFilter = isset($_GET['category']) ? trim($_GET['category']) : null;
+$categoryFilter = is_string($_GET['category'] ?? null) ? trim($_GET['category']) : null;
 
 // Build query
 $whereClause = "status = 'published' AND publishedAt <= NOW() AND isDeleted = FALSE";
@@ -80,7 +85,9 @@ $postsResult = $postsStmt->get_result();
 $posts = $postsResult->fetch_all(MYSQLI_ASSOC);
 
 // Get categories for filter
-$categoriesQuery = "SELECT DISTINCT category FROM tblBlogPosts WHERE status = 'published' ORDER BY category";
+// Only categories that have a post a visitor can read now (not future-dated or deleted ones)
+$categoriesQuery = "SELECT DISTINCT category FROM tblBlogPosts
+    WHERE status = 'published' AND publishedAt <= NOW() AND isDeleted = FALSE ORDER BY category";
 $categoriesResult = $mysqli->query($categoriesQuery);
 $categories = $categoriesResult->fetch_all(MYSQLI_ASSOC);
 
@@ -115,23 +122,6 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                             <?php endforeach; ?>
                         </div>
 
-                        <hr class="my-4">
-
-                        <h5 class="card-title mb-3">Subscribe</h5>
-                        <p class="small text-muted">Get the latest posts delivered to your inbox.</p>
-                        <form action="/blog/subscribe" method="POST">
-                            <div class="mb-2">
-                                <input type="email" class="form-control" name="email" placeholder="Your email" required>
-                            </div>
-                            <button type="submit" class="btn btn-primary w-100">Subscribe</button>
-                        </form>
-
-                        <hr class="my-4">
-
-                        <h5 class="card-title mb-3">RSS Feed</h5>
-                        <a href="/blog/rss.xml" class="btn btn-outline-primary w-100">
-                            <i class="fas fa-rss me-2"></i>Subscribe via RSS
-                        </a>
                     </div>
                 </div>
             </div>
@@ -166,7 +156,7 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                                         </div>
 
                                         <h2 class="h4 card-title mb-3">
-                                            <a href="/blog/<?php echo htmlspecialchars($post['slug']); ?>" class="text-decoration-none text-dark">
+                                            <a href="/blog/post?slug=<?php echo urlencode($post['slug']); ?>" class="text-decoration-none text-dark">
                                                 <?php echo htmlspecialchars($post['title']); ?>
                                             </a>
                                         </h2>
@@ -197,7 +187,7 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                                                 </div>
                                             </div>
                                             
-                                            <a href="/blog/<?php echo htmlspecialchars($post['slug']); ?>" class="btn btn-outline-primary">
+                                            <a href="/blog/post?slug=<?php echo urlencode($post['slug']); ?>" class="btn btn-outline-primary">
                                                 Read More <i class="fas fa-arrow-right ms-1"></i>
                                             </a>
                                         </div>

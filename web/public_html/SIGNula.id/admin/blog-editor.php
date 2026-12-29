@@ -7,6 +7,12 @@
  * @version 1.0.0
  */
 
+// The blog editor is not available. This page has never run: the two files it
+// requires below do not exist. Answer "not found" instead of a PHP error until
+// somebody builds it on the application's own sign-in (see the GitHub issue).
+require dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'error' . DIRECTORY_SEPARATOR . '404.php';
+exit;
+
 // Start session and check authentication
 session_start();
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . 'database.php';

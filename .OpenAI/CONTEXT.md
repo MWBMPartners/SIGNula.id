@@ -27,3 +27,5 @@ real result, and only then move to the next step.
 ## After each piece of work
 Commit + push to the working branch · update the GitHub issue · update `.claude/` and
 `.OpenAI/` memory/context · update `HANDOFF.md` (top of the project).
+
+- 2026-12-29: API documentation is for signed-in people only (served through PHP from `web/private_html/api/docs/`); `/api/v1` is not offered to outside developers. Endpoint changes must update the OpenAPI file there.

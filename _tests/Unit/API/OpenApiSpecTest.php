@@ -1,6 +1,17 @@
 <?php
 /**
- * The published API description must list the same addresses the code serves.
+ * The API descriptions must list the same addresses the code serves, both ways.
+ *
+ * Two files, both outside the web root:
+ *   openapi.yaml           "Sign in with SIGNula.id", offered to app developers
+ *   openapi-internal.yaml  everything else, for SIGNula administrators
+ *
+ * Every PHP file under oauth/, .well-known/, saml/, webhooks/ and api/ must be
+ * described in one of them, or be named in NOT_AN_API below. So adding an
+ * address without describing it, removing one that is still described, or
+ * leaving a stale name in the list, all turn this red.
+ *
+ * Needs no database and no web server, so CI can run it on its own.
  *
  * Copyright © 2025-2026 MWBM Partners Ltd (t/a MWservices). All rights reserved.
  *
@@ -15,9 +26,32 @@ class OpenApiSpecTest extends TestCase
 {
     private const METHODS = 'get|post|put|patch|delete';
 
+    /** The folders whose every PHP file must be accounted for */
+    private const API_FOLDERS = ['oauth', '.well-known', 'saml', 'webhooks', 'api'];
+
+    /**
+     * PHP files in those folders that are not an API: pages a person uses, or
+     * the router (its routes are compared one by one). Keep it short, with the
+     * reason beside each.
+     */
+    private const NOT_AN_API = [
+        'api/v1/index.php'    => 'the router itself; testEveryRouteIsDescribed reads its routes',
+        'api/docs/index.php'  => 'the developer guide page',
+        'api/docs/guides/index.php' => 'the developer guides',
+        'api/docs/openapi.php' => 'hands out these description files',
+        'api/docs/swagger/index.php' => 'the reference page',
+        'oauth/authorize.php' => 'browser page: signing in to SIGNula WITH Google and others',
+        'oauth/callback.php'  => 'browser page: where those providers send the person back',
+    ];
+
     private static function webRoot(): string
     {
         return dirname(__DIR__, 3) . '/web/public_html';
+    }
+
+    private static function specFile(string $name): string
+    {
+        return dirname(__DIR__, 3) . '/web/private_html/api/docs/' . $name;
     }
 
     /**
@@ -46,17 +80,18 @@ class OpenApiSpecTest extends TestCase
     }
 
     /**
-     * Paths in openapi.yaml. A small line reader (no YAML extension needed):
-     * path keys are indented 2 spaces, methods and `servers` 4.
+     * The `paths:` of one description file. A small line reader (no YAML
+     * extension needed): path keys are indented 2 spaces, methods and
+     * `servers` 4.
      *
      * @return array<string,array{methods:string[],server:?string}>
      */
-    private function specPaths(): array
+    private function specPaths(string $name): array
     {
         $paths = [];
         $inPaths = false;
         $current = null;
-        foreach (file(self::webRoot() . '/api/docs/openapi.yaml') as $line) {
+        foreach (file(self::specFile($name)) as $line) {
             $line = rtrim($line);
             if (preg_match('/^[A-Za-z]/', $line)) {
                 $inPaths = $line === 'paths:';
@@ -67,7 +102,7 @@ class OpenApiSpecTest extends TestCase
             }
             if (preg_match('#^  (/\S*):$#', $line, $m)) {
                 $current = $m[1];
-                $this->assertArrayNotHasKey($current, $paths, "path listed twice: {$current}");
+                $this->assertArrayNotHasKey($current, $paths, "path listed twice in {$name}: {$current}");
                 $paths[$current] = ['methods' => [], 'server' => null];
             } elseif ($current !== null && preg_match('/^    (' . self::METHODS . '):$/', $line, $m)) {
                 $paths[$current]['methods'][] = strtoupper($m[1]);
@@ -77,8 +112,46 @@ class OpenApiSpecTest extends TestCase
                 $paths[$current]['server'] = $m[2];
             }
         }
+        $this->assertNotSame([], $paths, "no paths read from {$name}");
 
         return $paths;
+    }
+
+    /** The PHP file (relative to the web root) that serves an address, or null */
+    private static function fileFor(string $address): ?string
+    {
+        foreach ([$address . '.php', $address . '/index.php'] as $candidate) {
+            if (is_file(self::webRoot() . $candidate)) {
+                return ltrim($candidate, '/');
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Where each described path of both files lives.
+     * A path with no file and no `server` of its own is a router route.
+     *
+     * @return array<string,?string> "file.yaml /path" => PHP file, or null for the router
+     */
+    private function describedFiles(): array
+    {
+        $files = [];
+        foreach ($this->specPaths('openapi.yaml') as $path => $entry) {
+            // The public file's addresses are all served from the site root
+            $files['openapi.yaml ' . $path] = self::fileFor($entry['server'] . $path) ?? '?';
+        }
+        foreach ($this->specPaths('openapi-internal.yaml') as $path => $entry) {
+            if ($entry['server'] !== null) {
+                $files['openapi-internal.yaml ' . $path] = self::fileFor($entry['server'] . $path) ?? '?';
+            } else {
+                // Folders with their own index.php under api/v1, else the router
+                $files['openapi-internal.yaml ' . $path] = self::fileFor('/api/v1' . $path);
+            }
+        }
+
+        return $files;
     }
 
     public function testEveryRouteIsDescribed(): void
@@ -86,7 +159,7 @@ class OpenApiSpecTest extends TestCase
         $routes = $this->routerRoutes();
         $this->assertGreaterThan(40, count($routes), 'the route reader found too little');
 
-        $spec = $this->specPaths();
+        $spec = $this->specPaths('openapi-internal.yaml');
         $missing = [];
         foreach ($routes as $route) {
             [$method, $path] = explode(' ', $route);
@@ -96,36 +169,63 @@ class OpenApiSpecTest extends TestCase
             }
         }
 
-        $this->assertSame([], $missing, 'routes missing from openapi.yaml');
+        $this->assertSame([], $missing, 'routes missing from openapi-internal.yaml');
     }
 
     public function testEveryDescribedAddressExists(): void
     {
         $routes = $this->routerRoutes();
         $unknown = [];
-        foreach ($this->specPaths() as $path => $entry) {
-            $this->assertNotSame([], $entry['methods'], "no methods under {$path}");
+        foreach ($this->describedFiles() as $key => $file) {
+            [$name, $path] = explode(' ', $key);
+            $entry = $this->specPaths($name)[$path];
+            $this->assertNotSame([], $entry['methods'], "no methods under {$key}");
 
-            if ($entry['server'] !== null) {
-                // Served by a file outside the router, at its own base address
-                $file = self::webRoot() . $entry['server'] . $path;
-                if (!is_file($file . '.php') && !is_file($file . '/index.php')) {
-                    $unknown[] = $path;
-                }
-                continue;
-            }
-
-            // Folders with their own index.php under api/v1 (export and the like)
-            if (is_file(self::webRoot() . '/api/v1' . $path . '/index.php')) {
-                continue;
-            }
-            foreach ($entry['methods'] as $method) {
-                if (!in_array("{$method} {$path}", $routes, true)) {
-                    $unknown[] = "{$method} {$path}";
+            if ($file === '?') {
+                $unknown[] = $key;
+            } elseif ($file === null) {
+                foreach ($entry['methods'] as $method) {
+                    if (!in_array("{$method} {$path}", $routes, true)) {
+                        $unknown[] = "{$method} {$key}";
+                    }
                 }
             }
         }
 
-        $this->assertSame([], $unknown, 'openapi.yaml describes addresses that do not exist');
+        $this->assertSame([], $unknown, 'described addresses that do not exist');
+    }
+
+    public function testEveryApiFileIsDescribedOrNamed(): void
+    {
+        $described = array_values(array_filter($this->describedFiles()));
+        $found = [];
+        foreach (self::API_FOLDERS as $folder) {
+            $iterator = new \RecursiveIteratorIterator(
+                new \RecursiveDirectoryIterator(self::webRoot() . '/' . $folder, \FilesystemIterator::SKIP_DOTS)
+            );
+            foreach ($iterator as $item) {
+                if ($item->getExtension() === 'php') {
+                    $found[] = substr(str_replace('\\', '/', $item->getPathname()), strlen(self::webRoot()) + 1);
+                }
+            }
+        }
+        $this->assertGreaterThan(30, count($found), 'the file finder found too little');
+
+        $missing = array_values(array_diff($found, $described, array_keys(self::NOT_AN_API)));
+        sort($missing);
+        $this->assertSame([], $missing, 'PHP addresses in neither description nor NOT_AN_API');
+
+        $stale = array_values(array_diff(array_keys(self::NOT_AN_API), $found));
+        $this->assertSame([], $stale, 'NOT_AN_API names files that are not there');
+
+        $both = array_values(array_intersect(array_keys(self::NOT_AN_API), $described));
+        $this->assertSame([], $both, 'NOT_AN_API names files that are described after all');
+    }
+
+    public function testNoAddressIsInBothDescriptions(): void
+    {
+        $public = array_keys($this->specPaths('openapi.yaml'));
+        $internal = array_keys($this->specPaths('openapi-internal.yaml'));
+        $this->assertSame([], array_values(array_intersect($public, $internal)));
     }
 }

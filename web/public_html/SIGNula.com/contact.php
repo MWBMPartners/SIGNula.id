@@ -18,6 +18,7 @@ require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_S
 $pageTitle = 'Contact Us - SIGNula Universal Authentication System';
 $metaDescription = 'Get in touch with the SIGNula team. We\'re here to help with questions, support, and enterprise inquiries.';
 $currentPage = 'contact';
+$needsCaptcha = true; // this page has a protected form
 $ogImage = '/assets/images/og-contact.png';
 
 // Form state variables
@@ -42,11 +43,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = 'Invalid security token. Please try again.';
     } else {
         // Get and sanitize form data
-        $formData['name'] = SecurityUtils::sanitizeString($_POST['name'] ?? '');
-        $formData['email'] = SecurityUtils::sanitizeEmail($_POST['email'] ?? '') ?: '';
-        $formData['subject'] = SecurityUtils::sanitizeString($_POST['subject'] ?? '');
-        $formData['message'] = SecurityUtils::sanitizeString($_POST['message'] ?? '');
-        $formData['type'] = SecurityUtils::sanitizeString($_POST['type'] ?? 'general');
+        // A field sent as an array counts as not filled in
+        $field = static fn (string $name, string $default = ''): string
+            => is_string($_POST[$name] ?? null) ? $_POST[$name] : $default;
+        $formData['name'] = SecurityUtils::sanitizeString($field('name'));
+        $formData['email'] = SecurityUtils::sanitizeEmail($field('email')) ?: '';
+        $formData['subject'] = SecurityUtils::sanitizeString($field('subject'));
+        $formData['message'] = SecurityUtils::sanitizeString($field('message'));
+        $formData['type'] = SecurityUtils::sanitizeString($field('type', 'general'));
 
         // Validate form data
         $errors = [];

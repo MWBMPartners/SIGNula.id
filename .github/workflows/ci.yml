@@ -127,8 +127,10 @@ jobs:
   #     every pull request into main was blocked for ever with all checks green.
   #     Both are deliberately small, real checks — not empty placeholders:
   #       • Frontend: every first-party JavaScript file must parse.
-  #       • Backend:  composer.json must be valid and the PHP files covered by
-  #                   the 'PHP Lint' job above are not repeated here.
+  #       • Backend:  composer.json must be valid, and the API descriptions must
+  #                   match the addresses the code serves (one PHPUnit file
+  #                   that needs no database; the rest of the suite does not
+  #                   run here yet). Linting is done by 'PHP Lint' above.
   #     If the ruleset's names are ever changed, change `name:` here to match.
   # ---------------------------------------------------------------------------
   frontend:
@@ -176,9 +178,15 @@ jobs:
         with:
           php-version: '8.4'
           coverage: none
-          tools: composer:v2
+          tools: composer:v2, phpunit:12
 
       - name: Validate composer.json
         # 🔒 No composer.lock is committed on purpose (dev tooling only), so
         #    the lock-file freshness check is skipped.
         run: composer validate --no-check-lock --no-interaction
+
+      # Red when a PHP address under oauth/, .well-known/, saml/, webhooks/ or
+      # api/ is described in neither OpenAPI file, or a description names an
+      # address that does not exist.
+      - name: API descriptions match the code
+        run: phpunit --bootstrap _tests/bootstrap.php --no-configuration _tests/Unit/API/OpenApiSpecTest.php
