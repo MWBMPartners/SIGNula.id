@@ -3077,7 +3077,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "403":
-          description: "Sign in again first, or something is owed on the account"
+          description: "Passkeys are turned off, sign in again first, or something is owed on the account"
           content:
             application/json:
               schema:
@@ -3138,7 +3138,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "403":
-          description: "Sign in again first, or something is owed on the account"
+          description: "Passkeys are turned off, sign in again first, or something is owed on the account"
           content:
             application/json:
               schema:
@@ -3175,6 +3175,12 @@ paths:
       responses:
         "200":
           description: "`{success, options}` for navigator.credentials.get()"
+        "403":
+          description: "Passkeys are turned off"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "429":
           description: "Too many requests"
           content:
@@ -3198,6 +3204,12 @@ paths:
       responses:
         "200":
           description: "`{success, options}` for navigator.credentials.get()"
+        "403":
+          description: "Passkeys are turned off"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "429":
           description: "Too many requests"
           content:
@@ -3255,7 +3267,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "403":
-          description: "Sign-in is not available for this account"
+          description: "Passkeys are turned off, or sign-in is not available for this account"
           content:
             application/json:
               schema:

@@ -873,7 +873,7 @@ All configuration is managed through the database `tblSettings` table. Key setti
 - `auth.webauthn.rp_name` - Relying Party display name
 - `auth.webauthn.rp_id` - Relying Party ID (your domain)
 - `auth.webauthn.challenge_validity` - Challenge validity period (minutes)
-- `auth.webauthn.user_verification` - User verification requirement
+- `auth.webauthn.require_uv` - The device must check the person (default on)
 - `auth.passwordless.enabled` - Enable passwordless email login
 - `auth.passwordless.token_validity` - Token validity period (minutes)
 - `auth.passwordless.rate_limit_email` - Rate limit per email

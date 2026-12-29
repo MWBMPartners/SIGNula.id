@@ -25,7 +25,10 @@ None.
 - `Auth::signedInRecently()` (10 minutes) guards adding a passkey and connecting a provider; the sign-in page's
   "sign in again" mode (`Auth::isReauthReturn()`) takes people there and back.
 - Browser test: `_tests/e2e/passkey_e2e.py` (Chromium, virtual authenticator; `localhost`).
-- Not tried on DreamHost, PHP 8.4, a real device or a real provider; no second review yet.
+- Not tried on DreamHost, PHP 8.4, a real device or a real provider. An independent check asked for four
+  fixes (event values, API page, account page, tests); done, not yet re-checked.
+- Not changed: signing in again without "remember me" shortens a remembered session from 30 days to 1; removing
+  the last passkey only warns (the e-mailed link is still a way in, unless turned off).
 - `auth.webauthn.enabled` = 0 turns passkeys off (`Auth::passkeysEnabled()`); seeded on by the installer and
   migration 005.
 - Open: Google cannot

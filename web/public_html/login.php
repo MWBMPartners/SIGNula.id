@@ -47,7 +47,7 @@ if (!empty($_GET['oauth_error']) && is_string($_GET['oauth_error'])) {
 if ($reauth && $_SERVER['REQUEST_METHOD'] === 'GET' && $error === null) {
     $error = str_starts_with($returnTo, '/oauth/authorize-idp?')
         ? 'The app asks you to sign in again to continue.'
-        : 'Please sign in again to continue. This keeps others from adding a way into your account.'
+        : 'Please sign in again to continue. This protects the ways into your account.'
             . ' If you sign in by e-mailed link: sign out, sign in with a new link, then try again.';
 }
 

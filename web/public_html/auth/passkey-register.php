@@ -189,7 +189,9 @@ async function registerPassKey() {
         });
 
         if (!optionsResponse.ok) {
-            throw new Error('Failed to get registration options');
+            // The server says why, for example "Please sign in again"
+            const why = await optionsResponse.json().catch(() => ({}));
+            throw new Error(why.error || 'Failed to get registration options');
         }
 
         const optionsData = await optionsResponse.json();
