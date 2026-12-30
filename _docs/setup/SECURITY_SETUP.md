@@ -1939,6 +1939,32 @@ Before 069 no install file gave a working sender (on MySQL **and** MariaDB).
 
 ---
 
+## Paid plans ending (#220)
+
+Run at least one of these, hourly:
+
+- `php web/public_html/cron/maintenance.php` (command line);
+- `/cron/billing?token=…` (web; set `payment.cron.secret_token`).
+
+Each marks paid plans whose time is over as `expired`: the end of the paid period or trial, plus 7 days for a
+plan that renews. Free plans never end. Pages treat such a plan as ended even before a job runs. Dates are UTC.
+
+**Before deploying**, run migration 077 with the other updates, and list the plans that will end at once
+(they keep their rows; nothing at a payment provider is changed):
+
+```sql
+SELECT s.subscriptionID, s.userID, s.subscriptionStatus, s.paymentMethod, s.autoRenew, s.currentPeriodEnd
+  FROM tblSubscriptions s JOIN tblSubscriptionTiers t ON t.tierID = s.tierID
+ WHERE s.subscriptionStatus IN ('active', 'trial', 'past_due', 'grace')
+   AND (t.monthlyPrice > 0 OR t.yearlyPrice > 0)
+   AND s.currentPeriodEnd < CURDATE() - INTERVAL IF(s.autoRenew = 1, 7, 0) DAY;
+```
+
+(Trials are judged by `trialEndsAt` instead.) The plan for the rest of automatic renewal is in
+`_docs/AUTOMATIC_RENEWAL_PLAN.md`.
+
+---
+
 ## Log retention (#186)
 
 `cron/maintenance.php` deletes old logs. Run it at least daily.

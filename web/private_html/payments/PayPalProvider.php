@@ -1236,7 +1236,7 @@ class PayPalProvider
                     empty($row['subscriptionID']) => 'paid_no_plan',
                     // Cancelled or run out since: not to be called active
                     !Database::fetchOne(
-                        'SELECT subscriptionID FROM tblSubscriptions WHERE subscriptionID = ? AND ' . PaymentManager::RUNNING_PLAN_SQL,
+                        'SELECT s.subscriptionID FROM tblSubscriptions s WHERE s.subscriptionID = ? AND ' . SubscriptionRenewals::runningSql('s'),
                         [(int)$row['subscriptionID']],
                         'i'
                     ) => 'ended',

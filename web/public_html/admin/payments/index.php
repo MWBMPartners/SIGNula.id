@@ -36,6 +36,9 @@ if (!$sessionManager->isLoggedIn()) {
 // 🛡️ Super Admin check
 $accessControl->requireSuperAdmin();
 
+require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'SubscriptionRenewals.php';
+SubscriptionRenewals::expireOverdue();
+
 // 📊 Quick stats for initial page render (server-side)
 $revenueStmt = $db->prepare(
     "SELECT

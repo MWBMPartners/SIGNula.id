@@ -11,6 +11,8 @@
  * @version 2.9.0-beta
  */
 
+require_once __DIR__ . DIRECTORY_SEPARATOR . 'SubscriptionRenewals.php';
+
 /**
  * ============================================================================
  * 💳 SIGNula - Payment Manager
@@ -210,21 +212,23 @@ class PaymentManager
                 return ['success' => false, 'message' => 'Invalid subscription tier'];
             }
 
-            // A plan whose paid period is over and which will not renew makes
-            // way, and so does a free plan when a paid one is being started
+            // A plan whose time is up makes way, and so does a free plan when a
+            // paid one is being started
+            SubscriptionRenewals::expireOverdue($userID);
             $paid = (float)$tier['monthlyPrice'] > 0 || (float)$tier['yearlyPrice'] > 0;
-            Database::query(
-                "UPDATE tblSubscriptions SET subscriptionStatus = 'expired'
-                  WHERE userID = ? AND subscriptionStatus IN ('active', 'trial', 'past_due')
-                    AND ((autoRenew = 0 AND currentPeriodEnd < CURDATE())
-                      OR (? = 1 AND tierID IN (" . self::FREE_TIERS_SQL . ")))",
-                [$userID, (int)$paid],
-                'ii'
-            );
+            if ($paid) {
+                Database::query(
+                    "UPDATE tblSubscriptions SET subscriptionStatus = 'expired'
+                      WHERE userID = ? AND subscriptionStatus IN ('active', 'trial', 'past_due', 'grace')
+                        AND tierID IN (" . SubscriptionRenewals::FREE_TIERS_SQL . ")",
+                    [$userID],
+                    'i'
+                );
+            }
 
             // 🔍 Check for existing active subscription
             $existing = Database::fetchOne(
-                "SELECT subscriptionID FROM tblSubscriptions WHERE userID = ? AND subscriptionStatus IN ('active', 'trial', 'past_due')",
+                'SELECT s.subscriptionID FROM tblSubscriptions s WHERE s.userID = ? AND ' . SubscriptionRenewals::runningSql('s'),
                 [$userID],
                 'i'
             );
@@ -403,7 +407,7 @@ class PaymentManager
              FROM tblSubscriptions s
              JOIN tblSubscriptionTiers t ON s.tierID = t.tierID
              WHERE s.userID = ?
-               AND s.subscriptionStatus IN ('active', 'trial', 'past_due')
+               AND " . SubscriptionRenewals::runningSql('s') . "
              ORDER BY s.createdAt DESC
              LIMIT 1",
             [$userID],
@@ -424,7 +428,7 @@ class PaymentManager
     {
         try {
             $sub = Database::fetchOne(
-                "SELECT * FROM tblSubscriptions WHERE subscriptionID = ? AND userID = ? AND subscriptionStatus IN ('active', 'trial', 'past_due')",
+                'SELECT s.* FROM tblSubscriptions s WHERE s.subscriptionID = ? AND s.userID = ? AND ' . SubscriptionRenewals::runningSql('s'),
                 [$subscriptionID, $userID],
                 'ii'
             );
@@ -1460,7 +1464,15 @@ class PaymentManager
 
             $modeForLog = self::resolveProviderModeForLog($providerKey);
 
-            if ($fromStatus !== 'active' && !SubscriptionStateMachine::canTransition($fromStatus, 'active')) {
+            // A renewing plan that was ended because no payment had arrived in
+            // time comes back when the provider does take the money, unless the
+            // person has another paid plan by now
+            $comingBack = $fromStatus === 'expired' && (int)$sub['autoRenew'] === 1
+                && !empty($sub['paymentProviderSubscriptionID'])
+                && ($sub['cancellationReason'] ?? '') === SubscriptionRenewals::ENDED_REASON
+                && self::runningPlanBlocker($userID, $providerKey) === null;
+
+            if ($fromStatus !== 'active' && !$comingBack && !SubscriptionStateMachine::canTransition($fromStatus, 'active')) {
                 Database::rollback();
                 $inTransaction = false;
 
@@ -1524,7 +1536,16 @@ class PaymentManager
 
             // 6️⃣ Ensure the final status is 'active' — idempotent no-op if
             // already active; correctly resolves 'grace'/'past_due' -> 'active'.
-            SubscriptionStateMachine::transition($subscriptionID, 'active', $reason, $idempotencyKey);
+            if ($comingBack) {
+                // 'expired' has no transition out, so this one is written here
+                Database::query(
+                    "UPDATE tblSubscriptions SET subscriptionStatus = 'active', endDate = NULL, cancellationReason = NULL WHERE subscriptionID = ?",
+                    [$subscriptionID],
+                    'i'
+                );
+            } else {
+                SubscriptionStateMachine::transition($subscriptionID, 'active', $reason, $idempotencyKey);
+            }
 
             // 7️⃣ Audit + activity + outbound webhook.
             self::recordWebhookAuditRow($subscriptionID, $userID, $providerKey, 'webhook_renewal', $modeForLog, $idempotencyKey, 'succeeded', [
@@ -2449,16 +2470,6 @@ class PaymentManager
     }
 
     /**
-     * A plan that still stands: not one whose paid period is over and which will
-     * not renew. Nothing yet changes such a row's status by itself (#220).
-     */
-    public const RUNNING_PLAN_SQL = "subscriptionStatus IN ('active', 'trial', 'past_due')
-        AND (autoRenew = 1 OR currentPeriodEnd >= CURDATE())";
-
-    /** The plans that cost nothing: holding one does not stop buying a paid one */
-    public const FREE_TIERS_SQL = 'SELECT tierID FROM tblSubscriptionTiers WHERE monthlyPrice <= 0 AND yearlyPrice <= 0';
-
-    /**
      * Why nothing more may be bought while a paid plan is running, or null.
      * One rule for every way of paying: a second purchase would take money
      * for a plan that could not then be switched on.
@@ -2468,8 +2479,8 @@ class PaymentManager
     public static function runningPlanBlocker(int $userID, string $way): ?string
     {
         $running = Database::fetchOne(
-            'SELECT subscriptionID FROM tblSubscriptions WHERE userID = ? AND ' . self::RUNNING_PLAN_SQL
-                . ' AND tierID NOT IN (' . self::FREE_TIERS_SQL . ')',
+            'SELECT s.subscriptionID FROM tblSubscriptions s WHERE s.userID = ? AND ' . SubscriptionRenewals::runningSql('s')
+                . ' AND s.tierID NOT IN (' . SubscriptionRenewals::FREE_TIERS_SQL . ')',
             [$userID],
             'i'
         );

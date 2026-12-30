@@ -1065,8 +1065,9 @@ function handleDeleteTier(?array $input): void
     // 🔍 Check for active subscriptions on this tier
     // Cannot deactivate a tier if users are actively subscribed to it
     // @see tblSubscriptions — User subscription records
+    require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'SubscriptionRenewals.php';
     $activeSubscriptions = Database::fetchOne(
-        "SELECT COUNT(*) AS cnt FROM `tblSubscriptions` WHERE `tierID` = ? AND `subscriptionStatus` IN ('active', 'trial', 'past_due')",
+        'SELECT COUNT(*) AS cnt FROM tblSubscriptions s WHERE s.tierID = ? AND ' . SubscriptionRenewals::runningSql('s'),
         'i',
         $tierID
     );

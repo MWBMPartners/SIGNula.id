@@ -143,6 +143,9 @@ $batchSize = max(1, min(100, (int)($_GET['batch'] ?? 25)));
 $startTime = microtime(true);
 
 try {
+    // 📅 End the plans whose paid time (and any grace days) is over
+    $expired = SubscriptionRenewals::expireOverdue();
+
     // 🔄 Process all due billing tasks
     // This handles: subscription charges, payment reminders, auto-suspensions, trial expirations
     $result = BillingScheduler::processDueTasks($batchSize);
@@ -156,6 +159,7 @@ try {
     // ✅ Return success with processing summary
     echo json_encode([
         'success'       => true,
+        'expired'       => $expired,
         'processed'     => $result['processed'] ?? 0,
         'succeeded'     => $result['succeeded'] ?? 0,
         'failed'        => $result['failed'] ?? 0,

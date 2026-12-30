@@ -89,6 +89,8 @@ if (!defined('SIGNULA_INIT')) {
     die('Direct access not permitted');
 }
 
+require_once __DIR__ . DIRECTORY_SEPARATOR . 'SubscriptionRenewals.php';
+
 class BillingScheduler
 {
     // ========================================================================
@@ -385,6 +387,11 @@ class BillingScheduler
                     'success' => false,
                     'message' => 'Active subscription not found for ID: ' . $subscriptionID,
                 ];
+            }
+
+            // A plan that will not renew is never charged or moved on
+            if ((int) $subscription['autoRenew'] !== 1) {
+                return ['success' => true, 'message' => 'Subscription #' . $subscriptionID . ' does not renew — nothing to do'];
             }
 
             $userID = (int) $subscription['userID'];
@@ -2083,6 +2090,12 @@ class BillingScheduler
                 return ['success' => false, 'message' => 'Trial subscription not found: #' . $subscriptionID];
             }
 
+            // A trial the provider will turn into a paid plan is left to the
+            // provider; SubscriptionRenewals ends it if no payment comes
+            if ((int) $subscription['autoRenew'] === 1 && !empty($subscription['paymentProviderSubscriptionID'])) {
+                return ['success' => true, 'message' => 'Subscription #' . $subscriptionID . ' is renewed by its payment provider'];
+            }
+
             $userID = (int) $subscription['userID'];
             $amount = (float) ($subscription['amount'] ?? $subscription['monthlyPrice'] ?? 0);
 
@@ -2456,7 +2469,11 @@ class BillingScheduler
         // 📧 Final-warning email — reuses the standard template mechanism;
         // seeded by migration 039 (`dunning_final_notice`).
         $userEmail = (string) ($subscription['userEmail'] ?? self::getUserEmail($userID));
-        $gracePeriodDays = (int) self::getSetting('billing.grace_period_days', '7');
+        // The plan ends SubscriptionRenewals::GRACE_DAYS after the period end,
+        // not that long after the last retry
+        $overFrom = SubscriptionRenewals::overFrom($subscriptionID) ?? date('Y-m-d');
+        $graceEndsAt = max(date('Y-m-d H:i:s'), $overFrom . ' 00:00:00');
+        $gracePeriodDays = max(0, (int) ceil((strtotime($graceEndsAt) - time()) / 86400));
 
         if (!empty($userEmail)) {
             EmailService::sendTemplateEmail(
@@ -2496,7 +2513,6 @@ class BillingScheduler
         // Idempotent re-schedule: clear any earlier pending final-cancel task first.
         self::cancelPendingTasks('subscription', $subscriptionID, 'dunning_final_cancel');
 
-        $graceEndsAt = date('Y-m-d H:i:s', strtotime('+' . $gracePeriodDays . ' days'));
         self::createTask('dunning_final_cancel', 'subscription', $subscriptionID, $graceEndsAt, [
             'reason' => 'dunning_exhausted',
         ]);

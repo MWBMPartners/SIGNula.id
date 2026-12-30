@@ -1908,8 +1908,9 @@ class PaymentWebhookPagesTest extends PageTestCase
 
     public function testBuyingLeavesAPlanThatStillRunsAlone(): void
     {
-        // ending but with days left, and one past its date that renews
-        foreach ([[0, 20], [1, -20]] as [$renews, $days]) {
+        // ending but with days left, and one past its date that renews and is
+        // still within the seven days
+        foreach ([[0, 20], [1, -5]] as [$renews, $days]) {
             $user = $this->user()['userID'];
             $this->choosePayPal($user);
             $plan = $this->subscription($user, "running-{$renews}");

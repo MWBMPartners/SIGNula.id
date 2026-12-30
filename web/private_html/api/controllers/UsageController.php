@@ -849,11 +849,14 @@ class UsageController extends BaseController
     private function getActiveSubscription(int $userID): ?array
     {
         try {
+            require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'SubscriptionRenewals.php';
+
             $query = "
                 SELECT *
-                FROM tblSubscriptions
+                FROM tblSubscriptions s
                 WHERE userID = ?
                   AND subscriptionStatus = 'active'
+                  AND " . SubscriptionRenewals::runningSql('s') . "
                 ORDER BY createdAt DESC
                 LIMIT 1
             ";

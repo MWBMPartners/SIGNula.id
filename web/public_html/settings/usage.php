@@ -28,6 +28,8 @@
 // @see https://www.php.net/manual/en/function.dirname.php
 require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_SEPARATOR . 'config.php';
 
+require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'SubscriptionRenewals.php';
+
 // 🔒 Require login — redirects to login page if not authenticated
 requireLogin();
 
@@ -49,8 +51,8 @@ $usageBillingEnabled = getSetting('billing.usage.enabled') === '1';
 // against information_schema) — this fatals with "Unknown column 'status'"
 // on every load of this page.
 $subscription = Database::fetchOne(
-    "SELECT * FROM tblSubscriptions
-     WHERE userID = ? AND subscriptionStatus = 'active'
+    "SELECT * FROM tblSubscriptions s
+     WHERE userID = ? AND subscriptionStatus = 'active' AND " . SubscriptionRenewals::runningSql('s') . "
      ORDER BY createdAt DESC
      LIMIT 1",
     [$userID],

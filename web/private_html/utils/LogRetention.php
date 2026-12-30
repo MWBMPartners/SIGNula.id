@@ -226,7 +226,8 @@ final class LogRetention
         $rank = static fn(string $column): string =>
             "CASE {$column} WHEN 'free' THEN 1 WHEN 'basic' THEN 2 WHEN 'pro' THEN 4 WHEN 'business' THEN 4
                 WHEN 'platinum' THEN 5 WHEN 'enterprise' THEN 5 ELSE 3 END";
-        $live = "(s.subscriptionStatus IN ('active','trial','past_due','paused','grace')
+        require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'SubscriptionRenewals.php';
+        $live = "(" . SubscriptionRenewals::runningSql('s') . " OR s.subscriptionStatus = 'paused'
                   OR (s.subscriptionStatus = 'cancelled' AND s.endDate >= CURDATE()))";
 
         return "SELECT userID, MAX(plan) AS plan FROM (

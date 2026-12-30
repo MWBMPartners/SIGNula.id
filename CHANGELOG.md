@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Paid plans now end (#220, step 1 of automatic renewal)
+
+- A paid plan that will not renew ends with its paid period (or trial). A renewing plan stays on for 7 days
+  after that date while unpaid or while the renewal notice is late, then ends. Free plans do not end. One rule,
+  `private_html/payments/SubscriptionRenewals.php`, is used by the checkout, entitlements and admin pages.
+- `cron/billing.php` (web, with its token) and `cron/maintenance.php` (command line) mark ended plans
+  `expired`; no rows are deleted. A plan read before the job has run is already treated as ended.
+- A renewal payment that arrives after a renewing plan was ended for lack of it switches the plan on again,
+  unless the person has another paid plan by then.
+- The administrator's "change status" refuses to set a plan active when its paid time is over.
+- Migration 077 removes the database event that ended trials and stops the past-due event marking free plans.
+- **When deploying:** existing paid subscriptions whose end date passed more than the allowed time ago end at
+  once, including any set up by hand or whose provider messages were never received. Check them first (query in
+  `_docs/setup/SECURITY_SETUP.md`). Nothing at a provider is cancelled or changed. PayPal stays off.
+
 ### Checkout refuses a second purchase while a paid plan is running (#219)
 
 - Card checkout now refuses, as PayPal already did, when the buyer has a paid plan that is running, and the

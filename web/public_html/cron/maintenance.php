@@ -30,6 +30,7 @@ if (PHP_SAPI !== 'cli') {
 
 require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_SEPARATOR . 'config.php';
 require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'utils' . DIRECTORY_SEPARATOR . 'LogRetention.php';
+require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'SubscriptionRenewals.php';
 
 // One job per event, under the event's own name
 $jobs = [
@@ -50,10 +51,8 @@ $jobs = [
     'evt_mark_subscriptions_past_due' =>
         "UPDATE tblSubscriptions SET subscriptionStatus = 'past_due', updatedAt = NOW()
          WHERE subscriptionStatus = 'active' AND nextBillingDate IS NOT NULL
-           AND nextBillingDate < CURDATE() AND autoRenew = 1",
-    'evt_expire_trial_subscriptions' =>
-        "UPDATE tblSubscriptions SET subscriptionStatus = 'expired', updatedAt = NOW()
-         WHERE subscriptionStatus = 'trial' AND trialEndsAt IS NOT NULL AND trialEndsAt < NOW()",
+           AND nextBillingDate < CURDATE() AND autoRenew = 1
+           AND tierID NOT IN (" . SubscriptionRenewals::FREE_TIERS_SQL . ")",
     'evt_mark_invoices_overdue' =>
         "UPDATE tblInvoices SET status = 'overdue', updatedAt = NOW()
          WHERE status IN ('issued', 'sent') AND dueDate IS NOT NULL AND dueDate < CURDATE()",
@@ -98,6 +97,15 @@ foreach ($jobs as $name => $sql) {
         $failed++;
         fwrite(STDERR, $name . ': ' . LogScrubber::text($e->getMessage(), true) . PHP_EOL);
     }
+}
+
+// Plans whose time is up, trials included (the rule is in SubscriptionRenewals)
+try {
+    $jobs['subscription_expiry'] = '';
+    echo 'plans ended: ' . SubscriptionRenewals::expireOverdue(null, 100000) . PHP_EOL;
+} catch (\Throwable $e) {
+    $failed++;
+    fwrite(STDERR, 'subscription_expiry: ' . LogScrubber::text($e->getMessage(), true) . PHP_EOL);
 }
 
 // Log files (#186): dated files older than a year
