@@ -111,6 +111,14 @@ class WebhookSubscriptionLifecycleTest extends DatabaseTestCase
         return $data;
     }
 
+    /** Cancelled at the provider (#220 step 6): paid time is kept, nothing renews */
+    private function assertKeptNotRenewing(int $subscriptionID, string $status = 'active'): void
+    {
+        $row = $this->getRecord('tblSubscriptions', ['subscriptionID' => $subscriptionID]);
+        $this->assertSame([$status, 0, true], [$row['subscriptionStatus'], (int) $row['autoRenew'], $row['providerStoppedAt'] !== null]);
+        $this->assertSame($row['currentPeriodEnd'], $row['endDate']);
+    }
+
     // ========================================================================
     // 🟡 PayPal — BILLING.SUBSCRIPTION.* lifecycle events
     // ========================================================================
@@ -192,7 +200,7 @@ class WebhookSubscriptionLifecycleTest extends DatabaseTestCase
         $this->assertSame('active', $row['subscriptionStatus'], 'status must be unchanged — no illegal force-apply');
     }
 
-    public function testPayPalCancelledSetsCancelled(): void
+    public function testPayPalCancelledKeepsThePaidPeriod(): void
     {
         $tierID = $this->createTestTier();
         $sub = $this->createTestSubscription($tierID, 'paypal', 'I-PAYPAL-005', ['subscriptionStatus' => 'active']);
@@ -206,14 +214,14 @@ class WebhookSubscriptionLifecycleTest extends DatabaseTestCase
         $result = PayPalProvider::handleWebhookEvent($event);
 
         $this->assertTrue($result['success']);
-        $row = $this->getRecord('tblSubscriptions', ['subscriptionID' => $sub['subscriptionID']]);
-        $this->assertSame('cancelled', $row['subscriptionStatus']);
+        $this->assertKeptNotRenewing($sub['subscriptionID']);
     }
 
     public function testPayPalExpiredSetsExpiredFromGrace(): void
     {
         $tierID = $this->createTestTier();
-        $sub = $this->createTestSubscription($tierID, 'paypal', 'I-PAYPAL-006', ['subscriptionStatus' => 'grace']);
+        $sub = $this->createTestSubscription($tierID, 'paypal', 'I-PAYPAL-006',
+            ['subscriptionStatus' => 'grace', 'currentPeriodEnd' => date('Y-m-d', strtotime('-3 days'))]);
 
         $event = [
             'id'         => 'WH-EVT-EXPIRE-1',
@@ -306,7 +314,7 @@ class WebhookSubscriptionLifecycleTest extends DatabaseTestCase
 
         $this->assertTrue($result['success'], 'handleWebhookEvent() must not error on the (fixed) column lookup');
         $row = $this->getRecord('tblSubscriptions', ['subscriptionID' => $sub['subscriptionID']]);
-        $this->assertSame('cancelled', $row['subscriptionStatus'], 'the local subscription MUST be found and updated by paymentProviderSubscriptionID');
+        $this->assertSame(0, (int) $row['autoRenew'], 'the local subscription MUST be found and updated by paymentProviderSubscriptionID');
     }
 
     // ========================================================================
@@ -439,8 +447,18 @@ class WebhookSubscriptionLifecycleTest extends DatabaseTestCase
         $result = StripeProvider::handleWebhookEvent($event);
 
         $this->assertTrue($result['success']);
-        $row = $this->getRecord('tblSubscriptions', ['subscriptionID' => $sub['subscriptionID']]);
-        $this->assertSame('cancelled', $row['subscriptionStatus']);
+        $this->assertKeptNotRenewing($sub['subscriptionID']);
+    }
+
+    public function testStripeCancelledStatusKeepsThePaidPeriod(): void
+    {
+        $sub = $this->createTestSubscription($this->createTestTier(), 'stripe', 'sub_stripe_004');
+
+        $result = StripeProvider::handleWebhookEvent(['id' => 'evt_updated_cancel', 'type' => 'customer.subscription.updated',
+            'data' => ['object' => ['id' => 'sub_stripe_004', 'status' => 'canceled']]]);
+
+        $this->assertTrue($result['success']);
+        $this->assertKeptNotRenewing($sub['subscriptionID']);
     }
 
     public function testStripeInvoicePaymentFailedMarksPastDue(): void

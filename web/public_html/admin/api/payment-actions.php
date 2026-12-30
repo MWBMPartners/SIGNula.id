@@ -463,5 +463,15 @@ function handleUpdateSubscriptionStatus($input) {
 
     ActivityLogger::log(null, 'subscription_status_changed', 'admin', 'info', 'Subscription #' . $subscriptionID . ' status changed to ' . $newStatus, ['subscriptionID' => $subscriptionID, 'newStatus' => $newStatus]);
 
-    echo json_encode(['success' => true, 'message' => 'Subscription status updated to ' . $newStatus]);
+    $message = 'Subscription status updated to ' . $newStatus;
+    if (in_array($newStatus, $ended, true)) {
+        require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments'
+            . DIRECTORY_SEPARATOR . 'SubscriptionBilling.php';
+        if (!SubscriptionBilling::stopAtProvider($subscriptionID)) {
+            $message .= '. The payment provider has NOT confirmed that payments are stopped: the billing job will keep '
+                . 'trying. Check it at the provider.';
+        }
+    }
+
+    echo json_encode(['success' => true, 'message' => $message]);
 }

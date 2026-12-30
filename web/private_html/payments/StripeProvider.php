@@ -1473,6 +1473,54 @@ class StripeProvider
     // 🔧 PRIVATE HELPERS — API Communication
     // ========================================================================
 
+    // ------------------------------------------------------------------ stopping renewal (#220 step 6)
+
+    /** What Stripe holds about one subscription, or null when it could not be read */
+    public static function readSubscription(string $id): ?array
+    {
+        if ($id === '') {
+            return null;
+        }
+        $answer = self::apiRequest('GET', 'subscriptions/' . rawurlencode($id));
+
+        return ($answer['id'] ?? '') === $id ? $answer : null;
+    }
+
+    /**
+     * Stop at the end of the paid period (true), or carry on renewing (false).
+     * No test-mode guard: the caller checks before turning renewal on, and
+     * stopping must never be refused.
+     *
+     * @return array{success: bool, message: string}
+     */
+    public static function setCancelAtPeriodEnd(string $id, bool $cancel): array
+    {
+        $answer = self::apiRequest('POST', 'subscriptions/' . rawurlencode($id),
+            ['cancel_at_period_end' => $cancel ? 'true' : 'false']);
+        $done = ($answer['id'] ?? '') === $id && ($answer['cancel_at_period_end'] ?? null) === $cancel;
+        // Already cancelled for good is as stopped as it can be
+        if (!$done && $cancel) {
+            $done = (self::readSubscription($id)['status'] ?? '') === 'canceled';
+        }
+
+        return ['success' => $done, 'message' => $done ? 'Done' : 'Stripe did not confirm the change'];
+    }
+
+    /**
+     * Cancel now, so Stripe takes nothing more. Nothing is refunded or prorated.
+     * Our plan keeps the time already paid for.
+     *
+     * @return array{success: bool, message: string}
+     */
+    public static function cancelSubscription(string $id): array
+    {
+        $answer = self::apiRequest('DELETE', 'subscriptions/' . rawurlencode($id));
+        $done = ($answer['status'] ?? '') === 'canceled'
+            || in_array(self::readSubscription($id)['status'] ?? '', ['canceled', 'incomplete_expired'], true);
+
+        return ['success' => $done, 'message' => $done ? 'Done' : 'Stripe did not confirm the cancellation'];
+    }
+
     /**
      * 📡 Make an authenticated API request to Stripe
      *
@@ -2397,6 +2445,11 @@ class StripeProvider
 
         $signulaStatus = $statusMap[$stripeStatus] ?? 'active';
 
+        // Cancelled is dealt with as customer.subscription.deleted is
+        if ($stripeStatus === 'canceled') {
+            return self::handleSubscriptionDeleted($subscription, $eventID);
+        }
+
         // 🔍 Find the SIGNula subscription (B-072 fix: paymentProviderSubscriptionID,
         // not the phantom externalSubscriptionID)
         $localSub = Database::fetchOne(
@@ -2496,7 +2549,17 @@ class StripeProvider
             return ['success' => true, 'action' => 'ignored', 'message' => 'No matching local subscription — ignored'];
         }
 
-        // ❌ Mark subscription as cancelled — routed through the state
+        // The time already paid for is kept; nothing renews (#220 step 6)
+        require_once __DIR__ . DIRECTORY_SEPARATOR . 'SubscriptionBilling.php';
+        if (SubscriptionBilling::providerStopped((int)$localSub['subscriptionID'])) {
+            return [
+                'success' => true,
+                'action'  => 'subscription_cancelled',
+                'message' => 'Renewal ended for Stripe ID: ' . $stripeSubID,
+            ];
+        }
+
+        // ❌ Never started: routed through the state
         // machine (G-002 S3) rather than a raw, unconditional UPDATE.
         $result = PaymentManager::applyWebhookTransition(
             (int)$localSub['subscriptionID'],

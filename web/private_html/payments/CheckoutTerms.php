@@ -10,9 +10,8 @@
  * payment only starts when the words the buyer saw are the words for what is
  * about to happen. The same words are stored in tblRenewalChoices.
  *
- * Only what is true today is said. There is no cancel button yet (step 6) and no
- * online button for the UK and EU 14-day right (step 9): change the words here
- * when those are built.
+ * Only what is true today is said. There is no online button for the UK and EU
+ * 14-day right yet (step 9): change the words here when it is built.
  *
  * Copyright © 2025-2026 MWBM Partners Ltd (t/a MWservices). All rights reserved.
  *
@@ -88,7 +87,8 @@ class CheckoutTerms
             : '';
         $noVAT = $provider === 'stripe' ? '. VAT is not added to card payments at present' : '. No VAT is added';
         $until = gmdate('j F Y', strtotime('+1 ' . $every) ?: time());
-        $stop = 'To stop renewal, contact support before the next payment date. There is no cancel button on this site yet.';
+        $stop = 'You can turn renewal off, or cancel, on the Billing page of your account before the next payment date. '
+            . 'Your plan then stays on until the end of the time paid for.';
         $grace = 'If a renewal payment fails, your plan stays on for ' . SubscriptionRenewals::GRACE_DAYS . ' days and then ends.';
 
         if ($renews) {
@@ -129,19 +129,21 @@ class CheckoutTerms
 
     /**
      * Keep what the buyer chose and agreed to. PayPal subscriptions are recorded
-     * by PayPalProvider::createSubscription(); this is for every other payment.
+     * by PayPalProvider::createSubscription(); this is for every other payment,
+     * and for turning renewal off or on for a plan already bought ($subscriptionID).
      *
      * @return int The choiceID
      */
-    public static function record(int $userID, int $tierID, string $billingCycle, bool $renews, string $provider, array $terms): int
+    public static function record(int $userID, int $tierID, string $billingCycle, bool $renews, string $provider,
+        array $terms, ?int $subscriptionID = null): int
     {
         Database::query(
             "INSERT INTO tblRenewalChoices (userID, tierID, billingCycle, autoRenew, price, taxAmount, taxRate,
-                currency, wording, agreedAt, provider)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), ?)",
+                currency, wording, agreedAt, provider, subscriptionID)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), ?, ?)",
             [$userID, $tierID, $billingCycle, (int) $renews, $terms['price'], $terms['taxAmount'], $terms['taxRate'],
-                $terms['currency'], $terms['wording'], $provider],
-            'iisissssss'
+                $terms['currency'], $terms['wording'], $provider, $subscriptionID],
+            'iisissssssi'
         );
         return (int) Database::getLastInsertId();
     }

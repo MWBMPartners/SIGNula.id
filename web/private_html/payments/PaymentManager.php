@@ -453,7 +453,9 @@ class PaymentManager
             } else {
                 // 📅 Cancel at end of current billing period
                 Database::query(
-                    "UPDATE tblSubscriptions SET autoRenew = 0, cancelledAt = NOW(), cancellationReason = ?, endDate = currentPeriodEnd WHERE subscriptionID = ?",
+                    // Also has the provider told: the billing job does it (SubscriptionBilling)
+                    "UPDATE tblSubscriptions SET autoRenew = 0, cancelledAt = NOW(), cancellationReason = ?, endDate = currentPeriodEnd,
+                        providerStopAsked = IF(paymentProviderSubscriptionID IS NULL, NULL, 'cancel') WHERE subscriptionID = ?",
                     [$reason, $subscriptionID],
                     'si'
                 );
@@ -1545,7 +1547,9 @@ class PaymentManager
             if ($comingBack) {
                 // 'expired' has no transition out, so this one is written here
                 Database::query(
-                    "UPDATE tblSubscriptions SET subscriptionStatus = 'active', endDate = NULL, cancellationReason = NULL WHERE subscriptionID = ?",
+                    // One already cancelled at the provider comes back without renewing
+                    "UPDATE tblSubscriptions SET subscriptionStatus = 'active', endDate = NULL, cancellationReason = NULL,
+                        autoRenew = IF(providerStoppedAt IS NULL, autoRenew, 0) WHERE subscriptionID = ?",
                     [$subscriptionID],
                     'i'
                 );

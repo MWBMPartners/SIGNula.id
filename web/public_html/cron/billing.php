@@ -152,6 +152,16 @@ try {
         $expired = null;
     }
 
+    // ✋ Ask PayPal and Stripe again to stop anything not yet confirmed stopped:
+    // ended plans, deleted accounts and customers who turned renewal off (#220)
+    try {
+        require_once dirname($schedulerPath) . DIRECTORY_SEPARATOR . 'SubscriptionBilling.php';
+        $stops = SubscriptionBilling::retryStops($batchSize);
+    } catch (\Throwable $e) {
+        error_log('Billing cron: could not stop provider subscriptions: ' . $e->getMessage());
+        $stops = null;
+    }
+
     // 🔄 Process all due billing tasks
     // This handles: subscription charges, payment reminders, auto-suspensions, trial expirations
     $result = BillingScheduler::processDueTasks($batchSize);
@@ -166,6 +176,7 @@ try {
     echo json_encode([
         'success'       => true,
         'expired'       => $expired,
+        'providerStops' => $stops,
         'processed'     => $result['processed'] ?? 0,
         'succeeded'     => $result['succeeded'] ?? 0,
         'failed'        => $result['failed'] ?? 0,

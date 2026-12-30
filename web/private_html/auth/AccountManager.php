@@ -458,6 +458,15 @@ class AccountManager
 
             Database::commit();
 
+            // 💳 Nobody keeps being charged for a deleted account. What PayPal or
+            //    Stripe does not confirm now, the billing job tries again (#220)
+            try {
+                require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'SubscriptionBilling.php';
+                SubscriptionBilling::stopForUser($userID);
+            } catch (\Throwable $e) {
+                error_log('Account deletion: payments not stopped yet for user ' . $userID . ': ' . $e->getMessage());
+            }
+
             // 📝 Log (system-level, no userID since user is deleted)
             // 🐛 B-066: mapped to $description — see requestAccountDeletion()'s
             // password-verify failure branch above for the full explanation.
