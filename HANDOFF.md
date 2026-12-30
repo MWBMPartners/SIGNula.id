@@ -9,7 +9,7 @@ _Last updated: 2026-12-30 · working branch `claude/alpha-wip` (from `alpha`)_
 - `alpha` has the first batch of roll-out fixes (PR #169) on top of the old-branch work (#160).
   `beta`, `release-candidate` and `main` do **not** have these fixes yet.
 - Tested on PHP 8.3 with MySQL 8 and MariaDB. **Not** tested on PHP 8.4, DreamHost/Apache, or real
-  email, payment or sign-in providers. Deploying needs migrations 051 onwards (up to 078).
+  email, payment or sign-in providers. Deploying needs migrations 051 onwards (up to 079).
 - App password sign-in and API registration are off by default.
 - Standing test failures: #173.
 
@@ -21,12 +21,21 @@ passwords · minimum age 13 · different user ID per app.
 ## ⏱️ Jobs in flight
 None.
 
-## Just landed on `claude/alpha-wip`: the checkout choice (#220, step 4)
+## Just landed on `claude/alpha-wip`: the billing page (#220, step 6)
+
+`/settings/billing`: renewal off and on, cancel. `payments/SubscriptionBilling.php` is the one place that stops
+payments; deletion, admin cancel, ended plans and provider messages go through it, and `cron/billing.php` retries
+what a provider has not confirmed. **Migration 079; the billing job must run** (`_docs/setup/BILLING_SETUP.md`).
+Tests: `Integration/Pages/BillingPagesTest.php`. Stand-in providers only, never PayPal or Stripe; PHP 8.3 and
+MariaDB only; no second review yet. What is left is in the plan under "Step 6". PayPal stays off.
+**Next: step 5** (renewals and the daily check).
+
+## Before that: the checkout choice (#220, step 4)
 
 "Renew automatically" box on checkout (works without JavaScript); price and words come from
 `payments/CheckoutTerms.php` and are recorded. PayPal: ticked is a subscription, unticked one payment. Cards
 always renew (step 7). Unfinished PayPal subscriptions are cleared before another payment. Four #225 items done.
-PayPal stays off. **Next: step 5** (renewals and the daily check). Not tried against PayPal or Stripe; no
+PayPal stays off. Not tried against PayPal or Stripe; no
 second review yet. MariaDB and PHP 8.3 only.
 
 ## Before that: database and PayPal subscriptions (#220, steps 2 and 3)

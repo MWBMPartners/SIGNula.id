@@ -24,7 +24,7 @@ PayPal stays switched off until this is finished.
 | 3 | PayPal Subscriptions calls and a test stand-in; check webhook signatures against the raw request body | Done; not tried against PayPal |
 | 4 | Checkout: auto-renew box ticked by default, the agreement stated on the button, price including VAT, dates, how to cancel, the 14-day right; box off means a one-off purchase | Done for PayPal; cards always renew until step 7. Not tried against a provider |
 | 5 | Renewals, failed payments, a daily check against the provider | To do |
-| 6 | Billing page with auto-renew on/off and cancel; deleting an account cancels at the provider | To do |
+| 6 | Billing page with auto-renew on/off and cancel; deleting an account cancels at the provider | Done (migration 079). Not tried against a provider |
 | 7 | Stripe: the same choice (#222, #223, #224 first) | To do |
 | 8 | Real refunds | To do |
 | 9 | Reminder 7 days before renewal, legal wording, EU withdrawal button (UK and EU buyers), VAT advice | To do |
@@ -44,12 +44,27 @@ After these: enforce plan limits. Follow-ups: #225.
 - A paused plan whose period has passed ends at once if made active (nothing pauses plans today).
 - Most of `admin/api/tier-actions.php` calls the database with arguments in the wrong order, so it fails; only
   tier deletion was fixed. A refused deletion shows a general error, not the reason.
-- Ending a plan here cancels nothing at a provider. Step 5 must cancel (or check) the provider subscription when
-  a plan ends for non-payment, or a provider could go on charging someone who has been able to buy again.
+- A plan that ends here is now cancelled at the provider by the billing job (step 6).
 - A payment that arrives after the end switches the plan back on only if the person has no other paid plan; if
   they do, it is refused and logged, so step 5 must handle that money.
-- A provider "cancelled" message still ends access at once, even inside a paid period (step 6).
 - Nothing e-mails the person when the job ends a plan (step 9).
+
+## Step 6: how it works, and what it leaves
+
+- `payments/SubscriptionBilling.php` is the one place that stops or restarts payments. The page is
+  `settings/billing.php` (`/account/billing` redirects to it).
+- Off = PayPal suspend or Stripe `cancel_at_period_end`; on = PayPal activate or the same flag cleared, with a
+  new agreement recorded and a recent sign-in. Cancel = PayPal cancel or Stripe delete (no refund, no proration).
+- A plan shows "off" only once the provider has confirmed. What is not confirmed stays on the plan
+  (`providerStopAsked`, or an ended plan or deleted account with `providerStoppedAt` empty) and `cron/billing.php`
+  tries again, an hour later the first time and up to a day apart, until confirmed. **That job must be set up.**
+- A provider "cancelled" or "expired" message keeps the paid time and turns renewal off.
+- Not done: asking to delete an account does not stop renewal until the account is really deleted (30 days);
+  an administrator setting a plan to "paused" tells the provider nothing; a cancel-at-period-end flag set in
+  the Stripe dashboard is shown on the billing page (it asks Stripe) but not copied to our records.
+- Assumed and to confirm in step 12: PayPal lets a suspended subscription be activated and takes no missed
+  payment on activation; the next payment date after activating. SDK types confirm the paths, statuses and
+  `cancel_at_period_end` (stripe 23.4.0, paypal-server-sdk 2.5.0).
 
 ## What steps 2 and 3 leave for later steps
 
@@ -59,21 +74,19 @@ address) and the PayPal messages both use it.
 
 Step 4 (the checkout choice):
 - `payments/CheckoutTerms.php` is the one place for the price and words. Each pay button carries a fingerprint
-  of its words; `checkout/process` rebuilds them and refuses a mismatch. **Change the words there** when step 6
-  adds a cancel button and step 9 the withdrawal button: today they say to contact support.
+  of its words; `checkout/process` rebuilds them and refuses a mismatch. **Change the words there** when step 9
+  adds the withdrawal button: today they say to contact support for it.
 - Ticked on PayPal is a subscription; unticked is a one-off order. Both are in `tblRenewalChoices`.
 - Discount codes are not supported on subscriptions or card payments (the owner's rule: first payment only).
 - An unfinished PayPal subscription is cleared before another payment or capture
   (`PayPalProvider::clearEarlierSubscriptions()`). If PayPal refuses to cancel one nobody approved, it is given
   up after `APPROVAL_OPEN_SECONDS` (3 hours, an assumption). A tab that has already loaded PayPal's approval page
   could still approve it after that; the activation code then cancels it and flags the money.
-- Card checkout still charges the plan price with no VAT and ignores the site's success and cancel addresses
-  (#223); the words, the Order
-  Summary and the record show what is really charged. Step 7 gives cards the choice.
+- Card checkout still charges the plan price with no VAT or discount (#223); the words, the Order Summary and
+  the record show what is really charged. The success and cancel addresses and the e-mail are now sent. Step 7
+  gives cards the choice.
 
-For steps 5, 6 and 8:
-- Nothing cancels at PayPal when a plan ends here or an account is deleted.
-- A PayPal "cancelled" message still ends access at once.
+For steps 5 and 8:
 - Money recorded with no plan (description "Payment with no plan") and `critical` activity log lines need a
   person; no refund is made. `PAYMENT.SALE.REFUNDED` is not handled.
 - A subscription the buyer never approves, or whose first payment never succeeds, stays open until they choose
