@@ -63,6 +63,18 @@ class SubscriptionBilling
     public static function current(int $userID): ?array
     {
         $running = PaymentManager::getUserSubscription($userID);
+        if ($running === null || (float) $running['monthlyPrice'] <= 0 && (float) $running['yearlyPrice'] <= 0) {
+            $paused = Database::fetchOne(
+                "SELECT subscriptionID FROM tblSubscriptions WHERE userID = ? AND subscriptionStatus = 'paused'
+                    AND paymentProviderSubscriptionID IS NOT NULL AND providerStoppedAt IS NULL
+                  ORDER BY subscriptionID DESC LIMIT 1",
+                [$userID],
+                'i'
+            );
+            if ($paused !== null) {
+                return self::plan($userID, (int) $paused['subscriptionID']);
+            }
+        }
         if ($running !== null) {
             return self::plan($userID, (int) $running['subscriptionID']);
         }
@@ -101,8 +113,9 @@ class SubscriptionBilling
      * paused    stopped, and can be started again
      * next      next payment date (Y-m-d), if it says
      * price     each payment, with currency (Stripe only)
+     * collecting Stripe is still trying to take a payment
      *
-     * @return array{renews: bool, ended: bool, paused: bool, next: ?string, price: ?string, currency: ?string}|null
+     * @return array{renews: bool, collecting: bool, ended: bool, paused: bool, next: ?string, price: ?string, currency: ?string}|null
      */
     public static function providerView(array $plan): ?array
     {
@@ -124,6 +137,7 @@ class SubscriptionBilling
 
                 return [
                     'renews' => in_array($status, ['ACTIVE', 'APPROVED'], true),
+                    'collecting' => false,
                     'ended'  => in_array($status, ['CANCELLED', 'EXPIRED'], true),
                     'paused' => $status === 'SUSPENDED',
                     'next'   => $day($next === false ? null : $next),
@@ -139,11 +153,13 @@ class SubscriptionBilling
             $ended = in_array($there['status'] ?? '', ['canceled', 'incomplete_expired'], true);
             $stopping = !empty($there['cancel_at_period_end']) || !empty($there['cancel_at']);
             $item = $there['items']['data'][0] ?? [];
+            $collecting = !$ended && self::collecting($there);
             $currency = strtoupper((string) ($item['price']['currency'] ?? $there['currency'] ?? ''));
             $amount = $item['price']['unit_amount'] ?? null;
 
             return [
                 'renews' => !$ended && !$stopping,
+                'collecting' => $collecting,
                 'ended'  => $ended,
                 'paused' => !$ended && $stopping,
                 'next'   => $day(($there['status'] ?? '') === 'trialing'
@@ -192,14 +208,18 @@ class SubscriptionBilling
         }
 
         $every = $plan['billingCycle'] === 'yearly' ? 'year' : 'month';
-        $next = self::day(max($view['next'] ?? '', self::paidUntil($plan)));
+        $next = max($view['next'] ?? '', self::paidUntil($plan));
+        // Never a date that has passed: the payment owed is then due at once
+        $due = $next < gmdate('Y-m-d');
+        $next = self::day($next);
         $amount = CheckoutTerms::money($price, $currency);
         $inVAT = (float) $tax['taxAmount'] > 0
             ? ', including ' . CheckoutTerms::money($tax['taxAmount'], $currency) . ' VAT' : '';
-        $button = "Turn renewal on: pay {$amount} every {$every}, next on {$next}";
+        $button = "Turn renewal on: pay {$amount} every {$every}" . ($due ? '' : ", next on {$next}");
         $lines = [
-            "Automatic renewal pays {$amount} every {$every}{$inVAT} with " . self::providerName($provider)
-                . ". The next payment is about {$next}, and one every {$every} after that, until it is cancelled.",
+            "Automatic renewal pays {$amount} every {$every}{$inVAT} with " . self::providerName($provider) . '. '
+                . ($due ? "The payment that is owed may be taken as soon as renewal is on, and then one every {$every}, until it is cancelled."
+                    : "The next payment is about {$next}, and one every {$every} after that, until it is cancelled."),
             'If a renewal payment fails, your plan stays on for ' . SubscriptionRenewals::GRACE_DAYS . ' days and then ends.',
             'You can turn it off again on this page before any payment date.',
         ];
@@ -215,6 +235,16 @@ class SubscriptionBilling
         ];
     }
 
+    /**
+     * Has Stripe a payment it is still trying to take? Setting a subscription
+     * to stop at the period end does not stop that one; cancelling does.
+     */
+    private static function collecting(array $there): bool
+    {
+        return in_array($there['status'] ?? '', ['past_due', 'unpaid', 'incomplete'], true)
+            || in_array($there['latest_invoice']['status'] ?? '', ['draft', 'open'], true);
+    }
+
     public static function day(string $date): string
     {
         return gmdate('j F Y', (int) strtotime($date . ' UTC'));
@@ -228,37 +258,125 @@ class SubscriptionBilling
      */
     public static function stopRenewal(int $userID, int $subscriptionID, string $kind): array
     {
-        $plan = self::plan($userID, $subscriptionID);
-        if (!in_array($kind, ['off', 'cancel'], true) || $plan === null || self::providerOf($plan) === null
-            || $plan['providerStoppedAt'] !== null || !self::isRunning($plan)) {
-            return ['success' => false, 'message' => 'There is nothing to stop for this plan.'];
-        }
-        $provider = self::providerName((string) self::providerOf($plan));
-        $until = self::day(self::paidUntil($plan));
-        $words = ($kind === 'off' ? 'Turn automatic renewal off.' : 'Cancel the subscription.')
-            . " The {$plan['tierName']} plan stays on until {$until} and nothing more is to be taken.";
+        // The request is written and carried out under one lock, so another
+        // change (turning renewal on, say) cannot wipe it half way
+        return self::locked($userID, static function () use ($userID, $subscriptionID, $kind): array {
+            $plan = self::plan($userID, $subscriptionID);
+            $paused = ($plan['subscriptionStatus'] ?? '') === 'paused';
+            if (!in_array($kind, ['off', 'cancel'], true) || $plan === null || self::providerOf($plan) === null
+                || $plan['providerStoppedAt'] !== null || (!$paused && !self::isRunning($plan))) {
+                return ['success' => false, 'message' => 'There is nothing to stop for this plan.'];
+            }
+            $provider = self::providerName((string) self::providerOf($plan));
+            $overdue = !$paused && self::overdue($plan);
+            $until = self::day(self::paidUntil($plan));
+            // A paused plan, or one whose paid time is over, has nothing to turn back on
+            $asked = $paused || $overdue ? 'cancel' : $kind;
+            $words = ($kind === 'off' ? 'Turn automatic renewal off.' : 'Cancel the subscription.') . ' ' . match (true) {
+                $paused => "The {$plan['tierName']} plan is paused and nothing more is to be taken.",
+                $overdue => "The paid time ended on {$until}, so the {$plan['tierName']} plan ends now and nothing more is to be taken.",
+                default => "The {$plan['tierName']} plan stays on until {$until} and nothing more is to be taken.",
+            };
 
-        // Kept before PayPal or Stripe is asked, so a lost answer is not a lost request
-        self::record($plan, false, [
-            'price' => number_format((float) $plan['amount'], 2, '.', ''), 'taxAmount' => '0.00', 'taxRate' => '0.00',
-            'currency' => (string) $plan['currency'], 'wording' => $words,
-        ]);
+            // Kept before PayPal or Stripe is asked, so a lost answer is not a lost request
+            self::record($plan, false, self::stopTerms($plan, $words));
+            self::ask($subscriptionID, $asked);
+            ActivityLogger::log($userID, 'subscription_stop_requested', 'payment', 'info',
+                'Asked to stop renewal of subscription #' . $subscriptionID . ' (' . $kind . ')',
+                ['subscriptionID' => $subscriptionID, 'kind' => $kind]);
+
+            if (!self::stopLocked($subscriptionID)) {
+                return ['success' => false, 'message' => "You asked to stop renewal, but {$provider}" . self::NOT_CONFIRMED];
+            }
+
+            $now = self::plan($userID, $subscriptionID);
+            $cancelled = $now['providerStoppedAt'] !== null;
+            $message = ($cancelled ? 'Your subscription is cancelled.' : 'Automatic renewal is off.')
+                . " {$provider} has confirmed it: nothing more will be taken.";
+            if ($cancelled && $kind === 'off' && !$paused && !$overdue) {
+                $message .= " {$provider} was still collecting a payment, so the subscription had to be cancelled "
+                    . 'rather than paused: it cannot be turned on again.';
+            }
+            if ($paused) {
+                return ['success' => true, 'message' => $message];
+            }
+            $message .= self::isRunning($now) ? " Your plan stays on until {$until}."
+                : " Your paid time ended on {$until}, so the plan has ended. If a payment had already been taken "
+                    . 'before this, the plan comes back on for the time it paid for once we are told of it.';
+
+            return ['success' => true, 'message' => $message];
+        }) ?? ['success' => false, 'message' => 'Another change to your plan is being made, so nothing was stopped. '
+            . 'Please try again in a moment.'];
+    }
+
+    /** Whether the paid time, or the trial, is already over */
+    public static function overdue(array $plan): bool
+    {
+        return self::paidUntil($plan) < gmdate('Y-m-d');
+    }
+
+    private static function stopTerms(array $plan, string $words): array
+    {
+        return ['price' => number_format((float) $plan['amount'], 2, '.', ''), 'taxAmount' => '0.00', 'taxRate' => '0.00',
+            'currency' => (string) $plan['currency'], 'wording' => $words];
+    }
+
+    /** Put a stop request on a plan. A cancellation already asked for stays one */
+    private static function ask(int $subscriptionID, string $kind): void
+    {
         Database::query(
             "UPDATE tblSubscriptions SET providerStopAsked = IF(providerStopAsked = 'cancel', 'cancel', ?),
                 providerStopTriedAt = NULL, providerStopAttempts = 0 WHERE subscriptionID = ?",
             [$kind, $subscriptionID],
             'si'
         );
-        ActivityLogger::log($userID, 'subscription_stop_requested', 'payment', 'info',
-            'Asked to stop renewal of subscription #' . $subscriptionID . ' (' . $kind . ')',
-            ['subscriptionID' => $subscriptionID, 'kind' => $kind]);
+    }
 
-        if (!self::stopAtProvider($subscriptionID)) {
-            return ['success' => false, 'message' => "You asked to stop renewal, but {$provider}" . self::NOT_CONFIRMED];
+    /**
+     * A customer has asked for their account to be deleted: renewal stops now,
+     * not when the account goes. It is paused where the provider allows, so
+     * they can turn it on again themselves if they change their mind. Paid
+     * features are not touched.
+     *
+     * @return array{had: bool, confirmed: bool} had: there was something to stop
+     */
+    public static function stopForDeletionRequest(int $userID): array
+    {
+        $result = ['had' => false, 'confirmed' => true];
+        $rows = Database::fetchAll(
+            "SELECT * FROM tblSubscriptions WHERE userID = ? AND providerStoppedAt IS NULL
+                AND paymentProviderSubscriptionID IS NOT NULL AND paymentMethod IN ('paypal', 'stripe')",
+            [$userID],
+            'i'
+        );
+        foreach ($rows as $plan) {
+            $id = (int) $plan['subscriptionID'];
+            try {
+                $live = in_array($plan['subscriptionStatus'], [...self::LIVE, 'paused', 'pending'], true);
+                if ($live) {
+                    $result['had'] = true;
+                    self::record($plan, false, self::stopTerms($plan,
+                        'Turn automatic renewal off, because the account is to be deleted.'));
+                    // Written first: if the provider cannot be asked now, the billing job asks
+                    self::ask($id, $plan['subscriptionStatus'] === 'pending' ? 'cancel' : 'off');
+                }
+                if (!self::stopAtProvider($id) && $live) {
+                    $result['confirmed'] = false;
+                }
+            } catch (\Throwable $e) {
+                app_log('🚨 [SubscriptionBilling] subscription ' . $id . ' not stopped at deletion request: ' . $e->getMessage());
+                $result = ['had' => true, 'confirmed' => false];
+            }
+        }
+        // PayPal subscriptions started at the checkout and never finished
+        try {
+            self::load('PayPal');
+            PayPalProvider::settleEarlierSubscriptions($userID);
+        } catch (\Throwable $e) {
+            app_log('🚨 [SubscriptionBilling] unfinished PayPal subscriptions not settled: ' . $e->getMessage());
         }
 
-        return ['success' => true, 'message' => ($kind === 'off' ? 'Automatic renewal is off.' : 'Your subscription is cancelled.')
-            . " {$provider} has confirmed it: nothing more will be taken. Your plan stays on until {$until}."];
+        return $result;
     }
 
     /**
@@ -311,8 +429,19 @@ class SubscriptionBilling
                 $answer = $key === 'paypal'
                     ? PayPalProvider::resumeSubscription($id, 'Turned on by the customer')
                     : StripeProvider::setCancelAtPeriodEnd($id, false);
-                if (!$answer['success']) {
+                // The reply can be lost after the change was made, so look again
+                $after = self::providerView($plan);
+                if ($after !== null && !$after['renews']) {
                     return $no("{$name} would not turn renewal back on. {$again} If you think it should have worked, contact support.");
+                }
+                if ($after === null && !$answer['success']) {
+                    // Unknown: nothing may be taken that the customer was not told of
+                    self::record($plan, false, self::stopTerms($plan,
+                        'Turn automatic renewal off again: turning it on could not be confirmed.'));
+                    self::ask($subscriptionID, 'off');
+                    return $no("{$name} did not answer, so we cannot tell whether renewal was turned on. So that nothing "
+                        . "is taken without your knowing, we are turning it off again and keep trying until {$name} confirms."
+                        . (self::overdue($plan) ? ' As your paid time has ended, that ends the plan.' : ''));
                 }
             }
             Database::query(
@@ -367,12 +496,25 @@ class SubscriptionBilling
         if ($kind === null) {
             return true;
         }
+        // Paused, or the paid time is over: nothing to keep for turning on again
+        if ($kind === 'off' && ($plan['subscriptionStatus'] === 'paused' || self::overdue($plan))) {
+            $kind = 'cancel';
+        }
 
         $name = self::providerName($key);
         $id = (string) $plan['paymentProviderSubscriptionID'];
         $reason = $plan['accountStatus'] === 'deleted' ? 'Account deleted' : ($ended ? 'Plan ended' : 'Asked by the customer');
         try {
             self::load($name);
+            if ($key === 'stripe' && $kind === 'off') {
+                $there = StripeProvider::readSubscription($id);
+                if ($there === null) {
+                    throw new RuntimeException('Stripe could not be asked');
+                }
+                if (self::collecting($there)) {
+                    $kind = 'cancel';
+                }
+            }
             $answer = match (true) {
                 $key === 'paypal' && $kind === 'off' => PayPalProvider::suspendSubscription($id, $reason),
                 $key === 'paypal' => PayPalProvider::cancelSubscription($id, $reason),
@@ -390,8 +532,13 @@ class SubscriptionBilling
                 [$subscriptionID],
                 'i'
             );
-            // The first failure, then once a day or so: not on every try
-            if ((int) $plan['providerStopAttempts'] % 24 === 0) {
+            // The first failure, then at most once a day: not on every try
+            if (!Database::fetchOne(
+                "SELECT logID FROM tblActivityLog WHERE userID = ? AND activityType = 'subscription_stop_failed'
+                    AND description LIKE ? AND createdAt > NOW() - INTERVAL 1 DAY LIMIT 1",
+                [(int) $plan['userID'], '%subscription #' . $subscriptionID . ' is stopped%'],
+                'is'
+            )) {
                 ActivityLogger::log((int) $plan['userID'], 'subscription_stop_failed', 'payment', 'critical',
                     $name . ' has not confirmed that subscription #' . $subscriptionID . ' is stopped. It may still take money.',
                     ['subscriptionID' => $subscriptionID, 'kind' => $kind]);
@@ -414,13 +561,15 @@ class SubscriptionBilling
     private static function markStopped(array $plan, string $kind): void
     {
         $id = (int) $plan['subscriptionID'];
-        if (in_array($plan['subscriptionStatus'], self::LIVE, true)) {
+        if (in_array($plan['subscriptionStatus'], [...self::LIVE, 'paused'], true)) {
+            // STOPPED_REASON lets a payment taken before the stop still give its period
             Database::query(
                 "UPDATE tblSubscriptions SET autoRenew = 0, nextBillingDate = NULL, endDate = ?,
-                    cancelledAt = IF(? = 'cancel', COALESCE(cancelledAt, UTC_TIMESTAMP()), cancelledAt)
+                    cancelledAt = IF(? = 'cancel', COALESCE(cancelledAt, UTC_TIMESTAMP()), cancelledAt),
+                    cancellationReason = IF(COALESCE(cancellationReason, '') = '', ?, cancellationReason)
                   WHERE subscriptionID = ?",
-                [self::paidUntil($plan), $kind, $id],
-                'ssi'
+                [self::paidUntil($plan), $kind, SubscriptionRenewals::STOPPED_REASON, $id],
+                'sssi'
             );
         }
         Database::query(
@@ -470,11 +619,19 @@ class SubscriptionBilling
      * The billing job's step: everything not yet confirmed stopped. Waits an
      * hour longer after each failure, up to a day, and never gives up.
      *
-     * @return array{stopped: int, failed: int}
+     * @return array{stopped: int, failed: int, waiting: int} waiting: every
+     *         plan with a stop that has failed and is not yet confirmed
      */
     public static function retryStops(int $limit = 50): array
     {
         $done = ['stopped' => 0, 'failed' => 0];
+        // A plan first paid for after its owner asked to be deleted stops too
+        Database::query(
+            "UPDATE tblSubscriptions s JOIN tblUsers u ON u.userID = s.userID SET s.providerStopAsked = 'off'
+              WHERE u.deletionRequestedAt IS NOT NULL AND s.createdAt > u.deletionRequestedAt AND s.autoRenew = 1
+                AND s.providerStopAsked IS NULL AND s.providerStoppedAt IS NULL
+                AND s.paymentProviderSubscriptionID IS NOT NULL AND s.paymentMethod IN ('paypal', 'stripe')"
+        );
         $rows = Database::fetchAll(
             "SELECT s.subscriptionID FROM tblSubscriptions s JOIN tblUsers u ON u.userID = s.userID
               WHERE s.providerStoppedAt IS NULL AND s.paymentProviderSubscriptionID IS NOT NULL
@@ -500,6 +657,10 @@ class SubscriptionBilling
                 $done['failed']++;
             }
         }
+
+        $done['waiting'] = (int) (Database::fetchOne(
+            'SELECT COUNT(*) AS n FROM tblSubscriptions WHERE providerStoppedAt IS NULL AND providerStopAttempts > 0'
+        )['n'] ?? 0);
 
         return $done;
     }

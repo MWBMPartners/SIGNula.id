@@ -59,6 +59,7 @@ $running = $plan !== null && SubscriptionBilling::isRunning($plan);
 $provider = $plan === null ? null : SubscriptionBilling::providerOf($plan);
 $stopped = $provider !== null && $plan['providerStoppedAt'] !== null;
 $view = null;
+$paused = $provider !== null && $plan['subscriptionStatus'] === 'paused';
 if ($running && $provider !== null && !$stopped) {
     $view = SubscriptionBilling::providerView($plan);
     if ($view !== null && $view['ended']) {
@@ -89,13 +90,17 @@ if ($plan !== null) {
     $renews = $view !== null ? $view['renews']
         : ($provider !== null && !$stopped && (int) $plan['autoRenew'] === 1);
     $asked = $provider !== null && !$stopped ? $plan['providerStopAsked'] : null;
+    $overdue = $running && SubscriptionBilling::overdue($plan);
+    $next = max($view['next'] ?? '', $until);
+    $stoppable = ($running || $paused) && $provider !== null && !$stopped;
     $status = match (true) {
+        $paused => 'Paused',
         !$running => 'Ended',
         $plan['subscriptionStatus'] === 'trial' => 'Free trial',
         in_array($plan['subscriptionStatus'], ['past_due', 'grace'], true) => 'Payment overdue',
         default => 'Active',
     };
-    $confirming = ($_GET['confirm'] ?? '') === 'cancel' && $running && $provider !== null && !$stopped;
+    $confirming = ($_GET['confirm'] ?? '') === 'cancel' && $stoppable;
     $terms = $running && $view !== null && $view['paused'] ? SubscriptionBilling::resumeTerms($plan, $view) : null;
 }
 
@@ -150,15 +155,27 @@ $button = static function (string $action, string $label, string $class, array $
 
                         <?php if ($free && $running): ?>
                             <p>A free plan: nothing is charged.</p>
+                        <?php elseif ($paused && !$stopped): ?>
+                            <p><strong>This plan is paused.</strong> <?php echo $e($name); ?> has not been told to stop, so it
+                                may still take payments. Cancel the subscription to stop them; you can then buy again.</p>
+                        <?php elseif ($paused): ?>
+                            <p><strong>Cancelled.</strong> <?php echo $e($name); ?> will take nothing more.
+                                <a href="/pricing">You can buy again</a>.</p>
                         <?php elseif (!$running): ?>
                             <p>This plan has ended. <a href="/pricing">You can buy again</a>.</p>
                         <?php elseif ($renews): ?>
                             <p><strong>Renews automatically.</strong>
-                                The next payment<?php echo $provider === null ? '' : ' with ' . $e($name); ?> is about
-                                <?php echo $e(SubscriptionBilling::day(max($view['next'] ?? '', $until))); ?>.</p>
+                                <?php if ($next >= gmdate('Y-m-d')): ?>
+                                    The next payment<?php echo $provider === null ? '' : ' with ' . $e($name); ?> is about
+                                    <?php echo $e(SubscriptionBilling::day($next)); ?>.
+                                <?php else: ?>
+                                    A payment is due and we have not had it.
+                                <?php endif; ?></p>
                         <?php elseif ($stopped): ?>
                             <p><strong>Cancelled.</strong> <?php echo $e($name); ?> will take nothing more. Your plan stays on until
                                 <?php echo $e($untilWords); ?>. You can buy again after that.</p>
+                        <?php elseif ($provider !== null && $overdue): ?>
+                            <p><strong>Does not renew at present.</strong> Your paid time ended on <?php echo $e($untilWords); ?>.</p>
                         <?php elseif ($provider !== null): ?>
                             <p><strong>Does not renew at present.</strong> Your plan stays on until <?php echo $e($untilWords); ?>.</p>
                         <?php elseif ((int) $plan['autoRenew'] === 1): ?>
@@ -175,12 +192,16 @@ $button = static function (string $action, string $label, string $class, array $
                         <?php endif; ?>
 
                         <?php if ($asked !== null): ?>
-                            <div class="alert alert-danger" role="alert">You asked to stop renewal, but <?php echo $e($name); ?>
+                            <div class="alert alert-danger" role="alert">We are stopping automatic renewal, but <?php echo $e($name); ?>
                                 has not confirmed it, so a payment may still be taken. We keep trying. Please
                                 <a href="/support">contact support</a>.</div>
                         <?php endif; ?>
 
-                        <?php if (!$running && $provider !== null && !$stopped): ?>
+                        <?php
+                        // A stop that was confirmed leaves nothing to warn about
+                        if (!$running && !$paused && $provider !== null && !$stopped
+                            && ($plan['providerStopAsked'] !== null || (int) $plan['providerStopAttempts'] > 0
+                                || $plan['cancellationReason'] !== SubscriptionRenewals::STOPPED_REASON)): ?>
                             <div class="alert alert-warning">We have not yet had confirmation from <?php echo $e($name); ?> that
                                 it will take no more payments. We keep asking. If you are charged, please
                                 <a href="/support">contact support</a>.</div>
@@ -189,12 +210,22 @@ $button = static function (string $action, string $label, string $class, array $
                         <?php if ($confirming): ?>
                             <div class="alert alert-warning">
                                 <p class="mb-2">Cancel your <?php echo $e($plan['tierName']); ?> subscription? Nothing more will be
-                                    taken, and your plan stays on until <?php echo $e($untilWords); ?>. A cancelled subscription
+                                    taken<?php if ($paused): ?>.<?php elseif ($overdue): ?>, and the plan ends now, because your
+                                    paid time ended on <?php echo $e($untilWords); ?>.<?php else: ?>, and your plan stays on until
+                                    <?php echo $e($untilWords); ?>.<?php endif; ?> A cancelled subscription
                                     cannot be started again: you would have to buy again.</p>
                                 <?php $button('cancel', 'Yes, cancel my subscription', 'btn-danger'); ?>
                                 <a href="<?php echo $self; ?>" class="btn btn-outline-secondary mb-2">Keep it</a>
                             </div>
-                        <?php elseif ($running && $provider !== null && !$stopped): ?>
+                        <?php elseif ($stoppable): ?>
+                            <?php if ($overdue): ?>
+                                <div class="alert alert-warning">Your paid time ended on <?php echo $e($untilWords); ?>. A plan
+                                    that renews stays on for up to <?php echo SubscriptionRenewals::GRACE_DAYS; ?> days after that.
+                                    Stopping payments now ends it at once.</div>
+                            <?php elseif ($view !== null && $view['collecting']): ?>
+                                <div class="alert alert-warning"><?php echo $e($name); ?> is still collecting a payment, so turning
+                                    renewal off cancels the subscription for good.</div>
+                            <?php endif; ?>
                             <?php if ($terms !== null): ?>
                                 <div class="border rounded p-3 mb-3">
                                     <?php foreach ($terms['lines'] as $line): ?>
@@ -203,7 +234,7 @@ $button = static function (string $action, string $label, string $class, array $
                                     <?php $button('on', $terms['button'], 'btn-primary', ['agreed' => $terms['token']]); ?>
                                 </div>
                             <?php endif; ?>
-                            <?php if ($renews || $asked !== null): ?>
+                            <?php if (!$paused && ($renews || $asked !== null)): ?>
                                 <?php $button('off', 'Turn automatic renewal off', 'btn-outline-primary'); ?>
                             <?php endif; ?>
                             <a href="<?php echo $self; ?>?confirm=cancel" class="btn btn-outline-danger mb-2">Cancel subscription</a>

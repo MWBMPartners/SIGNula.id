@@ -5263,6 +5263,18 @@ INSERT IGNORE INTO `tblSettings`
 VALUES
     ('payment.auto_renew_default', '1', 'boolean', 'payment', FALSE, 'Whether the automatic renewal box starts ticked at checkout');
 
+-- ✋ Stopping automatic renewal (#220): migration 079
+SET @sql = IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()
+        AND TABLE_NAME = 'tblSubscriptions' AND COLUMN_NAME = 'providerStoppedAt') = 0,
+    'ALTER TABLE `tblSubscriptions`
+        ADD COLUMN `providerStopAsked` VARCHAR(10) DEFAULT NULL,
+        ADD COLUMN `providerStopTriedAt` DATETIME DEFAULT NULL,
+        ADD COLUMN `providerStopAttempts` INT UNSIGNED NOT NULL DEFAULT 0,
+        ADD COLUMN `providerStoppedAt` DATETIME DEFAULT NULL',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
 -- ============================================================================
 -- ✅ INSTALLATION COMPLETE (v2.5.0-beta)
 -- ============================================================================

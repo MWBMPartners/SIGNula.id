@@ -1478,9 +1478,14 @@ class PaymentManager
             // A renewing plan that was ended because no payment had arrived in
             // time comes back when the provider does take the money, unless the
             // person has another paid plan by now
-            $comingBack = $fromStatus === 'expired' && (int)$sub['autoRenew'] === 1
-                && !empty($sub['paymentProviderSubscriptionID'])
-                && ($sub['cancellationReason'] ?? '') === SubscriptionRenewals::ENDED_REASON
+            // So does one whose renewal was stopped, when the money had already
+            // been taken for later time; it comes back without renewing
+            $stopped = ($sub['cancellationReason'] ?? '') === SubscriptionRenewals::STOPPED_REASON;
+            $comingBack = $fromStatus === 'expired' && !empty($sub['paymentProviderSubscriptionID'])
+                && (((int)$sub['autoRenew'] === 1
+                        && ($sub['cancellationReason'] ?? '') === SubscriptionRenewals::ENDED_REASON)
+                    || ($stopped && ($period === null || (string)($period['end'] ?? '') > (string)$sub['currentPeriodEnd'])
+                        && !Database::fetchOne("SELECT userID FROM tblUsers WHERE userID = ? AND accountStatus = 'deleted'", [$userID], 'i')))
                 && self::runningPlanBlocker($userID, $providerKey) === null;
 
             if ($fromStatus !== 'active' && !$comingBack && !SubscriptionStateMachine::canTransition($fromStatus, 'active')) {
@@ -1542,16 +1547,27 @@ class PaymentManager
             // if one is waiting in metadata.pendingTierChange.
             $tierChangeResult = self::applyPendingTierChange($subscriptionID, true);
 
+            // Renewal is off: the plan now ends with what has just been paid for
+            if ($stopped) {
+                Database::query(
+                    'UPDATE tblSubscriptions SET autoRenew = 0, nextBillingDate = NULL, endDate = currentPeriodEnd WHERE subscriptionID = ?',
+                    [$subscriptionID],
+                    'i'
+                );
+            }
+
             // 6️⃣ Ensure the final status is 'active' — idempotent no-op if
             // already active; correctly resolves 'grace'/'past_due' -> 'active'.
             if ($comingBack) {
                 // 'expired' has no transition out, so this one is written here
                 Database::query(
                     // One already cancelled at the provider comes back without renewing
-                    "UPDATE tblSubscriptions SET subscriptionStatus = 'active', endDate = NULL, cancellationReason = NULL,
+                    "UPDATE tblSubscriptions SET subscriptionStatus = 'active',
+                        endDate = IF(cancellationReason = ?, currentPeriodEnd, NULL),
+                        cancellationReason = IF(cancellationReason = ?, cancellationReason, NULL),
                         autoRenew = IF(providerStoppedAt IS NULL, autoRenew, 0) WHERE subscriptionID = ?",
-                    [$subscriptionID],
-                    'i'
+                    [SubscriptionRenewals::STOPPED_REASON, SubscriptionRenewals::STOPPED_REASON, $subscriptionID],
+                    'ssi'
                 );
             } else {
                 SubscriptionStateMachine::transition($subscriptionID, 'active', $reason, $idempotencyKey);
@@ -2679,7 +2695,19 @@ class PaymentManager
             [$userID],
             'i'
         );
-        return $running ? "You already have a plan, so {$way} cannot be used for this purchase." : null;
+        if ($running) {
+            return "You already have a plan, so {$way} cannot be used for this purchase.";
+        }
+        // A paused plan is not running, but its provider may still be charging
+        $paused = Database::fetchOne(
+            "SELECT subscriptionID FROM tblSubscriptions WHERE userID = ? AND subscriptionStatus = 'paused'
+                AND providerStoppedAt IS NULL AND paymentProviderSubscriptionID IS NOT NULL
+                AND paymentMethod IN ('paypal', 'stripe') LIMIT 1",
+            [$userID],
+            'i'
+        );
+        return $paused ? "You have a paused plan whose payments have not been stopped, so {$way} cannot be used yet. "
+            . 'Cancel it on the Billing page first.' : null;
     }
 
     /**

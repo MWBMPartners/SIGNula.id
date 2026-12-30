@@ -132,6 +132,25 @@ class AccountManager
                 );
             }
 
+            // ✋ Renewal stops now, not in 30 days (#220): a failure is kept on the
+            // plan and the billing job asks again. The request itself stands
+            $renewal = ['had' => false, 'confirmed' => true];
+            try {
+                require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'PaymentManager.php';
+                require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'SubscriptionBilling.php';
+                $renewal = SubscriptionBilling::stopForDeletionRequest($userID);
+            } catch (\Throwable $e) {
+                app_log('🚨 Renewal not stopped at deletion request for account ' . $userID . ': ' . $e->getMessage());
+                $renewal = ['had' => true, 'confirmed' => false];
+            }
+            $renewalNote = match (true) {
+                !$renewal['had'] => '',
+                $renewal['confirmed'] => ' Automatic renewal has been stopped, so nothing more will be taken. '
+                    . 'Paid features stay on until the date you have paid to.',
+                default => ' We could not confirm with your payment provider that automatic renewal is stopped. '
+                    . 'We keep trying; please contact support if you are charged.',
+            };
+
             // 📧 Send confirmation email
             if (class_exists('EmailService')) {
                 $baseURL = getSetting('url.base', 'https://SIGNula.id');
@@ -159,9 +178,9 @@ class AccountManager
 
             return [
                 'success'       => true,
-                'message'       => $waiting
+                'message'       => ($waiting
                     ? 'Account deletion scheduled for ' . $deletionDate->format('j F Y') . '. You can cancel before then.'
-                    : "Account deletion scheduled. You have {$graceDays} days to cancel.",
+                    : "Account deletion scheduled. You have {$graceDays} days to cancel.") . $renewalNote,
                 'scheduled_for' => $deletionDateStr,
             ];
 
@@ -202,6 +221,14 @@ class AccountManager
 
             // 🎂 Still waiting for a parent: that date applies again (#170)
             $message = 'Account deletion cancelled successfully.';
+            // Renewal stopped by the request is not turned back on for them
+            $notRenewing = Database::fetchOne(
+                "SELECT subscriptionID FROM tblSubscriptions WHERE userID = ? AND paymentProviderSubscriptionID IS NOT NULL
+                    AND subscriptionStatus IN ('active', 'trial', 'past_due', 'grace')
+                    AND (autoRenew = 0 OR providerStopAsked IS NOT NULL) LIMIT 1",
+                [$userID],
+                'i'
+            );
             require_once __DIR__ . DIRECTORY_SEPARATOR . 'AgeGate.php';
             if (AgeRule::ready()) {
                 AgeGate::scheduleWaitingDeletion($userID);
@@ -215,6 +242,10 @@ class AccountManager
                     $message = 'Your request is cancelled. Unless a parent or guardian approves it, this account '
                         . 'will still be deleted on ' . date('j F Y', strtotime($still)) . '.';
                 }
+            }
+
+            if ($notRenewing !== null) {
+                $message .= ' Automatic renewal has not been turned back on: you can turn it on yourself on the Billing page.';
             }
 
             // 🐛 B-066: mapped to $description — see requestAccountDeletion()'s

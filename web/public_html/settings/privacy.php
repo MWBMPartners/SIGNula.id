@@ -966,7 +966,9 @@ include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATO
                         <div class="alert alert-warning">
                             <p class="mb-1"><strong>Your account is scheduled for deletion on:</strong></p>
                             <p class="mb-2 fs-5"><?php echo date('j F Y', strtotime($user['deletionScheduledFor'])); ?></p>
-                            <p class="mb-0 small">You can cancel this request before the scheduled date.</p>
+                            <p class="mb-0 small">You can cancel this request before the scheduled date. Asking for deletion
+                                stopped automatic renewal of any plan paid by PayPal or card; cancelling the request does not
+                                turn it back on. The <a href="/settings/billing">Billing page</a> shows where your plan stands.</p>
                         </div>
 
                         <form method="POST" action="">
@@ -984,6 +986,10 @@ include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATO
                             <strong>Warning:</strong> This action will permanently delete your account and all associated data
                             after a <?php echo htmlspecialchars(getSetting('gdpr.deletion.grace_period_days', '30')); ?>-day grace period.
                             This cannot be undone.
+                            <p class="mb-0 mt-2">If a plan of yours renews automatically through PayPal or card, renewal is stopped
+                                as soon as you ask. Paid features stay on until the date you have paid to. If you change your
+                                mind, renewal is not turned back on: you can turn it on yourself on the
+                                <a href="/settings/billing">Billing page</a>.</p>
                         </div>
                         <?php echo $noPasswordNote; ?>
 

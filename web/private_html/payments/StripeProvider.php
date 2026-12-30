@@ -1481,7 +1481,8 @@ class StripeProvider
         if ($id === '') {
             return null;
         }
-        $answer = self::apiRequest('GET', 'subscriptions/' . rawurlencode($id));
+        // The last invoice comes with it, to tell whether a payment is being taken
+        $answer = self::apiRequest('GET', 'subscriptions/' . rawurlencode($id), ['expand[0]' => 'latest_invoice']);
 
         return ($answer['id'] ?? '') === $id ? $answer : null;
     }
@@ -2272,6 +2273,24 @@ class StripeProvider
             'Stripe invoice.paid (renewal)',
             $period
         );
+
+        // Money Stripe took is never dropped: where the plan cannot be renewed it
+        // is still recorded, so that it can be checked and refunded (#220 step 6)
+        if (!($renewalResult['success'] ?? false) && !($renewalResult['retry'] ?? false) && $amountPaid > 0) {
+            $extra = PaymentManager::recordSubscriptionExtra(
+                (int)$subscription['subscriptionID'], 'stripe', $amountPaid / 100, $currency, $invoiceID
+            );
+            ActivityLogger::log((int)$subscription['userID'], 'stripe_payment_without_period', 'payment', 'critical',
+                'Stripe took a payment for subscription #' . $subscription['subscriptionID'] . ' which could not be renewed. Check it and refund if owed.',
+                ['subscriptionID' => $subscription['subscriptionID'], 'invoiceID' => $invoiceID]);
+
+            return [
+                'success' => $extra['success'],
+                'retry'   => !$extra['success'],
+                'action'  => 'invoice_paid_no_period',
+                'message' => $extra['message'],
+            ];
+        }
 
         // 📝 Log the invoice payment
         ActivityLogger::log(

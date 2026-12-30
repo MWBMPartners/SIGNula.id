@@ -22,6 +22,7 @@ requireSource('private_html/payments/InvalidSubscriptionTransitionException.php'
 requireSource('private_html/payments/SubscriptionStateMachine.php');
 requireSource('private_html/payments/InvoiceManager.php');
 requireSource('private_html/payments/PaymentManager.php');
+requireSource('private_html/payments/StripeProvider.php');
 
 class BillingPagesTest extends PageTestCase
 {
@@ -55,6 +56,8 @@ if ($uri === "/v1/checkout/sessions") {
     if ($mode === "refuse" || $sub["status"] === "CANCELLED") { http_response_code(422); echo "{}"; exit; }
     $sub["status"] = ["cancel" => "CANCELLED", "suspend" => "SUSPENDED", "activate" => "ACTIVE"][$m[3]];
     file_put_contents($file, json_encode($sub));
+    // Done, but the reply is lost and nothing can be read afterwards
+    if ($mode === "lost") { file_put_contents("$dir/mode", "down"); http_response_code(504); echo "{}"; exit; }
     http_response_code(204);
 } elseif (preg_match("#^/v1/subscriptions/([^/]+)$#", $uri, $m)) {
     $file = "$dir/" . $m[1];
@@ -68,6 +71,7 @@ if ($uri === "/v1/checkout/sessions") {
         if ($method === "DELETE") { $sub["status"] = "canceled"; }
         else { $sub["cancel_at_period_end"] = ($body["cancel_at_period_end"] ?? "") === "true"; }
         file_put_contents($file, json_encode($sub));
+        if ($mode === "lost") { http_response_code(504); echo "{}"; exit; }
     }
     echo json_encode($sub);
 } else {
@@ -82,6 +86,15 @@ require_once dirname(__DIR__) . '/_config/config.php';
 require_once SIGNULA_ROOT . '/private_html/auth/AccountManager.php';
 var_export(AccountManager::permanentlyDeleteAccount((int) $_GET['uid']));
 PHP);
+        // Turning on, asked for directly, with the right agreement for the plan
+        file_put_contents(self::$web . '/public_html/resume_driver.php', <<<'PHP'
+<?php
+require_once dirname(__DIR__) . '/_config/config.php';
+require_once SIGNULA_ROOT . '/private_html/payments/SubscriptionBilling.php';
+$plan = SubscriptionBilling::plan((int) $_GET['uid'], (int) $_GET['sub']);
+$terms = SubscriptionBilling::resumeTerms($plan, SubscriptionBilling::providerView($plan));
+echo json_encode(SubscriptionBilling::resumeRenewal((int) $_GET['uid'], (int) $_GET['sub'], $terms['token']));
+PHP);
 
         $probe = stream_socket_server('tcp://127.0.0.1:0');
         $port = (int) substr(strrchr(stream_socket_get_name($probe, false), ':'), 1);
@@ -94,6 +107,12 @@ PHP);
         for ($i = 0; $i < 100 && !@fsockopen('127.0.0.1', $port); $i++) {
             usleep(50000);
         }
+        // Do not wait long for the lock a test holds on purpose
+        $file = self::$web . '/private_html/payments/SubscriptionBilling.php';
+        $source = (string) file_get_contents($file);
+        $changed = str_replace("'SELECT GET_LOCK(?, 20) AS got'", "'SELECT GET_LOCK(?, 2) AS got'", $source);
+        self::assertNotSame($source, $changed);
+        file_put_contents($file, $changed);
         // Point the served copy (never the source) at the stand-ins
         foreach ([['PayPalProvider', 'return self::SANDBOX_BASE_URL;', "return 'http://127.0.0.1:{$port}';"],
             ['PayPalProvider', 'return self::LIVE_BASE_URL;', "return 'http://127.0.0.1:{$port}';"],
@@ -321,7 +340,7 @@ PHP);
 
         $this->mode('');
         $this->sql('UPDATE tblSubscriptions SET providerStopTriedAt = UTC_TIMESTAMP() - INTERVAL 2 HOUR');
-        $this->assertSame(['stopped' => 1, 'failed' => 0], $this->job()['providerStops']);
+        $this->assertSame(['stopped' => 1, 'failed' => 0, 'waiting' => 0], $this->job()['providerStops']);
         $this->assertSame([0, 'active', null, false], $this->state($c['plan']));
         $this->assertSame('SUSPENDED', $this->there($c['id'])['status']);
     }
@@ -574,5 +593,306 @@ PHP);
         $this->mode('down');
         $this->assertStringContainsString('NOT confirmed', $cancel($d['plan']));
         $this->assertFalse($this->state($d['plan'])[3]);
+    }
+
+    // ------------------------------------------------------------------ overdue plans and late payments
+
+    /** Stripe's message that it has been paid for a renewal */
+    private function paid(array $c, string $invoice): array
+    {
+        return \StripeProvider::handleWebhookEvent(['id' => 'evt_' . $invoice, 'type' => 'invoice.paid', 'data' => ['object' => [
+            'id' => $invoice, 'subscription' => $c['id'], 'billing_reason' => 'subscription_cycle',
+            'amount_paid' => 1000, 'currency' => 'gbp', 'lines' => ['data' => [['type' => 'subscription',
+                'period' => ['start' => strtotime('-1 day'), 'end' => strtotime('+29 days')]]]]]]]);
+    }
+
+    private function payments(): array
+    {
+        return array_column($this->sql('SELECT transactionID, status FROM tblPayments'), 'status', 'transactionID');
+    }
+
+    public function testStoppingAnOverduePlanSaysItEndsNowAndCancelsForGood(): void
+    {
+        foreach (['stripe' => 'canceled', 'paypal' => 'CANCELLED'] as $provider => $cancelled) {
+            $c = $this->customer($provider, ['subscriptionStatus' => 'past_due', 'currentPeriodEnd' => self::day('-2 days')]);
+            $ended = gmdate('j F Y', strtotime('-2 days'));
+            $this->assertStringContainsString("Your paid time ended on {$ended}", $this->billing());
+            $confirm = $this->billing('?confirm=cancel');
+            $this->assertStringContainsString('the plan ends now', preg_replace('/\s+/', ' ', $confirm));
+            $this->assertStringNotContainsString('stays on until', $confirm);
+
+            $page = $this->press('off', $c['plan']);
+            $this->assertSame($cancelled, $this->there($c['id'])['status'], $provider);
+            $this->assertSame([0, 'expired', null, true], $this->state($c['plan']));
+            $this->assertStringContainsString('so the plan has ended', $page);
+            $this->assertStringNotContainsString('stays on until', $page);
+            $this->assertStringNotContainsString('not yet had confirmation', $page);
+        }
+    }
+
+    public function testStripeStillCollectingAPaymentIsCancelledNotOnlyFlagged(): void
+    {
+        $c = $this->customer('stripe', [], ['latest_invoice' => ['status' => 'open']]);
+        $this->assertStringContainsString('still collecting a payment', $this->billing());
+        $page = $this->press('off', $c['plan']);
+        $this->assertSame('canceled', $this->there($c['id'])['status']);
+        $this->assertSame([0, 'active', null, true], $this->state($c['plan']));
+        $this->assertStringContainsString('it cannot be turned on again', $page);
+    }
+
+    public function testAPaymentTakenBeforeTheStopStillGivesItsPeriod(): void
+    {
+        foreach (['off', 'cancel', 'provider message'] as $i => $how) {
+            $c = $this->customer('stripe', ['currentPeriodEnd' => self::day('-1 day')], ['latest_invoice' => ['status' => 'paid']]);
+            if ($how === 'provider message') {
+                \StripeProvider::handleWebhookEvent(['id' => 'evt_del', 'type' => 'customer.subscription.deleted',
+                    'data' => ['object' => ['id' => $c['id'], 'status' => 'canceled']]]);
+            } else {
+                $this->press($how, $c['plan']);
+            }
+            $this->assertSame('expired', $this->row($c['plan'])['subscriptionStatus'], $how);
+            $this->paid($c, "in_late{$i}");
+            $row = $this->row($c['plan']);
+            $this->assertSame(['active', 0, self::day('+29 days'), self::day('+29 days')],
+                [$row['subscriptionStatus'], (int) $row['autoRenew'], $row['currentPeriodEnd'], $row['endDate']], $how);
+            $this->assertSame('completed', $this->payments()["in_late{$i}"] ?? null, $how);
+        }
+    }
+
+    public function testALatePaymentOnAPlanStillRunningMovesItsEndDateToo(): void
+    {
+        $c = $this->customer('stripe', ['currentPeriodEnd' => self::day('today')], ['latest_invoice' => ['status' => 'paid']]);
+        $this->press('off', $c['plan']);
+        $this->paid($c, 'in_today');
+        $row = $this->row($c['plan']);
+        $this->assertSame([0, self::day('+29 days')], [(int) $row['autoRenew'], $row['endDate']]);
+    }
+
+    public function testMoneyForAPlanThatCannotBeRenewedIsStillRecorded(): void
+    {
+        $over = $this->customer('stripe', ['subscriptionStatus' => 'expired', 'currentPeriodEnd' => self::day('-9 days'), 'autoRenew' => 0]);
+        $this->paid($over, 'in_over');
+        $this->assertSame('completed', $this->payments()['in_over'] ?? null);
+        $this->assertSame('expired', $this->row($over['plan'])['subscriptionStatus']);
+
+        // A deleted account is not switched back on
+        $gone = $this->customer('stripe', ['currentPeriodEnd' => self::day('-1 day')]);
+        $this->press('off', $gone['plan']);
+        $this->sql("UPDATE tblUsers SET accountStatus = 'deleted' WHERE userID = ?", [$gone['user']]);
+        $this->paid($gone, 'in_gone');
+        $this->assertSame('completed', $this->payments()['in_gone'] ?? null);
+        $this->assertSame('expired', $this->row($gone['plan'])['subscriptionStatus']);
+    }
+
+    // ------------------------------------------------------------------ lost replies and two changes at once
+
+    public function testALostReplyWhenTurningOnIsReadAgain(): void
+    {
+        $c = $this->customer('stripe');
+        $page = $this->press('off', $c['plan']);
+        $this->mode('lost');
+        $page = $this->press('on', $c['plan'], ['agreed' => $this->agreed($page)]);
+        $this->assertStringContainsString('Automatic renewal is on again', $page);
+        $this->assertSame([1, 'active', null, false], $this->state($c['plan']));
+    }
+
+    public function testWhenNobodyCanSayWhetherItTurnedOnItIsTurnedOffAgain(): void
+    {
+        $c = $this->customer('paypal');
+        $page = $this->press('off', $c['plan']);
+        $this->mode('lost');
+        $page = $this->press('on', $c['plan'], ['agreed' => $this->agreed($page)]);
+        $this->assertStringContainsString('we cannot tell whether renewal was turned on', $page);
+        $this->assertStringNotContainsString('would not turn', $page);
+        $this->assertSame('off', $this->state($c['plan'])[2]);
+        $this->assertSame('ACTIVE', $this->there($c['id'])['status']);
+
+        $this->mode('');
+        $this->job();
+        $this->assertSame('SUSPENDED', $this->there($c['id'])['status']);
+        $this->assertSame([0, 'active', null, false], $this->state($c['plan']));
+        $this->assertTrue(self::hasButton($this->billing(), 'on'));
+    }
+
+    public function testAStripeOffThatIsRefusedIsNotShownAsOff(): void
+    {
+        $c = $this->customer('stripe');
+        $this->mode('refuse');
+        $page = $this->press('off', $c['plan']);
+        $this->assertStringContainsString('has not confirmed it', $page);
+        $this->assertSame([1, 'active', 'off', false], $this->state($c['plan']));
+    }
+
+    public function testAskingToTurnOffDoesNotReplaceAnUnconfirmedCancel(): void
+    {
+        $c = $this->customer('paypal');
+        $this->mode('refuse');
+        $this->press('cancel', $c['plan']);
+        $this->press('off', $c['plan']);
+        $this->assertSame('cancel', $this->state($c['plan'])[2]);
+    }
+
+    public function testNothingIsChangedWhileAnotherChangeToThePlanIsBeingMade(): void
+    {
+        $c = $this->customer('paypal');
+        $this->sql('SELECT GET_LOCK(?, 5)', ['signula_billing_' . $c['user']]);
+        try {
+            $page = $this->press('off', $c['plan']);
+        } finally {
+            $this->sql('SELECT RELEASE_LOCK(?)', ['signula_billing_' . $c['user']]);
+        }
+        $this->assertStringContainsString('nothing was stopped', $page);
+        $this->assertSame([], $this->sent());
+        $this->assertSame([1, 'active', null, false], $this->state($c['plan']));
+    }
+
+    public function testTurningOnClearsAnEarlierStopThatWasStillBeingTried(): void
+    {
+        $c = $this->customer('paypal', [], ['status' => 'SUSPENDED']);
+        $this->sql("UPDATE tblSubscriptions SET providerStopAsked = 'off', providerStopAttempts = 1,
+            providerStopTriedAt = UTC_TIMESTAMP() - INTERVAL 3 HOUR WHERE subscriptionID = ?", [$c['plan']]);
+        $this->press('on', $c['plan'], ['agreed' => $this->agreed($this->billing())]);
+        $this->job();
+        $this->assertSame('ACTIVE', $this->there($c['id'])['status']);
+        $this->assertSame([1, 'active', null, false], $this->state($c['plan']));
+    }
+
+    public function testRenewalIsNotTurnedOnForAnAccountThatIsNotActive(): void
+    {
+        $c = $this->customer('paypal', [], ['status' => 'SUSPENDED']);
+        $this->sql("UPDATE tblUsers SET accountStatus = 'suspended' WHERE userID = ?", [$c['user']]);
+        $answer = json_decode($this->http('GET', "/resume_driver?uid={$c['user']}&sub={$c['plan']}", browser: 'job')['body'], true);
+        $this->assertFalse($answer['success']);
+        $this->assertSame([], $this->sent());
+    }
+
+    public function testCancellingThroughThePaymentManagerAlsoReachesTheProvider(): void
+    {
+        $c = $this->customer('paypal');
+        \PaymentManager::cancelSubscription($c['plan'], $c['user'], 'test');
+        $this->job();
+        $this->assertSame('CANCELLED', $this->there($c['id'])['status']);
+    }
+
+    public function testNoPastDateIsOfferedOrAgreedWhenPayPalHasSuspendedAnOverduePlan(): void
+    {
+        $c = $this->customer('paypal', ['subscriptionStatus' => 'grace', 'currentPeriodEnd' => self::day('-2 days')],
+            ['status' => 'SUSPENDED']);
+        $page = $this->billing();
+        $this->assertStringContainsString('Turn renewal on: pay £12.00 every month<', $page);
+        $this->assertStringNotContainsString('next on', $page);
+        $this->press('on', $c['plan'], ['agreed' => $this->agreed($page)]);
+        $wording = (string) $this->value('SELECT wording FROM tblRenewalChoices WHERE autoRenew = 1');
+        $this->assertStringContainsString('may be taken as soon as renewal is on', $wording);
+        $this->assertStringNotContainsString('next on', $wording);
+    }
+
+    public function testAFailingStopIsLoggedOnceADayAndCountedEveryTime(): void
+    {
+        $c = $this->customer('paypal');
+        $this->mode('refuse');
+        $this->press('off', $c['plan']);
+        $logged = fn (): int => (int) $this->value("SELECT COUNT(*) FROM tblActivityLog
+            WHERE activityType = 'subscription_stop_failed' AND userID = ?", [$c['user']]);
+        $again = function (): array {
+            $this->sql('UPDATE tblSubscriptions SET providerStopTriedAt = UTC_TIMESTAMP() - INTERVAL 25 HOUR');
+            return $this->job()['providerStops'];
+        };
+        $this->assertSame(1, $again()['waiting']);
+        $again();
+        $this->assertSame(1, $logged());
+        $this->sql('UPDATE tblActivityLog SET createdAt = createdAt - INTERVAL 2 DAY');
+        $again();
+        $this->assertSame(2, $logged());
+        // Not due yet: nothing tried, but it is still counted
+        $this->assertSame(['stopped' => 0, 'failed' => 0, 'waiting' => 1], $this->job()['providerStops']);
+    }
+
+    // ------------------------------------------------------------------ paused plans
+
+    public function testAPausedPlanCanStillBeStoppedAndCannotBeBoughtOver(): void
+    {
+        $c = $this->customer('stripe', ['subscriptionStatus' => 'paused']);
+        $page = $this->billing();
+        $this->assertStringContainsString('This plan is paused', $page);
+        $this->assertStringNotContainsString('This plan has ended', $page);
+        $this->assertStringNotContainsString('We keep asking', $page);
+        $this->assertFalse(self::hasButton($page, 'off'));
+        $this->assertStringContainsString('?confirm=cancel', $page);
+        $this->assertNotNull(\PaymentManager::runningPlanBlocker($c['user'], 'a card'));
+
+        $page = $this->press('cancel', $c['plan']);
+        $this->assertSame('canceled', $this->there($c['id'])['status']);
+        $this->assertSame([0, 'paused', null, true], $this->state($c['plan']));
+        $this->assertStringContainsString('will take nothing more', $page);
+        $this->assertNull(\PaymentManager::runningPlanBlocker($c['user'], 'a card'));
+    }
+
+    // ------------------------------------------------------------------ asking for the account to be deleted
+
+    private function askForDeletion(): string
+    {
+        $answer = $this->post('/settings/privacy', ['action' => 'request_deletion', 'deletion_password' => self::PASSWORD,
+            'confirm_deletion' => 'DELETE MY ACCOUNT']);
+        $this->assertSame(200, $answer['status'], $answer['body']);
+        return $answer['body'];
+    }
+
+    public function testAskingForDeletionStopsRenewalAtOnceAndKeepsThePaidTime(): void
+    {
+        $c = $this->customer('paypal');
+        $this->assertStringContainsString('renewal is stopped', $this->http('GET', '/settings/privacy')['body']);
+        $page = $this->askForDeletion();
+        $this->assertStringContainsString('Automatic renewal has been stopped', $page);
+        $this->assertSame('SUSPENDED', $this->there($c['id'])['status']);
+        $this->assertSame([0, 'active', null, false], $this->state($c['plan']));
+        $this->assertSame(0, (int) $this->value('SELECT autoRenew FROM tblRenewalChoices'));
+
+        $page = $this->post('/settings/privacy', ['action' => 'cancel_deletion'])['body'];
+        $this->assertStringContainsString('Automatic renewal has not been turned back on', $page);
+        $this->job();
+        $this->assertSame('SUSPENDED', $this->there($c['id'])['status']);
+        $this->assertTrue(self::hasButton($this->billing(), 'on'));
+    }
+
+    public function testAProviderFailureWhenDeletionIsAskedForIsSaidAndTriedAgain(): void
+    {
+        $c = $this->customer('stripe');
+        $this->mode('down');
+        $page = $this->askForDeletion();
+        $this->assertStringContainsString('could not confirm with your payment provider', $page);
+        $this->assertStringNotContainsString('Automatic renewal has been stopped', $page);
+        $this->assertNotNull($this->value('SELECT deletionRequestedAt FROM tblUsers WHERE userID = ?', [$c['user']]));
+        $this->assertSame('off', $this->state($c['plan'])[2]);
+
+        $this->mode('');
+        $this->sql('UPDATE tblSubscriptions SET providerStopTriedAt = UTC_TIMESTAMP() - INTERVAL 2 HOUR');
+        $this->job();
+        $this->assertTrue($this->there($c['id'])['cancel_at_period_end']);
+        $this->assertSame([0, 'active', null, false], $this->state($c['plan']));
+    }
+
+    public function testAskingForDeletionWithAnOverduePlanCancelsIt(): void
+    {
+        $c = $this->customer('paypal', ['subscriptionStatus' => 'past_due', 'currentPeriodEnd' => self::day('-2 days')]);
+        $this->askForDeletion();
+        $this->assertSame('CANCELLED', $this->there($c['id'])['status']);
+        $this->assertSame([0, 'expired', null, true], $this->state($c['plan']));
+    }
+
+    public function testAPlanFirstPaidAfterDeletionWasAskedForIsStoppedByTheJob(): void
+    {
+        $c = $this->customer('paypal', ['createdAt' => gmdate('Y-m-d H:i:s', time() + 60)]);
+        $this->sql('UPDATE tblUsers SET deletionRequestedAt = NOW(), deletionScheduledFor = NOW() + INTERVAL 30 DAY WHERE userID = ?', [$c['user']]);
+        $this->job();
+        $this->assertSame('SUSPENDED', $this->there($c['id'])['status']);
+    }
+
+    public function testTheDeletionEmailSaysWhatHappensToRenewal(): void
+    {
+        foreach (['bodyHTML', 'bodyText'] as $column) {
+            $body = (string) $this->value("SELECT {$column} FROM tblEmailTemplates WHERE templateKey = 'account_deletion_requested'");
+            $this->assertSame(1, substr_count($body, 'renewal is not turned back on'), $column);
+        }
     }
 }
