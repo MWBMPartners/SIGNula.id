@@ -497,7 +497,7 @@ require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                         </h2>
                         <div id="faq2" class="accordion-collapse collapse" data-bs-parent="#pricingFAQ">
                             <div class="accordion-body">
-                                Yes! All paid plans include a 14-day free trial. No credit card required to start your trial. You can cancel anytime during the trial period without being charged.
+                                Some paid plans include a free trial when you pay by card. The checkout page shows it before you pay. To cancel during a trial, contact support.
                             </div>
                         </div>
                     </div>
@@ -525,7 +525,7 @@ require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                         </h2>
                         <div id="faq4" class="accordion-collapse collapse" data-bs-parent="#pricingFAQ">
                             <div class="accordion-body">
-                                We'll notify you when you're approaching your plan limits. You can upgrade to a higher tier, or switch to usage-based or hybrid billing where you only pay for what you use (capped at your tier price). We won't automatically charge you for overages &mdash; you're always in control.
+                                We'll notify you when you're approaching your plan limits. You can ask support about a higher tier, or about usage-based or hybrid billing where you only pay for what you use (capped at your tier price). We won't automatically charge you for overages &mdash; you're always in control.
                             </div>
                         </div>
                     </div>

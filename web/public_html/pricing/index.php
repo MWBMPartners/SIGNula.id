@@ -362,9 +362,8 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                         </h2>
                         <div id="faq4" class="accordion-collapse collapse" data-bs-parent="#pricingFAQ">
                             <div class="accordion-body">
-                                Absolutely. You can cancel your subscription at any time from your account
-                                settings. Your access will continue until the end of your current billing
-                                period. There are no cancellation fees or long-term contracts.
+                                Yes. You cannot cancel online yet, so contact support and we will cancel it for you. There are no
+                                cancellation fees or long-term contracts.
                             </div>
                         </div>
                     </div>

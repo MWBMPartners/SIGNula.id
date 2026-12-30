@@ -1945,6 +1945,7 @@ class PaymentWebhookPagesTest extends PageTestCase
             $body = $this->checkoutPage();
             $this->assertStringContainsString('You already have a plan', $body, "{$status} {$renews}");
             $this->assertStringNotContainsString('action="/checkout/process"', $body, "{$status} {$renews}");
+            $this->assertStringNotContainsString('trial starts today', $body, "{$status} {$renews}");
             foreach (['a card' => 'chooseCard', 'PayPal' => 'choosePayPal'] as $way => $choose) {
                 $answer = $this->$choose($user);
                 $this->assertStringStartsWith('/checkout?', (string) $answer['location'], "{$status} {$renews}: {$way}");
@@ -1959,7 +1960,9 @@ class PaymentWebhookPagesTest extends PageTestCase
         // a free plan, a run-out one or a cancelled one does not count
         foreach ([['active', 1, 20, $free], ['active', 0, -1, $paid], ['cancelled', 0, 20, $paid]] as $i => [$status, $renews, $days, $tier]) {
             $user = $holding($status, $renews, $days, $tier);
-            $this->assertStringContainsString('action="/checkout/process"', $this->checkoutPage(), "case {$i}");
+            $body = $this->checkoutPage();
+            $this->assertStringContainsString('action="/checkout/process"', $body, "case {$i}");
+            $this->assertStringContainsString('trial starts today', $body, "case {$i}");
             $this->assertSame('https://example.com/card', $this->chooseCard($user)['location'], "case {$i}");
             $this->assertTrue($this->sentToPayPal($this->choosePayPal($user)), "case {$i}");
         }

@@ -451,7 +451,8 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                             </span>
                         </div>
 
-                        <?php if ($stripeEnabled && !empty($tier['trialDays']) && $tier['trialDays'] > 0): ?>
+                        <?php /* No trial is promised to someone this page has just refused to sell to. */ ?>
+                        <?php if ($stripeEnabled && $taken === null && $planRunning === null && !empty($tier['trialDays']) && $tier['trialDays'] > 0): ?>
                             <div class="alert alert-info border-0 py-2 mb-3" role="alert">
                                 <small>
                                     <i class="fas fa-clock me-1"></i>
