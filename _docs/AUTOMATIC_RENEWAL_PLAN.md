@@ -59,8 +59,15 @@ After these: enforce plan limits. Follow-ups: #225.
   (`providerStopAsked`, or an ended plan or deleted account with `providerStoppedAt` empty) and `cron/billing.php`
   tries again, an hour later the first time and up to a day apart, until confirmed. **That job must be set up.**
 - A provider "cancelled" or "expired" message keeps the paid time and turns renewal off.
-- Not done: asking to delete an account does not stop renewal until the account is really deleted (30 days);
-  an administrator setting a plan to "paused" tells the provider nothing; a cancel-at-period-end flag set in
+- Asking to delete an account stops renewal at once (the owner's decision), paused at the provider where possible
+  so the customer can turn it on again. Cancelling the request does not turn it back on. A plan first paid for
+  after the request is stopped by the billing job.
+- A plan whose paid time is over, or for which Stripe is still collecting a payment, is cancelled rather than
+  paused, because pausing would not stop that payment. The page says so. A payment taken before the stop still
+  gives its period, without renewal; one that cannot be given a plan is recorded and logged for refunding.
+- A lost reply when turning on is read again; if the provider cannot say, renewal is turned off again.
+- A paused plan can be cancelled on the billing page, and no other plan can be bought until it is.
+- Not done: an administrator setting a plan to "paused" tells the provider nothing; a cancel-at-period-end flag set in
   the Stripe dashboard is shown on the billing page (it asks Stripe) but not copied to our records.
 - Assumed and to confirm in step 12: PayPal lets a suspended subscription be activated and takes no missed
   payment on activation; the next payment date after activating. SDK types confirm the paths, statuses and

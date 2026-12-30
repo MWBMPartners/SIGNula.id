@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Billing page: turn automatic renewal off and on, or cancel (#220, step 6)
 
-**Run migration 079 before this code is used, and set up the billing job** (`_docs/setup/BILLING_SETUP.md`).
+**Run migrations 079 and 080 before this code is used, and set up the billing job** (`_docs/setup/BILLING_SETUP.md`).
 
 - New page **Billing** (`/settings/billing`; `/account/billing`, which the e-mails link to, goes there): the plan,
   its price, whether it renews, the next payment or end date, and the payments made. It works without JavaScript.
@@ -22,6 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Deleting an account, an administrator cancelling or expiring a plan, and a plan ending for non-payment now
   cancel at PayPal or Stripe. Anything not confirmed is tried again by the billing job.
 - A "cancelled" or "expired" message from PayPal or Stripe no longer ends access at once: the paid time is kept.
+- Asking for your account to be deleted stops automatic renewal at once, not 30 days later. Paid features stay
+  until the date paid to. Cancelling the request does not turn renewal back on. The deletion page and e-mail say so.
+- Stopping a plan whose payment is overdue ends it then and there, and the page says so beforehand. A payment
+  already taken is still recorded and still gives its time.
+- A paused plan can be cancelled from the Billing page, and must be before buying again.
 - Card checkout now sends Stripe the site's success and cancel addresses and the buyer's e-mail (part of #223).
 - Pages that said to contact support to cancel now point to the Billing page.
 - PayPal stays switched off. Nothing here has been tried against PayPal or Stripe.
