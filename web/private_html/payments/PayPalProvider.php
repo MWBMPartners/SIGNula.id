@@ -938,7 +938,13 @@ class PayPalProvider
                 // else (no answer, or captured already) means: go and look
                 $issue = $response['errorDetails'][0]['issue'] ?? '';
                 $refused = ($response['httpCode'] ?? 0) === 422 && $issue !== 'ORDER_ALREADY_CAPTURED';
-                $found = $refused ? null : self::settleOrder($orderID, self::getOrderDetails($orderID));
+                $found = null;
+                if (!$refused) {
+                    $order = self::getOrderDetails($orderID);
+                    $found = self::settleOrder($orderID, $order);
+                    // An expired order: PayPal has none to take money for
+                    $refused = $found === null && self::noSuchOrder($response) && self::noSuchOrder($order);
+                }
 
                 return $found ?? [
                     'success' => false,
@@ -1001,19 +1007,41 @@ class PayPalProvider
             "SELECT paymentID FROM tblPayments WHERE transactionID IN (?, ?) ORDER BY paymentID DESC LIMIT 1",
             [$orderID, $transactionID],
             'ss'
+        ) ?? Database::fetchOne( // the row carries an earlier, refused capture's ID
+            "SELECT paymentID FROM tblPayments WHERE paymentProvider = 'paypal'
+                AND JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.paypal_order_id')) = ? ORDER BY paymentID DESC LIMIT 1",
+            [$orderID],
+            's'
         );
 
-        if ($payment && $captureStatus === 'COMPLETED') {
+        if ($payment && ($captureStatus === 'COMPLETED' || $captureStatus === 'PARTIALLY_REFUNDED')) {
             $purchase = PaymentManager::completePurchase(
                 (int)$payment['paymentID'],
                 $transactionID, // The capture ID (used for refunds later)
                 $captureAmount,
                 $captureCurrency
             );
+            // Whatever part PayPal says it has given back
+            foreach ($response['purchase_units'][0]['payments']['refunds'] ?? [] as $refund) {
+                if (($refund['status'] ?? '') === 'COMPLETED' && !empty($refund['id']) && isset($refund['amount']['value'])) {
+                    PaymentManager::recordProviderRefund((int)$payment['paymentID'], null,
+                        (float)$refund['amount']['value'], (string)$refund['id'], 'Refunded via PayPal');
+                }
+            }
+        } elseif ($payment && $captureStatus === 'REFUNDED') {
+            // Taken and given back before it was recorded here: no plan is owed
+            Database::query(
+                "UPDATE tblPayments SET status = 'refunded', transactionID = ?, refundAmount = amount,
+                        refundedAt = NOW(), refundReason = 'Refunded via PayPal'
+                  WHERE paymentID = ? AND status IN ('pending', 'processing', 'failed')",
+                [$transactionID, (int)$payment['paymentID']],
+                'si'
+            );
         } elseif ($payment && ($captureStatus === 'PENDING' || $notTaken)) {
             // Keep the capture ID: PayPal's later message about it is matched by it
             Database::query(
-                "UPDATE tblPayments SET status = ?, transactionID = ? WHERE paymentID = ? AND status IN ('pending', 'processing')",
+                "UPDATE tblPayments SET status = ?, transactionID = ? WHERE paymentID = ? AND (status IN ('pending', 'processing')
+                    OR (status = 'failed' AND JSON_EXTRACT(metadata, '$.capture_asked') IS NOT NULL))",
                 [$notTaken ? 'failed' : 'processing', $transactionID, (int)$payment['paymentID']],
                 'ssi'
             );
@@ -1064,14 +1092,13 @@ class PayPalProvider
 
     /**
      * Ask PayPal what became of the buyer's earlier orders whose outcome is not
-     * yet known, and record the answers. Asked before a new order is made.
+     * yet known, and record the answers. Asked before new money is taken.
+     *
+     * @return bool True when this found money taken that has no plan to show for it
      */
-    public static function settleEarlierOrders(int $userID): void
+    public static function settleEarlierOrders(int $userID): bool
     {
-        self::oneAtATime($userID, static function () use ($userID): bool {
-            self::settleOpenOrders($userID, 0);
-            return true;
-        });
+        return (bool)self::oneAtATime($userID, static fn (): bool => self::settleOpenOrders($userID, 0));
     }
 
     /**
@@ -1092,20 +1119,22 @@ class PayPalProvider
     }
 
     /**
-     * An order is open while PayPal says it is processing its capture, or a
-     * capture was asked for and no outcome recorded. One that PayPal shows no
-     * capture for, long enough after it was asked, is given up: it is never
-     * captured by this site again, so it no longer stops another purchase.
+     * Settle the open orders (PaymentManager::OPEN_PAYPAL_SQL). One that PayPal
+     * shows no capture for, long enough after it was asked, is given up: it is
+     * never captured by this site again, so it no longer stops another purchase.
      * While PayPal cannot be read it stays open.
+     *
+     * @return bool True when one turned out to be paid, with no plan switched on
      */
-    private static function settleOpenOrders(int $userID, int $exceptPaymentID): void
+    private static function settleOpenOrders(int $userID, int $exceptPaymentID): bool
     {
         $rows = Database::fetchAll(
-            "SELECT paymentID, status, metadata FROM tblPayments WHERE userID = ? AND paymentProvider = 'paypal' AND paymentID <> ?
-                AND (status = 'processing' OR (status = 'pending' AND JSON_EXTRACT(metadata, '$.capture_asked') IS NOT NULL))",
+            'SELECT paymentID, status, metadata FROM tblPayments WHERE userID = ? AND paymentID <> ? AND '
+                . PaymentManager::OPEN_PAYPAL_SQL,
             [$userID, $exceptPaymentID],
             'ii'
         );
+        $paidWithoutPlan = false;
         foreach ($rows as $row) {
             $paymentID = (int)$row['paymentID'];
             $metadata = json_decode((string)$row['metadata'], true) ?: [];
@@ -1117,19 +1146,41 @@ class PayPalProvider
             $result = self::settleOrder($orderID, $order);
             if ($result !== null) {
                 if ($result['notTaken']) {
-                    PaymentManager::releasePurchaseDiscount($paymentID);
+                    self::nothingWasTaken($paymentID);
+                } elseif (Database::fetchOne(
+                    "SELECT paymentID FROM tblPayments WHERE paymentID = ? AND subscriptionID IS NULL
+                        AND status IN ('completed', 'partially_refunded')",
+                    [$paymentID],
+                    'i'
+                )) {
+                    $paidWithoutPlan = true;
                 }
-            } elseif ($row['status'] === 'pending' && !self::askedRecently($metadata) && self::nothingTaken($order)) {
-                // 'failed' still accepts PayPal's message, should money turn up
+            } elseif ($row['status'] !== 'processing' && !self::askedRecently($metadata) && self::nothingTaken($order)) {
+                // 'failed' still accepts PayPal's message, should money turn up.
+                // The status is checked again: a message may have just arrived
                 Database::query(
                     "UPDATE tblPayments SET status = 'failed', metadata = JSON_SET(metadata, '$.abandoned', 1)
-                      WHERE paymentID = ? AND status = 'pending'",
+                      WHERE paymentID = ? AND status IN ('pending', 'failed')",
                     [$paymentID],
                     'i'
                 );
-                PaymentManager::releasePurchaseDiscount($paymentID);
+                if (Database::getAffectedRows() > 0) {
+                    PaymentManager::releasePurchaseDiscount($paymentID);
+                }
             }
         }
+        return $paidWithoutPlan;
+    }
+
+    /** PayPal refused this capture: give the code back and stop waiting for an outcome */
+    private static function nothingWasTaken(int $paymentID): void
+    {
+        PaymentManager::releasePurchaseDiscount($paymentID);
+        Database::query(
+            "UPDATE tblPayments SET metadata = JSON_REMOVE(metadata, '$.capture_asked') WHERE paymentID = ?",
+            [$paymentID],
+            'i'
+        );
     }
 
     /** A capture asked for moments ago may not show at PayPal yet */
@@ -1143,7 +1194,25 @@ class PayPalProvider
     {
         // The second case: PayPal no longer has the order, so it cannot be captured
         return in_array($order['status'] ?? '', ['CREATED', 'APPROVED', 'PAYER_ACTION_REQUIRED', 'VOIDED'], true)
-            || (($order['httpCode'] ?? 0) === 404 && ($order['errorName'] ?? '') === 'RESOURCE_NOT_FOUND');
+            || self::noSuchOrder($order);
+    }
+
+    private static function noSuchOrder(array $answer): bool
+    {
+        return ($answer['httpCode'] ?? 0) === 404 && ($answer['errorName'] ?? '') === 'RESOURCE_NOT_FOUND';
+    }
+
+    /**
+     * Record what became of a capture that is not on record here, found through
+     * the order PayPal says it belongs to
+     */
+    private static function settleCapture(string $captureID): void
+    {
+        $capture = self::apiRequest('GET', '/v2/payments/captures/' . urlencode($captureID));
+        $orderID = (string)($capture['supplementary_data']['related_ids']['order_id'] ?? '');
+        if ($orderID !== '') {
+            self::settleOrder($orderID, self::getOrderDetails($orderID));
+        }
     }
 
     private static function finishLockedCheckout(int $userID, string $orderID): array
@@ -1169,7 +1238,7 @@ class PayPalProvider
                     empty($row['subscriptionID']) => 'paid_no_plan',
                     // Cancelled or run out since: not to be called active
                     !Database::fetchOne(
-                        "SELECT subscriptionID FROM tblSubscriptions WHERE subscriptionID = ? AND subscriptionStatus IN ('active', 'trial', 'past_due')",
+                        'SELECT subscriptionID FROM tblSubscriptions WHERE subscriptionID = ? AND ' . PaymentManager::RUNNING_PLAN_SQL,
                         [(int)$row['subscriptionID']],
                         'i'
                     ) => 'ended',
@@ -1184,11 +1253,20 @@ class PayPalProvider
         }
 
         // Earlier orders first: what became of them decides whether this one may go on
-        self::settleOpenOrders($userID, $paymentID);
+        $paidWithoutPlan = self::settleOpenOrders($userID, $paymentID);
 
         $result = null;
         $stop = '';
-        if (!empty($metadata['abandoned'])) {
+        if ($paidWithoutPlan) {
+            $stop = PaymentManager::PAID_WITHOUT_PLAN;
+            // Said once, so a reload must not then take this order's money
+            Database::query(
+                "UPDATE tblPayments SET metadata = JSON_SET(metadata, '$.abandoned', 1)
+                  WHERE paymentID = ? AND status = 'pending' AND JSON_EXTRACT(metadata, '$.capture_asked') IS NULL",
+                [$paymentID],
+                'i'
+            );
+        } elseif (!empty($metadata['abandoned'])) {
             $stop = 'That PayPal order is no longer in use.';
         } elseif ($payment['status'] !== 'processing') {
             $stop = PaymentManager::purchaseBlocker($userID, (int)($metadata['tier_id'] ?? 0), $paymentID) ?? '';
@@ -1219,12 +1297,7 @@ class PayPalProvider
         }
 
         if ($result['notTaken']) {
-            PaymentManager::releasePurchaseDiscount($paymentID);
-            Database::query(
-                "UPDATE tblPayments SET metadata = JSON_REMOVE(metadata, '$.capture_asked') WHERE paymentID = ?",
-                [$paymentID],
-                'i'
-            );
+            self::nothingWasTaken($paymentID);
         }
 
         // The record decides: PayPal's message may have finished the job
@@ -1882,8 +1955,10 @@ class PayPalProvider
                     );
 
                     if ($payment) {
+                        // The outcome is known, so it no longer counts as open
                         Database::query(
-                            "UPDATE tblPayments SET status = 'failed' WHERE paymentID = ?",
+                            "UPDATE tblPayments SET status = 'failed', metadata = JSON_REMOVE(metadata, '$.capture_asked')
+                              WHERE paymentID = ?",
                             [(int)$payment['paymentID']],
                             'i'
                         );
@@ -1933,20 +2008,29 @@ class PayPalProvider
                 }
 
                 // 🔍 Find the original payment and mark as refunded
-                $payment = $captureID === null ? null : Database::fetchOne(
-                    'SELECT paymentID FROM tblPayments WHERE transactionID = ? LIMIT 1',
-                    [$captureID],
-                    's'
-                );
                 $total = $resource['seller_payable_breakdown']['total_refunded_amount']['value'] ?? null;
+                $record = static function () use ($captureID, $amount, $total, $refundID, $eventID): bool {
+                    $payment = $captureID === null ? null : Database::fetchOne(
+                        'SELECT paymentID FROM tblPayments WHERE transactionID = ? LIMIT 1',
+                        [$captureID],
+                        's'
+                    );
+                    return $payment !== null && $amount !== null && PaymentManager::recordProviderRefund(
+                        (int)$payment['paymentID'],
+                        $total === null ? null : (float)$total,
+                        (float)$amount,
+                        (string)($refundID ?? $eventID),
+                        'Refunded via PayPal'
+                    );
+                };
 
-                if ($payment === null || $amount === null || !PaymentManager::recordProviderRefund(
-                    (int)$payment['paymentID'],
-                    $total === null ? null : (float)$total,
-                    (float)$amount,
-                    (string)($refundID ?? $eventID),
-                    'Refunded via PayPal'
-                )) {
+                $recorded = $record();
+                if (!$recorded && $captureID !== null) {
+                    // The capture itself may never have been recorded here
+                    self::settleCapture($captureID);
+                    $recorded = $record();
+                }
+                if (!$recorded) {
                     return [
                         'handled' => true,
                         'success' => false,

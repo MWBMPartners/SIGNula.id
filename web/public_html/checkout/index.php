@@ -95,6 +95,19 @@ $currency = $tier['currency'] ?? 'GBP';
 $currencySymbols = ['GBP' => '£', 'USD' => '$', 'EUR' => '€'];
 $currencySymbol = $currencySymbols[$currency] ?? $currency . ' ';
 
+// Earlier PayPal orders are settled before the price is worked out: one given up
+// gives its discount code back
+$paidWithoutPlan = false;
+$userID = (int) $currentUser['userID'];
+if (PaymentManager::unsettledPayPal($userID) !== null) {
+    try {
+        require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'PayPalProvider.php';
+        $paidWithoutPlan = PayPalProvider::settleEarlierOrders($userID);
+    } catch (\Throwable $e) {
+        app_log('[checkout] earlier PayPal orders: ' . $e->getMessage());
+    }
+}
+
 // 🎁 Apply discount if provided
 $discountInfo = null;
 $discountAmount = 0;
@@ -127,6 +140,9 @@ $csrfToken = SecurityUtils::generateCSRFToken();
 // Why the last try went nowhere: shown once
 $checkoutError = (string) ($_SESSION['checkout_error'] ?? '');
 unset($_SESSION['checkout_error']);
+if ($paidWithoutPlan) {
+    $checkoutError = PaymentManager::PAID_WITHOUT_PLAN;
+}
 
 // 🎨 Page metadata
 $pageTitle = 'Checkout - ' . htmlspecialchars($tier['tierName']) . ' Plan - SIGNula';

@@ -100,6 +100,25 @@ $price = ($billingCycle === 'yearly')
 $currency = $tier['currency'] ?? 'GBP';
 $discountAmount = 0;
 
+// Earlier PayPal orders with no known outcome are looked up first: one given up
+// gives its discount code back, and one still open stops a card payment too
+$paidWithoutPlan = false;
+if ($provider === 'paypal' || ($provider === 'stripe' && PaymentManager::unsettledPayPal($userID) !== null)) {
+    try {
+        require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'PayPalProvider.php';
+        $paidWithoutPlan = PayPalProvider::settleEarlierOrders($userID);
+    } catch (\Throwable $e) {
+        // Whatever could not be settled is still open, and still stops the payment
+        app_log('[checkout] earlier PayPal orders: ' . $e->getMessage());
+    }
+}
+
+$turnBack = static function (string $why) use ($tierSlug, $billingCycle): never {
+    $_SESSION['checkout_error'] = $why . ' No new payment has been taken.';
+    header('Location: /checkout?' . http_build_query(['tier' => $tierSlug, 'cycle' => $billingCycle]));
+    exit;
+};
+
 // 🎁 Validate discount code
 if (!empty($discountCode)) {
     $discountResult = PaymentManager::validateDiscountCode($discountCode, $tierSlug, $provider, $price);
@@ -145,6 +164,11 @@ try {
 
             if (!StripeProvider::isEnabled()) {
                 throw new \RuntimeException('Stripe payments are not currently available.');
+            }
+
+            $stop = $paidWithoutPlan ? PaymentManager::PAID_WITHOUT_PLAN : PaymentManager::unsettledPayPal($userID);
+            if ($stop !== null) {
+                $turnBack($stop);
             }
 
             $result = StripeProvider::createCheckoutSession(
@@ -193,11 +217,9 @@ try {
                 throw new \RuntimeException('PayPal payments are not currently available.');
             }
 
-            // An earlier order with no known outcome is looked up before another is made
-            PayPalProvider::settleEarlierOrders($userID);
-
             // Money is not taken for a plan that could not then be switched on
-            $stop = PaymentManager::purchaseBlocker($userID, (int) $tier['tierID']);
+            $stop = $paidWithoutPlan ? PaymentManager::PAID_WITHOUT_PLAN
+                : PaymentManager::purchaseBlocker($userID, (int) $tier['tierID']);
             if ($stop === null && $discountCode !== '' && !($discountResult['valid'] ?? false)) {
                 // Better said here than charging the full price without a word
                 $stop = ($discountResult['message'] ?? 'That discount code cannot be used') . '.';
@@ -207,9 +229,7 @@ try {
                 $stop = 'That discount code does not reduce the price of a PayPal payment.';
             }
             if ($stop !== null) {
-                $_SESSION['checkout_error'] = $stop . ' No new payment has been taken.';
-                header('Location: /checkout?' . http_build_query(['tier' => $tierSlug, 'cycle' => $billingCycle]));
-                exit;
+                $turnBack($stop);
             }
 
             $description = 'SIGNula ' . $tier['tierName'] . ' Plan (' . ucfirst($billingCycle) . ')';

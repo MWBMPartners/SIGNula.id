@@ -21,12 +21,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or did not answer. It asks PayPal, and offers to try again only when PayPal says nothing was taken.
 - Just before the money is taken it checks that the plan can still be switched on (no other plan, no earlier
   payment still processing or unsettled, PayPal on), and returns by one buyer take turns.
-- While it is not known whether PayPal took an earlier payment, another cannot be started. The site asks PayPal
-  again at the next checkout. An order PayPal still shows no capture for 15 minutes after it was asked for is
-  given up and never captured by the site. A checkout nobody returned from stops nothing.
+- While it is not known whether PayPal took an earlier payment, another PayPal or card payment cannot be
+  started (paying with cryptocurrency is not checked). The site asks PayPal again when the checkout is next
+  opened or used. An order PayPal still shows no capture for 15 minutes after it was asked for is given up and
+  never captured by the site. An order PayPal no longer has (an expired one) is reported as not taken. A
+  checkout nobody returned from stops nothing.
+- A payment refunded in PayPal before it was recorded here is now recorded as refunded (in full or in part),
+  and no longer stops further purchases.
+- When that check finds an earlier payment that was taken but has no plan switched on, the buyer is told before
+  paying again.
 - A checkout works whether PayPal names the buyer's link `approve` or `payer-action`.
 - A code that takes nothing off the price (such as a free trial code) is refused with PayPal, with the reason.
-- The return page no longer calls a plan active once it has ended or been cancelled.
+- The return page no longer calls a plan active once it has been cancelled at once, or its paid period is over
+  and it does not renew. Such a plan no longer stops the buyer buying again. Ending these plans everywhere else
+  is still to be done (#220).
 - The pricing page lists PayPal as accepted only while it is switched on.
 - The reason a checkout sent you back is now shown on the checkout page.
 - Invoices for PayPal purchases match what was paid. Invoices for completed payments are marked paid.

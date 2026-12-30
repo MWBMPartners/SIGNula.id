@@ -210,6 +210,15 @@ class PaymentManager
                 return ['success' => false, 'message' => 'Invalid subscription tier'];
             }
 
+            // A plan whose paid period is over and which will not renew makes way
+            Database::query(
+                "UPDATE tblSubscriptions SET subscriptionStatus = 'expired'
+                  WHERE userID = ? AND subscriptionStatus IN ('active', 'trial', 'past_due')
+                    AND autoRenew = 0 AND currentPeriodEnd < CURDATE()",
+                [$userID],
+                'i'
+            );
+
             // 🔍 Check for existing active subscription
             $existing = Database::fetchOne(
                 "SELECT subscriptionID FROM tblSubscriptions WHERE userID = ? AND subscriptionStatus IN ('active', 'trial', 'past_due')",
@@ -2437,6 +2446,45 @@ class PaymentManager
     }
 
     /**
+     * A plan that still stands: not one whose paid period is over and which will
+     * not renew. Nothing yet changes such a row's status by itself (#220).
+     */
+    public const RUNNING_PLAN_SQL = "subscriptionStatus IN ('active', 'trial', 'past_due')
+        AND (autoRenew = 1 OR currentPeriodEnd >= CURDATE())";
+
+    /**
+     * A PayPal payment whose outcome is still open: PayPal is processing it, or
+     * a capture was asked for and no outcome recorded. An earlier refusal leaves
+     * the row 'failed', so that counts too once a capture is asked for again. An
+     * order nobody asked PayPal to take money for does not count.
+     */
+    public const OPEN_PAYPAL_SQL = "paymentProvider = 'paypal' AND (status = 'processing'
+        OR (status IN ('pending', 'failed') AND JSON_EXTRACT(metadata, '$.capture_asked') IS NOT NULL
+            AND JSON_EXTRACT(metadata, '$.abandoned') IS NULL))";
+
+    /** Said when an earlier payment is found to have been taken with no plan to show for it */
+    public const PAID_WITHOUT_PLAN = 'An earlier PayPal payment of yours has been taken, but its plan is not switched on. '
+        . 'Please contact support before paying again.';
+
+    /** Why no more money may be taken while a PayPal payment's outcome is open, or null */
+    public static function unsettledPayPal(int $userID, int $exceptPaymentID = 0): ?string
+    {
+        $open = Database::fetchOne(
+            'SELECT status FROM tblPayments WHERE userID = ? AND paymentID <> ? AND ' . self::OPEN_PAYPAL_SQL
+                . " ORDER BY (status = 'processing') DESC LIMIT 1",
+            [$userID, $exceptPaymentID],
+            'ii'
+        );
+        if (!$open) {
+            return null;
+        }
+        return $open['status'] === 'processing'
+            ? 'PayPal is still processing an earlier payment of yours, so another cannot be taken yet.'
+            : 'An earlier PayPal payment of yours has not been settled, so another cannot be taken yet. '
+                . 'Please try again in 15 minutes, and contact support if it still says this.';
+    }
+
+    /**
      * Why a one-off purchase could not be switched on, or null when it could.
      * Asked before the order is made and again before the money is captured.
      *
@@ -2451,28 +2499,13 @@ class PaymentManager
             return 'That plan is no longer offered.';
         }
         if (Database::fetchOne(
-            "SELECT subscriptionID FROM tblSubscriptions WHERE userID = ? AND subscriptionStatus IN ('active', 'trial', 'past_due')",
+            'SELECT subscriptionID FROM tblSubscriptions WHERE userID = ? AND ' . self::RUNNING_PLAN_SQL,
             [$userID],
             'i'
         )) {
             return 'You already have a plan, so PayPal cannot be used for this purchase.';
         }
-        // An order nobody asked PayPal to take money for (an abandoned checkout)
-        // does not count: only one whose outcome is still open does
-        $open = Database::fetchOne(
-            "SELECT status FROM tblPayments WHERE userID = ? AND paymentProvider = 'paypal' AND paymentID <> ?
-                AND (status = 'processing' OR (status = 'pending' AND JSON_EXTRACT(metadata, '$.capture_asked') IS NOT NULL))
-              LIMIT 1",
-            [$userID, $exceptPaymentID],
-            'ii'
-        );
-        if ($open) {
-            return $open['status'] === 'processing'
-                ? 'PayPal is still processing an earlier payment of yours, so another cannot be taken yet.'
-                : 'An earlier PayPal payment of yours has not been settled, so another cannot be taken yet. '
-                    . 'Please try again in 15 minutes, and contact support if it still says this.';
-        }
-        return null;
+        return self::unsettledPayPal($userID, $exceptPaymentID);
     }
 
     /**
