@@ -81,6 +81,15 @@ if (str_contains($uri, "oauth2/token")) {
     $sub["status"] = $m[3] === "cancel" ? "CANCELLED" : "SUSPENDED";
     file_put_contents($file, json_encode($sub));
     http_response_code(204);
+} elseif ($uri === "/v2/checkout/orders") {
+    $id = "ORDER-" . $next("order");
+    file_put_contents("$dir/$id", json_encode(["amount" => $body["purchase_units"][0]["amount"]]));
+    echo json_encode(["id" => $id, "status" => "CREATED", "links" => [["rel" => "approve", "href" => "https://example.com/pay/$id"]]]);
+} elseif (preg_match("#^/v2/checkout/orders/(ORDER-[0-9]+)(/capture)?$#", $uri, $m)) {
+    $order = json_decode(file_get_contents("$dir/" . $m[1]), true);
+    $capture = ["id" => "CAP-" . $m[1], "status" => "COMPLETED", "amount" => $order["amount"]];
+    echo json_encode(["id" => $m[1], "status" => empty($m[2]) ? "CREATED" : "COMPLETED"]
+        + (empty($m[2]) ? [] : ["purchase_units" => [["payments" => ["captures" => [$capture]]]]]));
 } elseif ($uri === "/v1/notifications/verify-webhook-signature") {
     file_put_contents("$dir/verify_sent", $raw);
     echo json_encode(["verification_status" => ($body["transmission_sig"] ?? "") === "good" ? "SUCCESS" : "FAILURE"]);
@@ -121,6 +130,17 @@ PHP);
         $quick = str_replace("'SELECT GET_LOCK(?, 30) AS got'", "'SELECT GET_LOCK(?, 2) AS got'", $changed);
         self::assertNotSame($changed, $quick);
         file_put_contents($file, $quick);
+        // A card payment that wrongly gets through goes to the stand-in, never to Stripe
+        $file = self::$web . '/private_html/payments/StripeProvider.php';
+        $source = (string) file_get_contents($file);
+        $changed = str_replace("'https://api.stripe.com/v1/'", "'http://127.0.0.1:{$port}/v1/'", $source);
+        self::assertNotSame($source, $changed);
+        file_put_contents($file, $changed);
+        $file = self::$web . '/private_html/payments/CoinbaseProvider.php';
+        $source = (string) file_get_contents($file);
+        $changed = str_replace('https://api.commerce.coinbase.com', "http://127.0.0.1:{$port}", $source);
+        self::assertNotSame($source, $changed);
+        file_put_contents($file, $changed);
     }
 
     public static function tearDownAfterClass(): void
@@ -136,7 +156,8 @@ PHP);
     protected function setUp(): void
     {
         $this->truncateTables = array_merge($this->truncateTables, ['tblInboundWebhooks', 'tblPayments', 'tblSubscriptions',
-            'tblBillingAttempts', 'tblInvoices', 'tblBillingSchedule', 'tblEmailQueue', 'tblRenewalChoices', 'tblProviderPlans']);
+            'tblBillingAttempts', 'tblInvoices', 'tblBillingSchedule', 'tblEmailQueue', 'tblRenewalChoices', 'tblProviderPlans',
+            'tblDiscountCodes']);
         parent::setUp();
         exec('rm -rf ' . escapeshellarg(self::$web . '/fake'));
         mkdir(self::$web . '/fake');
@@ -584,6 +605,366 @@ PHP);
         $this->assertTrue($this->call('cancelSubscription', $id, 'Again')['success']);
         $this->atPayPal($id, ['status' => 'ACTIVE']);
         $this->assertFalse($this->call('cancelSubscription', $id, 'Again')['success']);
+    }
+
+    // ------------------------------------------------------------------ the checkout choice (step 4)
+
+    /** Sign in and look at the checkout page */
+    private function checkout(int $userID, string $query = ''): string
+    {
+        $this->login($userID);
+        $this->tier();
+        return $this->http('GET', '/checkout?tier=sub-test&cycle=monthly' . $query)['body'];
+    }
+
+    private function xpath(string $body): \DOMXPath
+    {
+        $document = new \DOMDocument();
+        @$document->loadHTML('<?xml encoding="utf-8">' . $body);
+        return new \DOMXPath($document);
+    }
+
+    /** The PayPal pay button shown when the box is ticked ('on') or not ('off') */
+    private function button(string $body, string $when): ?\DOMElement
+    {
+        $found = $this->xpath($body)->query("//div[@id='paypal-pane']/div[contains(@class, 'when-{$when}')]//button[@name='pay']");
+        return $found->length ? $found->item(0) : null;
+    }
+
+    private function ticked(string $body): bool
+    {
+        return $this->xpath($body)->query("//input[@id='autoRenew']")->item(0)->hasAttribute('checked');
+    }
+
+    /** Press a button of a page, with the box ticked or not */
+    private function press(string $pay, bool $box, array $more = []): array
+    {
+        return $this->post('/checkout/process', $more + ['tier' => 'sub-test', 'cycle' => 'monthly', 'pay' => $pay]
+            + ($box ? ['auto_renew' => '1'] : []));
+    }
+
+    private function refused(array $answer, string $why): void
+    {
+        $this->assertStringStartsWith('/checkout?', $answer['location'], 'a payment was started');
+        // The reason shown at the top, not words elsewhere on the page
+        $alert = $this->xpath($this->http('GET', $answer['location'])['body'])->query("//div[contains(@class, 'alert-danger')]");
+        $this->assertSame(1, $alert->length);
+        $this->assertStringContainsString($why, $alert->item(0)->textContent);
+    }
+
+    private function sentToPay(): int
+    {
+        return count($this->sent('/v2/checkout/orders')) + count($this->sent('/v1/billing/subscriptions'));
+    }
+
+    public function testTheBoxStartsAsTheSettingSaysAndStaysAsTheBuyerLeftIt(): void
+    {
+        $user = $this->user()['userID'];
+        $body = $this->checkout($user);
+        $this->assertTrue($this->ticked($body));
+        $this->assertStringContainsString('.renew-box:not(:checked) ~ .tab-content .when-on', $body);
+        $this->assertStringContainsString('<noscript>', $body);
+        $this->assertFalse($this->ticked($this->checkout($user, '&renew=0')));
+
+        $this->setting('payment.auto_renew_default', '0');
+        $this->sql("UPDATE tblSettings SET settingType = 'boolean' WHERE settingKey = 'payment.auto_renew_default'");
+        try {
+            $this->assertFalse($this->ticked($this->checkout($user)));
+            $this->assertTrue($this->ticked($this->checkout($user, '&renew=1')));
+        } finally {
+            $this->setting('payment.auto_renew_default', '1');
+        }
+    }
+
+    public function testTickedMakesASubscriptionAndRecordsTheWordsShown(): void
+    {
+        $user = $this->user()['userID'];
+        $body = $this->checkout($user);
+        $button = $this->button($body, 'on');
+        $this->assertSame('Subscribe and pay £12.00 now, then £12.00 every month', trim($button->textContent));
+
+        $answer = $this->press($button->getAttribute('value'), true);
+        $this->assertSame('https://example.com/approve/I-1', $answer['location']);
+        $this->assertSame([], $this->sent('/v2/checkout/orders'));
+
+        $choice = $this->sql('SELECT * FROM tblRenewalChoices')[0];
+        $this->assertSame([1, '12.00', '2.00', 'paypal', 'I-1'], [(int) $choice['autoRenew'], $choice['price'],
+            $choice['taxAmount'], $choice['provider'], $choice['providerSubscriptionID']]);
+        $this->assertLessThan(120, abs(time() - strtotime($choice['agreedAt'] . ' UTC')));
+        // Every word recorded was on the page
+        $shown = preg_replace('/\s+/', ' ', $this->xpath($body)->query("//div[@id='paypal-pane']/div[contains(@class, 'when-on')]")->item(0)->textContent);
+        foreach (explode("\n", $choice['wording']) as $line) {
+            $this->assertStringContainsString($line, $shown);
+        }
+        $this->assertStringContainsString('including £2.00 VAT (20%)', $choice['wording']);
+        $this->assertStringContainsString('contact support', $choice['wording']);
+        $this->assertStringContainsString('14 days', $choice['wording']);
+    }
+
+    public function testUntickedIsOnePaymentAndItsRecordPointsAtThePlan(): void
+    {
+        $user = $this->user()['userID'];
+        $body = $this->checkout($user);
+        $button = $this->button($body, 'off');
+        $this->assertSame('Pay £12.00 once', trim($button->textContent));
+
+        $this->assertSame('https://example.com/pay/ORDER-1', $this->press($button->getAttribute('value'), false)['location']);
+        $this->assertSame([], $this->sent('/v1/billing/subscriptions'));
+        $choice = $this->sql('SELECT * FROM tblRenewalChoices')[0];
+        $this->assertSame([0, '12.00', null, null], [(int) $choice['autoRenew'], $choice['price'],
+            $choice['providerSubscriptionID'], $choice['subscriptionID']]);
+        $this->assertStringStartsWith("Pay £12.00 once\n", $choice['wording']);
+
+        $this->assertStringContainsString('does not renew automatically', $this->http('GET', '/checkout/success?provider=paypal')['body']);
+        $this->assertSame([0, (int) $this->plans($user)[0]['subscriptionID']],
+            [(int) $this->plans($user)[0]['autoRenew'], (int) $this->value('SELECT subscriptionID FROM tblRenewalChoices')]);
+    }
+
+    public function testAButtonThatDoesNotMatchTheBoxOrThePriceStartsNothing(): void
+    {
+        $user = $this->user()['userID'];
+        $body = $this->checkout($user);
+        [$on, $off] = [$this->button($body, 'on')->getAttribute('value'), $this->button($body, 'off')->getAttribute('value')];
+
+        $this->refused($this->press($on, false), 'did not match');
+        $this->refused($this->press($off, true), 'did not match');
+        $this->refused($this->press('paypal:', true), 'did not match');
+        $this->sql("UPDATE tblSubscriptionTiers SET monthlyPrice = 11.00 WHERE tierSlug = 'sub-test'");
+        $this->refused($this->press($on, true), 'did not match');
+        $this->refused($this->press($off, false), 'did not match');
+
+        $this->assertSame(0, $this->sentToPay());
+        $this->assertSame(0, (int) $this->value('SELECT COUNT(*) FROM tblRenewalChoices'));
+    }
+
+    public function testADiscountCodeIsForOnePaymentOnly(): void
+    {
+        $this->insertRecord('tblDiscountCodes', ['code' => 'HALF', 'discountType' => 'percentage', 'discountValue' => '50',
+            'isActive' => 1, 'validFrom' => '2020-01-01 00:00:00']);
+        $user = $this->user()['userID'];
+        $body = $this->checkout($user, '&discount=HALF');
+        $this->assertNull($this->button($body, 'on'));
+        $this->assertStringContainsString('cannot be used with automatic renewal', $body);
+        $button = $this->button($body, 'off');
+        $this->assertSame('Pay £6.00 once', trim($button->textContent));
+
+        $this->refused($this->press($button->getAttribute('value'), true, ['discount_code' => 'HALF']), 'cannot be used with automatic renewal');
+        $this->assertSame(0, $this->sentToPay());
+        $this->assertNotSame('', $this->press($button->getAttribute('value'), false, ['discount_code' => 'HALF'])['location']);
+        $this->assertSame('6.00', $this->sent('/v2/checkout/orders')[0][3]['purchase_units'][0]['amount']['value']);
+        $this->assertSame('6.00', $this->value('SELECT price FROM tblRenewalChoices'));
+    }
+
+    public function testCryptocurrencyIsNotTakenWithTheBoxTicked(): void
+    {
+        $this->setting('payment.crypto.enabled', '1');
+        try {
+            $this->checkout($this->user()['userID']);
+            $this->refused($this->press('coinbase', true), 'cannot renew automatically');
+        } finally {
+            $this->setting('payment.crypto.enabled', '0');
+        }
+    }
+
+    /** A buyer with an unfinished subscription who now wants one payment */
+    private function leftUnfinished(): array
+    {
+        $user = $this->user()['userID'];
+        $id = $this->started($user);
+        $off = $this->button($this->checkout($user), 'off')->getAttribute('value');
+        return [$user, $id, $off];
+    }
+
+    public function testAnUnfinishedSubscriptionIsSeenToBeforeACardOrCryptocurrency(): void
+    {
+        $this->leftUnfinished();
+        file_put_contents(self::$web . '/fake/mode', 'refuse');
+        foreach (['stripe.enabled' => '1', 'stripe.secret_key' => 'sk_test_only', 'crypto.enabled' => '1',
+            'crypto.api_key' => 'only-a-test'] as $key => $value) {
+            $this->setting("payment.{$key}", $value);
+        }
+        try {
+            $card = $this->payValue('sub-test', 'stripe', true);
+            $this->refused($this->press($card, true), 'did not finish');
+            $this->refused($this->press('coinbase', false), 'did not finish');
+            $this->assertSame(0, (int) $this->value("SELECT COUNT(*) FROM tblRenewalChoices WHERE provider = 'stripe'"));
+        } finally {
+            $this->setting('payment.stripe.enabled', '0');
+            $this->setting('payment.crypto.enabled', '0');
+        }
+    }
+
+    public function testWithPayPalOffOnlyARecentUnfinishedSubscriptionStillBlocks(): void
+    {
+        $user = $this->user()['userID'];
+        $this->started($user);
+        $this->setting('payment.paypal.enabled', '0');
+        file_put_contents(self::$web . '/fake/mode', 'down');
+        // The answer is a sentence or nothing, so call() (arrays only) will not do
+        $settle = fn (): ?string => json_decode($this->http('POST', '/paypal_driver',
+            (string) json_encode(['method' => 'settleEarlierSubscriptions', 'args' => [$user]]))['body'], true);
+        $this->assertStringContainsString('could not be asked', (string) $settle());
+        $this->sql('UPDATE tblRenewalChoices SET agreedAt = agreedAt - INTERVAL 4 HOUR');
+        $this->assertNull($settle());
+        // Still on, it goes on blocking: PayPal could be asked later
+        $this->setting('payment.paypal.enabled', '1');
+        $this->assertNotNull($settle());
+    }
+
+    public function testEnterOnTheBoxBuysNothing(): void
+    {
+        $user = $this->user()['userID'];
+        $body = $this->checkout($user);
+        $buttons = $this->xpath($body)->query("//form[@id='checkoutForm']//button[@type='submit']");
+        $first = $buttons->item(0);
+        // The button Enter presses: the first one, and it must not be disabled
+        $this->assertSame(['pay', '', false], [$first->getAttribute('name'), $first->getAttribute('value'), $first->hasAttribute('disabled')]);
+        $this->refused($this->press('', true), 'Press one of the pay buttons');
+        $this->assertSame(0, $this->sentToPay());
+        $this->assertSame(0, (int) $this->value('SELECT COUNT(*) FROM tblRenewalChoices'));
+    }
+
+    public function testACodeThatPayPalCannotTakeCanBeRemoved(): void
+    {
+        $body = $this->checkout($this->user()['userID'], '&discount=NOSUCH&renew=0');
+        $links = $this->xpath($body)->query("//div[@id='paypal-pane']/div[contains(@class, 'when-off')]//a[text()='Remove the code']");
+        $this->assertSame(1, $links->length);
+        $this->assertStringNotContainsString('discount=', $links->item(0)->getAttribute('href'));
+        // And beside the code box, whichever way of paying is in view
+        $beside = $this->xpath($body)->query("//div[@id='discountMessage']/following-sibling::div/a[text()='Remove the code']");
+        $this->assertSame(1, $beside->length);
+        $this->assertStringContainsString('renew=0', $beside->item(0)->getAttribute('href'));
+    }
+
+    public function testAnUnfinishedSubscriptionIsCancelledBeforeAOnePayment(): void
+    {
+        [, $id, $off] = $this->leftUnfinished();
+        $this->assertStringContainsString('/pay/', $this->press($off, false)['location']);
+        $this->assertCount(1, $this->sent("/v1/billing/subscriptions/{$id}/cancel"));
+        $this->assertNotNull($this->value('SELECT closedAt FROM tblRenewalChoices WHERE providerSubscriptionID = ?', [$id]));
+    }
+
+    public function testOneThatCannotBeCancelledStopsAPaymentUntilItIsAbandoned(): void
+    {
+        [, $id, $off] = $this->leftUnfinished();
+        file_put_contents(self::$web . '/fake/mode', 'refuse');
+        $this->refused($this->press($off, false), 'did not finish');
+        $this->assertSame([], $this->sent('/v2/checkout/orders'));
+
+        $this->sql('UPDATE tblRenewalChoices SET agreedAt = agreedAt - INTERVAL 4 HOUR');
+        $this->assertStringContainsString('/pay/', $this->press($off, false)['location']);
+        $this->assertNotNull($this->value('SELECT closedAt FROM tblRenewalChoices WHERE providerSubscriptionID = ?', [$id]));
+    }
+
+    public function testAnApprovedOrPaidSubscriptionStopsAOnePayment(): void
+    {
+        [$user, $id, $off] = $this->leftUnfinished();
+        $this->atPayPal($id, ['status' => 'APPROVED']);
+        $this->refused($this->press($off, false), 'still processing');
+        $this->paid($id);
+        $this->refused($this->press($off, false), 'has gone through');
+        $this->assertSame([], $this->sent('/v2/checkout/orders'));
+        $this->assertSame('active', $this->plans($user)[0]['subscriptionStatus']);
+    }
+
+    public function testAOnePaymentIsNotCapturedWhileASubscriptionStartedSinceMayStillBeApproved(): void
+    {
+        $user = $this->user()['userID'];
+        $off = $this->button($this->checkout($user), 'off')->getAttribute('value');
+        $this->press($off, false);
+        // Another tab: a subscription, which PayPal then will not cancel
+        $this->started($user);
+        file_put_contents(self::$web . '/fake/mode', 'refuse');
+        $body = $this->http('GET', '/checkout/success?provider=paypal')['body'];
+        $this->assertStringContainsString('No payment has been taken for this order', $body);
+        $this->assertSame([], $this->sent('/v2/checkout/orders/ORDER-1/capture'));
+        $this->assertSame([], $this->plans($user));
+    }
+
+    public function testAnAbandonedApprovalPageIsNotUsedAgain(): void
+    {
+        $user = $this->user()['userID'];
+        $first = $this->started($user);
+        $this->sql('UPDATE tblRenewalChoices SET agreedAt = agreedAt - INTERVAL 4 HOUR');
+        $this->assertNotSame($first, $this->started($user));
+    }
+
+    public function testANewPriceDoesNotReuseTheUnfinishedSubscription(): void
+    {
+        $user = $this->user()['userID'];
+        $first = $this->started($user);
+        $this->setting('payment.tax_rate', '10.00');
+        $this->assertNotSame($first, $this->started($user));
+    }
+
+    public function testMoneyInAnotherCurrencyIsNotSwitchedOn(): void
+    {
+        $user = $this->user()['userID'];
+        $id = $this->started($user);
+        $this->atPayPal($id, ['status' => 'ACTIVE', 'billing_info' => [
+            'last_payment' => ['amount' => ['value' => '12.00', 'currency_code' => 'USD'], 'time' => self::when(time())]]]);
+        $this->assertSame('refused', $this->call('finishSubscription', $user, $id)['outcome']);
+        $this->assertSame([], $this->plans($user));
+    }
+
+    public function testTheReturnPageSaysWhetherItWillRenew(): void
+    {
+        $user = $this->user()['userID'];
+        $id = $this->started($user);
+        $this->login($user);
+        $page = fn (): string => $this->http('GET', "/checkout/success?provider=paypal&subscription_id={$id}")['body'];
+        $this->assertStringContainsString('has not been approved', $page());
+
+        $this->paid($id);
+        $this->assertStringContainsString('It renews automatically', $page());
+        $this->atPayPal($id, ['status' => 'CANCELLED']);
+        $this->assertStringContainsString('will not renew', $page());
+        $this->assertStringNotContainsString('It renews automatically', $page());
+    }
+
+    public function testAlreadyCancelledWhenFirstSwitchedOnDoesNotRenew(): void
+    {
+        $user = $this->user()['userID'];
+        $id = $this->started($user);
+        $this->paid($id);
+        $this->atPayPal($id, ['status' => 'CANCELLED']);
+        $this->login($user);
+        // The id is not in the address: the one just started is looked at
+        $this->assertSame('active', $this->call('finishSubscription', $user, $id)['outcome']);
+        $this->assertSame(0, (int) $this->plans($user)[0]['autoRenew']);
+    }
+
+    public function testTheCancelPageSaysWhatHappenedAndChangesNothing(): void
+    {
+        $user = $this->user()['userID'];
+        $id = $this->started($user);
+        $this->login($user);
+        $page = fn (): string => $this->http('GET', "/checkout/cancel?provider=paypal&subscription_id={$id}")['body'];
+        $this->assertStringContainsString('no payment was taken', $page());
+
+        $this->atPayPal($id, ['status' => 'APPROVED']);
+        $this->assertStringContainsString('may still take the first payment', $page());
+        $this->paid($id);
+        $this->assertStringContainsString('PayPal has taken a payment', $page());
+        file_put_contents(self::$web . '/fake/mode', 'down');
+        $this->assertStringContainsString('could not ask PayPal', $page());
+        $this->assertStringNotContainsString('no payment was taken', $page());
+
+        $this->assertSame([], $this->plans($user));
+        $this->assertSame([], $this->sent("/v1/billing/subscriptions/{$id}/cancel"));
+    }
+
+    public function testALateMessageForACancelledPlanWaitsUntilPayPalCanBeRead(): void
+    {
+        $user = $this->user()['userID'];
+        [$id] = $this->monthOld($user);
+        $this->sql("UPDATE tblSubscriptions SET subscriptionStatus = 'cancelled' WHERE userID = ?", [$user]);
+        $this->atPayPal($id, ['status' => 'CANCELLED']);
+        file_put_contents(self::$web . '/fake/mode', 'down');
+        $resource = ['id' => 'SALE-2', 'billing_agreement_id' => $id, 'create_time' => self::when(time()),
+            'amount' => ['total' => '12.00', 'currency' => 'GBP']];
+        $this->assertSame(500, $this->webhook('WH-L', 'PAYMENT.SALE.COMPLETED', $resource)['status']);
+        $this->assertSame(['cancelled', 1], [$this->plans($user)[0]['subscriptionStatus'], count($this->payments($user))]);
     }
 
     public function testTheSignatureIsCheckedAgainstTheBodyExactlyAsItArrived(): void

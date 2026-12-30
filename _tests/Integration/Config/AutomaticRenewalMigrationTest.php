@@ -66,6 +66,13 @@ class AutomaticRenewalMigrationTest extends DatabaseTestCase
         $older = $this->row($user, 'I-TWICE');
         $newer = $this->row($user, 'I-TWICE');
         $empty = [$this->row($user, ''), $this->row($user, '')];
+        // Details that are an empty list, and a list with something in it
+        $lists = [];
+        foreach (['I-LIST' => '[]', 'I-FULL' => '["kept"]'] as $id => $details) {
+            $lists[$id] = $this->row($user, $id);
+            $this->db->query("UPDATE tblSubscriptions SET metadata = '{$details}' WHERE subscriptionID = {$lists[$id]}");
+            $this->row($user, $id);
+        }
 
         $this->migrate();
         $this->migrate();
@@ -86,6 +93,11 @@ class AutomaticRenewalMigrationTest extends DatabaseTestCase
             FROM tblSubscriptions WHERE subscriptionID = {$id}")->fetch_assoc();
         $this->assertSame(['id' => 'I-TWICE', 'former' => null], $get($newer));
         $this->assertSame(['id' => null, 'former' => 'I-TWICE'], $get($older));
+        foreach ($lists as $id => $row) {
+            $this->assertSame(['id' => null, 'former' => $id], $get($row), $id);
+        }
+        $this->assertSame('["kept"]', $this->db->query("SELECT JSON_EXTRACT(metadata, '$.previousMetadata')
+            FROM tblSubscriptions WHERE subscriptionID = {$lists['I-FULL']}")->fetch_row()[0]);
         foreach ($empty as $id) {
             $this->assertSame(['id' => null, 'former' => null], $get($id));
         }

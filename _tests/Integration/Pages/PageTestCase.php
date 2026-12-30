@@ -272,6 +272,27 @@ abstract class PageTestCase extends DatabaseTestCase
         return $this->http('POST', $path, $fields + ['csrf_token' => $token], browser: $browser);
     }
 
+    /**
+     * The value the pay button carries: how to pay, and the fingerprint of the
+     * words beside it. Worked out by the served copy itself
+     */
+    protected function payValue(string $slug, string $provider, bool $renews, string $code = '', string $cycle = 'monthly'): string
+    {
+        $file = self::$web . '/public_html/terms_driver.php';
+        if (!is_file($file)) {
+            file_put_contents($file, <<<'PHP'
+<?php
+require_once dirname(__DIR__) . '/_config/config.php';
+require_once SIGNULA_ROOT . '/private_html/payments/CheckoutTerms.php';
+$terms = CheckoutTerms::build(PaymentManager::getTier($_GET['tier']), $_GET['cycle'], $_GET['renew'] === '1',
+    $_GET['provider'], $_GET['code']);
+echo $_GET['provider'] . ':' . $terms['token'];
+PHP);
+        }
+        return $this->http('GET', '/terms_driver?' . http_build_query(['tier' => $slug, 'cycle' => $cycle,
+            'renew' => $renews ? '1' : '0', 'provider' => $provider, 'code' => $code]), browser: 'terms')['body'];
+    }
+
     /** Call the REST API with this browser's session */
     protected function api(string $method, string $path, array $data = [], string $browser = 'one'): array
     {

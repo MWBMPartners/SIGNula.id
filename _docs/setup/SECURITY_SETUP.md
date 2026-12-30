@@ -1974,6 +1974,13 @@ The 30 days count from the plan's stored end date (or, with none stored, its las
 after deploying, a plan whose end date is already more than 30 days ago (an old one-off purchase, say) loses
 its older activity in that same run. Back up first if you may want it.
 
+## Automatic renewal at checkout (#220)
+
+The "Renew automatically" box is ticked by default. To start it unticked, set `payment.auto_renew_default` to
+`0` (migration 078 adds it). With PayPal, ticked is a subscription and unticked one payment. Cards always renew
+for now. There is no cancel button yet, so the checkout tells buyers to contact support: be ready to cancel at
+the provider for them. Keep PayPal switched off until the plan is finished.
+
 The plan for the rest of automatic renewal is in `_docs/AUTOMATIC_RENEWAL_PLAN.md`.
 
 ---

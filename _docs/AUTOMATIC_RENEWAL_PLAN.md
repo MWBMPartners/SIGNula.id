@@ -22,7 +22,7 @@ PayPal stays switched off until this is finished.
 | 1 | Paid periods end (`SubscriptionRenewals`, both cron jobs, migration 077) | Done |
 | 2 | Database: provider plan ids, the buyer's renewal choice, an `auto_renew` default setting, unique provider subscription id | Done (migration 078) |
 | 3 | PayPal Subscriptions calls and a test stand-in; check webhook signatures against the raw request body | Done; not tried against PayPal |
-| 4 | Checkout: auto-renew box ticked by default, the agreement stated on the button, price including VAT, dates, how to cancel, the 14-day right; box off means a one-off purchase | To do |
+| 4 | Checkout: auto-renew box ticked by default, the agreement stated on the button, price including VAT, dates, how to cancel, the 14-day right; box off means a one-off purchase | Done for PayPal; cards always renew until step 7. Not tried against a provider |
 | 5 | Renewals, failed payments, a daily check against the provider | To do |
 | 6 | Billing page with auto-renew on/off and cancel; deleting an account cancels at the provider | To do |
 | 7 | Stripe: the same choice (#222, #223, #224 first) | To do |
@@ -57,13 +57,19 @@ How it works: `PayPalProvider::createSubscription()` writes only the buyer's cho
 `activateSubscription()` makes our plan, once money has been taken; the return page (`subscription_id` in the
 address) and the PayPal messages both use it.
 
-For step 4:
-- Call `createSubscription()` with `userID`, `autoRenew`, the `wording` shown and the `price` shown
-  (`PaymentManager::quote()` gives the price). A purchase that does not renew stays a one-off order, and its
-  choice should be recorded too.
-- Discount codes are not supported on subscriptions yet (the owner's rule: first payment only by default).
-- The one-off PayPal and card checkouts do not look for an unfinished PayPal subscription. A buyer who pays
-  both ways has the second one cancelled and its money flagged, not prevented.
+Step 4 (the checkout choice):
+- `payments/CheckoutTerms.php` is the one place for the price and words. Each pay button carries a fingerprint
+  of its words; `checkout/process` rebuilds them and refuses a mismatch. **Change the words there** when step 6
+  adds a cancel button and step 9 the withdrawal button: today they say to contact support.
+- Ticked on PayPal is a subscription; unticked is a one-off order. Both are in `tblRenewalChoices`.
+- Discount codes are not supported on subscriptions or card payments (the owner's rule: first payment only).
+- An unfinished PayPal subscription is cleared before another payment or capture
+  (`PayPalProvider::clearEarlierSubscriptions()`). If PayPal refuses to cancel one nobody approved, it is given
+  up after `APPROVAL_OPEN_SECONDS` (3 hours, an assumption). A tab that has already loaded PayPal's approval page
+  could still approve it after that; the activation code then cancels it and flags the money.
+- Card checkout still charges the plan price with no VAT and ignores the site's success and cancel addresses
+  (#223); the words, the Order
+  Summary and the record show what is really charged. Step 7 gives cards the choice.
 
 For steps 5, 6 and 8:
 - Nothing cancels at PayPal when a plan ends here or an account is deleted.
@@ -81,8 +87,9 @@ fields and statuses, and the money and date fields used. They do not cover, and 
 - the event names, and that `PAYMENT.SALE.COMPLETED` carries `billing_agreement_id`, `create_time` and
   `amount.total`;
 - the link named `approve`, and `subscription_id` added to the return address;
-- how long a `PayPal-Request-Id` is remembered, whether an unapproved subscription can be cancelled, and when
-  `next_billing_time` moves and failed payments are retried (the plan stops after 2 failures in a row).
+- how long a `PayPal-Request-Id` is remembered, whether an unapproved subscription can be cancelled, how long
+  its approval page stays usable (3 hours assumed), whether `subscription_id` is added to the cancel address
+  too, and when `next_billing_time` moves and failed payments are retried (the plan stops after 2 failures in a row).
 
 Stripe: the SDK types (versions 14 and 23.4.0) confirm both invoice layouts and the line period step 1 reads.
 Which version the account sends is still open (#224).

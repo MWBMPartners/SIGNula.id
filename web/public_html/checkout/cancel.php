@@ -37,9 +37,39 @@ if (Auth::isAuthenticated()) {
     );
 }
 
+// 📋 What can truthfully be said. A PayPal subscription takes money once the
+// buyer approves it at PayPal, so PayPal is asked about an unfinished one
+$heading = 'Checkout Cancelled';
+$message = 'You left the checkout before finishing, so no payment was taken. '
+    . 'You can return to the pricing page to choose a plan whenever you are ready.';
+$check = null;
+if ($provider === 'paypal' && Auth::isAuthenticated()) {
+    try {
+        require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'PayPalProvider.php';
+        $found = PayPalProvider::unfinishedSubscription((int) $currentUser['userID'],
+            is_string($_GET['subscription_id'] ?? null) ? $_GET['subscription_id'] : '');
+    } catch (\Throwable $e) {
+        app_log('[checkout] cancel page: ' . $e->getMessage());
+        $found = ['state' => 'unknown', 'id' => ''];
+    }
+    if (in_array($found['state'], ['paid', 'approved', 'unknown'], true)) {
+        $heading = 'Check before paying again';
+        $message = match ($found['state']) {
+            'paid' => 'PayPal has taken a payment for your subscription. Please do not pay again.',
+            'approved' => 'PayPal shows that you approved this subscription, so it may still take the first payment. '
+                . 'Please do not pay again.',
+            'unknown' => 'We could not ask PayPal what happened to your subscription. Please do not pay again yet: '
+                . 'try this page again in a few minutes, or contact support.',
+        };
+        if ($found['id'] !== '') {
+            $check = '/checkout/success?' . http_build_query(['provider' => 'paypal', 'subscription_id' => $found['id']]);
+        }
+    }
+}
+
 // 🎨 Page metadata
-$pageTitle = 'Checkout Cancelled - SIGNula';
-$metaDescription = 'Your checkout has been cancelled. No payment was charged.';
+$pageTitle = $heading . ' - SIGNula';
+$metaDescription = 'You left the checkout.';
 $currentPage = 'pricing';
 
 require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'layout' . DIRECTORY_SEPARATOR . 'public-header.php';
@@ -60,12 +90,15 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                 </div>
 
                 <!-- 📋 Cancellation Message -->
-                <h1 class="h2 fw-bold mb-3">Checkout Cancelled</h1>
+                <h1 class="h2 fw-bold mb-3"><?php echo htmlspecialchars($heading); ?></h1>
 
                 <p class="text-muted lead mb-4">
-                    Your checkout has been cancelled and no payment was charged.
-                    You can return to the pricing page to choose a plan whenever you are ready.
+                    <?php echo htmlspecialchars($message); ?>
                 </p>
+
+                <?php if ($check !== null): ?>
+                    <a href="<?php echo htmlspecialchars($check); ?>" class="btn btn-outline-primary">Check the subscription</a>
+                <?php endif; ?>
 
                 <!-- 🔗 Action Buttons -->
                 <div class="d-flex justify-content-center gap-3 mt-4">
