@@ -20,12 +20,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The return page no longer says a payment failed when PayPal is still processing it, has already taken it,
   or did not answer. It asks PayPal, and offers to try again only when PayPal says nothing was taken.
 - Just before the money is taken it checks that the plan can still be switched on (no other plan, no earlier
-  payment still processing, PayPal on), and returns by one buyer take turns.
+  payment still processing or unsettled, PayPal on), and returns by one buyer take turns.
+- While it is not known whether PayPal took an earlier payment, another cannot be started. The site asks PayPal
+  again at the next checkout. An order PayPal still shows no capture for 15 minutes after it was asked for is
+  given up and never captured by the site. A checkout nobody returned from stops nothing.
+- A checkout works whether PayPal names the buyer's link `approve` or `payer-action`.
+- A code that takes nothing off the price (such as a free trial code) is refused with PayPal, with the reason.
+- The return page no longer calls a plan active once it has ended or been cancelled.
+- The pricing page lists PayPal as accepted only while it is switched on.
 - The reason a checkout sent you back is now shown on the checkout page.
 - Invoices for PayPal purchases match what was paid. Invoices for completed payments are marked paid.
 - The trial notice is only shown for card payments.
 - A discount code's use is counted just before the money is taken (not when the order is made), and given back
-  if PayPal refuses the payment. If PayPal's answer is lost, the use stays counted.
+  when PayPal refuses the payment or the page says no payment was taken. While PayPal's answer is unknown, the
+  use stays counted.
 
 ### PayPal checkout records the purchase and switches the plan on (#219)
 

@@ -344,7 +344,7 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                         <div id="faq3" class="accordion-collapse collapse" data-bs-parent="#pricingFAQ">
                             <div class="accordion-body">
                                 We accept credit/debit cards (Visa, Mastercard, Amex), Stripe Link for
-                                accelerated checkout, Apple Pay, Google Pay, PayPal, and cryptocurrency
+                                accelerated checkout, Apple Pay, Google Pay,<?php echo $paypalEnabled ? ' PayPal,' : ''; ?> and cryptocurrency
                                 (Bitcoin, Ethereum, USDT, USDC). Pay with crypto and save
                                 <?php echo number_format($cryptoDiscount, 0); ?>% on any plan!
                             </div>

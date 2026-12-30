@@ -193,14 +193,21 @@ try {
                 throw new \RuntimeException('PayPal payments are not currently available.');
             }
 
+            // An earlier order with no known outcome is looked up before another is made
+            PayPalProvider::settleEarlierOrders($userID);
+
             // Money is not taken for a plan that could not then be switched on
             $stop = PaymentManager::purchaseBlocker($userID, (int) $tier['tierID']);
             if ($stop === null && $discountCode !== '' && !($discountResult['valid'] ?? false)) {
                 // Better said here than charging the full price without a word
                 $stop = ($discountResult['message'] ?? 'That discount code cannot be used') . '.';
             }
+            if ($stop === null && $discountCode !== '' && $discountAmount <= 0) {
+                // e.g. a free trial code, which a PayPal purchase does not have
+                $stop = 'That discount code does not reduce the price of a PayPal payment.';
+            }
             if ($stop !== null) {
-                $_SESSION['checkout_error'] = $stop . ' No payment has been taken.';
+                $_SESSION['checkout_error'] = $stop . ' No new payment has been taken.';
                 header('Location: /checkout?' . http_build_query(['tier' => $tierSlug, 'cycle' => $billingCycle]));
                 exit;
             }

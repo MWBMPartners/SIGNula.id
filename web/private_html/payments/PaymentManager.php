@@ -430,7 +430,7 @@ class PaymentManager
             } else {
                 // 📅 Cancel at end of current billing period
                 Database::query(
-                    "UPDATE tblSubscriptions SET autoRenew = 0, cancelledAt = NOW(), cancellationReason = ? WHERE subscriptionID = ?",
+                    "UPDATE tblSubscriptions SET autoRenew = 0, cancelledAt = NOW(), cancellationReason = ?, endDate = currentPeriodEnd WHERE subscriptionID = ?",
                     [$reason, $subscriptionID],
                     'si'
                 );
@@ -2457,12 +2457,20 @@ class PaymentManager
         )) {
             return 'You already have a plan, so PayPal cannot be used for this purchase.';
         }
-        if (Database::fetchOne(
-            "SELECT paymentID FROM tblPayments WHERE userID = ? AND paymentProvider = 'paypal' AND status = 'processing' AND paymentID <> ?",
+        // An order nobody asked PayPal to take money for (an abandoned checkout)
+        // does not count: only one whose outcome is still open does
+        $open = Database::fetchOne(
+            "SELECT status FROM tblPayments WHERE userID = ? AND paymentProvider = 'paypal' AND paymentID <> ?
+                AND (status = 'processing' OR (status = 'pending' AND JSON_EXTRACT(metadata, '$.capture_asked') IS NOT NULL))
+              LIMIT 1",
             [$userID, $exceptPaymentID],
             'ii'
-        )) {
-            return 'PayPal is still processing an earlier payment of yours, so another cannot be taken yet.';
+        );
+        if ($open) {
+            return $open['status'] === 'processing'
+                ? 'PayPal is still processing an earlier payment of yours, so another cannot be taken yet.'
+                : 'An earlier PayPal payment of yours has not been settled, so another cannot be taken yet. '
+                    . 'Please try again in 15 minutes, and contact support if it still says this.';
         }
         return null;
     }
@@ -2478,7 +2486,7 @@ class PaymentManager
         return self::countPurchaseDiscount($paymentID, true);
     }
 
-    /** Give the use back when the provider says no money was taken */
+    /** Give the use back when no money was taken */
     public static function releasePurchaseDiscount(int $paymentID): void
     {
         self::countPurchaseDiscount($paymentID, false);

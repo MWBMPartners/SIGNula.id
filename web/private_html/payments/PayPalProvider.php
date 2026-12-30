@@ -144,6 +144,9 @@ class PayPalProvider
     /** @var int cURL request timeout in seconds */
     const CURL_TIMEOUT = 30;
 
+    /** @var int How long after a capture was asked for before an order that shows none is given up */
+    const CAPTURE_SETTLE_SECONDS = 900;
+
     /** @var int Safety margin (in seconds) subtracted from token expiry to avoid edge-case failures */
     const TOKEN_EXPIRY_BUFFER = 60;
 
@@ -750,12 +753,13 @@ class PayPalProvider
             }
 
             // 🔍 Extract the approval URL from the response links
-            // PayPal returns a 'links' array with HATEOAS links; we need the 'approve' link
+            // PayPal returns a 'links' array with HATEOAS links; the buyer's one is named
+            // 'approve', or 'payer-action' when payment_source was sent
             // @see https://developer.paypal.com/docs/api/reference/api-responses/#hateoas-links
             $approvalURL = null;
             if (isset($response['links']) && is_array($response['links'])) {
                 foreach ($response['links'] as $link) {
-                    if (isset($link['rel']) && $link['rel'] === 'approve') {
+                    if (in_array($link['rel'] ?? '', ['approve', 'payer-action'], true)) {
                         $approvalURL = $link['href'];
                         break;
                     }
@@ -1048,23 +1052,98 @@ class PayPalProvider
      * The buyer is back from PayPal: capture their order if it can be used, and
      * say what became of their money. Safe to call again for the same order.
      *
-     * @return array outcome: done, paid_no_plan, refunded, pending, stopped (no
+     * @return array outcome: done, ended (paid, and the plan is no longer active), paid_no_plan, refunded, pending, stopped (no
      *               money taken), declined (the same, and worth trying again) or
      *               unknown; message (why it stopped); cycle
      */
     public static function finishCheckout(int $userID, string $orderID): array
     {
-        // One at a time for each buyer, so the check below still holds when the
-        // money is captured
+        return self::oneAtATime($userID, static fn (): array => self::finishLockedCheckout($userID, $orderID))
+            ?? ['outcome' => 'unknown', 'message' => '', 'cycle' => ''];
+    }
+
+    /**
+     * Ask PayPal what became of the buyer's earlier orders whose outcome is not
+     * yet known, and record the answers. Asked before a new order is made.
+     */
+    public static function settleEarlierOrders(int $userID): void
+    {
+        self::oneAtATime($userID, static function () use ($userID): bool {
+            self::settleOpenOrders($userID, 0);
+            return true;
+        });
+    }
+
+    /**
+     * One at a time for each buyer, so a check still holds when the money is
+     * captured. Null when another request did not finish in time.
+     */
+    private static function oneAtATime(int $userID, callable $work): mixed
+    {
         $lock = 'signula_buy_' . $userID;
         if ((int)(Database::fetchOne('SELECT GET_LOCK(?, 30) AS got', [$lock], 's')['got'] ?? 0) !== 1) {
-            return ['outcome' => 'unknown', 'message' => '', 'cycle' => ''];
+            return null;
         }
         try {
-            return self::finishLockedCheckout($userID, $orderID);
+            return $work();
         } finally {
             Database::fetchOne('SELECT RELEASE_LOCK(?) AS done', [$lock], 's');
         }
+    }
+
+    /**
+     * An order is open while PayPal says it is processing its capture, or a
+     * capture was asked for and no outcome recorded. One that PayPal shows no
+     * capture for, long enough after it was asked, is given up: it is never
+     * captured by this site again, so it no longer stops another purchase.
+     * While PayPal cannot be read it stays open.
+     */
+    private static function settleOpenOrders(int $userID, int $exceptPaymentID): void
+    {
+        $rows = Database::fetchAll(
+            "SELECT paymentID, status, metadata FROM tblPayments WHERE userID = ? AND paymentProvider = 'paypal' AND paymentID <> ?
+                AND (status = 'processing' OR (status = 'pending' AND JSON_EXTRACT(metadata, '$.capture_asked') IS NOT NULL))",
+            [$userID, $exceptPaymentID],
+            'ii'
+        );
+        foreach ($rows as $row) {
+            $paymentID = (int)$row['paymentID'];
+            $metadata = json_decode((string)$row['metadata'], true) ?: [];
+            $orderID = (string)($metadata['paypal_order_id'] ?? '');
+            if ($orderID === '') {
+                continue;
+            }
+            $order = self::getOrderDetails($orderID);
+            $result = self::settleOrder($orderID, $order);
+            if ($result !== null) {
+                if ($result['notTaken']) {
+                    PaymentManager::releasePurchaseDiscount($paymentID);
+                }
+            } elseif ($row['status'] === 'pending' && !self::askedRecently($metadata) && self::nothingTaken($order)) {
+                // 'failed' still accepts PayPal's message, should money turn up
+                Database::query(
+                    "UPDATE tblPayments SET status = 'failed', metadata = JSON_SET(metadata, '$.abandoned', 1)
+                      WHERE paymentID = ? AND status = 'pending'",
+                    [$paymentID],
+                    'i'
+                );
+                PaymentManager::releasePurchaseDiscount($paymentID);
+            }
+        }
+    }
+
+    /** A capture asked for moments ago may not show at PayPal yet */
+    private static function askedRecently(array $metadata): bool
+    {
+        return (int)($metadata['capture_asked'] ?? 0) > time() - self::CAPTURE_SETTLE_SECONDS;
+    }
+
+    /** Whether PayPal's answer about an order with no capture says none was taken */
+    private static function nothingTaken(array $order): bool
+    {
+        // The second case: PayPal no longer has the order, so it cannot be captured
+        return in_array($order['status'] ?? '', ['CREATED', 'APPROVED', 'PAYER_ACTION_REQUIRED', 'VOIDED'], true)
+            || (($order['httpCode'] ?? 0) === 404 && ($order['errorName'] ?? '') === 'RESOURCE_NOT_FOUND');
     }
 
     private static function finishLockedCheckout(int $userID, string $orderID): array
@@ -1086,7 +1165,16 @@ class PayPalProvider
         };
         $recorded = static function (?array $row) use ($answer): ?array {
             return match ($row['status'] ?? '') {
-                'completed', 'partially_refunded' => $answer(empty($row['subscriptionID']) ? 'paid_no_plan' : 'done'),
+                'completed', 'partially_refunded' => $answer(match (true) {
+                    empty($row['subscriptionID']) => 'paid_no_plan',
+                    // Cancelled or run out since: not to be called active
+                    !Database::fetchOne(
+                        "SELECT subscriptionID FROM tblSubscriptions WHERE subscriptionID = ? AND subscriptionStatus IN ('active', 'trial', 'past_due')",
+                        [(int)$row['subscriptionID']],
+                        'i'
+                    ) => 'ended',
+                    default => 'done',
+                }),
                 'refunded' => $answer('refunded'),
                 default => null,
             };
@@ -1095,9 +1183,14 @@ class PayPalProvider
             return $already;
         }
 
+        // Earlier orders first: what became of them decides whether this one may go on
+        self::settleOpenOrders($userID, $paymentID);
+
         $result = null;
         $stop = '';
-        if ($payment['status'] !== 'processing') {
+        if (!empty($metadata['abandoned'])) {
+            $stop = 'That PayPal order is no longer in use.';
+        } elseif ($payment['status'] !== 'processing') {
             $stop = PaymentManager::purchaseBlocker($userID, (int)($metadata['tier_id'] ?? 0), $paymentID) ?? '';
             if ($stop === '' && !PaymentManager::claimPurchaseDiscount($paymentID)) {
                 $stop = 'That discount code has been used up.';
@@ -1109,16 +1202,29 @@ class PayPalProvider
             $order = self::getOrderDetails($orderID);
             $result = self::settleOrder($orderID, $order);
             if ($result === null) {
-                return $stop !== '' && in_array($order['status'] ?? '', ['CREATED', 'APPROVED', 'PAYER_ACTION_REQUIRED', 'VOIDED'], true)
-                    ? $answer('stopped', $stop)
-                    : $answer('unknown');
+                if ($stop === '' || self::askedRecently($metadata) || !self::nothingTaken($order)) {
+                    return $answer('unknown');
+                }
+                PaymentManager::releasePurchaseDiscount($paymentID);
+                return $answer('stopped', $stop);
             }
         } else {
+            // Saved first, so a lost answer is never mistaken for an order nobody paid
+            Database::query(
+                "UPDATE tblPayments SET metadata = JSON_SET(metadata, '$.capture_asked', ?) WHERE paymentID = ?",
+                [time(), $paymentID],
+                'ii'
+            );
             $result = self::captureOrder($orderID);
         }
 
         if ($result['notTaken']) {
             PaymentManager::releasePurchaseDiscount($paymentID);
+            Database::query(
+                "UPDATE tblPayments SET metadata = JSON_REMOVE(metadata, '$.capture_asked') WHERE paymentID = ?",
+                [$paymentID],
+                'i'
+            );
         }
 
         // The record decides: PayPal's message may have finished the job

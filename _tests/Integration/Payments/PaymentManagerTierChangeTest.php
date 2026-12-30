@@ -505,4 +505,18 @@ class PaymentManagerTierChangeTest extends DatabaseTestCase
         $row = $this->getRecord('tblSubscriptions', ['subscriptionID' => $sub['subscriptionID']]);
         $this->assertSame('cancelled', $row['subscriptionStatus']);
     }
+
+    public function testCancellingAtThePeriodEndStoresWhenThePlanEnds(): void
+    {
+        $sub = $this->createTestSubscription($this->createTestTier());
+
+        $result = PaymentManager::cancelSubscription($sub['subscriptionID'], $sub['userID'], 'leaving');
+
+        $this->assertTrue($result['success'], $result['message']);
+        $row = $this->db->query('SELECT subscriptionStatus, autoRenew, endDate, currentPeriodEnd FROM tblSubscriptions
+            WHERE subscriptionID = ' . (int) $sub['subscriptionID'])->fetch_assoc();
+        $this->assertSame('active', $row['subscriptionStatus']);
+        $this->assertSame(0, (int) $row['autoRenew']);
+        $this->assertSame(substr($row['currentPeriodEnd'], 0, 10), substr((string) $row['endDate'], 0, 10));
+    }
 }

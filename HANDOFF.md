@@ -53,7 +53,9 @@ Partner webhooks can be delivered, off by default (migration 074, `webhook.enabl
   pence), #216 (partner revenue figure), #217 (endpoint delete message), #218 (the rest).
 - PayPal checkout (#219): `PayPalProvider::finishCheckout` is the return page's one path (safe to reload);
   `PaymentManager::completePurchase` records a purchase, `purchaseBlocker` is asked before the order and before
-  the capture. **PayPal is off (migration 075) and must stay off until automatic renewal is built** (#220: the
+  the capture. A capture is marked on the payment (`capture_asked`) before PayPal is asked; while its outcome is
+  unknown no other order is made or captured (`settleOpenOrders` asks PayPal; an order with no capture 15 minutes
+  on is given up). **PayPal is off (migration 075) and must stay off until automatic renewal is built** (#220: the
   owner has decided to build it; not started). Not tried with a real PayPal account: the test stand-in captures
   an order once, as PayPal's documentation describes. Not enforced: a code's per-person limit (`maxUsesPerUser`).
 - Older payment faults still open: #221 (Coinbase makes no subscription), #222 (Stripe trial recorded as paid),
