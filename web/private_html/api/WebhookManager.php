@@ -93,6 +93,9 @@ class WebhookManager
             if (($parsed['scheme'] ?? '') !== 'https') {
                 return ['success' => false, 'message' => 'Webhook endpoints must use HTTPS'];
             }
+            if (LogoutService::uriError($url) !== null) {
+                return ['success' => false, 'message' => 'The webhook address must be a public https address'];
+            }
 
             // 🔍 Check endpoint limit per partner
             $maxEndpoints = self::getSetting('webhook.max_endpoints_per_partner', 10);
@@ -181,8 +184,8 @@ class WebhookManager
             $types = '';
 
             if (isset($updates['url'])) {
-                if (!filter_var($updates['url'], FILTER_VALIDATE_URL) || parse_url($updates['url'], PHP_URL_SCHEME) !== 'https') {
-                    return ['success' => false, 'message' => 'Webhook endpoints must use HTTPS'];
+                if (!is_string($updates['url']) || LogoutService::uriError($updates['url']) !== null) {
+                    return ['success' => false, 'message' => 'The webhook address must be a public https address'];
                 }
                 $setClauses[] = 'url = ?';
                 $params[] = $updates['url'];
@@ -359,25 +362,37 @@ class WebhookManager
         $errors = 0;
 
         // 🔍 Check if webhooks are enabled globally
-        if (!self::getSetting('webhook.enabled', '1')) {
+        if (!self::getSetting('webhook.enabled', '0')) {
             return ['dispatched' => 0, 'errors' => 0, 'message' => 'Webhooks disabled'];
         }
 
         try {
-            // 🔍 Find all active endpoints subscribed to this event type
-            $query = "SELECT e.*, p.companyName, p.status as partnerStatus
+            // An event goes only to the partner it belongs to. One that belongs
+            // to no partner goes to nobody.
+            $owner = $specificPartnerID ?? self::ownerOf($data);
+            if ($owner === null) {
+                return ['dispatched' => 0, 'errors' => 0];
+            }
+
+            // 🔍 Find the partner's active endpoints subscribed to this event
+            $query = "SELECT e.*
                       FROM tblWebhookEndpoints e
                       JOIN tblPartners p ON e.partnerID = p.partnerID
                       WHERE e.status = 'active'
-                        AND p.status = 'active'
-                        AND JSON_CONTAINS(e.events, ?)";
-            $params = [json_encode($eventType)];
-            $types = 's';
+                        AND p.status = 'active' AND p.isActive = 1
+                        AND e.partnerID = ?";
+            $params = [$owner];
+            $types = 'i';
 
-            if ($specificPartnerID !== null) {
-                $query .= " AND e.partnerID = ?";
-                $params[] = $specificPartnerID;
+            // A test goes to the endpoint asked for, whatever it subscribes to
+            if ($eventType === 'test.ping') {
+                $query .= " AND e.endpointID = ?";
+                $params[] = (int) ($data['endpointID'] ?? 0);
                 $types .= 'i';
+            } else {
+                $query .= " AND JSON_CONTAINS(e.events, ?)";
+                $params[] = json_encode($eventType);
+                $types .= 's';
             }
 
             $endpoints = Database::fetchAll($query, $params, $types);
@@ -396,6 +411,28 @@ class WebhookManager
         }
 
         return ['dispatched' => $dispatched, 'errors' => $errors];
+    }
+
+    /** The partner an event's record belongs to, or null */
+    private static function ownerOf(array $data): ?int
+    {
+        if (($data['partnerID'] ?? null) !== null) {
+            return (int) $data['partnerID'];
+        }
+        if (($data['ownerType'] ?? '') === 'partner') {
+            return (int) $data['ownerID'];
+        }
+        foreach ([
+            'paymentID' => 'SELECT partnerID FROM tblPayments WHERE paymentID = ?',
+            'subscriptionID' => 'SELECT partnerID FROM tblSubscriptions WHERE subscriptionID = ?',
+            'invoiceID' => 'SELECT partnerID FROM tblInvoices WHERE invoiceID = ?',
+        ] as $key => $query) {
+            if (!empty($data[$key])) {
+                $row = Database::fetchOne($query, [(int) $data[$key]], 'i');
+                return isset($row['partnerID']) ? (int) $row['partnerID'] : null;
+            }
+        }
+        return null;
     }
 
     /**
@@ -499,7 +536,7 @@ class WebhookManager
                     $nextRetryAt,
                     $deliveryID
                 ],
-                'isisi'  // Note: NULL httpStatusCode handled by MySQL
+                'isissi'
             );
 
             // 📉 Update endpoint failure stats
@@ -533,6 +570,10 @@ class WebhookManager
         $failed = 0;
 
         // 🔍 Find deliveries that are due for retry
+        if (!self::getSetting('webhook.enabled', '0')) {
+            return ['processed' => 0, 'succeeded' => 0, 'failed' => 0];
+        }
+
         $pendingRetries = Database::fetchAll(
             "SELECT d.*, e.url, e.secret, e.timeoutSeconds, e.headers as endpointHeaders, e.retryPolicy, e.status as endpointStatus
              FROM tblWebhookDeliveries d
@@ -548,6 +589,16 @@ class WebhookManager
         );
 
         foreach ($pendingRetries as $delivery) {
+            // Claim it, so two cron runs cannot both send it
+            Database::query(
+                "UPDATE tblWebhookDeliveries SET nextRetryAt = DATE_ADD(NOW(), INTERVAL 5 MINUTE)
+                 WHERE deliveryID = ? AND status = 'retrying' AND nextRetryAt <= NOW()",
+                [(int) $delivery['deliveryID']],
+                'i'
+            );
+            if (Database::getAffectedRows() !== 1) {
+                continue;
+            }
             $processed++;
             $attemptNumber = (int)$delivery['attemptNumber'] + 1;
             $timestamp = time();
@@ -609,7 +660,7 @@ class WebhookManager
                              responseTimeMs = ?, errorMessage = ?, nextRetryAt = ?, signatureHeader = ?
                          WHERE deliveryID = ?",
                         [$attemptNumber, $result['httpStatusCode'], mb_substr($result['responseBody'] ?? '', 0, self::MAX_RESPONSE_BODY_LENGTH), $result['responseTimeMs'], mb_substr($result['error'] ?? '', 0, 500), $nextRetryAt, $signature, (int)$delivery['deliveryID']],
-                        'iisissi'
+                        'iisisssi'
                     );
                 }
 
@@ -706,10 +757,9 @@ class WebhookManager
         array $customHeaders = []
     ): array {
         $startTime = microtime(true);
-
-        // 📋 Build headers
         $headers = [
             'Content-Type: application/json',
+            'Expect:',
             'User-Agent: ' . self::USER_AGENT,
             'X-SIGNula-Signature: ' . $signature,
             'X-SIGNula-Timestamp: ' . $timestamp,
@@ -717,69 +767,28 @@ class WebhookManager
             'X-SIGNula-Event-ID: ' . $eventID,
             'X-SIGNula-Delivery: ' . bin2hex(random_bytes(16)),
         ];
-
-        // 📋 Add custom headers (partner-configured)
         foreach ($customHeaders as $name => $value) {
-            // 🛡️ Prevent overriding signature headers
-            if (stripos($name, 'x-signula-') === 0) {
+            $line = $name . ': ' . $value;
+            if (preg_match('/^(x-signula-|host:|content-length:|transfer-encoding:)/i', $line) === 1
+                || preg_match('/[\r\n\0]/', $line) === 1) {
                 continue;
             }
-            $headers[] = $name . ': ' . $value;
+            $headers[] = $line;
         }
 
-        // 🌐 Execute cURL request
-        // https://www.php.net/manual/en/function.curl-init.php
-        $ch = curl_init();
-        curl_setopt_array($ch, [
-            CURLOPT_URL => $url,
-            CURLOPT_POST => true,
-            CURLOPT_POSTFIELDS => $payload,
-            CURLOPT_HTTPHEADER => $headers,
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT => $timeout,
-            CURLOPT_CONNECTTIMEOUT => min(10, $timeout),
-            CURLOPT_FOLLOWLOCATION => false,  // 🛡️ Do not follow redirects
-            CURLOPT_SSL_VERIFYPEER => true,
-            CURLOPT_SSL_VERIFYHOST => 2,
-            CURLOPT_USERAGENT => self::USER_AGENT,
-        ]);
-
-        $responseBody = curl_exec($ch);
-        $httpStatusCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        $curlError = curl_error($ch);
-        $curlErrno = curl_errno($ch);
-        curl_close($ch);
-
-        $responseTimeMs = (int)((microtime(true) - $startTime) * 1000);
-
-        // ✅ Consider 2xx status codes as success
-        if ($curlErrno === 0 && $httpStatusCode >= 200 && $httpStatusCode < 300) {
-            return [
-                'success' => true,
-                'httpStatusCode' => $httpStatusCode,
-                'responseBody' => $responseBody,
-                'responseTimeMs' => $responseTimeMs,
-                'error' => null,
-            ];
-        }
-
-        // ❌ Delivery failed
-        $error = $curlErrno > 0
-            ? 'cURL error ' . $curlErrno . ': ' . $curlError
-            : 'HTTP ' . $httpStatusCode;
+        // Public https addresses only, checked again at every delivery
+        $answer = LogoutService::send($url, $payload, $headers, null, max(1, min(10, $timeout)));
+        $status = $answer['status'];
+        $success = !$answer['refused'] && $status >= 200 && $status < 300;
 
         return [
-            'success' => false,
-            'httpStatusCode' => $httpStatusCode ?: null,
-            'responseBody' => $responseBody ?: null,
-            'responseTimeMs' => $responseTimeMs,
-            'error' => $error,
+            'success' => $success,
+            'httpStatusCode' => $status ?: null,
+            'responseBody' => $answer['body'] !== '' ? $answer['body'] : null,
+            'responseTimeMs' => (int) ((microtime(true) - $startTime) * 1000),
+            'error' => $success ? null : ($status > 0 ? 'HTTP ' . $status : ($answer['error'] ?: 'No answer')),
         ];
     }
-
-    // ========================================================================
-    // 🔧 HELPERS
-    // ========================================================================
 
     /**
      * ⏱️ Calculate next retry time using exponential backoff

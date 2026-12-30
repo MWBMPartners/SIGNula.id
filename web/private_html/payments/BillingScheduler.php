@@ -1276,7 +1276,7 @@ class BillingScheduler
      * @see self::cancelPendingTasks()        Cancels suspension tasks
      * @see self::scheduleSubscriptionRenewal() Schedules next billing cycle
      */
-    public static function handlePaymentSuccess(int $subscriptionID, int $paymentID): array
+    public static function handlePaymentSuccess(int $subscriptionID, int $paymentID, bool $keepPeriod = false): array
     {
         try {
             // 🔍 Fetch subscription details
@@ -1363,19 +1363,24 @@ class BillingScheduler
 
             // 📅 Calculate and schedule the next billing date (+1 billing cycle)
             $billingCycle = $subscription['billingCycle'] ?? 'monthly';
-            $nextBillingDate = self::calculateNextBillingDate($billingCycle);
+            // A renewal has already moved the period on; keep the dates it set
+            $nextBillingDate = $keepPeriod
+                ? (string) $subscription['currentPeriodEnd']
+                : self::calculateNextBillingDate($billingCycle);
 
             // 💾 Update subscription with new billing date and ensure active status
-            Database::query(
-                "UPDATE tblSubscriptions
-                 SET subscriptionStatus = 'active',
-                     nextBillingDate = ?,
-                     currentPeriodStart = CURDATE(),
-                     currentPeriodEnd = ?
-                 WHERE subscriptionID = ?",
-                [$nextBillingDate, $nextBillingDate, $subscriptionID],
-                'ssi'
-            );
+            if (!$keepPeriod) {
+                Database::query(
+                    "UPDATE tblSubscriptions
+                     SET subscriptionStatus = 'active',
+                         nextBillingDate = ?,
+                         currentPeriodStart = CURDATE(),
+                         currentPeriodEnd = ?
+                     WHERE subscriptionID = ?",
+                    [$nextBillingDate, $nextBillingDate, $subscriptionID],
+                    'ssi'
+                );
+            }
 
             // 📅 Schedule the next renewal cycle (reminders + charge)
             self::scheduleSubscriptionRenewal($subscriptionID, $nextBillingDate);

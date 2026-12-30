@@ -219,6 +219,12 @@ class AuthController extends BaseController
         $user = $this->requireAuth(true);
 
         try {
+            // 🎫 A token that came with the request ends here too
+            $token = $this->router->getBearerToken();
+            if ($token) {
+                TokenService::signOut($token);
+            }
+
             // Removes this session's row, the PHP session and the cookie
             Auth::logout();
 

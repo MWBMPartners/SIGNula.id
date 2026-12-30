@@ -210,6 +210,18 @@ class PaymentManager
                 return ['success' => false, 'message' => 'Invalid subscription tier'];
             }
 
+            // A plan whose paid period is over and which will not renew makes
+            // way, and so does a free plan when a paid one is being started
+            $paid = (float)$tier['monthlyPrice'] > 0 || (float)$tier['yearlyPrice'] > 0;
+            Database::query(
+                "UPDATE tblSubscriptions SET subscriptionStatus = 'expired'
+                  WHERE userID = ? AND subscriptionStatus IN ('active', 'trial', 'past_due')
+                    AND ((autoRenew = 0 AND currentPeriodEnd < CURDATE())
+                      OR (? = 1 AND tierID IN (" . self::FREE_TIERS_SQL . ")))",
+                [$userID, (int)$paid],
+                'ii'
+            );
+
             // 🔍 Check for existing active subscription
             $existing = Database::fetchOne(
                 "SELECT subscriptionID FROM tblSubscriptions WHERE userID = ? AND subscriptionStatus IN ('active', 'trial', 'past_due')",
@@ -373,7 +385,7 @@ class PaymentManager
             ];
         } catch (\Exception $e) {
             ActivityLogger::log($userID, 'subscription_error', 'payment', 'error', 'Failed to create subscription: ' . $e->getMessage(), ['tierID' => $tierID]);
-            return ['success' => false, 'message' => 'Failed to create subscription'];
+            return ['success' => false, 'retryable' => true, 'message' => 'Failed to create subscription'];
         }
     }
 
@@ -1387,28 +1399,54 @@ class PaymentManager
         string $idempotencyKey,
         string $reason = 'Subscription renewal'
     ): array {
+        $inTransaction = false;
+
         try {
-            // 1️⃣ Idempotency short-circuit (§4.3) — a replayed event (even
-            // bypassing the upstream tblInboundWebhooks dedup, e.g. a direct
-            // caller/test) must never issue a second invoice or advance the
-            // period twice.
-            $prior = Database::fetchOne(
-                "SELECT attemptID FROM tblBillingAttempts WHERE idempotencyKey = ? AND action = 'webhook_renewal' AND status = 'succeeded' LIMIT 1",
-                [$idempotencyKey],
-                's'
-            );
-            if ($prior) {
-                return ['success' => true, 'idempotentReplay' => true, 'message' => 'Renewal already processed for this event'];
+            // 1️⃣ The test-mode guard runs before the transaction, so a refusal
+            // keeps its audit row
+            $providerKey = strtolower(trim($provider));
+            if ($amount > 0 && in_array($providerKey, ['paypal', 'stripe', 'coinbase'], true)) {
+                require_once __DIR__ . DIRECTORY_SEPARATOR . 'BillingMode.php';
+                BillingMode::assertTestMode($providerKey);
             }
 
-            $sub = Database::fetchOne("SELECT * FROM tblSubscriptions WHERE subscriptionID = ?", [$subscriptionID], 'i');
+            // 🔒 Everything below is one step: the money is recorded and the
+            // period moved together, or neither is. The row lock makes two
+            // announcements of the same invoice take turns.
+            Database::beginTransaction();
+            $inTransaction = true;
+
+            $sub = Database::fetchOne("SELECT * FROM tblSubscriptions WHERE subscriptionID = ? FOR UPDATE", [$subscriptionID], 'i');
             if (!$sub) {
+                Database::rollback();
                 return ['success' => false, 'message' => 'Subscription not found'];
+            }
+
+            // A payment already on record for this provider transaction
+            $payment = $amount > 0 && $providerTxnID !== null && $providerTxnID !== ''
+                ? Database::fetchOne('SELECT * FROM tblPayments WHERE transactionID = ?', [$providerTxnID], 's')
+                : null;
+            if ($payment !== null && (int)$payment['subscriptionID'] !== $subscriptionID) {
+                Database::rollback();
+                return ['success' => false, 'message' => 'This transaction is already recorded against something else'];
+            }
+
+            // ♻️ Done already? Then say so without doing anything
+            $prior = Database::fetchOne(
+                "SELECT attemptID FROM tblBillingAttempts
+                  WHERE action = 'webhook_renewal' AND status = 'succeeded'
+                    AND (idempotencyKey = ? OR (subscriptionID = ? AND JSON_UNQUOTE(JSON_EXTRACT(detail, '$.paymentID')) = ?))
+                  LIMIT 1",
+                [$idempotencyKey, $subscriptionID, (string)($payment['paymentID'] ?? '')],
+                'sis'
+            );
+            if ($prior) {
+                Database::rollback();
+                return ['success' => true, 'idempotentReplay' => true, 'message' => 'Renewal already processed for this event'];
             }
 
             $userID = (int)$sub['userID'];
             $fromStatus = (string)$sub['subscriptionStatus'];
-            $providerKey = strtolower(trim($provider));
 
             // 2️⃣ Legality (mirrors SubscriptionStateMachine::transition()'s own
             // rules, checked here FIRST so a terminal-state renewal is refused
@@ -1423,6 +1461,9 @@ class PaymentManager
             $modeForLog = self::resolveProviderModeForLog($providerKey);
 
             if ($fromStatus !== 'active' && !SubscriptionStateMachine::canTransition($fromStatus, 'active')) {
+                Database::rollback();
+                $inTransaction = false;
+
                 self::recordWebhookAuditRow($subscriptionID, $userID, $providerKey, 'webhook_renewal', $modeForLog, $idempotencyKey, 'failed', [
                     'reason' => "Cannot renew from status '{$fromStatus}'",
                 ]);
@@ -1438,26 +1479,32 @@ class PaymentManager
             // period advance below.
             $paymentID = null;
             if ($amount > 0) {
-                $paymentResult = self::recordPayment($userID, $amount, $providerKey, $providerKey, [
-                    'subscriptionID' => $subscriptionID,
-                    'transactionID'  => $providerTxnID,
-                    'currency'       => $currency,
-                    'description'    => 'Subscription renewal via ' . ucfirst($providerKey),
-                    'metadata'       => ['idempotencyKey' => $idempotencyKey],
-                ]);
+                if ($payment === null) {
+                    $paymentResult = self::recordPayment($userID, $amount, $providerKey, $providerKey, [
+                        'subscriptionID' => $subscriptionID,
+                        'transactionID'  => $providerTxnID,
+                        'currency'       => $currency,
+                        'description'    => 'Subscription renewal via ' . ucfirst($providerKey),
+                        'metadata'       => ['idempotencyKey' => $idempotencyKey],
+                    ]);
 
-                if (!($paymentResult['success'] ?? false)) {
-                    self::recordWebhookAuditRow($subscriptionID, $userID, $providerKey, 'webhook_renewal', $modeForLog, $idempotencyKey, 'failed', ['reason' => 'recordPayment failed']);
-                    return ['success' => false, 'message' => 'Failed to record the renewal payment'];
+                    if (!($paymentResult['success'] ?? false)) {
+                        throw new RuntimeException('The renewal payment could not be recorded');
+                    }
+
+                    $payment = Database::fetchOne('SELECT * FROM tblPayments WHERE paymentID = ?', [(int)$paymentResult['paymentID']], 'i');
                 }
 
-                $paymentID = (int)$paymentResult['paymentID'];
-                self::completePayment($paymentID, $providerTxnID, null);
+                $paymentID = (int)$payment['paymentID'];
+
+                // An earlier attempt may have left it completed already
+                if (in_array($payment['status'], ['pending', 'processing', 'failed'], true)
+                    && !self::markPaymentCompleted($payment, $providerTxnID, null)) {
+                    throw new RuntimeException('The renewal payment could not be completed');
+                }
             }
 
-            // 4️⃣ Precise, spec-authoritative period advance — overwrites
-            // whatever step 3️⃣'s completePayment()/handlePaymentSuccess() may
-            // have already provisionally set.
+            // 4️⃣ Precise, spec-authoritative period advance
             $oldPeriodEnd = (string)$sub['currentPeriodEnd'];
             $billingCycle = (string)($sub['billingCycle'] ?? 'monthly');
             $newPeriodStart = $oldPeriodEnd;
@@ -1473,7 +1520,7 @@ class PaymentManager
 
             // 5️⃣ S2 -> S3 hand-off: apply a deferred end-of-period tier change,
             // if one is waiting in metadata.pendingTierChange.
-            $tierChangeResult = self::applyPendingTierChange($subscriptionID);
+            $tierChangeResult = self::applyPendingTierChange($subscriptionID, true);
 
             // 6️⃣ Ensure the final status is 'active' — idempotent no-op if
             // already active; correctly resolves 'grace'/'past_due' -> 'active'.
@@ -1486,7 +1533,18 @@ class PaymentManager
                 'newPeriodStart' => $newPeriodStart,
                 'newPeriodEnd'   => $newPeriodEnd,
                 'tierChanged'    => $tierChangeResult['applied'] ?? false,
-            ]);
+            ], true);
+
+            Database::commit();
+            $inTransaction = false;
+
+            // Only now, with the money and the period safely stored
+            if ($payment !== null) {
+                self::afterPaymentCompleted($payment, $providerTxnID, true);
+            }
+            if ($tierChangeResult['applied'] ?? false) {
+                self::announceTierChange($subscriptionID, $userID, $tierChangeResult);
+            }
 
             ActivityLogger::log(
                 $userID,
@@ -1525,6 +1583,9 @@ class PaymentManager
                 'message'            => 'Subscription renewed',
             ];
         } catch (\Throwable $e) {
+            if ($inTransaction) {
+                Database::rollback();
+            }
             ActivityLogger::log(
                 null,
                 'subscription_renewal_error',
@@ -1534,7 +1595,7 @@ class PaymentManager
                 ['subscriptionID' => $subscriptionID, 'provider' => $provider]
             );
 
-            return ['success' => false, 'message' => 'Failed to process subscription renewal'];
+            return ['success' => false, 'retry' => true, 'message' => 'Failed to process subscription renewal'];
         }
     }
 
@@ -1559,7 +1620,7 @@ class PaymentManager
      *
      * @return array ['applied' => bool, 'newTierID'? => int, 'newBillingCycle'? => string, 'newAmount'? => string]
      */
-    public static function applyPendingTierChange(int $subscriptionID): array
+    public static function applyPendingTierChange(int $subscriptionID, bool $inRenewal = false): array
     {
         try {
             $sub = Database::fetchOne(
@@ -1620,20 +1681,35 @@ class PaymentManager
                 ]
             );
 
-            if (class_exists('WebhookManager')) {
-                WebhookManager::dispatch('subscription.plan_changed', [
-                    'subscriptionID'  => $subscriptionID,
-                    'userID'          => $userID,
-                    'newTierID'       => $newTierID,
-                    'newBillingCycle' => $newBillingCycle,
-                    'timing'          => 'end_of_period_applied',
-                ]);
+            $applied = ['applied' => true, 'newTierID' => $newTierID, 'newBillingCycle' => $newBillingCycle, 'newAmount' => $newAmount];
+
+            // Inside a renewal the caller announces it after committing
+            if (!$inRenewal) {
+                self::announceTierChange($subscriptionID, $userID, $applied);
             }
 
-            return ['applied' => true, 'newTierID' => $newTierID, 'newBillingCycle' => $newBillingCycle, 'newAmount' => $newAmount];
+            return $applied;
         } catch (\Throwable $e) {
+            // A renewal must fail as a whole rather than lose the change
+            if ($inRenewal) {
+                throw $e;
+            }
             app_log('🚨 [PaymentManager::applyPendingTierChange] Failed: ' . $e->getMessage());
             return ['applied' => false];
+        }
+    }
+
+    /** Tell partners that a deferred plan change has taken effect */
+    private static function announceTierChange(int $subscriptionID, int $userID, array $change): void
+    {
+        if (class_exists('WebhookManager')) {
+            WebhookManager::dispatch('subscription.plan_changed', [
+                'subscriptionID'  => $subscriptionID,
+                'userID'          => $userID,
+                'newTierID'       => $change['newTierID'],
+                'newBillingCycle' => $change['newBillingCycle'],
+                'timing'          => 'end_of_period_applied',
+            ]);
         }
     }
 
@@ -1819,7 +1895,8 @@ class PaymentManager
         string $mode,
         string $idempotencyKey,
         string $status,
-        array $detail
+        array $detail,
+        bool $required = false
     ): void {
         try {
             Database::query(
@@ -1840,6 +1917,9 @@ class PaymentManager
                 'sssiissss'
             );
         } catch (\Throwable $e) {
+            if ($required) {
+                throw $e;
+            }
             app_log('🚨 [PaymentManager::recordWebhookAuditRow] Failed to write tblBillingAttempts audit row: ' . $e->getMessage());
         }
     }
@@ -2133,6 +2213,14 @@ class PaymentManager
             $taxAmount = $taxEnabled ? round($amount * ($taxRate / 100), 2) : 0;
             $netAmount = round($amount - ($options['discountAmount'] ?? 0), 2);
 
+            // A caller that already added the tax says so: the amount includes it
+            if (isset($options['taxAmount'], $options['taxRate'])) {
+                $taxAmount = round((float)$options['taxAmount'], 2);
+                $taxRate = (float)$options['taxRate'];
+                $netAmount = round($amount - $taxAmount, 2);
+                $options['metadata']['tax_included'] = true;
+            }
+
             // 🔢 Generate invoice number
             $invoicePrefix = self::getSetting('payment.invoice_prefix', self::DEFAULT_INVOICE_PREFIX);
             $invoiceNumber = $invoicePrefix . '-' . date('Ymd') . '-' . str_pad(random_int(1, 99999), 5, '0', STR_PAD_LEFT);
@@ -2234,37 +2322,348 @@ class PaymentManager
                 return ['success' => false, 'message' => 'Payment not found'];
             }
 
-            $updates = ['status' => 'completed', 'paidAt' => date('Y-m-d H:i:s')];
-            $setClauses = "status = 'completed', paidAt = NOW()";
-            $params = [];
-            $types = '';
-
-            if ($transactionID) {
-                $setClauses .= ", transactionID = ?";
-                $params[] = $transactionID;
-                $types .= 's';
+            // Money is completed once: no second invoice, receipt or notice
+            if (in_array($payment['status'], ['completed', 'refunded', 'partially_refunded'], true)) {
+                return ['success' => true, 'message' => 'Payment already completed'];
             }
 
-            if ($receiptURL) {
-                $setClauses .= ", receiptURL = ?";
-                $params[] = $receiptURL;
-                $types .= 's';
+            // 🔒 The payment and the subscription it pays for change together or
+            // not at all, so a retry never finds one done without the other.
+            Database::beginTransaction();
+            try {
+                if (!self::markPaymentCompleted($payment, $transactionID, $receiptURL)) {
+                    Database::rollback();
+                    return ['success' => false, 'message' => 'Payment cannot be completed from its current state'];
+                }
+                Database::commit();
+            } catch (\Throwable $e) {
+                Database::rollback();
+                throw $e;
             }
 
-            $params[] = $paymentID;
-            $types .= 'i';
+            self::afterPaymentCompleted($payment, $transactionID);
 
-            Database::query("UPDATE tblPayments SET $setClauses WHERE paymentID = ?", $params, $types);
+            return ['success' => true, 'message' => 'Payment completed'];
+        } catch (\Exception $e) {
+            return ['success' => false, 'message' => 'Failed to complete payment'];
+        }
+    }
 
-            // ✅ If linked to subscription, activate it
-            if ($payment['subscriptionID']) {
-                Database::query(
-                    "UPDATE tblSubscriptions SET subscriptionStatus = 'active' WHERE subscriptionID = ? AND subscriptionStatus IN ('pending', 'past_due')",
-                    [(int)$payment['subscriptionID']],
-                    'i'
+    /**
+     * 🛒 A captured checkout purchase: record the money and, where the payment
+     * carries the tier that was ordered, create and switch on its subscription.
+     *
+     * The return page and the provider's message both call this, in either order
+     * or at once; the row locks make the second caller find the work done.
+     *
+     * The purchase pays for one period. Nothing renews it: no renewal task is
+     * scheduled and autoRenew is off.
+     *
+     * @return array success (all done), retry (send it again), subscriptionActive
+     */
+    public static function completePurchase(int $paymentID, string $captureID, ?string $amount, ?string $currency): array
+    {
+        $payment = Database::fetchOne('SELECT * FROM tblPayments WHERE paymentID = ?', [$paymentID], 'i');
+        if (!$payment) {
+            return ['success' => false, 'retry' => true, 'message' => 'Payment not found'];
+        }
+
+        $metadata = json_decode((string)($payment['metadata'] ?? ''), true);
+        $tierID = (int)($metadata['tier_id'] ?? 0);
+        if ($tierID <= 0) {
+            $result = self::completePayment($paymentID, $captureID);
+            return $result + ['retry' => !$result['success'], 'subscriptionActive' => false];
+        }
+
+        if ($amount === null || number_format((float)$amount, 2, '.', '') !== number_format((float)$payment['amount'], 2, '.', '')
+            || strtoupper((string)$currency) !== strtoupper((string)$payment['currency'])) {
+            ActivityLogger::log((int)$payment['userID'], 'purchase_amount_mismatch', 'payment', 'error',
+                'Captured amount does not match the order for payment ' . $paymentID,
+                ['paymentID' => $paymentID, 'captured' => $amount . ' ' . $currency]);
+            return ['success' => false, 'retry' => false, 'message' => 'Captured amount does not match the order', 'subscriptionActive' => false];
+        }
+
+        $failed = null;
+        try {
+            Database::beginTransaction();
+            // The account first, so two purchases by one person take turns too
+            Database::fetchOne('SELECT userID FROM tblUsers WHERE userID = ? FOR UPDATE', [(int)$payment['userID']], 'i');
+            $payment = Database::fetchOne('SELECT * FROM tblPayments WHERE paymentID = ? FOR UPDATE', [$paymentID], 'i');
+
+            $open = in_array($payment['status'], ['pending', 'processing', 'failed'], true);
+            if (!$open && !in_array($payment['status'], ['completed', 'partially_refunded'], true)) {
+                Database::rollback();
+                // Refunded already: nothing to switch on
+                return ['success' => $payment['status'] === 'refunded', 'retry' => false,
+                    'message' => 'Payment is ' . $payment['status'], 'subscriptionActive' => false];
+            }
+            if ($open && !self::markPaymentCompleted($payment, $captureID, null)) {
+                throw new RuntimeException('The captured payment could not be completed');
+            }
+
+            if (empty($payment['subscriptionID'])) {
+                $created = self::createSubscription(
+                    (int)$payment['userID'],
+                    $tierID,
+                    (string)($metadata['billing_cycle'] ?? 'monthly'),
+                    (string)$payment['paymentMethod'],
+                    ['trialDays' => 0] // paid for now, so no trial
                 );
+                if ($created['success'] ?? false) {
+                    $payment['subscriptionID'] = (int)$created['subscriptionID'];
+                    Database::query(
+                        "UPDATE tblSubscriptions
+                            SET subscriptionStatus = 'active', autoRenew = 0, nextBillingDate = NULL, endDate = currentPeriodEnd
+                          WHERE subscriptionID = ?",
+                        [$payment['subscriptionID']],
+                        'i'
+                    );
+                    Database::query('UPDATE tblPayments SET subscriptionID = ? WHERE paymentID = ?',
+                        [$payment['subscriptionID'], $paymentID], 'ii');
+                } elseif ($created['retryable'] ?? false) {
+                    throw new RuntimeException('The subscription could not be created');
+                } else {
+                    // It never can be (e.g. a plan is already running): keep the
+                    // money on record and leave the message for a person
+                    $failed = $created['message'];
+                }
             }
+            Database::commit();
+        } catch (\Throwable $e) {
+            Database::rollback();
+            app_log('🚨 [PaymentManager::completePurchase] payment ' . $paymentID . ': ' . $e->getMessage());
+            return ['success' => false, 'retry' => true, 'message' => 'The purchase could not be completed', 'subscriptionActive' => false];
+        }
 
+        if ($open) {
+            self::afterPaymentCompleted($payment, $captureID, true, true);
+        }
+        if ($failed !== null) {
+            ActivityLogger::log((int)$payment['userID'], 'purchase_without_subscription', 'payment', 'error',
+                'Payment ' . $paymentID . ' was taken but no subscription was created: ' . $failed,
+                ['paymentID' => $paymentID]);
+            return ['success' => false, 'retry' => false, 'message' => $failed, 'subscriptionActive' => false];
+        }
+
+        return ['success' => true, 'retry' => false, 'message' => 'Purchase completed', 'subscriptionActive' => true];
+    }
+
+    /**
+     * A plan that still stands: not one whose paid period is over and which will
+     * not renew. Nothing yet changes such a row's status by itself (#220).
+     */
+    public const RUNNING_PLAN_SQL = "subscriptionStatus IN ('active', 'trial', 'past_due')
+        AND (autoRenew = 1 OR currentPeriodEnd >= CURDATE())";
+
+    /** The plans that cost nothing: holding one does not stop buying a paid one */
+    public const FREE_TIERS_SQL = 'SELECT tierID FROM tblSubscriptionTiers WHERE monthlyPrice <= 0 AND yearlyPrice <= 0';
+
+    /**
+     * Why nothing more may be bought while a paid plan is running, or null.
+     * One rule for every way of paying: a second purchase would take money
+     * for a plan that could not then be switched on.
+     *
+     * @param string $way How the buyer is paying, as it reads in the sentence
+     */
+    public static function runningPlanBlocker(int $userID, string $way): ?string
+    {
+        $running = Database::fetchOne(
+            'SELECT subscriptionID FROM tblSubscriptions WHERE userID = ? AND ' . self::RUNNING_PLAN_SQL
+                . ' AND tierID NOT IN (' . self::FREE_TIERS_SQL . ')',
+            [$userID],
+            'i'
+        );
+        return $running ? "You already have a plan, so {$way} cannot be used for this purchase." : null;
+    }
+
+    /**
+     * A PayPal payment whose outcome is still open: PayPal is processing it, or
+     * a capture was asked for and no outcome recorded. An earlier refusal leaves
+     * the row 'failed', so that counts too once a capture is asked for again. An
+     * order nobody asked PayPal to take money for does not count.
+     */
+    public const OPEN_PAYPAL_SQL = "paymentProvider = 'paypal' AND (status = 'processing'
+        OR (status IN ('pending', 'failed') AND JSON_EXTRACT(metadata, '$.capture_asked') IS NOT NULL
+            AND JSON_EXTRACT(metadata, '$.abandoned') IS NULL))";
+
+    /** Said when an earlier payment is found to have been taken with no plan to show for it */
+    public const PAID_WITHOUT_PLAN = 'An earlier PayPal payment of yours has been taken, but its plan is not switched on. '
+        . 'Please contact support before paying again.';
+
+    /** Said when an earlier payment is found to have gone through and its plan is on */
+    public const PAID_AND_ON = 'An earlier PayPal payment of yours has gone through, and the plan it paid for is now on. '
+        . 'You do not need to pay again.';
+
+    /** The PayPal payments of a buyer whose outcome is open, to look at again after settling */
+    public static function openPayPalIDs(int $userID, int $exceptPaymentID = 0): array
+    {
+        return array_map(static fn (array $row): int => (int)$row['paymentID'], Database::fetchAll(
+            'SELECT paymentID FROM tblPayments WHERE userID = ? AND paymentID <> ? AND ' . self::OPEN_PAYPAL_SQL,
+            [$userID, $exceptPaymentID],
+            'ii'
+        ));
+    }
+
+    /**
+     * What to tell the buyer when any of these once open payments turns out to
+     * have been taken, or null. Whoever recorded it, this request or another,
+     * no further money is to be taken on the same press.
+     */
+    public static function takenNotice(array $paymentIDs): ?string
+    {
+        $notice = null;
+        foreach ($paymentIDs as $paymentID) {
+            $row = Database::fetchOne(
+                "SELECT subscriptionID FROM tblPayments WHERE paymentID = ? AND status IN ('completed', 'partially_refunded')",
+                [$paymentID],
+                'i'
+            );
+            if ($row && empty($row['subscriptionID'])) {
+                return self::PAID_WITHOUT_PLAN;
+            }
+            if ($row) {
+                $notice = self::PAID_AND_ON;
+            }
+        }
+        return $notice;
+    }
+
+    /** Why no more money may be taken while a PayPal payment's outcome is open, or null */
+    public static function unsettledPayPal(int $userID, int $exceptPaymentID = 0): ?string
+    {
+        $open = Database::fetchOne(
+            'SELECT status FROM tblPayments WHERE userID = ? AND paymentID <> ? AND ' . self::OPEN_PAYPAL_SQL
+                . " ORDER BY (status = 'processing') DESC LIMIT 1",
+            [$userID, $exceptPaymentID],
+            'ii'
+        );
+        if (!$open) {
+            return null;
+        }
+        return $open['status'] === 'processing'
+            ? 'PayPal is still processing an earlier payment of yours, so another cannot be taken yet.'
+            : 'An earlier PayPal payment of yours has not been settled, so another cannot be taken yet. '
+                . 'Please try again in 15 minutes, and contact support if it still says this.';
+    }
+
+    /**
+     * Why a one-off purchase could not be switched on, or null when it could.
+     * Asked before the order is made and again before the money is captured.
+     *
+     * @param int $exceptPaymentID The payment being finished, if there is one
+     */
+    public static function purchaseBlocker(int $userID, int $tierID, int $exceptPaymentID = 0): ?string
+    {
+        if (getSetting('payment.paypal.enabled', '0') !== '1') {
+            return 'PayPal payments are switched off.';
+        }
+        if (self::getTier($tierID) === null) {
+            return 'That plan is no longer offered.';
+        }
+        return self::runningPlanBlocker($userID, 'PayPal')
+            ?? self::unsettledPayPal($userID, $exceptPaymentID);
+    }
+
+    /**
+     * Count the discount code of a purchase as used, once per payment. Done just
+     * before the money is captured, so an abandoned order uses nothing up.
+     *
+     * @return bool False when the code has no uses left
+     */
+    public static function claimPurchaseDiscount(int $paymentID): bool
+    {
+        return self::countPurchaseDiscount($paymentID, true);
+    }
+
+    /** Give the use back when no money was taken */
+    public static function releasePurchaseDiscount(int $paymentID): void
+    {
+        self::countPurchaseDiscount($paymentID, false);
+    }
+
+    private static function countPurchaseDiscount(int $paymentID, bool $use): bool
+    {
+        Database::beginTransaction();
+        try {
+            $payment = Database::fetchOne('SELECT discountCode, metadata FROM tblPayments WHERE paymentID = ? FOR UPDATE', [$paymentID], 'i');
+            $code = (string)($payment['discountCode'] ?? '');
+            $metadata = json_decode((string)($payment['metadata'] ?? ''), true) ?: [];
+            if ($code === '' || !empty($metadata['discount_counted']) === $use) {
+                Database::commit();
+                return true;
+            }
+            if ($use) {
+                // The guarded update is what holds under two buyers at once
+                if (!self::incrementDiscountUsage($code)) {
+                    Database::rollback();
+                    return false;
+                }
+            } else {
+                Database::query('UPDATE tblDiscountCodes SET currentUses = currentUses - 1 WHERE code = ? AND currentUses > 0', [$code], 's');
+            }
+            $metadata['discount_counted'] = $use;
+            Database::query('UPDATE tblPayments SET metadata = ? WHERE paymentID = ?', [json_encode($metadata), $paymentID], 'si');
+            Database::commit();
+            return true;
+        } catch (\Throwable $e) {
+            Database::rollback();
+            throw $e;
+        }
+    }
+
+    /**
+     * The database half of completing a payment. Call it inside a transaction.
+     *
+     * @return bool False when the payment is not in a state that can be completed
+     */
+    private static function markPaymentCompleted(array $payment, ?string $transactionID, ?string $receiptURL): bool
+    {
+        $setClauses = "status = 'completed', paidAt = NOW()";
+        $params = [];
+        $types = '';
+
+        if ($transactionID) {
+            $setClauses .= ", transactionID = ?";
+            $params[] = $transactionID;
+            $types .= 's';
+        }
+        if ($receiptURL) {
+            $setClauses .= ", receiptURL = ?";
+            $params[] = $receiptURL;
+            $types .= 's';
+        }
+
+        $params[] = (int)$payment['paymentID'];
+        $types .= 'i';
+
+        Database::query("UPDATE tblPayments SET $setClauses WHERE paymentID = ? AND status IN ('pending', 'processing', 'failed')", $params, $types);
+        if (Database::getAffectedRows() < 1) {
+            return false;
+        }
+
+        // 🔄 If linked to a subscription, activate it
+        if ($payment['subscriptionID']) {
+            Database::query(
+                "UPDATE tblSubscriptions SET subscriptionStatus = 'active' WHERE subscriptionID = ? AND subscriptionStatus IN ('pending', 'past_due')",
+                [(int)$payment['subscriptionID']],
+                'i'
+            );
+        }
+
+        return true;
+    }
+
+    /**
+     * Invoice, scheduling, receipt e-mail and notification for a payment that
+     * has been completed. Each is best-effort: none may undo the payment.
+     *
+     * @param bool $keepPeriod True when the caller has already set the
+     *                         subscription's billing period (a renewal)
+     */
+    private static function afterPaymentCompleted(array $payment, ?string $transactionID, bool $keepPeriod = false, bool $oneOff = false): void
+    {
+        $paymentID = (int)$payment['paymentID'];
+        try {
             $userID = (int)$payment['userID'];
 
             ActivityLogger::log($userID, 'payment_completed', 'payment', 'info', 'Payment completed: ' . $payment['currency'] . ' ' . number_format((float)$payment['amount'], 2), ['paymentID' => $paymentID, 'transactionID' => $transactionID]);
@@ -2278,6 +2677,13 @@ class PaymentManager
 
                 if (class_exists('InvoiceManager')) {
                     try {
+                        // Where the amount already holds the tax, the invoice line
+                        // is what came before the tax and the discount
+                        $line = (float)$payment['amount'];
+                        if (!empty(json_decode((string)($payment['metadata'] ?? ''), true)['tax_included'])) {
+                            $line = round($line - (float)$payment['taxAmount'] + (float)($payment['discountAmount'] ?? 0), 2);
+                        }
+
                         $invoiceResult = InvoiceManager::createInvoice(
                             $userID,
                             'subscription',
@@ -2285,8 +2691,8 @@ class PaymentManager
                                 [
                                     'description' => $payment['description'] ?? 'SIGNula Subscription Payment',
                                     'quantity'    => 1,
-                                    'unitPrice'   => (float)$payment['amount'],
-                                    'total'       => (float)$payment['amount'],
+                                    'unitPrice'   => $line,
+                                    'total'       => $line,
                                 ],
                             ],
                             [
@@ -2302,6 +2708,8 @@ class PaymentManager
 
                         // 📧 Send invoice email if creation succeeded
                         if ($invoiceResult['success'] ?? false) {
+                            // The money is in, so it is not an amount still owed
+                            InvoiceManager::markPaid((int)$invoiceResult['invoiceID'], $transactionID);
                             InvoiceManager::sendInvoiceEmail((int)$invoiceResult['invoiceID']);
                         }
                     } catch (\Throwable $e) {
@@ -2314,7 +2722,7 @@ class PaymentManager
             // ========================================================================
             // 🔄 v2.4.0: Handle auto-resume via BillingScheduler (if available)
             // ========================================================================
-            if ($payment['subscriptionID']) {
+            if ($payment['subscriptionID'] && !$oneOff) {
                 $billingSchedulerPath = __DIR__ . DIRECTORY_SEPARATOR . 'BillingScheduler.php';
                 if (file_exists($billingSchedulerPath)) {
                     require_once $billingSchedulerPath;
@@ -2323,7 +2731,8 @@ class PaymentManager
                         try {
                             BillingScheduler::handlePaymentSuccess(
                                 (int)$payment['subscriptionID'],
-                                $paymentID
+                                $paymentID,
+                                $keepPeriod
                             );
                         } catch (\Throwable $e) {
                             // ⚠️ Billing scheduler failure should not block payment completion
@@ -2371,11 +2780,94 @@ class PaymentManager
                     'paymentContext' => $payment['paymentContext'] ?? 'signula_direct',
                 ]);
             }
-
-            return ['success' => true, 'message' => 'Payment completed'];
-        } catch (\Exception $e) {
-            return ['success' => false, 'message' => 'Failed to complete payment'];
+        } catch (\Throwable $e) {
+            app_log('🚨 [PaymentManager::afterPaymentCompleted] payment ' . $paymentID . ': ' . $e->getMessage());
         }
+    }
+
+    /**
+     * Record money a payment provider says it has given back.
+     *
+     * The stored figure is the running total for the payment. It never goes
+     * down, never passes the amount paid, and one provider refund counts once,
+     * so the same message can be handled any number of times.
+     *
+     * @param int         $paymentID Payment that was refunded
+     * @param float|null  $total     Everything refunded so far, when the provider says
+     * @param float       $part      Otherwise, the amount of this one refund
+     * @param string|null $refundID  Provider's reference for this one refund
+     *
+     * @return bool False when the payment is not one that can be refunded yet
+     * @throws \RuntimeException On a database fault (nothing is changed)
+     */
+    public static function recordProviderRefund(
+        int $paymentID,
+        ?float $total,
+        float $part = 0.0,
+        ?string $refundID = null,
+        string $reason = ''
+    ): bool {
+        Database::beginTransaction();
+        try {
+            $payment = Database::fetchOne('SELECT * FROM tblPayments WHERE paymentID = ? FOR UPDATE', [$paymentID], 'i');
+            if (!$payment || !in_array($payment['status'], ['completed', 'partially_refunded', 'refunded'], true)) {
+                Database::rollback();
+                return false;
+            }
+
+            $metadata = json_decode((string)($payment['metadata'] ?? ''), true);
+            $metadata = is_array($metadata) ? $metadata : [];
+            $seen = (array)($metadata['providerRefunds'] ?? []);
+            if ($refundID !== null && in_array($refundID, $seen, true)) {
+                Database::rollback();
+                return true;
+            }
+            if ($refundID !== null) {
+                $metadata['providerRefunds'] = array_merge($seen, [$refundID]);
+            }
+
+            $paid = (float)$payment['amount'];
+            $before = (float)($payment['refundAmount'] ?? 0);
+            $after = round(min($paid, max($before, $total ?? $before + $part)), 2);
+            if ($after <= 0) {
+                Database::rollback();
+                return true;
+            }
+            $status = $after < $paid ? 'partially_refunded' : 'refunded';
+
+            Database::query(
+                'UPDATE tblPayments SET status = ?, refundAmount = ?, refundedAt = NOW(), refundReason = ?, metadata = ?
+                  WHERE paymentID = ?',
+                [$status, $after, $reason, json_encode($metadata), $paymentID],
+                'sdssi'
+            );
+            Database::commit();
+        } catch (\Throwable $e) {
+            Database::rollback();
+            throw $e;
+        }
+
+        if ($after > $before) {
+            ActivityLogger::log(
+                (int)$payment['userID'],
+                'payment_refunded',
+                'payment',
+                'warning',
+                'Refunded so far: ' . $payment['currency'] . ' ' . number_format($after, 2),
+                ['paymentID' => $paymentID, 'refundAmount' => $after, 'reason' => $reason]
+            );
+            if (class_exists('WebhookManager')) {
+                WebhookManager::dispatch('payment.refunded', [
+                    'paymentID' => $paymentID,
+                    'userID' => (int)$payment['userID'],
+                    'refundAmount' => $after,
+                    'isPartial' => $status === 'partially_refunded',
+                    'reason' => $reason,
+                ]);
+            }
+        }
+
+        return true;
     }
 
     /**

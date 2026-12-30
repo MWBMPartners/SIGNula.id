@@ -158,6 +158,12 @@ abstract class BaseController
             // FIRST time requireAuth() resolves a user) — see enforceSessionCsrf().
             $this->enforceSessionCsrf();
 
+            // 🎫 A token does only what its permissions allow. Signing out is
+            // always allowed.
+            if (!$signingOut && ($this->currentUser['auth_method'] ?? '') === 'jwt') {
+                $this->requireTokenScope((string) ($this->currentUser['scope'] ?? ''));
+            }
+
             $hold = $signingOut ? null : \SignInGate::holds((int) $this->currentUser['userID']);
             if ($hold !== null) {
                 Response::forbidden(\SignInGate::message($hold));
@@ -165,6 +171,20 @@ abstract class BaseController
         }
 
         return $this->currentUser;
+    }
+
+    /** The permission a token needs to read; anything that changes needs user:write */
+    protected string $readScope = 'user:read';
+
+    private function requireTokenScope(string $scope): void
+    {
+        $granted = preg_split('/\s+/', trim($scope)) ?: [];
+        $reading = in_array(strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET'), ['GET', 'HEAD'], true);
+        $allowed = $reading ? [$this->readScope, 'user:write'] : ['user:write'];
+
+        if (array_intersect($allowed, $granted) === []) {
+            Response::forbidden('This token does not have the permission needed: ' . ($reading ? $this->readScope : 'user:write'));
+        }
     }
 
     /**

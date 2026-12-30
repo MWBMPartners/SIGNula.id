@@ -100,6 +100,25 @@ $price = ($billingCycle === 'yearly')
 $currency = $tier['currency'] ?? 'GBP';
 $discountAmount = 0;
 
+// Earlier PayPal orders with no known outcome are looked up first: one given up
+// gives its discount code back, and one still open stops a card payment too
+$taken = null; // set when one of them turns out to have been paid
+if ($provider === 'paypal' || ($provider === 'stripe' && PaymentManager::unsettledPayPal($userID) !== null)) {
+    try {
+        require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'PayPalProvider.php';
+        $taken = PayPalProvider::settleEarlierOrders($userID);
+    } catch (\Throwable $e) {
+        // Whatever could not be settled is still open, and still stops the payment
+        app_log('[checkout] earlier PayPal orders: ' . $e->getMessage());
+    }
+}
+
+$turnBack = static function (string $why) use ($tierSlug, $billingCycle): never {
+    $_SESSION['checkout_error'] = $why . ' No new payment has been taken.';
+    header('Location: /checkout?' . http_build_query(['tier' => $tierSlug, 'cycle' => $billingCycle]));
+    exit;
+};
+
 // 🎁 Validate discount code
 if (!empty($discountCode)) {
     $discountResult = PaymentManager::validateDiscountCode($discountCode, $tierSlug, $provider, $price);
@@ -145,6 +164,12 @@ try {
 
             if (!StripeProvider::isEnabled()) {
                 throw new \RuntimeException('Stripe payments are not currently available.');
+            }
+
+            $stop = $taken ?? PaymentManager::runningPlanBlocker($userID, 'a card')
+                ?? PaymentManager::unsettledPayPal($userID);
+            if ($stop !== null) {
+                $turnBack($stop);
             }
 
             $result = StripeProvider::createCheckoutSession(
@@ -193,6 +218,20 @@ try {
                 throw new \RuntimeException('PayPal payments are not currently available.');
             }
 
+            // Money is not taken for a plan that could not then be switched on
+            $stop = $taken ?? PaymentManager::purchaseBlocker($userID, (int) $tier['tierID']);
+            if ($stop === null && $discountCode !== '' && !($discountResult['valid'] ?? false)) {
+                // Better said here than charging the full price without a word
+                $stop = ($discountResult['message'] ?? 'That discount code cannot be used') . '.';
+            }
+            if ($stop === null && $discountCode !== '' && $discountAmount <= 0) {
+                // e.g. a free trial code, which a PayPal purchase does not have
+                $stop = 'That discount code does not reduce the price of a PayPal payment.';
+            }
+            if ($stop !== null) {
+                $turnBack($stop);
+            }
+
             $description = 'SIGNula ' . $tier['tierName'] . ' Plan (' . ucfirst($billingCycle) . ')';
 
             $result = PayPalProvider::createOrder(
@@ -200,11 +239,16 @@ try {
                 $currency,
                 $description,
                 [
-                    'user_id' => $userID,
-                    'tier_id' => (int) $tier['tierID'],
-                    'tier_slug' => $tierSlug,
-                    'billing_cycle' => $billingCycle,
-                    'discount_code' => $discountCode,
+                    'userID' => $userID,
+                    'taxAmount' => $taxAmount,
+                    'taxRate' => $taxEnabled ? $taxRate : 0,
+                    'discountCode' => $discountAmount > 0 ? $discountCode : null,
+                    'discountAmount' => $discountAmount,
+                    // What was ordered, read back when the money is captured
+                    'metadata' => [
+                        'tier_id' => (int) $tier['tierID'],
+                        'billing_cycle' => $billingCycle,
+                    ],
                     'return_url' => $successURL . '?provider=paypal',
                     'cancel_url' => $cancelURL . '?provider=paypal',
                 ]
@@ -245,6 +289,11 @@ try {
 
             if (!CoinbaseProvider::isEnabled()) {
                 throw new \RuntimeException('Cryptocurrency payments are not currently available.');
+            }
+
+            $stop = PaymentManager::runningPlanBlocker($userID, 'cryptocurrency');
+            if ($stop !== null) {
+                $turnBack($stop);
             }
 
             $description = 'SIGNula ' . $tier['tierName'] . ' Plan (' . ucfirst($billingCycle) . ')';
@@ -317,7 +366,8 @@ try {
     );
 
     // 🔙 Redirect back to checkout with error
-    $_SESSION['checkout_error'] = 'An error occurred processing your payment. Please try again.';
+    // Starting a checkout takes no money, whatever went wrong
+    $_SESSION['checkout_error'] = 'We could not start your payment. No payment has been taken. Please try again.';
     header('Location: /checkout?' . http_build_query([
         'tier' => $tierSlug,
         'cycle' => $billingCycle,

@@ -744,7 +744,7 @@ class UsageController extends BaseController
         // @see https://www.php.net/manual/en/function.hash.php
         try {
             $query = "
-                SELECT k.keyID, k.partnerID, k.isActive, k.expiresAt
+                SELECT k.keyID, k.partnerID, k.isActive, k.expiresAt, k.permissions
                 FROM tblAPIKeys k
                 WHERE k.keyHash = ?
                   AND k.isActive = 1
@@ -769,6 +769,16 @@ class UsageController extends BaseController
 
                 $this->unauthorized('Invalid or expired API key');
                 return 0; // ⛔ Unreachable — unauthorized() exits via Response::send().
+            }
+
+            // 🎫 A key limited to certain permissions may record usage only if
+            // one of them is for that (keys with no list are unrestricted)
+            if (!empty($keyData['permissions'])) {
+                $allowed = ['*', 'usage:write', 'usage:*', 'payments:write', 'payments:*'];
+                $granted = json_decode($keyData['permissions'], true);
+                if (!is_array($granted) || array_intersect($allowed, $granted) === []) {
+                    $this->forbidden('This API key does not have permission: payments:write');
+                }
             }
 
             // ✅ Return the AUTHENTICATED partner's own ID — this is the ONLY

@@ -69,7 +69,7 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
             <i class="fas fa-tags me-2"></i>Simple, Transparent Pricing
         </h1>
         <p class="lead mb-4 opacity-90">
-            Choose the plan that fits your needs. Upgrade, downgrade, or cancel anytime.
+            Choose the plan that fits your needs.
         </p>
 
         <!-- 🔄 Monthly/Yearly Toggle -->
@@ -307,9 +307,7 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                         </h2>
                         <div id="faq1" class="accordion-collapse collapse" data-bs-parent="#pricingFAQ">
                             <div class="accordion-body">
-                                Yes! You can upgrade or downgrade your plan at any time. When upgrading,
-                                you will be charged the prorated difference. When downgrading, the remaining
-                                balance will be applied as credit to your next billing cycle.
+                                You cannot change plan online yet. Contact support and we will help.
                             </div>
                         </div>
                     </div>
@@ -344,9 +342,11 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                         <div id="faq3" class="accordion-collapse collapse" data-bs-parent="#pricingFAQ">
                             <div class="accordion-body">
                                 We accept credit/debit cards (Visa, Mastercard, Amex), Stripe Link for
-                                accelerated checkout, Apple Pay, Google Pay, PayPal, and cryptocurrency
-                                (Bitcoin, Ethereum, USDT, USDC). Pay with crypto and save
-                                <?php echo number_format($cryptoDiscount, 0); ?>% on any plan!
+                                accelerated checkout, Apple Pay, Google Pay<?php echo $paypalEnabled ? ', PayPal' : ''; ?>.
+                                <?php if ($cryptoEnabled): ?>
+                                    We also accept cryptocurrency (Bitcoin, Ethereum, USDT, USDC). Pay with crypto
+                                    and save <?php echo number_format($cryptoDiscount, 0); ?>% on any plan!
+                                <?php endif; ?>
                             </div>
                         </div>
                     </div>
@@ -362,9 +362,8 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                         </h2>
                         <div id="faq4" class="accordion-collapse collapse" data-bs-parent="#pricingFAQ">
                             <div class="accordion-body">
-                                Absolutely. You can cancel your subscription at any time from your account
-                                settings. Your access will continue until the end of your current billing
-                                period. There are no cancellation fees or long-term contracts.
+                                Yes. You cannot cancel online yet, so contact support and we will cancel it for you. There are no
+                                cancellation fees or long-term contracts.
                             </div>
                         </div>
                     </div>

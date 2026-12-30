@@ -37,6 +37,13 @@ $action = $_SERVER['REQUEST_METHOD'] === 'GET'
     ? ($_GET['action'] ?? '')
     : ($input['action'] ?? '');
 
+// Only reads may use GET; everything else needs a POST with its token
+if ($_SERVER['REQUEST_METHOD'] !== 'POST' && !in_array($action, ['list', 'deliveries', 'stats'], true)) {
+    http_response_code(405);
+    echo json_encode(['success' => false, 'message' => 'This action needs a POST request']);
+    exit;
+}
+
 // 🛡️ Verify CSRF token for state-changing requests
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $csrfToken = $input['csrf_token'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
@@ -249,7 +256,8 @@ function handleTest($input, $accessControl) {
         'success' => true,
         'dispatched' => $result['dispatched'],
         'errors' => $result['errors'],
-        'message' => $result['dispatched'] > 0 ? 'Test webhook sent' : 'No active endpoints matched',
+        'message' => $result['message'] ?? ($result['dispatched'] > 0 ? 'Test webhook sent'
+            : 'The test did not reach the endpoint; see its delivery list'),
     ]);
 }
 

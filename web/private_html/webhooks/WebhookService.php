@@ -175,17 +175,13 @@ class WebhookService
                 return ['success' => false, 'message' => 'Invalid URL format'];
             }
 
-            // 🔒 Check HTTPS requirement
-            $requireHttps = (bool)getSetting('webhooks.require_https', '1');
-            if ($requireHttps) {
-                $parsed = parse_url($url);
-                if (($parsed['scheme'] ?? '') !== 'https') {
-                    return ['success' => false, 'message' => 'Webhook URLs must use HTTPS'];
-                }
-            }
-
             if (mb_strlen($url) > 500) {
                 return ['success' => false, 'message' => 'URL must be 500 characters or fewer'];
+            }
+
+            // 🛡️ Public https addresses only
+            if (LogoutService::uriError($url) !== null) {
+                return ['success' => false, 'message' => 'The webhook address must be a public https address'];
             }
 
             // 📋 Validate events array
@@ -242,7 +238,7 @@ class WebhookService
                     (partnerID, userID, name, url, secret, events, isActive, headers, retryCount, timeoutSeconds)
                  VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)",
                 [$partnerID, $userID, $name, $url, $encryptedSecret, $eventsJson, $headers, $retryCount, $timeoutSeconds],
-                'iisssssis'
+                'iisssssii'
             );
 
             $webhookID = Database::getLastInsertId();
@@ -272,10 +268,10 @@ class WebhookService
             ErrorLogger::logError(
                 'WebhookService::register',
                 $e->getMessage(),
-                'error',
                 __FILE__,
                 __LINE__,
-                $e->getTraceAsString()
+                ['trace' => $e->getTraceAsString()],
+                'error'
             );
 
             return ['success' => false, 'message' => 'Failed to create webhook'];
@@ -327,17 +323,8 @@ class WebhookService
             // 🌐 URL
             if (isset($data['url'])) {
                 $url = trim($data['url']);
-                if (!filter_var($url, FILTER_VALIDATE_URL) || mb_strlen($url) > 500) {
+                if (LogoutService::uriError($url) !== null) {
                     return false;
-                }
-
-                // 🔒 Enforce HTTPS if required
-                $requireHttps = (bool)getSetting('webhooks.require_https', '1');
-                if ($requireHttps) {
-                    $parsed = parse_url($url);
-                    if (($parsed['scheme'] ?? '') !== 'https') {
-                        return false;
-                    }
                 }
 
                 $setClauses[] = 'url = ?';
@@ -422,10 +409,10 @@ class WebhookService
             ErrorLogger::logError(
                 'WebhookService::update',
                 $e->getMessage(),
-                'error',
                 __FILE__,
                 __LINE__,
-                $e->getTraceAsString()
+                ['trace' => $e->getTraceAsString()],
+                'error'
             );
 
             return false;
@@ -478,10 +465,10 @@ class WebhookService
             ErrorLogger::logError(
                 'WebhookService::delete',
                 $e->getMessage(),
-                'error',
                 __FILE__,
                 __LINE__,
-                $e->getTraceAsString()
+                ['trace' => $e->getTraceAsString()],
+                'error'
             );
 
             return false;
@@ -523,10 +510,10 @@ class WebhookService
             ErrorLogger::logError(
                 'WebhookService::getWebhook',
                 $e->getMessage(),
-                'error',
                 __FILE__,
                 __LINE__,
-                $e->getTraceAsString()
+                ['trace' => $e->getTraceAsString()],
+                'error'
             );
 
             return null;
@@ -582,10 +569,10 @@ class WebhookService
             ErrorLogger::logError(
                 'WebhookService::getWebhooks',
                 $e->getMessage(),
-                'error',
                 __FILE__,
                 __LINE__,
-                $e->getTraceAsString()
+                ['trace' => $e->getTraceAsString()],
+                'error'
             );
 
             return [];
@@ -626,9 +613,10 @@ class WebhookService
                 ErrorLogger::logError(
                     'WebhookService::dispatch',
                     'Unknown event type: ' . $event,
-                    'warning',
                     __FILE__,
-                    __LINE__
+                    __LINE__,
+                    [],
+                    'warning'
                 );
                 return;
             }
@@ -683,10 +671,10 @@ class WebhookService
             ErrorLogger::logError(
                 'WebhookService::dispatch',
                 'Event dispatch failed for "' . $event . '": ' . $e->getMessage(),
-                'error',
                 __FILE__,
                 __LINE__,
-                $e->getTraceAsString()
+                ['trace' => $e->getTraceAsString()],
+                'error'
             );
         }
     }
@@ -785,40 +773,13 @@ class WebhookService
             // ⏱️ Determine timeout
             $timeout = (int)($webhook['timeoutSeconds'] ?: getSetting('webhooks.default_timeout', '10'));
 
-            // 📡 Send HTTP POST via file_get_contents + stream_context_create
-            // Using file_get_contents for Dreamhost shared hosting compatibility (no cURL)
-            // @see https://www.php.net/manual/en/function.stream-context-create.php
+            // 📡 Public https addresses only; redirects are not followed
             $startTime = microtime(true);
-
-            $context = stream_context_create([
-                'http' => [
-                    'method'        => 'POST',
-                    'header'        => implode("\r\n", $headers),
-                    'content'       => $jsonPayload,
-                    'timeout'       => $timeout,
-                    'ignore_errors' => true,  // 🔧 Don't throw on 4xx/5xx — we want the response
-                ],
-                'ssl' => [
-                    'verify_peer'      => true,
-                    'verify_peer_name' => true,
-                ],
-            ]);
-
-            // 📡 Execute the HTTP request
-            $responseBody = @file_get_contents($webhook['url'], false, $context);
+            $answer = LogoutService::send($webhook['url'], $jsonPayload, $headers, null, max(1, min(10, $timeout)));
             $duration     = round(microtime(true) - $startTime, 3);
+            $responseCode = $answer['status'] > 0 && !$answer['refused'] ? $answer['status'] : null;
+            $responseBody = $responseCode !== null ? $answer['body'] : false;
 
-            // 📊 Extract HTTP response code from $http_response_header
-            // @see https://www.php.net/manual/en/reserved.variables.httpresponseheader.php
-            $responseCode = null;
-            if (isset($http_response_header) && is_array($http_response_header) && !empty($http_response_header)) {
-                // Parse status line: "HTTP/1.1 200 OK"
-                if (preg_match('/HTTP\/[\d.]+ (\d{3})/', $http_response_header[0], $matches)) {
-                    $responseCode = (int)$matches[1];
-                }
-            }
-
-            // 📝 Truncate response body for storage
             $storedResponseBody = ($responseBody !== false)
                 ? mb_substr($responseBody, 0, self::MAX_RESPONSE_BODY_LENGTH)
                 : null;
@@ -861,9 +822,9 @@ class WebhookService
             } else {
                 // ❌ Delivery failed — determine if retry is possible
                 $maxRetries = (int)($webhook['retryCount'] ?: getSetting('webhooks.max_retries', '3'));
-                $errorMessage = ($responseBody === false)
+                $errorMessage = $answer['refused'] ? 'Not sent: ' . $answer['error'] : (($responseBody === false)
                     ? 'Request failed — no response received (timeout or connection error)'
-                    : 'HTTP ' . ($responseCode ?? 'unknown') . ' response';
+                    : 'HTTP ' . ($responseCode ?? 'unknown') . ' response');
 
                 if ($newAttempts < $maxRetries) {
                     // 🔄 Schedule retry with exponential backoff
@@ -883,7 +844,7 @@ class WebhookService
                              errorMessage = ?
                          WHERE deliveryID = ?",
                         [$responseCode, $storedResponseBody, $duration, $newAttempts, $nextRetry, $errorMessage, $deliveryID],
-                        'isdiisi'
+                        'isdissi'
                     );
                 } else {
                     // 🚫 Max retries exceeded — mark as permanently failed
@@ -948,10 +909,10 @@ class WebhookService
             ErrorLogger::logError(
                 'WebhookService::deliver',
                 'Delivery #' . $deliveryID . ' failed: ' . $e->getMessage(),
-                'error',
                 __FILE__,
                 __LINE__,
-                $e->getTraceAsString()
+                ['trace' => $e->getTraceAsString()],
+                'error'
             );
 
             // 💾 Update delivery record with error
@@ -970,9 +931,10 @@ class WebhookService
                 ErrorLogger::logError(
                     'WebhookService::deliver',
                     'Could not update failed delivery record: ' . $innerException->getMessage(),
-                    'critical',
                     __FILE__,
-                    __LINE__
+                    __LINE__,
+                    [],
+                    'critical'
                 );
             }
 
@@ -1021,10 +983,10 @@ class WebhookService
             ErrorLogger::logError(
                 'WebhookService::processRetries',
                 'Retry processing failed: ' . $e->getMessage(),
-                'error',
                 __FILE__,
                 __LINE__,
-                $e->getTraceAsString()
+                ['trace' => $e->getTraceAsString()],
+                'error'
             );
 
             return 0;
@@ -1076,10 +1038,10 @@ class WebhookService
             ErrorLogger::logError(
                 'WebhookService::getDeliveries',
                 $e->getMessage(),
-                'error',
                 __FILE__,
                 __LINE__,
-                $e->getTraceAsString()
+                ['trace' => $e->getTraceAsString()],
+                'error'
             );
 
             return [];
@@ -1137,10 +1099,10 @@ class WebhookService
             ErrorLogger::logError(
                 'WebhookService::cleanupOldDeliveries',
                 $e->getMessage(),
-                'error',
                 __FILE__,
                 __LINE__,
-                $e->getTraceAsString()
+                ['trace' => $e->getTraceAsString()],
+                'error'
             );
 
             return 0;
@@ -1198,10 +1160,10 @@ class WebhookService
             ErrorLogger::logError(
                 'WebhookService::getStats',
                 $e->getMessage(),
-                'error',
                 __FILE__,
                 __LINE__,
-                $e->getTraceAsString()
+                ['trace' => $e->getTraceAsString()],
+                'error'
             );
 
             return [
@@ -1282,10 +1244,10 @@ class WebhookService
             ErrorLogger::logError(
                 'WebhookService::sendTest',
                 $e->getMessage(),
-                'error',
                 __FILE__,
                 __LINE__,
-                $e->getTraceAsString()
+                ['trace' => $e->getTraceAsString()],
+                'error'
             );
 
             return ['success' => false, 'message' => 'Test delivery failed'];

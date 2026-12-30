@@ -534,6 +534,27 @@ class TokenService
     // ========================================================================
 
     /**
+     * 🚪 End a first-party access token and the refresh tokens issued with it.
+     * A token that does not verify is left alone: it cannot be used anyway.
+     */
+    public static function signOut(string $accessToken): void
+    {
+        try {
+            $claims = self::verifyAccessToken($accessToken);
+        } catch (JwtException $e) {
+            return;
+        }
+        $userID = isset($claims['sub']) ? (int) $claims['sub'] : null;
+        if (!empty($claims['jti'])) {
+            self::revokeAccessJti((string) $claims['jti'], $userID,
+                isset($claims['exp']) ? (int) $claims['exp'] : null, self::REASON_LOGOUT);
+        }
+        if (!empty($claims['fam'])) {
+            self::revokeFamily((string) $claims['fam'], self::REASON_LOGOUT);
+        }
+    }
+
+    /**
      * 🗑️ Revoke an access token by its jti (add to the self-expiring denylist).
      *
      * Access tokens are stateless, so revocation is a denylist entry keyed on the
@@ -974,11 +995,18 @@ class TokenService
         //    supplied one (an RP-issued pair — always the OIDC pairwise/public
         //    subject, NEVER the raw userID) — falls back to the raw userID
         //    ONLY for a first-party token, exactly as before.
+        $claims = [
+            'sub'   => $subject ?? (string) $userID,
+            'scope' => $scopeStr,
+        ];
+        // So signing out can end the refresh tokens that go with this one
+        // (our own sign-in only; other apps' tokens do not carry it)
+        if ($clientID === null) {
+            $claims['fam'] = $familyID;
+        }
+
         $accessToken = Jwt::sign(
-            [
-                'sub'   => $subject ?? (string) $userID,
-                'scope' => $scopeStr,
-            ],
+            $claims,
             $aud,
             $accessTtl
         );

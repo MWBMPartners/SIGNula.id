@@ -161,6 +161,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
 // 🛡️ CSRF VERIFICATION (POST requests only)
 // ============================================================================
 
+// 🛡️ Anything that is not a read must be a POST, which carries the form token
+if ($_SERVER['REQUEST_METHOD'] !== 'POST' && !(is_string($action) && str_starts_with($action, 'get_'))) {
+    http_response_code(405);
+    header('Allow: POST');
+    echo json_encode(['success' => false, 'message' => 'This action must be sent as a POST request.']);
+    exit;
+}
+
 // 🛡️ Verify CSRF token for all state-changing (POST) requests
 // Accepts token from JSON body or X-CSRF-TOKEN header
 // @see https://owasp.org/www-community/attacks/csrf

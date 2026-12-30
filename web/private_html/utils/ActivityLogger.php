@@ -95,6 +95,23 @@ class ActivityLogger
             return false;
         }
     }
+
+    /**
+     * 📝 Log something the signed-in person did for a partner organisation
+     *
+     * The partner APIs call this on an instance, after their change is saved.
+     *
+     * @param string $activityType Activity type
+     * @param string $description Activity description
+     * @param array $metadata Additional metadata
+     * @return bool Success status
+     */
+    public function logActivity(string $activityType, string $description, array $metadata = []): bool
+    {
+        $userID = class_exists('Auth') ? Auth::getCurrentUserID() : null;
+
+        return self::log($userID, $activityType, 'organization', 'info', $description, $metadata);
+    }
 }
 
 // ✅ ActivityLogger loaded successfully

@@ -35,6 +35,9 @@ if (!defined('SIGNULA_INIT')) {
  */
 class MFAController extends BaseController
 {
+    /** Two-step set-up and backup codes are never read with a read-only token */
+    protected string $readScope = 'user:write';
+
     /**
      * ✅ POST /api/v1/mfa/enable
      *

@@ -9,6 +9,116 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Checkout refuses a second purchase while a paid plan is running (#219)
+
+- Card checkout now refuses, as PayPal already did, when the buyer has a paid plan that is running, and the
+  checkout page offers nothing to pay with. Before, the card was charged and the new plan could not be switched
+  on. A free plan, one cancelled at once
+  and one whose paid period is over and will not renew do not count.
+
+### Cryptocurrency payments are hidden for now
+
+- Cryptocurrency (Coinbase) is off on new installs, and database update 076 switches it off once on existing
+  ones. While off it is not offered at checkout or on the pricing page, and a checkout request for it is refused.
+  Payments already made, and Coinbase's messages about them, are still recorded.
+
+### PayPal is switched off until automatic renewal is built (#220)
+
+- PayPal stays off on new installs, and database update 075 switches it off once on existing ones. A PayPal
+  purchase does not renew and nothing yet ends the plan when the paid period is over. The admin page and the
+  setup guide say to keep it off until automatic renewal is built.
+
+### PayPal checkout tells buyers the truth about their money (#219)
+
+- The return page no longer says a payment failed when PayPal is still processing it, has already taken it,
+  or did not answer. It asks PayPal, and offers to try again only when PayPal says nothing was taken.
+- Just before the money is taken it checks that the plan can still be switched on (no other plan, no earlier
+  payment still processing or unsettled, PayPal on), and returns by one buyer take turns.
+- While it is not known whether PayPal took an earlier payment, another PayPal or card payment cannot be
+  started (cryptocurrency, now switched off, is not checked). The site asks PayPal again when the checkout is next
+  opened or used. An order PayPal still shows no capture for 15 minutes after it was asked for is given up and
+  never captured by the site. An order PayPal no longer has (an expired one) is reported as not taken. A
+  checkout nobody returned from stops nothing.
+- A payment refunded in PayPal before it was recorded here is now recorded as refunded (in full or in part),
+  and no longer stops further purchases.
+- When that check finds that an earlier payment had been taken, whether or not its plan is now on, the buyer is
+  told and no new payment is started by that request.
+- A checkout works whether PayPal names the buyer's link `approve` or `payer-action`.
+- A code that takes nothing off the price (such as a free trial code) is refused with PayPal, with the reason.
+- The return page no longer calls a plan active once it has been cancelled at once, or its paid period is over
+  and it does not renew. Such a plan no longer stops the buyer buying again. Ending these plans everywhere else
+  is still to be done (#220).
+- The pricing page lists PayPal as accepted only while it is switched on.
+- The reason a checkout sent you back is now shown on the checkout page.
+- Invoices for PayPal purchases match what was paid. Invoices for completed payments are marked paid.
+- The trial notice is only shown for card payments.
+- A discount code's use is counted just before the money is taken (not when the order is made), and given back
+  when PayPal refuses the payment or the page says no payment was taken. While PayPal's answer is unknown, the
+  use stays counted.
+
+### PayPal checkout records the purchase and switches the plan on (#219)
+
+- A PayPal order is saved against the buyer before they are sent to PayPal; if it cannot be saved, no payment
+  is asked for. Someone who already has a plan is stopped before paying.
+- Once PayPal captures the money, the subscription is created and switched on, by the return page or PayPal's
+  message, whichever comes first. A captured amount that differs from the order switches nothing on.
+- It pays for one month or year and does not renew. Nothing ends the plan afterwards yet (#220).
+
+### A payment message is only marked done when it has been dealt with (#210)
+
+- A completed Stripe checkout switches its subscription on. A first invoice that arrives before the checkout
+  is asked for again, and one delivered again later only switches on a subscription still waiting to start,
+  never a cancelled one (the same for a repeated PayPal activation).
+- If a payment cannot be completed, the subscription cannot be created, or money arrives that there is nothing
+  yet to put against, the provider is asked to send the message again (Stripe, PayPal, Coinbase Commerce).
+  A checkout that can never succeed is kept as a failed message for a person to look at.
+- A PayPal capture is matched by its order number when it has not been recorded yet.
+- Completing a payment also switches on a subscription already linked to it, in the same step. A first Stripe
+  purchase saves the payment first and creates the subscription after; if the second part fails, the message
+  is asked for again.
+- A renewal is one step: the money is recorded and the paid period moved together, or neither is. A renewal
+  left half done earlier is finished by the next delivery, without a second payment. One PayPal sale renews once.
+- Several part refunds of one payment now add up (Stripe and PayPal); each provider refund counts once. A refund
+  of a Stripe subscription payment is now matched by its invoice.
+
+### Account API tokens keep to their permissions; sign-out ends them (#213)
+
+- A token with `user:read` can only read; changes, and anything under two-step verification, need `user:write`.
+- Asking `/api/v1/auth/token` only for permissions that do not exist is refused (it used to give all of them).
+- `POST /api/v1/auth/logout` with a token ends that token and its refresh token. Access tokens issued before this update do not name their refresh token: for those only the access token ends.
+- A partner API key limited to a list of permissions can record usage only with `payments:write` (or `usage:write`). Keys with no list are unchanged.
+
+### Outgoing webhooks can be delivered, and only to public addresses (#212)
+
+- Partner webhooks were never delivered; they now can be. They are **off** until an administrator sets `webhook.enabled` to `1` (database update 074, and the install script).
+- A partner receives only events belonging to that partner. An event belonging to no partner is sent to nobody.
+- Webhook addresses (partner and administrator ones) must be public https addresses. This is checked when saved and again at every delivery; redirects are not followed.
+- The administrator setting `webhooks.require_https` no longer has any effect: https is always required.
+- Failed partner webhooks are retried by `cron/logout-delivery.php`. A test message reaches the chosen endpoint.
+- The partner webhook actions that change something need a POST; the partner webhooks page no longer names missing columns.
+- Still not sent by anything: the `user.*` events listed in the settings.
+
+### Partner tier, usage, earnings and payment settings actions run again (#211)
+
+- The partner discount, tier, usage and earnings actions failed with an error before doing anything, and
+  several others failed just after saving. Tier and usage actions, saving payment settings and saving a
+  usage rate now work, and each change is written to the activity log.
+- Actions that change something are accepted only as `POST` (with the form token).
+- A billing summary that belongs to no partner is no longer shown to partners.
+- Still failing, because they name database columns that do not exist: most discount code actions, saving
+  payout preferences, and team invitations, role changes and removals.
+
+### Payment provider webhooks work (#210)
+
+- The Stripe, PayPal, Coinbase Commerce, Patreon and Ko-fi webhook addresses answered every message with an
+  error. They now check the sender and record the payment. Each event is acted on once, including when two
+  copies arrive together.
+- Also fixed on the way: PayPal signatures could never pass; Ko-fi tokens could never be checked, and are no
+  longer copied into the webhook log; a completed payment is not completed a second time; Stripe no longer
+  records money before a delayed payment arrives, or records a new subscription's first payment twice.
+- A Ko-fi or Patreon payment from someone with no account here is now marked `failed` in
+  `tblInboundWebhooks` for a person to deal with; it cannot be stored as a payment.
+
 ### Passkeys work; adding a way to sign in needs a recent sign-in
 
 - Passkeys can now be added and used: before, neither step could succeed. They are stored on the device,

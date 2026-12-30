@@ -379,6 +379,12 @@ $accessControl->requireSuperAdmin();
                         <span id="paypal-status-badge" class="badge bg-secondary">Loading...</span>
                     </div>
                     <div class="card-body">
+                        <div class="alert alert-warning small" role="alert">
+                            <strong>Keep PayPal switched off.</strong> A PayPal purchase does not renew, and nothing
+                            yet ends the plan when the paid period is over. It must stay off until automatic renewal
+                            is built.
+                        </div>
+
                         <!-- 🔘 Enabled toggle switch -->
                         <div class="form-check form-switch mb-3">
                             <input class="form-check-input" type="checkbox" id="paypal-enabled" role="switch">
@@ -490,6 +496,11 @@ $accessControl->requireSuperAdmin();
                         <span id="crypto-status-badge" class="badge bg-secondary">Loading...</span>
                     </div>
                     <div class="card-body">
+                        <div class="alert alert-warning small" role="alert">
+                            <strong>Keep cryptocurrency switched off.</strong> It has been decided not to offer
+                            cryptocurrency payments for now. Payments already made are still recorded.
+                        </div>
+
                         <!-- 🔘 Enabled toggle switch -->
                         <div class="form-check form-switch mb-3">
                             <input class="form-check-input" type="checkbox" id="crypto-enabled" role="switch">

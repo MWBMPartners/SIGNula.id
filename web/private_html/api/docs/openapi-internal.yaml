@@ -137,6 +137,11 @@ components:
       description: |
         An access token from `POST /auth/token`. It lasts 15 minutes by default
         (`jwt.access_ttl`); get a new one with `POST /auth/refresh`.
+
+        A token does only what its permissions allow. Reading needs `user:read` or
+        `user:write`; anything that changes something, and everything under `/mfa`,
+        needs `user:write`. Otherwise the answer is `403`. `POST /auth/logout` is
+        always allowed.
     SessionCookie:
       type: apiKey
       in: cookie
@@ -1525,8 +1530,11 @@ paths:
       operationId: logout
       summary: "End the session"
       description: |
-        Signs out the current browser session. No request body. To cancel tokens use
-        `POST /auth/revoke`.
+        Signs out. No request body. A browser session is ended. When an access token is
+        sent, that token stops working, and so does the refresh token issued with it
+        (tokens issued before this was added do not name theirs: only the access token
+        ends). An access token that has expired is answered `401` and ends nothing:
+        cancel the refresh token with `POST /auth/revoke`.
       security:
         - BearerAuth: []
         - SessionCookie: []
@@ -1547,6 +1555,10 @@ paths:
       summary: Issue JWT bearer tokens
       description: |
         Issue a short-lived RS256 access token and a long-lived opaque refresh token.
+
+        The permissions are `user:read` and `user:write`. Send `scope` to ask for some of
+        them; send none to get both. Asking only for permissions that do not exist is
+        refused with `400`.
 
         Two grants are accepted (in precedence order):
 
@@ -1600,6 +1612,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/JwtTokenResponse"
+        "400":
+          description: "The request is incomplete, or none of the requested permissions exist"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "401":
           description: |
             Invalid credentials, account locked/suspended, or MFA required.
@@ -3295,7 +3313,8 @@ paths:
       operationId: recordUsage
       summary: "Record usage for a user"
       description: |
-        Partner API key required.
+        Partner API key required. A key limited to a list of permissions needs
+        `payments:write` (or `usage:write`); a key with no list is not limited.
       security:
         - APIKeyAuth: []
         - APIKeyQuery: []
@@ -3341,7 +3360,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "403":
-          description: "This key may not record usage for that user"
+          description: "This key may not record usage at all, or not for that user"
           content:
             application/json:
               schema:
@@ -3357,7 +3376,7 @@ paths:
       operationId: recordBatchUsage
       summary: "Record several items for one user"
       description: |
-        Partner API key required. At most `usage.max_batch_size` items (default 100).
+        Partner API key required, with the same permission rule as `/usage/record`. At most `usage.max_batch_size` items (default 100).
       security:
         - APIKeyAuth: []
         - APIKeyQuery: []
@@ -3401,7 +3420,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "403":
-          description: "This key may not record usage for that user"
+          description: "This key may not record usage at all, or not for that user"
           content:
             application/json:
               schema:

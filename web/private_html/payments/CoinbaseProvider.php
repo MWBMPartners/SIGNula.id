@@ -1097,7 +1097,8 @@ class CoinbaseProvider
             // The payments array contains details of detected blockchain payments
             // The network field indicates which crypto network was used
             $cryptoCurrency = self::extractCryptoCurrency($chargeData);
-            $paymentMethodLabel = !empty($cryptoCurrency)
+            // tblPayments.paymentMethod only lists some currencies by name
+            $paymentMethodLabel = in_array(strtolower($cryptoCurrency), ['btc', 'eth', 'usdt', 'usdc'], true)
                 ? 'crypto_' . strtolower($cryptoCurrency)
                 : self::DEFAULT_PAYMENT_METHOD;
 
@@ -1164,6 +1165,15 @@ class CoinbaseProvider
                             $chargeData['hosted_url'] ?? null
                         );
 
+                        if (!($completeResult['success'] ?? false)) {
+                            return [
+                                'success'   => false,
+                                'retry'     => true,
+                                'message'   => 'The payment could not be completed',
+                                'eventType' => $eventType,
+                            ];
+                        }
+
                         ActivityLogger::log(
                             $userID,
                             'crypto_payment_confirmed',
@@ -1211,6 +1221,7 @@ class CoinbaseProvider
 
                     return [
                         'success'   => false,
+                        'retry'     => true,
                         'message'   => 'No matching payment record found for confirmed charge',
                         'eventType' => $eventType,
                     ];
@@ -1386,6 +1397,15 @@ class CoinbaseProvider
                             $chargeData['hosted_url'] ?? null
                         );
 
+                        if (!($completeResult['success'] ?? false)) {
+                            return [
+                                'success'   => false,
+                                'retry'     => true,
+                                'message'   => 'The payment could not be completed',
+                                'eventType' => $eventType,
+                            ];
+                        }
+
                         ActivityLogger::log(
                             $userID,
                             'crypto_payment_resolved',
@@ -1422,6 +1442,7 @@ class CoinbaseProvider
 
                     return [
                         'success'   => false,
+                        'retry'     => true,
                         'message'   => 'No matching payment record found for resolved charge',
                         'eventType' => $eventType,
                     ];
@@ -1469,6 +1490,7 @@ class CoinbaseProvider
 
             return [
                 'success'   => false,
+                'retry'     => true,
                 'message'   => 'Unexpected error processing webhook event',
                 'eventType' => $event['type'] ?? 'unknown',
             ];

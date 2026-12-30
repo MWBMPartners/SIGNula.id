@@ -3081,7 +3081,7 @@ COMMENT='Outbound webhook delivery log with retry tracking';
 -- Default webhook event types in tblSettings
 INSERT INTO `tblSettings` (`settingKey`, `settingValue`, `settingCategory`, `description`, `isSensitive`)
 VALUES
-    ('webhook.enabled', '1', 'webhooks', 'Enable outbound webhook system', 0),
+    ('webhook.enabled', '0', 'webhooks', 'Enable outbound webhook system', 0),
     ('webhook.max_endpoints_per_partner', '10', 'webhooks', 'Maximum webhook endpoints per partner', 0),
     ('webhook.default_max_retries', '5', 'webhooks', 'Default maximum delivery retries', 0),
     ('webhook.retry_backoff_base', '60', 'webhooks', 'Base retry backoff in seconds (exponential)', 0),

@@ -3,7 +3,7 @@
 > **For every AI tool.** Read `.claude/STANDING_RULES.md`, then this file.
 > Older history: `.claude/archive/`.
 
-_Last updated: 2026-12-29 · working branch `claude/alpha-wip` (from `alpha`)_
+_Last updated: 2026-12-30 · working branch `claude/alpha-wip` (from `alpha`)_
 
 ## Where we are
 - `alpha` has the first batch of roll-out fixes (PR #169) on top of the old-branch work (#160).
@@ -20,6 +20,48 @@ passwords · minimum age 13 · different user ID per app.
 
 ## ⏱️ Jobs in flight
 None.
+
+## Just landed on `claude/alpha-wip`: account API permissions and sign-out (#213)
+
+`BaseController::requireAuth()` checks a token's permissions. Sign-out ends the token (`TokenService::signOut()`). Not done: the API-key branch of `BaseController` asks for a `tblAPIKeys.userID` column that does not exist, so a key never signs in as a person there (it fails closed).
+
+## Just landed on `claude/alpha-wip`: outgoing webhooks (#212)
+
+Partner webhooks can be delivered, off by default (migration 074, `webhook.enabled`). Addresses are checked by `LogoutService::send()`, the one place to send to a typed-in address. Retries run from `cron/logout-delivery.php`. Not done: nothing sends `user.*` events; `WebhookService::dispatch()` and `::processRetries()` (administrator webhooks) have no caller; partner custom headers can be saved by no page.
+
+## Just landed on `claude/alpha-wip`: partner API type faults (#211)
+
+- `ActivityLogger::logActivity()` now exists (this also covers #145). Test:
+  `_tests/Integration/Pages/PartnerApiActionsTest.php`.
+- Still failing on column names: discount code actions (`codeID`, `validTo` and others; the table has
+  `discountID`, `validUntil`), payout preferences (`minimumPayoutThreshold`), team invite, role change and
+  removal. Not tried: the payment "test connection" call to a real provider.
+- No second review yet.
+
+## Just landed on `claude/alpha-wip`: payment provider webhooks (#210)
+
+- A handler answers success only when everything it must do is done; otherwise `retry` (500), and running it
+  again must not count anything twice. A provider stops retrying after a few days: then only the failed row is left.
+  An invoice arriving before its checkout leaves failed rows that a later delivery clears; that is expected.
+  Still marked done: a subscription cancellation or status change for a subscription not on record.
+- All five receivers go through `private_html/payments/InboundWebhook.php` (verify first, then one claim per
+  event). Test: `_tests/Integration/Pages/PaymentWebhookPagesTest.php`.
+- Not tried with real provider accounts (PayPal is a stand-in in the test) or on DreamHost. No second review yet.
+- Look for `status = 'failed'` rows in `tblInboundWebhooks`: nothing alerts an administrator. A Ko-fi or
+  Patreon payment from an unknown e-mail ends up there, not in `tblPayments`.
+- Part refunds add up (#214); a renewal is one all-or-nothing step. Open follow-ups: #215 (currencies without
+  pence), #216 (partner revenue figure), #217 (endpoint delete message), #218 (the rest).
+- PayPal checkout (#219): `PayPalProvider::finishCheckout` is the return page's one path (safe to reload);
+  `PaymentManager::completePurchase` records a purchase, `purchaseBlocker` is asked before the order and before
+  the capture. A capture is marked on the payment (`capture_asked`) before PayPal is asked; while its outcome is
+  unknown no other order is made or captured (`settleOpenOrders` asks PayPal; an order with no capture 15 minutes
+  on is given up). **PayPal is off (migration 075) and must stay off until automatic renewal is built** (#220: the
+  owner has decided to build it; not started). Not tried with a real PayPal account: the test stand-in captures
+  an order once, as PayPal's documentation describes. Not enforced: a code's per-person limit (`maxUsesPerUser`).
+- Older payment faults still open: #221 (Coinbase makes no subscription), #222 (Stripe trial recorded as paid),
+  #223 (Stripe not sent tax or discount), #224 (Stripe API version not pinned).
+- Not changed: refunds and disputes are handled only as far as each provider class already did; 3 tests in
+  `_tests/Integration/Payments` (credit deposit) fail here with and without this change.
 
 ## Just landed on `claude/alpha-wip`: passkeys, connecting providers, small faults (#203, #204, #205)
 

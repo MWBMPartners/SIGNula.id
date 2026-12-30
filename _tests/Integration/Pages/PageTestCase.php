@@ -43,7 +43,7 @@ abstract class PageTestCase extends DatabaseTestCase
     private static $server = null;
 
     /** @var array<string, array<string,string>> cookies per browser */
-    private array $cookies = [];
+    protected array $cookies = [];
 
     /** @var array<string, array{0: ?string}> settings to put back */
     private array $settingsBefore = [];

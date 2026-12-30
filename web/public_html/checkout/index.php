@@ -95,6 +95,19 @@ $currency = $tier['currency'] ?? 'GBP';
 $currencySymbols = ['GBP' => '£', 'USD' => '$', 'EUR' => '€'];
 $currencySymbol = $currencySymbols[$currency] ?? $currency . ' ';
 
+// Earlier PayPal orders are settled before the price is worked out: one given up
+// gives its discount code back
+$taken = null; // set when one of them turns out to have been paid
+$userID = (int) $currentUser['userID'];
+if (PaymentManager::unsettledPayPal($userID) !== null) {
+    try {
+        require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'PayPalProvider.php';
+        $taken = PayPalProvider::settleEarlierOrders($userID);
+    } catch (\Throwable $e) {
+        app_log('[checkout] earlier PayPal orders: ' . $e->getMessage());
+    }
+}
+
 // 🎁 Apply discount if provided
 $discountInfo = null;
 $discountAmount = 0;
@@ -124,6 +137,19 @@ $stripePublishableKey = getSetting('payment.stripe.publishable_key', '');
 // 🔐 CSRF token for forms
 $csrfToken = SecurityUtils::generateCSRFToken();
 
+// Why the last try went nowhere: shown once
+$checkoutError = (string) ($_SESSION['checkout_error'] ?? '');
+unset($_SESSION['checkout_error']);
+if ($taken !== null) {
+    $checkoutError = $taken;
+}
+
+// Nothing is offered to somebody who already has a paid plan running
+$planRunning = PaymentManager::runningPlanBlocker($userID, 'this checkout');
+if ($checkoutError === '') {
+    $checkoutError = (string) $planRunning;
+}
+
 // 🎨 Page metadata
 $pageTitle = 'Checkout - ' . htmlspecialchars($tier['tierName']) . ' Plan - SIGNula';
 $metaDescription = 'Complete your subscription to SIGNula ' . htmlspecialchars($tier['tierName']) . ' plan.';
@@ -150,6 +176,12 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
 <!-- 🛒 Checkout Content -->
 <section class="checkout-content py-5">
     <div class="container">
+        <?php if ($checkoutError !== ''): ?>
+            <div class="alert alert-danger" role="alert">
+                <i class="fas fa-exclamation-circle me-2"></i><?php echo htmlspecialchars($checkoutError); ?>
+            </div>
+        <?php endif; ?>
+
         <div class="row g-4">
 
             <!-- ========================================================== -->
@@ -164,7 +196,10 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                     </div>
                     <div class="card-body p-4">
 
-                        <?php if (!$stripeEnabled && !$paypalEnabled && !$cryptoEnabled): ?>
+                        <?php if ($taken !== null || $planRunning !== null): ?>
+                            <!-- A payment just found, or a plan already running -->
+                            <a href="/dashboard" class="btn btn-primary rounded-pill">Go to Dashboard</a>
+                        <?php elseif (!$stripeEnabled && !$paypalEnabled && !$cryptoEnabled): ?>
                             <!-- 🚫 No payment methods available -->
                             <div class="alert alert-warning" role="alert">
                                 <i class="fas fa-exclamation-triangle me-2"></i>
@@ -271,6 +306,10 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                                             <small class="text-muted">
                                                 <i class="fas fa-shield-alt me-1"></i>
                                                 You will be redirected to PayPal to complete payment
+                                            </small>
+                                            <small class="text-muted d-block">
+                                                PayPal takes one payment now, for one <?php echo $billingCycle === 'yearly' ? 'year' : 'month'; ?>.
+                                                It does not renew automatically, and no free trial applies.
                                             </small>
                                         </div>
                                     </div>
@@ -412,11 +451,13 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                             </span>
                         </div>
 
-                        <?php if (!empty($tier['trialDays']) && $tier['trialDays'] > 0): ?>
+                        <?php /* No trial is promised to someone this page has just refused to sell to. */ ?>
+                        <?php if ($stripeEnabled && $taken === null && $planRunning === null && !empty($tier['trialDays']) && $tier['trialDays'] > 0): ?>
                             <div class="alert alert-info border-0 py-2 mb-3" role="alert">
                                 <small>
                                     <i class="fas fa-clock me-1"></i>
-                                    Your <?php echo intval($tier['trialDays']); ?>-day free trial starts today.
+                                    <?php echo ($paypalEnabled || $cryptoEnabled) ? 'Paying by Card / Link: your' : 'Your'; ?>
+                                    <?php echo intval($tier['trialDays']); ?>-day free trial starts today.
                                     You will not be charged until the trial ends.
                                 </small>
                             </div>

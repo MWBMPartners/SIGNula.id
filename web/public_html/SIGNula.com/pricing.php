@@ -30,7 +30,7 @@ require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
             <div class="col-lg-10 text-center">
                 <h1 class="hero-title">Simple, Transparent Pricing</h1>
                 <p class="hero-subtitle">
-                    Choose the plan that fits your needs. Upgrade or downgrade anytime.
+                    Choose the plan that fits your needs.
                 </p>
             </div>
         </div>
@@ -483,7 +483,7 @@ require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                         </h2>
                         <div id="faq1" class="accordion-collapse collapse show" data-bs-parent="#pricingFAQ">
                             <div class="accordion-body">
-                                Yes! You can upgrade or downgrade your plan at any time. When upgrading, you'll be charged the prorated difference. When downgrading, the credit will be applied to your next billing cycle.
+                                You cannot change plan online yet. Contact support and we will help.
                             </div>
                         </div>
                     </div>
@@ -497,7 +497,7 @@ require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                         </h2>
                         <div id="faq2" class="accordion-collapse collapse" data-bs-parent="#pricingFAQ">
                             <div class="accordion-body">
-                                Yes! All paid plans include a 14-day free trial. No credit card required to start your trial. You can cancel anytime during the trial period without being charged.
+                                Some paid plans include a free trial when you pay by card. The checkout page shows it before you pay. To cancel during a trial, contact support.
                             </div>
                         </div>
                     </div>
@@ -511,7 +511,7 @@ require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                         </h2>
                         <div id="faq3" class="accordion-collapse collapse" data-bs-parent="#pricingFAQ">
                             <div class="accordion-body">
-                                We accept all major credit cards (Visa, MasterCard, American Express), PayPal, Apple Pay, Google Pay, and cryptocurrency. Enterprise customers can also arrange for invoice billing.
+                                We accept all major credit cards (Visa, MasterCard, American Express), Apple Pay and Google Pay. Enterprise customers can also arrange for invoice billing.
                             </div>
                         </div>
                     </div>
@@ -525,7 +525,7 @@ require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                         </h2>
                         <div id="faq4" class="accordion-collapse collapse" data-bs-parent="#pricingFAQ">
                             <div class="accordion-body">
-                                We'll notify you when you're approaching your plan limits. You can upgrade to a higher tier, or switch to usage-based or hybrid billing where you only pay for what you use (capped at your tier price). We won't automatically charge you for overages &mdash; you're always in control.
+                                We'll notify you when you're approaching your plan limits. You can ask support about a higher tier, or about usage-based or hybrid billing where you only pay for what you use (capped at your tier price). We won't automatically charge you for overages &mdash; you're always in control.
                             </div>
                         </div>
                     </div>

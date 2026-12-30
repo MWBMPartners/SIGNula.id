@@ -535,6 +535,19 @@ class KofiProvider
                 'ss'
             );
 
+            if ($existingPayment && in_array($existingPayment['status'], ['pending', 'processing'], true)) {
+                // Recorded on an earlier delivery but not finished: finish it
+                $completed = PaymentManager::completePayment((int)$existingPayment['paymentID'], $kofiTransactionId, null);
+
+                return [
+                    'success'   => $completed['success'] ?? false,
+                    'retry'     => true,
+                    'message'   => 'Earlier payment record completed',
+                    'eventType' => $eventType,
+                    'paymentID' => (int)$existingPayment['paymentID'],
+                ];
+            }
+
             if ($existingPayment) {
                 // ℹ️ This transaction has already been recorded - return success to acknowledge
                 ActivityLogger::log(
@@ -575,6 +588,16 @@ class KofiProvider
                 }
             }
 
+            // A payment row belongs to an account. With no match there is
+            // nothing to record it against, so leave it marked for a person
+            if ($userID === null) {
+                return [
+                    'success'   => false,
+                    'message'   => 'No account matches this payment; it has not been recorded',
+                    'eventType' => $eventType,
+                ];
+            }
+
             // 📝 Log the incoming webhook event (all events are logged for auditing)
             ActivityLogger::log(
                 $userID,
@@ -608,7 +631,7 @@ class KofiProvider
 
                     // 💾 Record the payment via PaymentManager
                     $paymentResult = PaymentManager::recordPayment(
-                        $userID ?? 0,
+                        $userID,
                         (float)$amount,
                         self::DEFAULT_PAYMENT_METHOD,
                         self::PROVIDER_NAME,
@@ -633,12 +656,17 @@ class KofiProvider
 
                     // ✅ Ko-fi webhooks are sent AFTER payment completion,
                     // so we can immediately mark the payment as completed
-                    if ($paymentID) {
-                        PaymentManager::completePayment(
-                            $paymentID,
-                            $kofiTransactionId,
-                            $kofiUrl ?: null
-                        );
+                    if (!$paymentID || !(PaymentManager::completePayment(
+                        $paymentID,
+                        $kofiTransactionId,
+                        $kofiUrl ?: null
+                    )['success'] ?? false)) {
+                        return [
+                            'success'   => false,
+                            'retry'     => true,
+                            'message'   => 'The payment could not be recorded',
+                            'eventType' => $eventType,
+                        ];
                     }
 
                     // 📝 Log the successful donation recording
@@ -691,7 +719,7 @@ class KofiProvider
                         : 'Ko-fi Subscription (Renewal) from ' . $fromName;
 
                     $paymentResult = PaymentManager::recordPayment(
-                        $userID ?? 0,
+                        $userID,
                         (float)$amount,
                         self::DEFAULT_PAYMENT_METHOD,
                         self::PROVIDER_NAME,
@@ -718,12 +746,17 @@ class KofiProvider
 
                     // ✅ Ko-fi webhooks are sent AFTER payment completion,
                     // so we can immediately mark the payment as completed
-                    if ($paymentID) {
-                        PaymentManager::completePayment(
-                            $paymentID,
-                            $kofiTransactionId,
-                            $kofiUrl ?: null
-                        );
+                    if (!$paymentID || !(PaymentManager::completePayment(
+                        $paymentID,
+                        $kofiTransactionId,
+                        $kofiUrl ?: null
+                    )['success'] ?? false)) {
+                        return [
+                            'success'   => false,
+                            'retry'     => true,
+                            'message'   => 'The payment could not be recorded',
+                            'eventType' => $eventType,
+                        ];
                     }
 
                     // 🔄 If this is the first subscription payment and the user has a
@@ -809,7 +842,7 @@ class KofiProvider
 
                     // 💾 Record the payment via PaymentManager
                     $paymentResult = PaymentManager::recordPayment(
-                        $userID ?? 0,
+                        $userID,
                         (float)$amount,
                         self::DEFAULT_PAYMENT_METHOD,
                         self::PROVIDER_NAME,
@@ -835,12 +868,17 @@ class KofiProvider
 
                     // ✅ Ko-fi webhooks are sent AFTER payment completion,
                     // so we can immediately mark the payment as completed
-                    if ($paymentID) {
-                        PaymentManager::completePayment(
-                            $paymentID,
-                            $kofiTransactionId,
-                            $kofiUrl ?: null
-                        );
+                    if (!$paymentID || !(PaymentManager::completePayment(
+                        $paymentID,
+                        $kofiTransactionId,
+                        $kofiUrl ?: null
+                    )['success'] ?? false)) {
+                        return [
+                            'success'   => false,
+                            'retry'     => true,
+                            'message'   => 'The payment could not be recorded',
+                            'eventType' => $eventType,
+                        ];
                     }
 
                     // 📝 Log the shop order recording
@@ -922,6 +960,7 @@ class KofiProvider
 
             return [
                 'success'   => false,
+                'retry'     => true,
                 'message'   => 'Unexpected error processing webhook event',
                 'eventType' => $eventData['type'] ?? 'unknown',
             ];

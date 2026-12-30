@@ -420,7 +420,7 @@ class PartnerPaymentService
                     $apiMode,
                     $additionalConfig,
                 ],
-                'isisssss s'
+                'isissssss'
             );
 
             // 🔍 Retrieve the configID (may be existing or newly inserted)
