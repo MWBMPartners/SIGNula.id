@@ -1156,6 +1156,9 @@ class PaymentWebhookPagesTest extends PageTestCase
 
     public function testAPurchaseReportedAgainSendsNothingMore(): void
     {
+        // Other suites empty the templates
+        $this->sql("INSERT IGNORE INTO tblEmailTemplates (templateKey, templateName, subject, bodyHTML, bodyText)
+            VALUES ('payment_receipt', 'Payment Receipt', 'Receipt', '<p>Receipt</p>', 'Receipt')");
         $user = $this->user()['userID'];
         $this->choosePayPal($user);
         $this->comeBack();
