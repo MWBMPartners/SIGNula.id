@@ -20,8 +20,8 @@ PayPal stays switched off until this is finished.
 | # | Step | State |
 |---|---|---|
 | 1 | Paid periods end (`SubscriptionRenewals`, both cron jobs, migration 077) | Done |
-| 2 | Database: provider plan ids, the buyer's renewal choice, an `auto_renew` default setting, unique provider subscription id | To do |
-| 3 | PayPal Subscriptions calls and a test stand-in; check webhook signatures against the raw request body | To do |
+| 2 | Database: provider plan ids, the buyer's renewal choice, an `auto_renew` default setting, unique provider subscription id | Done (migration 078) |
+| 3 | PayPal Subscriptions calls and a test stand-in; check webhook signatures against the raw request body | Done; not tried against PayPal |
 | 4 | Checkout: auto-renew box ticked by default, the agreement stated on the button, price including VAT, dates, how to cancel, the 14-day right; box off means a one-off purchase | To do |
 | 5 | Renewals, failed payments, a daily check against the provider | To do |
 | 6 | Billing page with auto-renew on/off and cancel; deleting an account cancels at the provider | To do |
@@ -50,3 +50,40 @@ After these: enforce plan limits. Follow-ups: #225.
   they do, it is refused and logged, so step 5 must handle that money.
 - A provider "cancelled" message still ends access at once, even inside a paid period (step 6).
 - Nothing e-mails the person when the job ends a plan (step 9).
+
+## What steps 2 and 3 leave for later steps
+
+How it works: `PayPalProvider::createSubscription()` writes only the buyer's choice (`tblRenewalChoices`).
+`activateSubscription()` makes our plan, once money has been taken; the return page (`subscription_id` in the
+address) and the PayPal messages both use it.
+
+For step 4:
+- Call `createSubscription()` with `userID`, `autoRenew`, the `wording` shown and the `price` shown
+  (`PaymentManager::quote()` gives the price). A purchase that does not renew stays a one-off order, and its
+  choice should be recorded too.
+- Discount codes are not supported on subscriptions yet (the owner's rule: first payment only by default).
+- The one-off PayPal and card checkouts do not look for an unfinished PayPal subscription. A buyer who pays
+  both ways has the second one cancelled and its money flagged, not prevented.
+
+For steps 5, 6 and 8:
+- Nothing cancels at PayPal when a plan ends here or an account is deleted.
+- A PayPal "cancelled" message still ends access at once.
+- Money recorded with no plan (description "Payment with no plan") and `critical` activity log lines need a
+  person; no refund is made. `PAYMENT.SALE.REFUNDED` is not handled.
+- A subscription the buyer never approves, or whose first payment never succeeds, stays open until they choose
+  again. No job checks it.
+- `tblRenewalChoices` is not in the personal data download.
+
+To confirm with a PayPal sandbox (step 12). The SDK's types confirm the plan and subscription endpoints, their
+fields and statuses, and the money and date fields used. They do not cover, and this code assumes:
+- catalogue products (`POST /v1/catalogs/products`);
+- webhook signature checking and that it accepts the event spliced in as received;
+- the event names, and that `PAYMENT.SALE.COMPLETED` carries `billing_agreement_id`, `create_time` and
+  `amount.total`;
+- the link named `approve`, and `subscription_id` added to the return address;
+- how long a `PayPal-Request-Id` is remembered, whether an unapproved subscription can be cancelled, and when
+  `next_billing_time` moves and failed payments are retried (the plan stops after 2 failures in a row).
+
+Stripe: the SDK types (versions 14 and 23.4.0) confirm both invoice layouts and the line period step 1 reads.
+Which version the account sends is still open (#224).
+

@@ -9,7 +9,7 @@ _Last updated: 2026-12-30 · working branch `claude/alpha-wip` (from `alpha`)_
 - `alpha` has the first batch of roll-out fixes (PR #169) on top of the old-branch work (#160).
   `beta`, `release-candidate` and `main` do **not** have these fixes yet.
 - Tested on PHP 8.3 with MySQL 8 and MariaDB. **Not** tested on PHP 8.4, DreamHost/Apache, or real
-  email, payment or sign-in providers. Deploying needs migrations 051 onwards.
+  email, payment or sign-in providers. Deploying needs migrations 051 onwards (up to 078).
 - App password sign-in and API registration are off by default.
 - Standing test failures: #173.
 
@@ -20,6 +20,14 @@ passwords · minimum age 13 · different user ID per app.
 
 ## ⏱️ Jobs in flight
 None.
+
+## Just landed on `claude/alpha-wip`: database and PayPal subscriptions (#220, steps 2 and 3)
+
+Migration 078 must be run. PayPal is still switched off and no page starts a subscription (step 4 is next).
+What is left for later steps, and what only a PayPal sandbox can confirm, is at the end of
+`_docs/AUTOMATIC_RENEWAL_PLAN.md`. Tests: `Integration/Pages/PayPalSubscriptionPagesTest.php` and
+`Integration/Config/AutomaticRenewalMigrationTest.php`. Tested on PHP 8.3 and MariaDB on a test machine only,
+not MySQL 8. No second review yet.
 
 ## Just landed on `claude/alpha-wip`: paid plans end (#220, step 1 of automatic renewal)
 
@@ -65,7 +73,7 @@ Partner webhooks can be delivered, off by default (migration 074, `webhook.enabl
   the capture. A capture is marked on the payment (`capture_asked`) before PayPal is asked; while its outcome is
   unknown no other order is made or captured (`settleOpenOrders` asks PayPal; an order with no capture 15 minutes
   on is given up). **PayPal is off (migration 075) and must stay off until automatic renewal is built** (#220: the
-  owner has decided to build it; not started). Not tried with a real PayPal account: the test stand-in captures
+  owner has decided to build it; steps 1 to 3 done). Not tried with a real PayPal account: the test stand-in captures
   an order once, as PayPal's documentation describes. Not enforced: a code's per-person limit (`maxUsesPerUser`).
 - Older payment faults still open: #221 (Coinbase makes no subscription), #222 (Stripe trial recorded as paid),
   #223 (Stripe not sent tax or discount), #224 (Stripe API version not pinned).
