@@ -30,7 +30,7 @@ require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
             <div class="col-lg-10 text-center">
                 <h1 class="hero-title">Simple, Transparent Pricing</h1>
                 <p class="hero-subtitle">
-                    Choose the plan that fits your needs. Upgrade or downgrade anytime.
+                    Choose the plan that fits your needs.
                 </p>
             </div>
         </div>
@@ -483,7 +483,7 @@ require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                         </h2>
                         <div id="faq1" class="accordion-collapse collapse show" data-bs-parent="#pricingFAQ">
                             <div class="accordion-body">
-                                Yes! You can upgrade or downgrade your plan at any time. When upgrading, you'll be charged the prorated difference. When downgrading, the credit will be applied to your next billing cycle.
+                                You cannot change plan online yet. Contact support and we will help.
                             </div>
                         </div>
                     </div>

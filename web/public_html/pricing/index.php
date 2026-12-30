@@ -69,7 +69,7 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
             <i class="fas fa-tags me-2"></i>Simple, Transparent Pricing
         </h1>
         <p class="lead mb-4 opacity-90">
-            Choose the plan that fits your needs. Upgrade, downgrade, or cancel anytime.
+            Choose the plan that fits your needs.
         </p>
 
         <!-- 🔄 Monthly/Yearly Toggle -->
@@ -307,9 +307,7 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                         </h2>
                         <div id="faq1" class="accordion-collapse collapse" data-bs-parent="#pricingFAQ">
                             <div class="accordion-body">
-                                Yes! You can upgrade or downgrade your plan at any time. When upgrading,
-                                you will be charged the prorated difference. When downgrading, the remaining
-                                balance will be applied as credit to your next billing cycle.
+                                You cannot change plan online yet. Contact support and we will help.
                             </div>
                         </div>
                     </div>
