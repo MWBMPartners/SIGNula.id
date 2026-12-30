@@ -433,6 +433,12 @@ function handleUpdateSubscriptionStatus($input) {
         [$newStatus, $subscriptionID],
         'si'
     );
+    // An administrator's choice is not undone by a late payment
+    Database::query(
+        'UPDATE tblSubscriptions SET cancellationReason = NULL WHERE subscriptionID = ? AND cancellationReason = ?',
+        [$subscriptionID, SubscriptionRenewals::ENDED_REASON],
+        'is'
+    );
 
     // A plan whose paid time is over would be ended again at once: say so
     if ($newStatus === 'active' && $before && SubscriptionRenewals::state($subscriptionID) === 'over') {
@@ -441,7 +447,7 @@ function handleUpdateSubscriptionStatus($input) {
             [$before['subscriptionStatus'], $subscriptionID],
             'si'
         );
-        throw new Exception('This plan\'s paid time is over, so it cannot be set to active. Its period end date has to be moved first.');
+        throw new Exception('This plan\'s paid time is over, so it cannot be set to active. It needs a new plan.');
     }
 
     ActivityLogger::log(null, 'subscription_status_changed', 'admin', 'info', 'Subscription #' . $subscriptionID . ' status changed to ' . $newStatus, ['subscriptionID' => $subscriptionID, 'newStatus' => $newStatus]);

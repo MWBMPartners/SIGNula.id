@@ -2472,7 +2472,11 @@ class BillingScheduler
         // The plan ends SubscriptionRenewals::GRACE_DAYS after the period end,
         // not that long after the last retry
         $overFrom = SubscriptionRenewals::overFrom($subscriptionID) ?? date('Y-m-d');
-        $graceEndsAt = max(date('Y-m-d H:i:s'), $overFrom . ' 00:00:00');
+        // Never more than the grace days from now, even if our end date is wrong
+        $graceEndsAt = min(
+            max(date('Y-m-d H:i:s'), $overFrom . ' 00:00:00'),
+            date('Y-m-d H:i:s', strtotime('+' . SubscriptionRenewals::GRACE_DAYS . ' days'))
+        );
         $gracePeriodDays = max(0, (int) ceil((strtotime($graceEndsAt) - time()) / 86400));
 
         if (!empty($userEmail)) {

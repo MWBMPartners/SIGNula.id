@@ -26,7 +26,8 @@ None.
 The plan and what is left: **`_docs/AUTOMATIC_RENEWAL_PLAN.md`** (read it before touching billing).
 The rule is `private_html/payments/SubscriptionRenewals.php`; ask it, do not copy it. Tests:
 `_tests/Integration/Payments/SubscriptionRenewalsTest.php`, `_tests/Integration/Pages/PlanExpiryPagesTest.php`.
-Deploying needs migration 077; read the CHANGELOG note about old subscriptions first. Tested on PHP and
+Deploying needs migration 077; read the CHANGELOG notes (old subscriptions, activity history) first.
+Provider date handling is untried against Stripe or PayPal. Tested on PHP and
 MariaDB on a test machine only. No second review yet. PayPal stays off.
 
 ## Just landed on `claude/alpha-wip`: account API permissions and sign-out (#213)

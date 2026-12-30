@@ -27,7 +27,7 @@ class SubscriptionRenewalsTest extends DatabaseTestCase
 
     protected array $truncateTables = [
         'tblBillingAttempts', 'tblBillingSchedule', 'tblInvoices', 'tblPayments',
-        'tblActivityLog', 'tblSubscriptions', 'tblSubscriptionTiers', 'tblUsers',
+        'tblActivityLog', 'tblSubscriptions', 'tblUsers',
     ];
 
     private int $paid;
@@ -267,6 +267,11 @@ class SubscriptionRenewalsTest extends DatabaseTestCase
         $this->assertFalse($this->renew($off, 'off')['success']);
         $this->assertSame('expired', $this->statusOf($off));
 
+        // Without a provider subscription there is no renewal to wait for
+        $manual = $this->plan('expired', 1, -10, $marked + ['paymentProviderSubscriptionID' => null]);
+        $this->assertFalse($this->renew($manual, 'manual')['success']);
+        $this->assertSame('expired', $this->statusOf($manual));
+
         $replaced = $this->plan('expired', 1, -10, $marked);
         $this->plan('active', 1, 20, ['userID' => $replaced['userID']]);
         $this->assertFalse($this->renew($replaced, 'replaced')['success']);
@@ -286,6 +291,59 @@ class SubscriptionRenewalsTest extends DatabaseTestCase
         $task = new \ReflectionMethod(\BillingScheduler::class, 'processTrialExpiry');
         $this->assertTrue($task->invoke(null, $trial['subscriptionID'])['success']);
         $this->assertSame('trial', $this->statusOf($trial));
+    }
+
+    public function testTheStateTableLetsATrialOrAnUnpaidPlanExpire(): void
+    {
+        $this->assertTrue(\SubscriptionStateMachine::canTransition('trial', 'expired'));
+        $this->assertTrue(\SubscriptionStateMachine::canTransition('past_due', 'expired'));
+    }
+
+    public function testTheFinalCancelIsNeverMoreThanSevenDaysAway(): void
+    {
+        requireSource('private_html/utils/ErrorLogger.php');
+        requireSource('private_html/email/EmailService.php');
+        requireSource('private_html/payments/BillingScheduler.php');
+        // Recorded as paid for a year ahead, yet the retries are used up
+        $plan = $this->plan('past_due', 1, 350);
+        $exhaust = new \ReflectionMethod(\BillingScheduler::class, 'exhaustDunningLadder');
+        $exhaust->invoke(null, $this->getRecord('tblSubscriptions', ['subscriptionID' => $plan['subscriptionID']]));
+        $task = $this->getRecord('tblBillingSchedule', [
+            'targetID' => $plan['subscriptionID'], 'taskType' => 'dunning_final_cancel',
+        ]);
+        $this->assertEqualsWithDelta(time() + 7 * 86400, strtotime($task['scheduledFor'] . ' UTC'), 120);
+    }
+
+    /** The query the setup guide gives for "what will end at once", against the rule */
+    public function testTheDeployQueryListsExactlyThePlansThatWillEnd(): void
+    {
+        $guide = file_get_contents(PROJECT_ROOT . '/_docs/setup/SECURITY_SETUP.md');
+        $this->assertSame(1, preg_match('/## Paid plans ending.*?```sql\n(.*?)```/s', $guide, $found));
+
+        $trial = fn (string $status, int $renew, int $seconds, array $more = []) => $this->plan($status, $renew, 20, $more + [
+            'trialEndsAt' => self::moment($seconds), 'startDate' => self::day(-10), 'currentPeriodStart' => self::day(-10),
+        ]);
+        foreach (['active', 'trial', 'past_due', 'grace', 'paused', 'cancelled'] as $status) {
+            foreach ([0, 1] as $renew) {
+                foreach ([0, -1, -7, -8] as $end) {
+                    $this->plan($status, $renew, $end);
+                }
+                foreach ([3600, -60, -6 * 86400, -8 * 86400] as $seconds) {
+                    $trial($status, $renew, $seconds);
+                }
+            }
+        }
+        $trial('past_due', 1, -30 * 86400, ['currentPeriodStart' => self::day(-5)]); // renewed since its trial
+        $this->plan('active', 0, -30, ['tierID' => $this->free]);
+
+        $listed = array_map('intval', array_column($this->db->query($found[1])->fetch_all(MYSQLI_ASSOC), 'subscriptionID'));
+        $expected = array_map('intval', array_column($this->db->query(
+            'SELECT s.subscriptionID FROM tblSubscriptions s WHERE ' . SubscriptionRenewals::overSql('s')
+        )->fetch_all(MYSQLI_ASSOC), 'subscriptionID'));
+        sort($listed);
+        sort($expected);
+        $this->assertGreaterThan(20, count($expected));
+        $this->assertSame($expected, $listed);
     }
 
     public function testTheFinalCancelIsSetForTheDayThePlanEnds(): void

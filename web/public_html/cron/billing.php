@@ -144,7 +144,13 @@ $startTime = microtime(true);
 
 try {
     // 📅 End the plans whose paid time (and any grace days) is over
-    $expired = SubscriptionRenewals::expireOverdue();
+    try {
+        $expired = SubscriptionRenewals::expireOverdue();
+    } catch (\Throwable $e) {
+        // The billing tasks still run; the failure shows as a null count
+        error_log('Billing cron: could not end plans: ' . $e->getMessage());
+        $expired = null;
+    }
 
     // 🔄 Process all due billing tasks
     // This handles: subscription charges, payment reminders, auto-suspensions, trial expirations

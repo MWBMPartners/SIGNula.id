@@ -50,6 +50,7 @@
 // ⚙️ Main configuration (defines constants, loads settings, initializes session)
 // @see web/_config/config.php
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_SEPARATOR . 'config.php';
+require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'SubscriptionRenewals.php';
 
 // 🗄️ Database singleton (MySQLi prepared statements)
 // @see web/_backend/Database.php
@@ -473,8 +474,9 @@ function handleGetBillingStats(): void
     // Only count active subscriptions with a valid next billing date
     $renewalResult = Database::fetchOne(
         "SELECT COUNT(*) AS upcomingRenewals
-         FROM tblSubscriptions
-         WHERE subscriptionStatus = 'active'
+         FROM tblSubscriptions s
+         WHERE subscriptionStatus = 'active' AND autoRenew = 1
+           AND " . SubscriptionRenewals::runningSql('s') . "
            AND nextBillingDate IS NOT NULL
            AND nextBillingDate BETWEEN NOW() AND DATE_ADD(NOW(), INTERVAL 7 DAY)",
         [],

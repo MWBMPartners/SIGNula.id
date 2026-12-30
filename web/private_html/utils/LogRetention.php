@@ -43,6 +43,9 @@ if (!defined('SIGNULA_INIT')) {
 
 final class LogRetention
 {
+    /** Days an ended plan's longer retention period still applies */
+    public const ENDED_PLAN_KEEP_DAYS = 30;
+
     /** setting => [unit, shortest accepted value (what the privacy page states)] */
     private const PERIODS = [
         'logs.activity.retention_days_free'        => ['DAY', 30],
@@ -226,9 +229,11 @@ final class LogRetention
         $rank = static fn(string $column): string =>
             "CASE {$column} WHEN 'free' THEN 1 WHEN 'basic' THEN 2 WHEN 'pro' THEN 4 WHEN 'business' THEN 4
                 WHEN 'platinum' THEN 5 WHEN 'enterprise' THEN 5 ELSE 3 END";
-        require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'SubscriptionRenewals.php';
-        $live = "(" . SubscriptionRenewals::runningSql('s') . " OR s.subscriptionStatus = 'paused'
-                  OR (s.subscriptionStatus = 'cancelled' AND s.endDate >= CURDATE()))";
+        // A plan that has ended still counts for a while, so a late payment or a
+        // new purchase finds the history still there
+        $live = "(s.subscriptionStatus IN ('active','trial','past_due','paused','grace')
+                  OR (s.subscriptionStatus IN ('cancelled','expired')
+                      AND s.endDate >= DATE_SUB(CURDATE(), INTERVAL " . self::ENDED_PLAN_KEEP_DAYS . " DAY)))";
 
         return "SELECT userID, MAX(plan) AS plan FROM (
                     SELECT userID, {$rank('accountTier')} AS plan FROM tblUsers

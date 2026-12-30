@@ -74,11 +74,12 @@ class LogRetentionTest extends DatabaseTestCase
     private function subscriber(string $tier): int
     {
         // other tests rewrite the tier list, so make sure this one is there
-        Database::query('INSERT IGNORE INTO tblSubscriptionTiers (tierName, tierSlug) VALUES (?, ?)', [$tier, $tier], 'ss');
+        Database::query("INSERT IGNORE INTO tblSubscriptionTiers (tierName, tierSlug, features) VALUES (?, ?, '[]')", [$tier, $tier], 'ss');
         $userID = $this->user('free');
         Database::query(
             "INSERT INTO tblSubscriptions (userID, tierID, subscriptionStatus, startDate, currentPeriodStart, currentPeriodEnd)
-             SELECT ?, tierID, 'active', '2026-01-01', '2026-12-01', '2027-01-01' FROM tblSubscriptionTiers WHERE tierSlug = ?",
+             SELECT ?, tierID, 'active', CURDATE() - INTERVAL 40 DAY, CURDATE() - INTERVAL 10 DAY, CURDATE() + INTERVAL 20 DAY
+               FROM tblSubscriptionTiers WHERE tierSlug = ?",
             [$userID, $tier],
             'is'
         );
@@ -201,6 +202,22 @@ class LogRetentionTest extends DatabaseTestCase
         }
 
         $this->assertSame(0, LogRetention::database(self::NOW)['activity']);
+    }
+
+    public function testAnEndedPlanStillCountsForThirtyDays(): void
+    {
+        foreach ([['expired', 30], ['cancelled', 30], ['expired', 31]] as $i => [$status, $days]) {
+            $userID = $this->subscriber('pro');
+            Database::query(
+                'UPDATE tblSubscriptions SET subscriptionStatus = ?, endDate = CURDATE() - INTERVAL ? DAY WHERE userID = ?',
+                [$status, $days, $userID],
+                'sii'
+            );
+            $this->row($userID, 'account', 'profile_updated', self::AGES['year'][0], "{$status} {$days}");
+        }
+
+        $this->assertSame(1, LogRetention::database(self::NOW)['activity']);
+        $this->assertSame(['cancelled 30', 'expired 30'], $this->left());
     }
 
     public function testSecurityAlertsAfterSevenYears(): void

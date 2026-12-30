@@ -2194,7 +2194,8 @@ class PayPalProvider
                     $currency,
                     $saleID,
                     'paypal:sale:' . ($saleID ?? $eventID), // one key per sale, however often it is announced
-                    'PayPal PAYMENT.SALE.COMPLETED (recurring)'
+                    'PayPal PAYMENT.SALE.COMPLETED (recurring)',
+                    self::nextBillingPeriod((string)$paypalSubID)
                 );
 
                 return [
@@ -2226,6 +2227,22 @@ class PayPalProvider
                     'message' => 'Unhandled event type: ' . $eventType,
                 ];
         }
+    }
+
+    /**
+     * Where PayPal says the paid period now ends: the subscription's next
+     * billing time. Null when PayPal does not answer or has not moved it on
+     * yet (the sale message itself carries no date).
+     *
+     * @return array{end: string}|null UTC date
+     */
+    private static function nextBillingPeriod(string $paypalSubID): ?array
+    {
+        $details = self::apiRequest('GET', '/v1/billing/subscriptions/' . rawurlencode($paypalSubID));
+        $next = $details['billing_info']['next_billing_time'] ?? null;
+        $time = is_string($next) ? strtotime($next) : false;
+
+        return $time !== false && $time > time() + 86400 ? ['end' => gmdate('Y-m-d', $time)] : null;
     }
 
     /**

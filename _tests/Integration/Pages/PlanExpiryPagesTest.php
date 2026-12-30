@@ -13,7 +13,7 @@ require_once __DIR__ . DIRECTORY_SEPARATOR . 'PageTestCase.php';
 class PlanExpiryPagesTest extends PageTestCase
 {
     protected array $truncateTables = [
-        'tblUsers', 'tblSubscriptions', 'tblSubscriptionTiers', 'tblBillingSchedule', 'tblActivityLog',
+        'tblUsers', 'tblSubscriptions', 'tblBillingSchedule', 'tblActivityLog',
     ];
 
     private function plan(float $price, int $endedDaysAgo, string $status = 'active', int $autoRenew = 0): int

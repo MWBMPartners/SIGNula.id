@@ -35,6 +35,15 @@ PayPal stays switched off until this is finished.
 After these: enforce plan limits. Follow-ups: #225.
 
 ## What step 1 leaves for later steps
+- Provider date handling (Stripe invoice line period and both invoice layouts, PayPal next billing time) rests
+  on search summaries of their documentation, not the documentation itself or a sandbox. Confirm in step 12.
+- Stripe API version still not pinned (#224): refunds and other messages may also have moved fields.
+- A trial checkout is still recorded as a full payment (#222).
+- A plan that ends this way sends no "cancelled" e-mail and no `subscription.cancelled` partner webhook; the
+  failed-payment e-mails after day 8 are never reached (steps 5 and 9).
+- A paused plan whose period has passed ends at once if made active (nothing pauses plans today).
+- Most of `admin/api/tier-actions.php` calls the database with arguments in the wrong order, so it fails; only
+  tier deletion was fixed. A refused deletion shows a general error, not the reason.
 - Ending a plan here cancels nothing at a provider. Step 5 must cancel (or check) the provider subscription when
   a plan ends for non-payment, or a provider could go on charging someone who has been able to buy again.
 - A payment that arrives after the end switches the plan back on only if the person has no other paid plan; if

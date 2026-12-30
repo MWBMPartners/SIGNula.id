@@ -13,16 +13,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A paid plan that will not renew ends with its paid period (or trial). A renewing plan stays on for 7 days
   after that date while unpaid or while the renewal notice is late, then ends. Free plans do not end. One rule,
-  `private_html/payments/SubscriptionRenewals.php`, is used by the checkout, entitlements and admin pages.
+  `private_html/payments/SubscriptionRenewals.php`, is used by the checkout, entitlements, usage and admin pages.
 - `cron/billing.php` (web, with its token) and `cron/maintenance.php` (command line) mark ended plans
-  `expired`; no rows are deleted. A plan read before the job has run is already treated as ended.
+  `expired`; no subscription row is deleted. A plan read before the job has run is already treated as ended.
+- A renewal now takes its end date from the provider: the Stripe invoice line's period, or PayPal's next
+  billing time. An older message never moves the date back. When neither says, it is one cycle on from the old
+  date, or from today if a notice was evidently missed.
 - A renewal payment that arrives after a renewing plan was ended for lack of it switches the plan on again,
   unless the person has another paid plan by then.
-- The administrator's "change status" refuses to set a plan active when its paid time is over.
+- Stripe: invoices in the newer API layout are now matched to their subscription (#224; the API version is
+  still not pinned). A trial's end is now stored (part of #222; the trial checkout is still recorded as if the
+  full price was received). A failed renewal ends the recorded paid days where the unpaid period began.
+  **This was written without access to Stripe's or PayPal's documentation or accounts and has not been tried
+  against either. Leave both switched off; if Stripe is on anywhere, check a renewal there first.**
+- Ended plans keep their longer activity-history period for 30 days. After that the next `maintenance.php` run
+  permanently deletes activity older than the person's then plan keeps.
+- The administrator's "change status" refuses to set a plan active when its paid time is over. Deleting a
+  subscription tier from the admin API no longer stops with a server error before doing anything.
 - Migration 077 removes the database event that ended trials and stops the past-due event marking free plans.
 - **When deploying:** existing paid subscriptions whose end date passed more than the allowed time ago end at
-  once, including any set up by hand or whose provider messages were never received. Check them first (query in
-  `_docs/setup/SECURITY_SETUP.md`). Nothing at a provider is cancelled or changed. PayPal stays off.
+  once, including any set up by hand or whose provider messages were never received. List them first (query in
+  `_docs/setup/SECURITY_SETUP.md`). Nothing at a provider is cancelled or changed.
+- Not sent when a plan ends this way: the "cancelled" e-mail and the partners' `subscription.cancelled`
+  webhook (#220, later steps).
 
 ### Checkout refuses a second purchase while a paid plan is running (#219)
 

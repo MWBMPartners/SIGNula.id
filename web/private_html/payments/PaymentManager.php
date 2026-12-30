@@ -300,6 +300,11 @@ class PaymentManager
                 default => date('Y-m-d', strtotime('+1 month')),
             };
 
+            // A trial's period is the trial itself: the first paid one follows it
+            if ($trialEndsAt !== null) {
+                $periodEnd = date('Y-m-d', strtotime($trialEndsAt));
+            }
+
             $nextBillingDate = ($status === 'trial' && $trialEndsAt)
                 ? date('Y-m-d', strtotime($trialEndsAt))
                 : $periodEnd;
@@ -1401,7 +1406,8 @@ class PaymentManager
         string $currency,
         ?string $providerTxnID,
         string $idempotencyKey,
-        string $reason = 'Subscription renewal'
+        string $reason = 'Subscription renewal',
+        ?array $period = null
     ): array {
         $inTransaction = false;
 
@@ -1516,11 +1522,8 @@ class PaymentManager
                 }
             }
 
-            // 4️⃣ Precise, spec-authoritative period advance
-            $oldPeriodEnd = (string)$sub['currentPeriodEnd'];
-            $billingCycle = (string)($sub['billingCycle'] ?? 'monthly');
-            $newPeriodStart = $oldPeriodEnd;
-            $newPeriodEnd = self::advancePeriodDate($oldPeriodEnd, $billingCycle);
+            // 4️⃣ The period this money pays for
+            [$newPeriodStart, $newPeriodEnd] = self::renewedPeriod($sub, $period);
 
             Database::query(
                 "UPDATE tblSubscriptions
@@ -1618,6 +1621,54 @@ class PaymentManager
 
             return ['success' => false, 'retry' => true, 'message' => 'Failed to process subscription renewal'];
         }
+    }
+
+    /**
+     * The period a paid renewal gives: what the provider says, else one cycle
+     * on. The end never moves backwards, whatever order messages arrive in.
+     *
+     * @param array      $sub    The subscription row
+     * @param array|null $period ['start' => Y-m-d, 'end' => Y-m-d] from the provider
+     *
+     * @return array{0: string, 1: string} Start and end
+     */
+    private static function renewedPeriod(array $sub, ?array $period): array
+    {
+        $oldStart = (string)$sub['currentPeriodStart'];
+        $oldEnd = (string)$sub['currentPeriodEnd'];
+        $cycle = (string)($sub['billingCycle'] ?? 'monthly');
+
+        $given = (string)($period['end'] ?? '');
+        if ($given !== '') {
+            // An older message says nothing new about where the period ends
+            return $given > $oldEnd ? [(string)($period['start'] ?? $oldEnd), $given] : [$oldStart, $oldEnd];
+        }
+
+        // No date from the provider: one cycle on from the old end. If that is
+        // more than the grace days short of a cycle from today, a notice was
+        // missed, so count from today rather than stay behind for good
+        $end = self::advancePeriodDate($oldEnd, $cycle);
+        $today = date('Y-m-d');
+        $floor = self::advancePeriodDate(date('Y-m-d', strtotime('-' . SubscriptionRenewals::GRACE_DAYS . ' days')), $cycle);
+
+        return $end < $floor ? [$today, self::advancePeriodDate($today, $cycle)] : [$oldEnd, $end];
+    }
+
+    /**
+     * A renewal payment failed for the period starting on $unpaidFrom, so the
+     * plan is paid only up to that day. Corrects an end date that runs past it
+     * (a first year recorded before any money was taken, say). Nothing changes
+     * for a period already paid: its start is the one on record or earlier.
+     */
+    public static function noteUnpaidFrom(int $subscriptionID, string $unpaidFrom): void
+    {
+        Database::query(
+            "UPDATE tblSubscriptions SET currentPeriodEnd = ?, nextBillingDate = ?
+              WHERE subscriptionID = ? AND subscriptionStatus IN ('active', 'trial', 'past_due', 'grace')
+                AND currentPeriodStart < ? AND currentPeriodEnd > ?",
+            [$unpaidFrom, $unpaidFrom, $subscriptionID, $unpaidFrom, $unpaidFrom],
+            'ssiss'
+        );
     }
 
     /**

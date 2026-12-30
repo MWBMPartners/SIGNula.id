@@ -28,7 +28,10 @@ class PaymentWebhookPagesTest extends PageTestCase
             header("Content-Type: application/json");
             $uri = $_SERVER["REQUEST_URI"];
             $db = static fn () => new mysqli(getenv("DB_HOST"), getenv("DB_USER"), getenv("DB_PASS"), getenv("DB_NAME"), (int) getenv("DB_PORT"));
-            if (str_contains($uri, "checkout/sessions")) { // Stripe
+            if (preg_match("#/v1/billing/subscriptions/[^/?]+$#", $uri)) {
+                $next = @file_get_contents(__DIR__ . "/paypal_next");
+                echo json_encode($next ? ["billing_info" => ["next_billing_time" => $next]] : new stdClass());
+            } elseif (str_contains($uri, "checkout/sessions")) { // Stripe
                 echo json_encode(["id" => "cs_" . bin2hex(random_bytes(4)), "url" => "https://example.com/card"]);
             } elseif (preg_match("#/v2/payments/captures/CAP-(ORDER-[0-9a-f]+)$#", $uri, $m)) {
                 echo json_encode(["id" => "CAP-" . $m[1], "supplementary_data" => ["related_ids" => ["order_id" => $m[1]]]]);
@@ -400,14 +403,141 @@ class PaymentWebhookPagesTest extends PageTestCase
         return $this->insertRecord('tblSubscriptions', [
             'userID' => $user, 'tierID' => 2, 'subscriptionStatus' => $status, 'billingCycle' => 'monthly',
             'amount' => '10.00', 'currency' => 'GBP', 'paymentMethod' => $provider,
-            'paymentProviderSubscriptionID' => $providerID, 'startDate' => '2027-01-10',
-            'currentPeriodStart' => '2027-01-10', 'currentPeriodEnd' => '2027-02-10',
+            'paymentProviderSubscriptionID' => $providerID, 'startDate' => '2097-01-10',
+            'currentPeriodStart' => '2097-01-10', 'currentPeriodEnd' => '2097-02-10',
         ]);
     }
 
     private function periodEnd(int $subscriptionID): string
     {
         return (string) $this->value('SELECT currentPeriodEnd FROM tblSubscriptions WHERE subscriptionID = ?', [$subscriptionID]);
+    }
+
+    private static function on(int $days): int
+    {
+        return strtotime(gmdate('Y-m-d') . ' 12:00 UTC') + $days * 86400;
+    }
+
+    /** A plan paid up to $paidTo days from today */
+    private function paidTo(string $providerID, int $paidTo, string $provider = 'stripe', string $status = 'active'): int
+    {
+        $plan = $this->subscription($this->user()['userID'], $providerID, $provider, $status);
+        $this->sql('UPDATE tblSubscriptions SET startDate = ?, currentPeriodStart = ?, currentPeriodEnd = ? WHERE subscriptionID = ?',
+            [gmdate('Y-m-d', self::on($paidTo - 90)), gmdate('Y-m-d', self::on($paidTo - 30)), gmdate('Y-m-d', self::on($paidTo)), $plan]);
+        return $plan;
+    }
+
+    /** A renewal invoice for the period $from..$to, in either of Stripe's layouts */
+    private function invoice(string $id, string $sub, int $from, int $to, bool $newer = false): array
+    {
+        $line = ['period' => ['start' => self::on($from), 'end' => self::on($to)]];
+        $line += $newer ? ['parent' => ['type' => 'subscription_item_details', 'subscription_item_details' => ['proration' => false]]]
+            : ['type' => 'subscription', 'proration' => false];
+        // An adjustment line reaching further must not be taken for the period
+        $adjust = ['period' => ['start' => self::on($from), 'end' => self::on($to + 200)]]
+            + ($newer ? ['parent' => ['type' => 'subscription_item_details', 'subscription_item_details' => ['proration' => true]]]
+                : ['type' => 'subscription', 'proration' => true]);
+
+        return ['id' => $id, 'amount_paid' => 1000, 'currency' => 'gbp', 'billing_reason' => 'subscription_cycle',
+            'lines' => ['data' => [$adjust, $line]]]
+            + ($newer ? ['parent' => ['subscription_details' => ['subscription' => $sub]]] : ['subscription' => $sub]);
+    }
+
+    private function send_invoice(string $event, array $invoice, string $type = 'invoice.paid'): void
+    {
+        $answer = $this->stripe($this->event($event, $type, $invoice));
+        $this->assertSame(200, $answer['status'], $answer['body']);
+    }
+
+    private function ends(int $plan): string
+    {
+        return $this->periodEnd($plan);
+    }
+
+    public function testStripeRenewalsTakeTheDatesOfTheInvoiceInBothLayouts(): void
+    {
+        foreach ([false, true] as $newer) {
+            $sub = 'sub_dates_' . (int) $newer;
+            // Two months behind: the notices in between never arrived
+            $plan = $this->paidTo($sub, -60, 'stripe', 'past_due');
+            $this->send_invoice("evt_d1{$sub}", $this->invoice("in_1{$sub}", $sub, 0, 31, $newer));
+            $this->assertSame(gmdate('Y-m-d', self::on(31)), $this->ends($plan), "newer layout {$newer}");
+            $this->assertSame(gmdate('Y-m-d', self::on(0)),
+                $this->value('SELECT currentPeriodStart FROM tblSubscriptions WHERE subscriptionID = ?', [$plan]));
+
+            // An older invoice arriving afterwards is recorded but moves nothing back
+            $this->send_invoice("evt_d2{$sub}", $this->invoice("in_0{$sub}", $sub, -30, 0, $newer));
+            $this->assertSame(gmdate('Y-m-d', self::on(31)), $this->ends($plan));
+            $this->assertSame(gmdate('Y-m-d', self::on(0)),
+                $this->value('SELECT currentPeriodStart FROM tblSubscriptions WHERE subscriptionID = ?', [$plan]));
+            $this->assertSame(2, $this->count_("tblPayments WHERE subscriptionID = {$plan}"));
+        }
+    }
+
+    public function testARenewalWithoutADateCatchesUpAfterMissedNotices(): void
+    {
+        $plan = $this->paidTo('sub_nodate', -60, 'stripe', 'past_due');
+        $this->send_invoice('evt_nd', ['id' => 'in_nd', 'subscription' => 'sub_nodate', 'amount_paid' => 1000, 'currency' => 'gbp',
+            'billing_reason' => 'subscription_cycle']);
+        $this->assertSame(date('Y-m-d', strtotime(gmdate('Y-m-d') . ' +1 month')), $this->ends($plan));
+    }
+
+    public function testPayPalRenewalsTakeTheNextBillingTime(): void
+    {
+        $sale = fn (string $id, string $sub) => $this->assertSame(200, $this->paypal("WH-{$id}", 'PAYMENT.SALE.COMPLETED',
+            ['id' => $id, 'billing_agreement_id' => $sub, 'amount' => ['total' => '10.00', 'currency' => 'GBP']]));
+        $plan = $this->paidTo('I-NEXT', -60, 'paypal', 'past_due');
+        file_put_contents(self::$web . '/paypal_next', gmdate('Y-m-d\TH:i:s\Z', self::on(20)));
+        $sale('SALE-N1', 'I-NEXT');
+        $this->assertSame(gmdate('Y-m-d', self::on(20)), $this->ends($plan));
+
+        // PayPal not yet moved on (its time is today): one cycle on instead
+        $plan = $this->paidTo('I-SAME', 0, 'paypal');
+        file_put_contents(self::$web . '/paypal_next', gmdate('Y-m-d\TH:i:s\Z', self::on(0)));
+        $sale('SALE-N2', 'I-SAME');
+        $this->assertSame(date('Y-m-d', strtotime(gmdate('Y-m-d') . ' +1 month')), $this->ends($plan));
+        unlink(self::$web . '/paypal_next');
+    }
+
+    public function testAFailedStripeRenewalEndsThePaidDaysWhereItsPeriodBegan(): void
+    {
+        $fail = fn (string $id, array $invoice) => $this->send_invoice($id, $invoice, 'invoice.payment_failed');
+        // Recorded as paid for a year ahead, but the invoice for the period starting today failed
+        $plan = $this->paidTo('sub_year', 350);
+        $this->sql('UPDATE tblSubscriptions SET startDate = ?, currentPeriodStart = ? WHERE subscriptionID = ?',
+            [gmdate('Y-m-d', self::on(-16)), gmdate('Y-m-d', self::on(-16)), $plan]);
+        $fail('evt_fy', $this->invoice('in_fy', 'sub_year', -2, 363, true));
+        $this->assertSame(gmdate('Y-m-d', self::on(-2)), $this->ends($plan));
+        $this->assertSame('past_due', $this->value('SELECT subscriptionStatus FROM tblSubscriptions WHERE subscriptionID = ?', [$plan]));
+
+        // A failure told late, for a period since paid, changes nothing
+        $plan = $this->paidTo('sub_late', -1);
+        $invoice = $this->invoice('in_late', 'sub_late', -1, 30);
+        $this->send_invoice('evt_lp', $invoice);
+        $fail('evt_lf', $invoice);
+        $this->assertSame(gmdate('Y-m-d', self::on(30)), $this->ends($plan));
+        $this->assertSame('active', $this->value('SELECT subscriptionStatus FROM tblSubscriptions WHERE subscriptionID = ?', [$plan]));
+
+        // Nor does an old failure for an invoice never seen as paid
+        $plan = $this->paidTo('sub_old', 20);
+        $fail('evt_of', $this->invoice('in_of', 'sub_old', -40, -10));
+        $this->assertSame(gmdate('Y-m-d', self::on(20)), $this->ends($plan));
+    }
+
+    public function testAStripeTrialIsStoredSoAnUnpaidOneEndsSevenDaysAfterIt(): void
+    {
+        $user = $this->user()['userID'];
+        $this->payment($user, 'cs_trial', 'stripe');
+        $session = $this->checkoutSession($user, 'cs_trial');
+        $session['billing_cycle'] = 'yearly';
+        $session['metadata']['signula_billing_cycle'] = 'yearly';
+        $session['metadata']['signula_trial_days'] = '14';
+        $this->assertSame(200, $this->stripe($this->event('evt_tr', 'checkout.session.completed', $session))['status']);
+
+        $row = $this->sql('SELECT subscriptionStatus, trialEndsAt, currentPeriodEnd FROM tblSubscriptions WHERE userID = ?', [$user])[0];
+        $this->assertSame('trial', $row['subscriptionStatus']);
+        $this->assertSame(gmdate('Y-m-d', self::on(14)), substr((string) $row['trialEndsAt'], 0, 10));
+        $this->assertSame(gmdate('Y-m-d', self::on(14)), $row['currentPeriodEnd'], 'not a year away');
     }
 
     public function testStripeSubscriptionIsActiveWhateverOrderTheEventsArriveIn(): void
@@ -537,7 +667,7 @@ class PaymentWebhookPagesTest extends PageTestCase
         try {
             $this->assertSame(500, $this->stripe($body)['status']);
             $this->assertSame(0, $this->count_('tblPayments'), 'money recorded without the period it pays for');
-            $this->assertSame('2027-02-10', $this->periodEnd($id));
+            $this->assertSame('2097-02-10', $this->periodEnd($id));
         } finally {
             $this->mendWrites();
         }
@@ -545,8 +675,8 @@ class PaymentWebhookPagesTest extends PageTestCase
         $this->assertSame(200, $this->stripe($body)['status']);
         $this->assertSame(200, $this->stripe($this->event('evt_r2', 'invoice.payment_succeeded', $invoice))['status']);
         $this->assertSame(1, $this->count_("tblPayments WHERE status = 'completed'"));
-        $this->assertSame('2027-03-10', $this->periodEnd($id), 'the period moves once, and stays where the renewal put it');
-        $this->assertSame('2027-03-10', (string) $this->value('SELECT nextBillingDate FROM tblSubscriptions WHERE subscriptionID = ?', [$id]));
+        $this->assertSame('2097-03-10', $this->periodEnd($id), 'the period moves once, and stays where the renewal put it');
+        $this->assertSame('2097-03-10', (string) $this->value('SELECT nextBillingDate FROM tblSubscriptions WHERE subscriptionID = ?', [$id]));
     }
 
     public function testARenewalLeftHalfDoneIsFinishedWithoutASecondPayment(): void
@@ -560,7 +690,7 @@ class PaymentWebhookPagesTest extends PageTestCase
 
         $this->assertSame(200, $this->stripe($body)['status']);
         $this->assertSame(1, $this->count_('tblPayments'));
-        $this->assertSame('2027-03-10', $this->periodEnd($id));
+        $this->assertSame('2097-03-10', $this->periodEnd($id));
     }
 
     public function testOnePayPalSaleRenewsOnceHoweverOftenItIsAnnounced(): void
@@ -572,7 +702,7 @@ class PaymentWebhookPagesTest extends PageTestCase
         $this->assertSame(200, $this->paypal('WH-A', 'PAYMENT.SALE.COMPLETED', $sale));
         $this->assertSame(200, $this->paypal('WH-B', 'PAYMENT.SALE.COMPLETED', $sale));
         $this->assertSame(1, $this->count_('tblPayments'));
-        $this->assertSame('2027-03-10', $this->periodEnd($id));
+        $this->assertSame('2097-03-10', $this->periodEnd($id));
     }
 
     public function testPartRefundsAddUpAndEachCountsOnce(): void
@@ -618,8 +748,8 @@ class PaymentWebhookPagesTest extends PageTestCase
         $this->assertSame(200, $this->stripe($this->event('evt_z2', 'invoice.payment_succeeded', $invoice))['status']);
         $this->assertSame(200, $this->paypal('WH-Z1', 'PAYMENT.SALE.COMPLETED', $sale));
         $this->assertSame(200, $this->paypal('WH-Z2', 'PAYMENT.SALE.COMPLETED', $sale));
-        $this->assertSame('2027-03-10', $this->periodEnd($stripe));
-        $this->assertSame('2027-03-10', $this->periodEnd($paypal));
+        $this->assertSame('2097-03-10', $this->periodEnd($stripe));
+        $this->assertSame('2097-03-10', $this->periodEnd($paypal));
     }
 
     private function otherTier(): int
@@ -691,7 +821,7 @@ class PaymentWebhookPagesTest extends PageTestCase
             ['id' => 'SALE-R', 'billing_agreement_id' => 'I-R', 'amount' => ['total' => '10.00', 'currency' => 'GBP']]);
         $this->assertAskedForAgainWhileBroken($deliver, 'UPDATE', 'tblSubscriptions');
         $this->assertSame(200, $deliver());
-        $this->assertSame('2027-03-10', $this->periodEnd($id));
+        $this->assertSame('2097-03-10', $this->periodEnd($id));
     }
 
     public function testACompletedCheckoutSwitchesItsSubscriptionOn(): void
@@ -754,10 +884,10 @@ class PaymentWebhookPagesTest extends PageTestCase
         $deliver = fn (string $event = 'evt_k'): int => $this->stripe($this->event($event, 'invoice.paid', $invoice))['status'];
 
         $this->assertAskedForAgainWhileBroken($deliver, 'INSERT', 'tblBillingAttempts');
-        $this->assertSame('2027-02-10', $this->periodEnd($id), 'renewed with no record that it was');
+        $this->assertSame('2097-02-10', $this->periodEnd($id), 'renewed with no record that it was');
         $this->assertSame(0, $this->count_('tblPayments'));
         $this->assertAskedForAgainWhileBroken($deliver, 'UPDATE', 'tblSubscriptions', 'NEW.tierID <> OLD.tierID');
-        $this->assertSame('2027-02-10', $this->periodEnd($id), 'renewed on the old plan');
+        $this->assertSame('2097-02-10', $this->periodEnd($id), 'renewed on the old plan');
 
         $this->assertSame(200, $deliver());
         $this->assertSame($tier, (int) $this->value('SELECT tierID FROM tblSubscriptions WHERE subscriptionID = ?', [$id]));
@@ -765,7 +895,7 @@ class PaymentWebhookPagesTest extends PageTestCase
         // The same payment announced under another key does not move the period again
         $this->sql("UPDATE tblBillingAttempts SET idempotencyKey = 'other-route'");
         $this->assertSame(200, $deliver('evt_k2'));
-        $this->assertSame('2027-03-10', $this->periodEnd($id));
+        $this->assertSame('2097-03-10', $this->periodEnd($id));
     }
 
     /**
@@ -825,13 +955,13 @@ class PaymentWebhookPagesTest extends PageTestCase
             function () use ($user, $id): void {
                 $payment = $this->payment($user, 'in_w', 'stripe');
                 $this->sql("UPDATE tblPayments SET status = 'completed', subscriptionID = ? WHERE paymentID = ?", [$id, $payment]);
-                $this->sql("UPDATE tblSubscriptions SET currentPeriodEnd = '2027-03-10' WHERE subscriptionID = ?", [$id]);
+                $this->sql("UPDATE tblSubscriptions SET currentPeriodEnd = '2097-03-10' WHERE subscriptionID = ?", [$id]);
                 $this->sql("INSERT INTO tblBillingAttempts (provider, action, mode, subscriptionID, userID, idempotencyKey, status, detail)
                     VALUES ('stripe', 'webhook_renewal', 'test', ?, ?, 'stripe:invoice:in_w', 'succeeded', ?)",
                     [$id, $user, json_encode(['paymentID' => $payment])]);
             });
         $this->assertSame(200, $status);
-        $this->assertSame('2027-03-10', $this->periodEnd($id));
+        $this->assertSame('2097-03-10', $this->periodEnd($id));
         $this->assertSame(1, $this->count_('tblPayments'));
     }
 
