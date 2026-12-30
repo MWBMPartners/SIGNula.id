@@ -1409,7 +1409,8 @@ class PaymentManager
         ?string $providerTxnID,
         string $idempotencyKey,
         string $reason = 'Subscription renewal',
-        ?array $period = null
+        ?array $period = null,
+        ?array $tax = null
     ): array {
         $inTransaction = false;
 
@@ -1506,7 +1507,7 @@ class PaymentManager
                         'currency'       => $currency,
                         'description'    => 'Subscription renewal via ' . ucfirst($providerKey),
                         'metadata'       => ['idempotencyKey' => $idempotencyKey],
-                    ]);
+                    ] + self::taxIncluded($tax));
 
                     if (!($paymentResult['success'] ?? false)) {
                         throw new RuntimeException('The renewal payment could not be recorded');
@@ -1637,7 +1638,8 @@ class PaymentManager
         string $provider,
         float $amount,
         string $currency,
-        string $providerTxnID
+        string $providerTxnID,
+        ?array $tax = null
     ): array {
         if ($amount <= 0 || $providerTxnID === '') {
             return ['success' => true, 'message' => 'Nothing to record'];
@@ -1660,7 +1662,7 @@ class PaymentManager
                 'transactionID'  => $providerTxnID,
                 'currency'       => $currency,
                 'description'    => 'Subscription adjustment via ' . ucfirst($provider),
-            ]);
+            ] + self::taxIncluded($tax));
             if (!($result['success'] ?? false)) {
                 throw new RuntimeException('The payment could not be recorded');
             }
@@ -1686,6 +1688,75 @@ class PaymentManager
                 ['subscriptionID' => $subscriptionID, 'provider' => $provider]);
 
             return ['success' => false, 'message' => 'Failed to record the payment'];
+        }
+    }
+
+    /** recordPayment() options for an amount that already includes its tax */
+    private static function taxIncluded(?array $tax): array
+    {
+        return $tax === null ? [] : ['taxAmount' => $tax['amount'], 'taxRate' => $tax['rate']];
+    }
+
+    /**
+     * What a buyer pays each time for a plan, tax included: the price they are
+     * shown, with the same tax sum as the checkout page. Money as strings.
+     *
+     * @return array{price: string, taxAmount: string, taxRate: string, currency: string}
+     */
+    public static function quote(array $tier, string $billingCycle): array
+    {
+        $net = (float)($tier[$billingCycle === 'yearly' ? 'yearlyPrice' : 'monthlyPrice'] ?? 0);
+        $rate = self::getSetting('payment.tax_enabled', '1') === '1' ? (float)self::getSetting('payment.tax_rate', '20.00') : 0.0;
+        $tax = round($net * ($rate / 100), 2);
+
+        return [
+            'price'     => number_format(round($net + $tax, 2), 2, '.', ''),
+            'taxAmount' => number_format($tax, 2, '.', ''),
+            'taxRate'   => number_format($rate, 2, '.', ''),
+            'currency'  => strtoupper((string)($tier['currency'] ?? self::DEFAULT_CURRENCY)),
+        ];
+    }
+
+    /**
+     * Money a provider took that no plan can be given for (a second
+     * subscription, say): recorded once so it can be refunded. No plan changes.
+     *
+     * @return bool False when it could not be recorded, so ask again
+     */
+    public static function recordUnplacedPayment(
+        int $userID,
+        string $provider,
+        float $amount,
+        string $currency,
+        string $providerTxnID,
+        ?array $tax = null
+    ): bool {
+        if ($amount <= 0 || $providerTxnID === '') {
+            return true;
+        }
+        $onRecord = static fn (): bool => (bool)Database::fetchOne(
+            'SELECT paymentID FROM tblPayments WHERE transactionID = ?', [$providerTxnID], 's'
+        );
+        try {
+            if ($onRecord()) {
+                return true;
+            }
+            $result = self::recordPayment($userID, $amount, $provider, $provider, [
+                'transactionID' => $providerTxnID,
+                'currency'      => $currency,
+                'description'   => 'Payment with no plan (' . ucfirst($provider) . '): to be checked and refunded',
+            ] + self::taxIncluded($tax));
+            if (!($result['success'] ?? false)) {
+                return $onRecord();
+            }
+            Database::query("UPDATE tblPayments SET status = 'completed', paidAt = NOW() WHERE paymentID = ?",
+                [(int)$result['paymentID']], 'i');
+            ActivityLogger::log($userID, 'payment_without_plan', 'payment', 'critical',
+                'A payment was taken with no plan to give for it', ['paymentID' => (int)$result['paymentID']]);
+            return true;
+        } catch (\Throwable $e) {
+            app_log('[payments] unplaced payment: ' . $e->getMessage());
+            return false;
         }
     }
 
