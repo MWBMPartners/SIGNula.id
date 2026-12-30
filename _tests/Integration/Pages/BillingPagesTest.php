@@ -52,10 +52,15 @@ if ($uri === "/v1/checkout/sessions") {
     if ($mode === "down") { http_response_code(500); echo "{}"; exit; }
     if (!is_file($file)) { http_response_code(404); echo "{}"; exit; }
     $sub = json_decode(file_get_contents($file), true);
-    if (empty($m[3])) { echo json_encode($sub); exit; }
+    if (empty($m[3])) {
+        // The read after turning on is slow: what it answers was true when asked
+        if (is_file("$dir/slow_next_read")) { unlink("$dir/slow_next_read"); sleep(5); }
+        echo json_encode($sub); exit;
+    }
     if ($mode === "refuse" || $sub["status"] === "CANCELLED") { http_response_code(422); echo "{}"; exit; }
     $sub["status"] = ["cancel" => "CANCELLED", "suspend" => "SUSPENDED", "activate" => "ACTIVE"][$m[3]];
     file_put_contents($file, json_encode($sub));
+    if ($mode === "slow" && $m[3] === "activate") { touch("$dir/slow_next_read"); }
     // Done, but the reply is lost and nothing can be read afterwards
     if ($mode === "lost") { file_put_contents("$dir/mode", "down"); http_response_code(504); echo "{}"; exit; }
     http_response_code(204);
@@ -72,6 +77,10 @@ if ($uri === "/v1/checkout/sessions") {
         else { $sub["cancel_at_period_end"] = ($body["cancel_at_period_end"] ?? "") === "true"; }
         file_put_contents($file, json_encode($sub));
         if ($mode === "lost") { http_response_code(504); echo "{}"; exit; }
+    }
+    // As Stripe does: the invoice itself only when it is asked for
+    if (isset($sub["latest_invoice"]) && !in_array("latest_invoice", (array) ($_GET["expand"] ?? []), true)) {
+        $sub["latest_invoice"] = "in_latest";
     }
     echo json_encode($sub);
 } else {
@@ -95,6 +104,13 @@ $plan = SubscriptionBilling::plan((int) $_GET['uid'], (int) $_GET['sub']);
 $terms = SubscriptionBilling::resumeTerms($plan, SubscriptionBilling::providerView($plan));
 echo json_encode(SubscriptionBilling::resumeRenewal((int) $_GET['uid'], (int) $_GET['sub'], $terms['token']));
 PHP);
+        // What stops a one-off PayPal payment being taken, as the site sees it
+        file_put_contents(self::$web . '/public_html/blocker_driver.php', <<<'PHP'
+<?php
+require_once dirname(__DIR__) . '/_config/config.php';
+require_once SIGNULA_ROOT . '/private_html/payments/PaymentManager.php';
+echo json_encode(PaymentManager::purchaseBlocker((int) $_GET['uid'], (int) $_GET['tier']));
+PHP);
 
         $probe = stream_socket_server('tcp://127.0.0.1:0');
         $port = (int) substr(strrchr(stream_socket_get_name($probe, false), ':'), 1);
@@ -102,7 +118,10 @@ PHP);
         self::$providers = proc_open(
             [PHP_BINARY, '-S', "127.0.0.1:{$port}", self::$web . '/fake_providers.php'],
             [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
-            $pipes
+            $pipes,
+            null,
+            // More than one at a time, so a slow reply holds up nobody else
+            getenv() + ['PHP_CLI_SERVER_WORKERS' => '4']
         );
         for ($i = 0; $i < 100 && !@fsockopen('127.0.0.1', $port); $i++) {
             usleep(50000);
@@ -110,7 +129,7 @@ PHP);
         // Do not wait long for the lock a test holds on purpose
         $file = self::$web . '/private_html/payments/SubscriptionBilling.php';
         $source = (string) file_get_contents($file);
-        $changed = str_replace("'SELECT GET_LOCK(?, 20) AS got'", "'SELECT GET_LOCK(?, 2) AS got'", $source);
+        $changed = str_replace("'SELECT GET_LOCK(?, 20) AS got'", "'SELECT GET_LOCK(?, 8) AS got'", $source);
         self::assertNotSame($source, $changed);
         file_put_contents($file, $changed);
         // Point the served copy (never the source) at the stand-ins
@@ -849,7 +868,7 @@ PHP);
         $this->assertSame(0, (int) $this->value('SELECT autoRenew FROM tblRenewalChoices'));
 
         $page = $this->post('/settings/privacy', ['action' => 'cancel_deletion'])['body'];
-        $this->assertStringContainsString('Automatic renewal has not been turned back on', $page);
+        $this->assertStringContainsString('you can turn it on yourself', $page);
         $this->job();
         $this->assertSame('SUSPENDED', $this->there($c['id'])['status']);
         $this->assertTrue(self::hasButton($this->billing(), 'on'));
@@ -894,5 +913,270 @@ PHP);
             $body = (string) $this->value("SELECT {$column} FROM tblEmailTemplates WHERE templateKey = 'account_deletion_requested'");
             $this->assertSame(1, substr_count($body, 'renewal is not turned back on'), $column);
         }
+    }
+
+    // ------------------------------------------------------------------ deletion pending
+
+    private function deletionPending(int $userID): void
+    {
+        $this->sql('UPDATE tblUsers SET deletionRequestedAt = NOW(), deletionScheduledFor = NOW() + INTERVAL 30 DAY
+            WHERE userID = ?', [$userID]);
+    }
+
+    private function privacy(): string
+    {
+        $answer = $this->http('GET', '/settings/privacy');
+        $this->assertSame(200, $answer['status']);
+        return preg_replace('/\s+/', ' ', $answer['body']);
+    }
+
+    public function testDeletionAskedWhileRenewalIsBeingTurnedOnStillStopsIt(): void
+    {
+        $c = $this->customer('paypal');
+        $agreed = $this->agreed($this->press('off', $c['plan']));
+        $this->login($c['user'], 'phone');
+        $on = ['csrf_token' => $this->http('GET', '/__csrf')['body'], 'action' => 'on', 'subscriptionID' => $c['plan'],
+            'agreed' => $agreed];
+        $delete = ['csrf_token' => $this->http('GET', '/__csrf', browser: 'phone')['body'], 'action' => 'request_deletion',
+            'deletion_password' => self::PASSWORD, 'confirm_deletion' => 'DELETE MY ACCOUNT'];
+        // A second web server on the same copy: one alone answers one at a time
+        $probe = stream_socket_server('tcp://127.0.0.1:0');
+        $port = (int) substr(strrchr(stream_socket_get_name($probe, false), ':'), 1);
+        fclose($probe);
+        $second = proc_open(
+            [PHP_BINARY, '-d', 'sendmail_path=/bin/true', '-S', "127.0.0.1:{$port}", PROJECT_ROOT . '/_tests/Fixtures/page_router.php'],
+            [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
+            $pipes,
+            self::$web . '/public_html',
+            ['SIGNULA_TEST_WEB' => self::$web, 'ENVIRONMENT' => 'development', 'ENCRYPTION_KEY' => ENCRYPTION_KEY,
+                'DB_PORT' => getenv('DB_PORT') ?: (ini_get('mysqli.default_port') ?: '3306')] + getenv()
+        );
+        for ($i = 0; $i < 100 && !@fsockopen('127.0.0.1', $port); $i++) {
+            usleep(50000);
+        }
+        $send = function (string $base, string $path, array $fields, string $browser) {
+            $handle = curl_init($base . $path);
+            $jar = $this->cookies[$browser];
+            curl_setopt_array($handle, [CURLOPT_POSTFIELDS => http_build_query($fields), CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_USERAGENT => 'page-test', CURLOPT_TIMEOUT => 40,
+                CURLOPT_COOKIE => implode('; ', array_map(static fn ($k, $v) => "{$k}={$v}", array_keys($jar), $jar))]);
+            return $handle;
+        };
+        $this->mode('slow');
+        $turningOn = $send(self::$base, '/settings/billing', $on, 'one');
+        $deleting = $send("http://127.0.0.1:{$port}", '/settings/privacy', $delete, 'phone');
+        $multi = curl_multi_init();
+        curl_multi_add_handle($multi, $turningOn);
+        $start = microtime(true);
+        $added = false;
+        do {
+            curl_multi_exec($multi, $running);
+            curl_multi_select($multi, 0.1);
+            if (!$added && microtime(true) - $start > 1.0) {
+                curl_multi_add_handle($multi, $deleting);
+                $added = true;
+                $running = 1;
+            }
+        } while ($running > 0 || !$added);
+        proc_terminate($second);
+        proc_close($second);
+
+        $this->assertStringContainsString('Automatic renewal has been stopped', (string) curl_multi_getcontent($deleting));
+        $this->assertSame('SUSPENDED', $this->there($c['id'])['status']);
+        $this->assertSame([0, 'active', null, false], $this->state($c['plan']));
+    }
+
+    public function testTheJobWritesNoStopWhileAnotherChangeIsBeingMade(): void
+    {
+        $c = $this->customer('paypal');
+        $this->deletionPending($c['user']);
+        $this->sql('SELECT GET_LOCK(?, 5)', ['signula_billing_' . $c['user']]);
+        try {
+            $this->job();
+            $this->assertNull($this->state($c['plan'])[2]);
+        } finally {
+            $this->sql('SELECT RELEASE_LOCK(?)', ['signula_billing_' . $c['user']]);
+        }
+        $this->job();
+        $this->assertSame('SUSPENDED', $this->there($c['id'])['status']);
+    }
+
+    public function testThePrivacyPageShowsThePendingDeletionAndHowToCancelIt(): void
+    {
+        $c = $this->customer('paypal');
+        $this->assertStringContainsString('payment is overdue ends at once', $this->privacy());
+        $this->mode('refuse');
+        $this->askForDeletion();
+        $page = $this->privacy();
+        $this->assertStringContainsString('Account Deletion Pending', $page);
+        $this->assertStringContainsString('value="cancel_deletion"', $page);
+        $this->assertStringContainsString('not yet confirmed as stopped', $page);
+        $this->assertStringNotContainsString('Automatic renewal is stopped', $page);
+
+        $this->mode('');
+        $this->sql('UPDATE tblSubscriptions SET providerStopTriedAt = UTC_TIMESTAMP() - INTERVAL 2 HOUR');
+        $this->job();
+        $this->assertStringContainsString('Automatic renewal is stopped', $this->privacy());
+
+        $this->post('/settings/privacy', ['action' => 'cancel_deletion']);
+        $page = $this->privacy();
+        $this->assertStringNotContainsString('Account Deletion Pending', $page);
+        $this->assertStringContainsString('value="request_deletion"', $page);
+    }
+
+    public function testNothingIsTurnedOnOrBoughtWhileDeletionIsPending(): void
+    {
+        $c = $this->customer('paypal');
+        $this->askForDeletion();
+        $page = $this->billing();
+        $this->assertStringContainsString('renewal cannot be turned on', $page);
+        $this->assertFalse(self::hasButton($page, 'on'));
+        $sent = count($this->sent());
+        $answer = json_decode($this->http('GET', "/resume_driver?uid={$c['user']}&sub={$c['plan']}", browser: 'job')['body'], true);
+        $this->assertFalse($answer['success']);
+        $this->assertStringContainsString('due to be deleted', $answer['message']);
+        $this->assertSame('SUSPENDED', $this->there($c['id'])['status']);
+
+        $buyer = $this->user()['userID'];
+        $blocker = fn (): ?string => json_decode($this->http('GET', "/blocker_driver?uid={$buyer}&tier={$this->tier()}",
+            browser: 'job')['body']);
+        $this->assertNull($blocker());
+        $this->deletionPending($buyer);
+        $this->assertStringContainsString('due to be deleted', (string) $blocker());
+        $this->login($buyer);
+        $this->assertStringContainsString('you cannot buy a plan', $this->http('GET', '/checkout?tier=bill-test')['body']);
+        $this->post('/checkout/process', ['tier' => 'bill-test', 'billing' => 'monthly', 'auto_renew' => '1',
+            'pay' => $this->payValue('bill-test', 'stripe', true)]);
+        $this->assertCount($sent, $this->sent());
+    }
+
+    public function testAnAccountClosedByTheAgeRuleStopsRenewingButOneWaitingForAParentDoesNot(): void
+    {
+        $closed = $this->customer('paypal');
+        $waiting = $this->customer('paypal');
+        foreach ([[$closed, 'refused'], [$waiting, 'waiting_parent']] as [$c, $status]) {
+            $this->deletionPending($c['user']);
+            $this->sql("UPDATE tblUsers SET ageStatus = ?, deletionReason = 'age_rule' WHERE userID = ?", [$status, $c['user']]);
+        }
+        $this->job();
+        $this->assertSame('SUSPENDED', $this->there($closed['id'])['status']);
+        $this->assertSame('ACTIVE', $this->there($waiting['id'])['status']);
+        // Once is enough
+        $sent = count($this->sent());
+        $this->job();
+        $this->assertCount($sent, $this->sent());
+    }
+
+    public function testDeletionStopsPendingAndPausedPlansToo(): void
+    {
+        $pending = $this->customer('paypal', ['subscriptionStatus' => 'pending']);
+        $this->askForDeletion();
+        $this->assertSame('CANCELLED', $this->there($pending['id'])['status']);
+        $paused = $this->customer('stripe', ['subscriptionStatus' => 'paused']);
+        $this->askForDeletion();
+        $this->assertSame('canceled', $this->there($paused['id'])['status']);
+    }
+
+    public function testAskingForDeletionSettlesUnfinishedPayPalSubscriptions(): void
+    {
+        foreach (['I-NEW' => 'APPROVAL_PENDING', 'I-APPROVED' => 'APPROVED'] as $id => $status) {
+            $user = $this->user()['userID'];
+            $this->login($user);
+            $this->atProvider($id, ['id' => $id, 'status' => $status]);
+            $this->insertRecord('tblRenewalChoices', ['userID' => $user, 'tierID' => $this->tier(), 'billingCycle' => 'monthly',
+                'autoRenew' => 1, 'price' => '12.00', 'currency' => 'GBP', 'wording' => 'w', 'provider' => 'paypal',
+                'agreedAt' => gmdate('Y-m-d H:i:s'), 'providerSubscriptionID' => $id]);
+            $page = $this->askForDeletion();
+            if ($status === 'APPROVED') {
+                $this->assertStringContainsString('did not finish could not be cancelled', $page);
+            } else {
+                $this->assertSame('CANCELLED', $this->there($id)['status']);
+                $this->assertStringNotContainsString('could not be cancelled', $page);
+            }
+        }
+    }
+
+    public function testCancellingTheRequestNeverOffersToTurnOnACancelledSubscription(): void
+    {
+        $this->customer('stripe', [], ['latest_invoice' => ['status' => 'open']]);
+        $this->askForDeletion();
+        $page = $this->post('/settings/privacy', ['action' => 'cancel_deletion'])['body'];
+        $this->assertStringContainsString('cancelled for good cannot be turned on again', $page);
+        $this->assertStringNotContainsString('turn it on yourself', $page);
+        foreach (['bodyHTML', 'bodyText'] as $column) {
+            $body = (string) $this->value("SELECT {$column} FROM tblEmailTemplates WHERE templateKey = 'account_deletion_requested'");
+            $this->assertStringContainsString('payment is overdue ends at once', $body);
+            $this->assertStringContainsString('cannot be turned on again', $body);
+        }
+    }
+
+    public function testAPlanAnAdministratorExpiredStaysEndedWhenALatePaymentArrives(): void
+    {
+        $admin = $this->user(['isSuperAdmin' => 1])['userID'];
+        $c = $this->customer('stripe');
+        $this->press('off', $c['plan']);
+        $this->login($admin, 'admin');
+        $set = fn (): string => $this->http('POST', '/admin/api/payment-actions.php', (string) json_encode([
+            'action' => 'update_subscription_status', 'subscriptionID' => $c['plan'], 'status' => 'expired',
+            'csrf_token' => $this->http('GET', '/__csrf', browser: 'admin')['body']]), ['Content-Type: application/json'], 'admin')['body'];
+
+        $this->sql('SELECT GET_LOCK(?, 5)', ['signula_billing_' . $c['user']]);
+        try {
+            $this->assertStringContainsString('Another change', $set());
+            $this->assertSame('active', $this->row($c['plan'])['subscriptionStatus']);
+        } finally {
+            $this->sql('SELECT RELEASE_LOCK(?)', ['signula_billing_' . $c['user']]);
+        }
+        $set();
+        $this->paid($c, 'in_admin');
+        $this->assertSame('expired', $this->row($c['plan'])['subscriptionStatus']);
+        $this->assertSame('completed', $this->payments()['in_admin'] ?? null);
+    }
+
+    public function testCancellingThroughThePaymentManagerWaitsForOtherChanges(): void
+    {
+        $c = $this->customer('paypal');
+        $other = new \mysqli(getenv('DB_HOST'), getenv('DB_USER'), getenv('DB_PASS'), getenv('DB_NAME'), (int) getenv('DB_PORT'));
+        $other->query("SELECT GET_LOCK('signula_billing_{$c['user']}', 5)");
+        try {
+            $this->assertFalse(\PaymentManager::cancelSubscription($c['plan'], $c['user'], 'test')['success']);
+        } finally {
+            $other->close();
+        }
+        $this->assertSame([1, 'active', null, false], $this->state($c['plan']));
+    }
+
+    // ------------------------------------------------------------------ what Stripe is still collecting, and revival
+
+    public function testAStripeSubscriptionThatIsBehindIsCancelled(): void
+    {
+        foreach (['past_due', 'unpaid', 'incomplete'] as $status) {
+            $c = $this->customer('stripe', [], ['status' => $status]);
+            $this->press('off', $c['plan']);
+            $this->assertSame('canceled', $this->there($c['id'])['status'], $status);
+        }
+    }
+
+    public function testAPaymentForTimeAlreadyHadDoesNotBringAStoppedPlanBack(): void
+    {
+        $c = $this->customer('stripe', ['currentPeriodEnd' => self::day('+29 days')]);
+        $this->press('off', $c['plan']);
+        $this->sql("UPDATE tblSubscriptions SET subscriptionStatus = 'expired', currentPeriodEnd = ? WHERE subscriptionID = ?",
+            [self::day('+40 days'), $c['plan']]);
+        $this->paid($c, 'in_old');
+        $this->assertSame('expired', $this->row($c['plan'])['subscriptionStatus']);
+        $this->assertSame('completed', $this->payments()['in_old'] ?? null);
+    }
+
+    public function testAStoppedPlanIsNotBroughtBackOverAnotherPaidPlan(): void
+    {
+        $c = $this->customer('stripe', ['currentPeriodEnd' => self::day('-1 day')]);
+        $this->press('off', $c['plan']);
+        $this->insertRecord('tblSubscriptions', ['userID' => $c['user'], 'tierID' => $this->tier(), 'subscriptionStatus' => 'active',
+            'billingCycle' => 'monthly', 'amount' => '12.00', 'currency' => 'GBP', 'startDate' => self::day('today'),
+            'currentPeriodStart' => self::day('today'), 'currentPeriodEnd' => self::day('+30 days'), 'autoRenew' => 0]);
+        $this->paid($c, 'in_other');
+        $this->assertSame('expired', $this->row($c['plan'])['subscriptionStatus']);
+        $this->assertSame('completed', $this->payments()['in_other'] ?? null);
     }
 }

@@ -194,6 +194,12 @@ $earlierSubscription = static function () use ($userID): ?string {
 // ========================================================================
 
 try {
+    // Nothing is bought by an account waiting to be deleted
+    $deleting = PaymentManager::deletionBlocker($userID);
+    if ($deleting !== null) {
+        $turnBack($deleting);
+    }
+
     switch ($provider) {
 
         // ==============================================================

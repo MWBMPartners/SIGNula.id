@@ -132,25 +132,6 @@ class AccountManager
                 );
             }
 
-            // ✋ Renewal stops now, not in 30 days (#220): a failure is kept on the
-            // plan and the billing job asks again. The request itself stands
-            $renewal = ['had' => false, 'confirmed' => true];
-            try {
-                require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'PaymentManager.php';
-                require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'SubscriptionBilling.php';
-                $renewal = SubscriptionBilling::stopForDeletionRequest($userID);
-            } catch (\Throwable $e) {
-                app_log('🚨 Renewal not stopped at deletion request for account ' . $userID . ': ' . $e->getMessage());
-                $renewal = ['had' => true, 'confirmed' => false];
-            }
-            $renewalNote = match (true) {
-                !$renewal['had'] => '',
-                $renewal['confirmed'] => ' Automatic renewal has been stopped, so nothing more will be taken. '
-                    . 'Paid features stay on until the date you have paid to.',
-                default => ' We could not confirm with your payment provider that automatic renewal is stopped. '
-                    . 'We keep trying; please contact support if you are charged.',
-            };
-
             // 📧 Send confirmation email
             if (class_exists('EmailService')) {
                 $baseURL = getSetting('url.base', 'https://SIGNula.id');
@@ -176,6 +157,29 @@ class AccountManager
                 }
             }
 
+            // ✋ Renewal stops now, not in 30 days (#220): a failure is kept on the
+            // plan and the billing job asks again. The request itself stands.
+            // After the e-mails, so a slow provider does not hold them back
+            $renewal = ['had' => false, 'confirmed' => true];
+            try {
+                require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'PaymentManager.php';
+                require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'SubscriptionBilling.php';
+                $renewal = SubscriptionBilling::stopForDeletionRequest($userID);
+            } catch (\Throwable $e) {
+                app_log('🚨 Renewal not stopped at deletion request for account ' . $userID . ': ' . $e->getMessage());
+                $renewal = ['had' => true, 'confirmed' => false];
+            }
+            $renewalNote = !$renewal['had'] ? '' : ($renewal['confirmed']
+                ? ' Automatic renewal has been stopped, so nothing more will be taken. '
+                    . (empty($renewal['ended']) ? 'Paid features stay on until the date you have paid to.'
+                        : 'A plan whose payment was overdue has ended.')
+                : ' We could not confirm with your payment provider that automatic renewal is stopped. '
+                    . 'We keep trying; please contact support if you are charged.');
+            if (!empty($renewal['unfinished'])) {
+                $renewalNote .= ' A PayPal subscription you started and did not finish could not be cancelled. '
+                    . 'If it takes a payment, we stop its renewal.';
+            }
+
             return [
                 'success'       => true,
                 'message'       => ($waiting
@@ -189,6 +193,41 @@ class AccountManager
                 ErrorLogger::logError('Exception', $e->getMessage(), $e->getFile(), $e->getLine());
             }
             return ['success' => false, 'message' => 'An error occurred. Please try again.', 'scheduled_for' => null];
+        }
+    }
+
+    /**
+     * What is true about renewal once a deletion request is cancelled. It is
+     * never turned back on for them; only a plan that was turned off, not
+     * cancelled for good, can be turned on again.
+     */
+    private static function renewalAfterCancelledDeletion(int $userID): string
+    {
+        try {
+            require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'SubscriptionBilling.php';
+            $off = $gone = false;
+            foreach (Database::fetchAll(
+                "SELECT * FROM tblSubscriptions WHERE userID = ? AND paymentProviderSubscriptionID IS NOT NULL
+                    AND paymentMethod IN ('paypal', 'stripe')",
+                [$userID],
+                'i'
+            ) as $plan) {
+                $running = $plan['subscriptionStatus'] === 'paused' || SubscriptionBilling::isRunning($plan);
+                if ($plan['providerStoppedAt'] === null) {
+                    $off = $off || ($running && ((int) $plan['autoRenew'] === 0 || $plan['providerStopAsked'] !== null));
+                } else {
+                    // Running, or ended only just now by the stop
+                    $gone = $gone || $running || ($plan['cancellationReason'] === SubscriptionRenewals::STOPPED_REASON
+                        && (string) $plan['endDate'] >= gmdate('Y-m-d', strtotime('-31 days')));
+                }
+            }
+
+            return ($off ? ' Automatic renewal has not been turned back on: you can turn it on yourself on the Billing page.' : '')
+                . ($gone ? ' A subscription that was cancelled for good cannot be turned on again: you can buy again once '
+                    . 'that plan has ended.' : '');
+        } catch (\Throwable $e) {
+            app_log('🚨 Renewal not described after a cancelled deletion for account ' . $userID . ': ' . $e->getMessage());
+            return ' Automatic renewal has not been turned back on. Please check the Billing page.';
         }
     }
 
@@ -221,14 +260,6 @@ class AccountManager
 
             // 🎂 Still waiting for a parent: that date applies again (#170)
             $message = 'Account deletion cancelled successfully.';
-            // Renewal stopped by the request is not turned back on for them
-            $notRenewing = Database::fetchOne(
-                "SELECT subscriptionID FROM tblSubscriptions WHERE userID = ? AND paymentProviderSubscriptionID IS NOT NULL
-                    AND subscriptionStatus IN ('active', 'trial', 'past_due', 'grace')
-                    AND (autoRenew = 0 OR providerStopAsked IS NOT NULL) LIMIT 1",
-                [$userID],
-                'i'
-            );
             require_once __DIR__ . DIRECTORY_SEPARATOR . 'AgeGate.php';
             if (AgeRule::ready()) {
                 AgeGate::scheduleWaitingDeletion($userID);
@@ -244,9 +275,7 @@ class AccountManager
                 }
             }
 
-            if ($notRenewing !== null) {
-                $message .= ' Automatic renewal has not been turned back on: you can turn it on yourself on the Billing page.';
-            }
+            $message .= self::renewalAfterCancelledDeletion($userID);
 
             // 🐛 B-066: mapped to $description — see requestAccountDeletion()'s
             // password-verify failure branch above for the full explanation.

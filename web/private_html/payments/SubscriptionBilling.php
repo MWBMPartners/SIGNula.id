@@ -335,46 +335,68 @@ class SubscriptionBilling
     /**
      * A customer has asked for their account to be deleted: renewal stops now,
      * not when the account goes. It is paused where the provider allows, so
-     * they can turn it on again themselves if they change their mind. Paid
+     * they can turn it on again themselves if they cancel the request. Paid
      * features are not touched.
      *
-     * @return array{had: bool, confirmed: bool} had: there was something to stop
+     * Each request is written and sent under the same lock as turning renewal
+     * on, so neither can undo the other half way.
+     *
+     * @return array{had: bool, confirmed: bool, ended: bool, unfinished: bool}
+     *         had: there was something to stop; ended: a plan ended at once;
+     *         unfinished: a PayPal subscription never finished is still open
      */
     public static function stopForDeletionRequest(int $userID): array
     {
-        $result = ['had' => false, 'confirmed' => true];
-        $rows = Database::fetchAll(
-            "SELECT * FROM tblSubscriptions WHERE userID = ? AND providerStoppedAt IS NULL
-                AND paymentProviderSubscriptionID IS NOT NULL AND paymentMethod IN ('paypal', 'stripe')",
-            [$userID],
-            'i'
-        );
-        foreach ($rows as $plan) {
-            $id = (int) $plan['subscriptionID'];
-            try {
-                $live = in_array($plan['subscriptionStatus'], [...self::LIVE, 'paused', 'pending'], true);
-                if ($live) {
-                    $result['had'] = true;
-                    self::record($plan, false, self::stopTerms($plan,
-                        'Turn automatic renewal off, because the account is to be deleted.'));
-                    // Written first: if the provider cannot be asked now, the billing job asks
-                    self::ask($id, $plan['subscriptionStatus'] === 'pending' ? 'cancel' : 'off');
-                }
-                if (!self::stopAtProvider($id) && $live) {
-                    $result['confirmed'] = false;
-                }
-            } catch (\Throwable $e) {
-                app_log('🚨 [SubscriptionBilling] subscription ' . $id . ' not stopped at deletion request: ' . $e->getMessage());
-                $result = ['had' => true, 'confirmed' => false];
-            }
-        }
-        // PayPal subscriptions started at the checkout and never finished
+        // First, so that one found to have been paid is a plan by the time of the loop
         try {
             self::load('PayPal');
             PayPalProvider::settleEarlierSubscriptions($userID);
         } catch (\Throwable $e) {
             app_log('🚨 [SubscriptionBilling] unfinished PayPal subscriptions not settled: ' . $e->getMessage());
         }
+
+        $stop = static function (bool $send) use ($userID): array {
+            $result = ['had' => false, 'confirmed' => true, 'ended' => false];
+            $rows = Database::fetchAll(
+                "SELECT * FROM tblSubscriptions WHERE userID = ? AND providerStoppedAt IS NULL
+                    AND paymentProviderSubscriptionID IS NOT NULL AND paymentMethod IN ('paypal', 'stripe')",
+                [$userID],
+                'i'
+            );
+            foreach ($rows as $plan) {
+                $id = (int) $plan['subscriptionID'];
+                $live = in_array($plan['subscriptionStatus'], [...self::LIVE, 'paused', 'pending'], true);
+                try {
+                    if ($live) {
+                        $result['had'] = true;
+                        self::record($plan, false, self::stopTerms($plan,
+                            'Turn automatic renewal off, because the account is to be deleted.'));
+                        // Written first: if the provider cannot be asked now, the billing job asks
+                        self::ask($id, $plan['subscriptionStatus'] === 'pending' ? 'cancel' : 'off');
+                    }
+                    if ((!$send || !self::stopLocked($id)) && $live) {
+                        $result['confirmed'] = false;
+                    }
+                    if ($live && in_array($plan['subscriptionStatus'], self::LIVE, true) && !self::isRunning($plan)) {
+                        $result['ended'] = true;
+                    }
+                } catch (\Throwable $e) {
+                    app_log('🚨 [SubscriptionBilling] subscription ' . $id . ' not stopped at deletion request: ' . $e->getMessage());
+                    $result = ['had' => true, 'confirmed' => false] + $result;
+                }
+            }
+
+            return $result;
+        };
+        // Another change is still running: keep the requests for the billing job
+        $result = self::locked($userID, static fn (): array => $stop(true)) ?? $stop(false);
+
+        $result['unfinished'] = (bool) Database::fetchOne(
+            "SELECT choiceID FROM tblRenewalChoices WHERE userID = ? AND provider = 'paypal' AND subscriptionID IS NULL
+                AND closedAt IS NULL AND providerSubscriptionID IS NOT NULL LIMIT 1",
+            [$userID],
+            'i'
+        );
 
         return $result;
     }
@@ -395,6 +417,10 @@ class SubscriptionBilling
             if ($plan === null || self::providerOf($plan) === null || ($account['accountStatus'] ?? '') !== 'active'
                 || !self::isRunning($plan)) {
                 return $no('Automatic renewal cannot be turned on for this plan.');
+            }
+            if (PaymentManager::deletionPending($userID)) {
+                return $no('Your account is due to be deleted, so renewal cannot be turned on. Cancel the deletion '
+                    . 'request in your privacy settings first.');
             }
             $key = (string) self::providerOf($plan);
             $name = self::providerName($key);
@@ -594,7 +620,13 @@ class SubscriptionBilling
         if ($plan === null || in_array($plan['subscriptionStatus'], ['pending', 'paused'], true)) {
             return false;
         }
-        self::markStopped($plan, 'cancel');
+        // The provider has said so: written even if the lock cannot be had
+        $write = static function () use ($subscriptionID): bool {
+            self::markStopped(Database::fetchOne('SELECT * FROM tblSubscriptions WHERE subscriptionID = ?',
+                [$subscriptionID], 'i'), 'cancel');
+            return true;
+        };
+        self::locked((int) $plan['userID'], $write) ?? $write();
         ActivityLogger::log((int) $plan['userID'], 'subscription_stopped_at_provider', 'payment', 'info',
             'Subscription #' . $subscriptionID . ' was cancelled at the payment provider; paid time is kept',
             ['subscriptionID' => $subscriptionID]);
@@ -625,13 +657,7 @@ class SubscriptionBilling
     public static function retryStops(int $limit = 50): array
     {
         $done = ['stopped' => 0, 'failed' => 0];
-        // A plan first paid for after its owner asked to be deleted stops too
-        Database::query(
-            "UPDATE tblSubscriptions s JOIN tblUsers u ON u.userID = s.userID SET s.providerStopAsked = 'off'
-              WHERE u.deletionRequestedAt IS NOT NULL AND s.createdAt > u.deletionRequestedAt AND s.autoRenew = 1
-                AND s.providerStopAsked IS NULL AND s.providerStoppedAt IS NULL
-                AND s.paymentProviderSubscriptionID IS NOT NULL AND s.paymentMethod IN ('paypal', 'stripe')"
-        );
+        self::stopForPendingDeletions($limit);
         $rows = Database::fetchAll(
             "SELECT s.subscriptionID FROM tblSubscriptions s JOIN tblUsers u ON u.userID = s.userID
               WHERE s.providerStoppedAt IS NULL AND s.paymentProviderSubscriptionID IS NOT NULL
@@ -665,6 +691,34 @@ class SubscriptionBilling
         return $done;
     }
 
+    /**
+     * No account waiting to be deleted keeps renewing: one closed by the age
+     * rule, one first paid for after the request, or one the request itself
+     * could not write. Once per plan: it is then off, and cannot be turned on
+     * or bought while the deletion is pending.
+     */
+    private static function stopForPendingDeletions(int $limit): void
+    {
+        $due = "u.accountStatus <> 'deleted' AND " . PaymentManager::deletionPendingSql('u') . "
+            AND s.autoRenew = 1 AND s.subscriptionStatus IN ('active', 'trial', 'past_due', 'grace', 'paused')
+            AND s.providerStopAsked IS NULL AND s.providerStoppedAt IS NULL
+            AND s.paymentProviderSubscriptionID IS NOT NULL AND s.paymentMethod IN ('paypal', 'stripe')";
+        $from = 'SELECT s.* FROM tblSubscriptions s JOIN tblUsers u ON u.userID = s.userID WHERE ';
+        foreach (Database::fetchAll($from . $due . ' ORDER BY s.subscriptionID LIMIT ' . max(1, $limit)) as $row) {
+            $id = (int) $row['subscriptionID'];
+            self::locked((int) $row['userID'], static function () use ($from, $due, $id): bool {
+                // Looked at again now that nothing else can be changing it
+                $plan = Database::fetchOne($from . $due . ' AND s.subscriptionID = ?', [$id], 'i');
+                if ($plan !== null) {
+                    self::record($plan, false, self::stopTerms($plan,
+                        'Turn automatic renewal off, because the account is due to be deleted.'));
+                    self::ask($id, 'off');
+                }
+                return true;
+            });
+        }
+    }
+
     private static function record(array $plan, bool $renews, array $terms): void
     {
         CheckoutTerms::record((int) $plan['userID'], (int) $plan['tierID'],
@@ -678,7 +732,7 @@ class SubscriptionBilling
     }
 
     /** One change at a time per person. Null when the lock could not be had */
-    private static function locked(int $userID, callable $work): mixed
+    public static function locked(int $userID, callable $work): mixed
     {
         $name = 'signula_billing_' . $userID;
         if ((int) (Database::fetchOne('SELECT GET_LOCK(?, 20) AS got', [$name], 's')['got'] ?? 0) !== 1) {

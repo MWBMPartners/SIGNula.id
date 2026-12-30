@@ -444,6 +444,8 @@ class PaymentManager
                 return ['success' => false, 'message' => 'Active subscription not found'];
             }
 
+            require_once __DIR__ . DIRECTORY_SEPARATOR . 'SubscriptionBilling.php';
+            $written = SubscriptionBilling::locked($userID, static function () use ($immediate, $reason, $subscriptionID): bool {
             if ($immediate) {
                 Database::query(
                     "UPDATE tblSubscriptions SET subscriptionStatus = 'cancelled', cancelledAt = NOW(), cancellationReason = ?, autoRenew = 0, endDate = CURDATE() WHERE subscriptionID = ?",
@@ -459,6 +461,11 @@ class PaymentManager
                     [$reason, $subscriptionID],
                     'si'
                 );
+            }
+            return true;
+            });
+            if ($written === null) {
+                return ['success' => false, 'message' => 'Another change to this plan is being made. Please try again.'];
             }
 
             ActivityLogger::log($userID, 'subscription_cancelled', 'payment', 'info', 'Subscription cancelled' . ($immediate ? ' (immediate)' : ' (end of period)'), ['subscriptionID' => $subscriptionID, 'reason' => $reason]);
@@ -2711,6 +2718,34 @@ class PaymentManager
     }
 
     /**
+     * SQL: the account is waiting to be deleted. The date the age rule puts on
+     * an account still waiting for a parent is not that: it may yet be approved.
+     */
+    public static function deletionPendingSql(string $u): string
+    {
+        return "({$u}.deletionRequestedAt IS NOT NULL AND NOT (COALESCE({$u}.ageStatus, '') = 'waiting_parent'
+            AND BINARY COALESCE({$u}.deletionReason, '') = 'age_rule'))";
+    }
+
+    public static function deletionPending(int $userID): bool
+    {
+        return (bool) Database::fetchOne(
+            'SELECT u.userID FROM tblUsers u WHERE u.userID = ? AND ' . self::deletionPendingSql('u'),
+            [$userID],
+            'i'
+        );
+    }
+
+    /** Why nothing may be bought while the account waits to be deleted, or null */
+    public static function deletionBlocker(int $userID): ?string
+    {
+        return self::deletionPending($userID)
+            ? 'Your account is due to be deleted, so you cannot buy a plan. Cancel the deletion request in your '
+                . 'privacy settings first.'
+            : null;
+    }
+
+    /**
      * A PayPal payment whose outcome is still open: PayPal is processing it, or
      * a capture was asked for and no outcome recorded. An earlier refusal leaves
      * the row 'failed', so that counts too once a capture is asked for again. An
@@ -2794,7 +2829,8 @@ class PaymentManager
         if (self::getTier($tierID) === null) {
             return 'That plan is no longer offered.';
         }
-        return self::runningPlanBlocker($userID, 'PayPal')
+        return self::deletionBlocker($userID)
+            ?? self::runningPlanBlocker($userID, 'PayPal')
             ?? self::unsettledPayPal($userID, $exceptPaymentID);
     }
 

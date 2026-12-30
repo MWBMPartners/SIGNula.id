@@ -101,7 +101,8 @@ if ($plan !== null) {
         default => 'Active',
     };
     $confirming = ($_GET['confirm'] ?? '') === 'cancel' && $stoppable;
-    $terms = $running && $view !== null && $view['paused'] ? SubscriptionBilling::resumeTerms($plan, $view) : null;
+    $deleting = PaymentManager::deletionPending($userID);
+    $terms = $running && !$deleting && $view !== null && $view['paused'] ? SubscriptionBilling::resumeTerms($plan, $view) : null;
 }
 
 $history = PaymentManager::getPaymentHistory($userID, 25);
@@ -189,6 +190,12 @@ $button = static function (string $action, string $label, string $class, array $
                         <?php if ($running && $provider !== null && !$stopped && $view === null): ?>
                             <div class="alert alert-info">We could not ask <?php echo $e($name); ?> just now, so this shows what
                                 we last recorded.</div>
+                        <?php endif; ?>
+
+                        <?php if ($deleting): ?>
+                            <div class="alert alert-info">Your account is due to be deleted, so renewal cannot be turned on and you
+                                cannot buy a plan. To do either, cancel the deletion request in
+                                <a href="/settings/privacy">Privacy settings</a> first.</div>
                         <?php endif; ?>
 
                         <?php if ($asked !== null): ?>

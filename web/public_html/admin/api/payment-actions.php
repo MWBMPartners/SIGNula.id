@@ -426,47 +426,56 @@ function handleUpdateSubscriptionStatus($input) {
         throw new Exception('Invalid status. Valid options: ' . implode(', ', $validStatuses));
     }
 
-    $before = Database::fetchOne('SELECT subscriptionStatus FROM tblSubscriptions WHERE subscriptionID = ?', [$subscriptionID], 'i');
+    $before = Database::fetchOne('SELECT subscriptionStatus, userID FROM tblSubscriptions WHERE subscriptionID = ?', [$subscriptionID], 'i');
 
-    Database::query(
-        "UPDATE tblSubscriptions SET subscriptionStatus = ? WHERE subscriptionID = ?",
-        [$newStatus, $subscriptionID],
-        'si'
-    );
-    // A plan whose paid time is over would be ended again at once: say so
-    if ($newStatus === 'active' && $before && SubscriptionRenewals::state($subscriptionID) === 'over') {
+    require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments'
+        . DIRECTORY_SEPARATOR . 'SubscriptionBilling.php';
+    // Under the same lock as the customer's own changes to the plan
+    $written = SubscriptionBilling::locked((int) ($before['userID'] ?? 0), static function () use ($before, $newStatus, $subscriptionID): bool {
         Database::query(
             "UPDATE tblSubscriptions SET subscriptionStatus = ? WHERE subscriptionID = ?",
-            [$before['subscriptionStatus'], $subscriptionID],
+            [$newStatus, $subscriptionID],
             'si'
         );
-        throw new Exception('This plan\'s paid time is over, so it cannot be set to active. It needs a new plan.');
+        // A plan whose paid time is over would be ended again at once: say so
+        if ($newStatus === 'active' && $before && SubscriptionRenewals::state($subscriptionID) === 'over') {
+            Database::query(
+                "UPDATE tblSubscriptions SET subscriptionStatus = ? WHERE subscriptionID = ?",
+                [$before['subscriptionStatus'], $subscriptionID],
+                'si'
+            );
+            throw new Exception('This plan\'s paid time is over, so it cannot be set to active. It needs a new plan.');
+        }
+
+        // Only now that the change stands: an administrator's choice is not undone
+        // by a late payment
+        Database::query(
+            'UPDATE tblSubscriptions SET cancellationReason = NULL WHERE subscriptionID = ? AND cancellationReason IN (?, ?)',
+            [$subscriptionID, SubscriptionRenewals::ENDED_REASON, SubscriptionRenewals::STOPPED_REASON],
+            'iss'
+        );
+
+        // The end date is when the plan ended; the history kept for it counts from there
+        $ended = ['cancelled', 'expired'];
+        if (in_array($newStatus, $ended, true)) {
+            // A plan already ended keeps its date
+            $date = $before && in_array($before['subscriptionStatus'], $ended, true) ? 'COALESCE(endDate, CURDATE())' : 'CURDATE()';
+            Database::query("UPDATE tblSubscriptions SET endDate = {$date} WHERE subscriptionID = ?", [$subscriptionID], 'i');
+        } elseif ($newStatus === 'active') {
+            Database::query('UPDATE tblSubscriptions SET endDate = NULL WHERE subscriptionID = ?', [$subscriptionID], 'i');
+        }
+
+        return true;
+    });
+    if ($written === null) {
+        throw new Exception('Another change to this plan is being made. Please try again.');
     }
 
-    // Only now that the change stands: an administrator's choice is not undone
-    // by a late payment
-    Database::query(
-        'UPDATE tblSubscriptions SET cancellationReason = NULL WHERE subscriptionID = ? AND cancellationReason = ?',
-        [$subscriptionID, SubscriptionRenewals::ENDED_REASON],
-        'is'
-    );
-
-    // The end date is when the plan ended; the history kept for it counts from there
     $ended = ['cancelled', 'expired'];
-    if (in_array($newStatus, $ended, true)) {
-        // A plan already ended keeps its date
-        $date = $before && in_array($before['subscriptionStatus'], $ended, true) ? 'COALESCE(endDate, CURDATE())' : 'CURDATE()';
-        Database::query("UPDATE tblSubscriptions SET endDate = {$date} WHERE subscriptionID = ?", [$subscriptionID], 'i');
-    } elseif ($newStatus === 'active') {
-        Database::query('UPDATE tblSubscriptions SET endDate = NULL WHERE subscriptionID = ?', [$subscriptionID], 'i');
-    }
-
     ActivityLogger::log(null, 'subscription_status_changed', 'admin', 'info', 'Subscription #' . $subscriptionID . ' status changed to ' . $newStatus, ['subscriptionID' => $subscriptionID, 'newStatus' => $newStatus]);
 
     $message = 'Subscription status updated to ' . $newStatus;
     if (in_array($newStatus, $ended, true)) {
-        require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments'
-            . DIRECTORY_SEPARATOR . 'SubscriptionBilling.php';
         if (!SubscriptionBilling::stopAtProvider($subscriptionID)) {
             $message .= '. The payment provider has NOT confirmed that payments are stopped: the billing job will keep '
                 . 'trying. Check it at the provider.';
