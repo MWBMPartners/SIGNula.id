@@ -1091,6 +1091,16 @@ class PaymentWebhookPagesTest extends PageTestCase
         $this->assertSame(0, $this->count_("tblPayments WHERE userID = {$third}"));
     }
 
+    public function testAReloadWhileTheAnswerIsUnknownCountsTheCodeOnce(): void
+    {
+        $this->code(5);
+        $this->choosePayPal($this->user()['userID'], ['discount_code' => 'ONCE']);
+        $this->paypalDoes('unreachable');
+        $this->comeBack();
+        $this->comeBack();
+        $this->assertSame(1, $this->uses());
+    }
+
     public function testTheLastUseGoesToOneOfTwoBuyersAtOnce(): void
     {
         $this->code();
