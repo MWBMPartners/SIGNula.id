@@ -1001,7 +1001,16 @@ class PaymentWebhookPagesTest extends PageTestCase
         $this->setting('payment.paypal.enabled', '1');
         $this->login($user, $browser);
         $tier = $this->value('SELECT tierSlug FROM tblSubscriptionTiers WHERE tierID = ?', [$this->otherTier()]);
-        return $this->post('/checkout/process', $more + ['provider' => 'paypal', 'tier' => $tier, 'cycle' => 'monthly'], $browser);
+        $code = $more['discount_code'] ?? '';
+        $cycle = $more['cycle'] ?? 'monthly';
+        if ($code !== '') {
+            // As a buyer does: the page is looked at first, which settles earlier orders
+            $this->http('GET', '/checkout?' . http_build_query(['tier' => $tier, 'cycle' => $cycle, 'discount' => $code]),
+                browser: $browser);
+        }
+        // "Renew automatically" unticked: one payment
+        return $this->post('/checkout/process', $more + ['tier' => $tier, 'cycle' => $cycle,
+            'pay' => $this->payValue($tier, 'paypal', false, $code, $cycle)], $browser);
     }
 
     private function paypalDoes(string $mode): void
@@ -1241,8 +1250,9 @@ class PaymentWebhookPagesTest extends PageTestCase
         try {
             $this->setting('payment.stripe.enabled', '0');
             $body = $this->http('GET', "/checkout?tier={$slug}")['body'];
-            $this->assertStringContainsString('no free trial applies', $body);
-            $this->assertStringContainsString('does not renew automatically', $body);
+            $this->assertStringContainsString('No free trial applies with PayPal', $body);
+            $this->assertStringContainsString('No free trial applies.', $body);
+            $this->assertStringContainsString('It does not renew', $body);
             $this->assertStringNotContainsString('free trial starts today', $body);
 
             $this->setting('payment.stripe.enabled', '1');
@@ -1912,7 +1922,36 @@ class PaymentWebhookPagesTest extends PageTestCase
         $this->secret('payment.stripe.secret_key', 'sk_test_only');
         $this->login($user);
         $slug = $this->value('SELECT tierSlug FROM tblSubscriptionTiers WHERE tierID = ?', [$this->otherTier()]);
-        return $this->post('/checkout/process', ['provider' => 'stripe', 'tier' => $slug, 'cycle' => 'monthly']);
+        return $this->post('/checkout/process', ['tier' => $slug, 'cycle' => 'monthly', 'auto_renew' => '1',
+            'pay' => $this->payValue($slug, 'stripe', true)]);
+    }
+
+    public function testACardAlwaysRenewsAndSaysSoAndIsNeverTakenOtherwise(): void
+    {
+        $this->setting('payment.tax_enabled', '1');
+        $this->setting('payment.tax_rate', '20.00');
+        $user = $this->user()['userID'];
+        $this->assertStringStartsWith('https://example.com/card', $this->chooseCard($user)['location']);
+        $choice = $this->sql('SELECT * FROM tblRenewalChoices WHERE userID = ?', [$user])[0];
+        $this->assertSame([1, '10.00', '0.00', 'stripe'],
+            [(int) $choice['autoRenew'], $choice['price'], $choice['taxAmount'], $choice['provider']]);
+        $this->assertStringStartsWith('Start your 14-day free trial, then pay £10.00 every month', $choice['wording']);
+        $this->assertStringContainsString('VAT is not added to card payments', $choice['wording']);
+
+        $slug = $this->value('SELECT tierSlug FROM tblSubscriptionTiers WHERE tierID = ?', [$this->otherTier()]);
+        $body = $this->http('GET', "/checkout?tier={$slug}")['body'];
+        $this->assertStringContainsString('value="' . $this->payValue($slug, 'stripe', true) . '"', $body);
+        $this->assertStringContainsString('A card cannot be used with "Renew automatically" unticked', $body);
+        $pay = $this->payValue($slug, 'stripe', true);
+        $send = fn (array $more): array => $this->post('/checkout/process',
+            $more + ['tier' => $slug, 'cycle' => 'monthly', 'pay' => $pay]);
+        @unlink(self::$web . '/stripe_sent');
+        $this->assertStringContainsString('renew=0', (string) $send([])['location'], 'box unticked');
+        $this->code();
+        $this->assertStringStartsWith('/checkout?', (string) $send(['auto_renew' => '1', 'discount_code' => 'ONCE'])['location']);
+        $this->assertStringStartsWith('/checkout?', (string) $this->post('/checkout/process',
+            ['tier' => $slug, 'cycle' => 'monthly', 'auto_renew' => '1', 'pay' => 'stripe:wrong'])['location']);
+        $this->assertFileDoesNotExist(self::$web . '/stripe_sent');
     }
 
     public function testNoCardPaymentIsTakenWhileAPayPalOneIsUnknown(): void
@@ -1987,7 +2026,7 @@ class PaymentWebhookPagesTest extends PageTestCase
             }
         }
 
-        $answer = $this->post('/checkout/process', ['provider' => 'coinbase', 'tier' => $slug, 'cycle' => 'monthly']);
+        $answer = $this->post('/checkout/process', ['pay' => 'coinbase', 'tier' => $slug, 'cycle' => 'monthly']);
         $this->assertStringStartsWith('/checkout?', (string) $answer['location'], 'accepted');
         $this->assertSame(0, $this->count_("tblPayments WHERE userID = {$user}"));
         $this->assertStringContainsString('Cryptocurrency payments are not currently available', (string) $this->value(
@@ -2113,7 +2152,7 @@ class PaymentWebhookPagesTest extends PageTestCase
                 $this->assertStringContainsString("so {$way} cannot be used", $this->http('GET', $answer['location'])['body']);
             }
             $slug = $this->value('SELECT tierSlug FROM tblSubscriptionTiers WHERE tierID = ?', [$paid]);
-            $answer = $this->post('/checkout/process', ['provider' => 'coinbase', 'tier' => $slug, 'cycle' => 'monthly']);
+            $answer = $this->post('/checkout/process', ['pay' => 'coinbase', 'tier' => $slug, 'cycle' => 'monthly']);
             $this->assertStringContainsString('so cryptocurrency cannot be used',
                 $this->http('GET', $answer['location'])['body'], "{$status} {$renews}");
         }

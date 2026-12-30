@@ -11,11 +11,15 @@
  * 1. Validates CSRF token and request parameters
  * 2. Records a pending payment in tblPayments
  * 3. Creates a checkout session/order with the selected provider
+ *
+ * The button pressed ('pay') and the box ('auto_renew') decide: PayPal with the
+ * box ticked is a subscription, without it one order. A card always renews and
+ * is refused unticked. See payments/CheckoutTerms.php.
  * 4. Redirects the user to the provider's hosted checkout
  *
  * Supported Providers:
  * - stripe → StripeProvider::createCheckoutSession()
- * - paypal → PayPalProvider::createOrder()
+ * - paypal → PayPalProvider::createSubscription() or createOrder()
  * - coinbase → CoinbaseProvider::createCharge()
  *
  * @package    SIGNula
@@ -32,6 +36,7 @@ require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_S
 
 // 📚 Load required classes
 require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'PaymentManager.php';
+require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'CheckoutTerms.php';
 
 // 🔒 POST only
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
@@ -50,7 +55,8 @@ Auth::stopIfSignInHeld(); // 🎂 nothing is sold before the age check (#170)
 $csrfToken = $_POST['csrf_token'] ?? '';
 if (!SecurityUtils::verifyCSRFToken($csrfToken)) {
     $_SESSION['checkout_error'] = 'Security validation failed. Please try again.';
-    header('Location: /checkout?' . http_build_query(['tier' => $_POST['tier'] ?? '', 'cycle' => $_POST['cycle'] ?? '']));
+    header('Location: /checkout?' . http_build_query(['tier' => $_POST['tier'] ?? '', 'cycle' => $_POST['cycle'] ?? '',
+        'renew' => ($_POST['auto_renew'] ?? '') === '1' ? '1' : '0']));
     exit;
 }
 
@@ -63,7 +69,10 @@ $userEmail = $currentUser['email'] ?? '';
 // 📋 VALIDATE PARAMETERS
 // ========================================================================
 
-$provider = trim($_POST['provider'] ?? '');
+// The button pressed says how to pay and which words were beside it
+[$provider, $agreed] = array_pad(explode(':', is_string($_POST['pay'] ?? null) ? $_POST['pay'] : '', 2), 2, '');
+// The "Renew automatically" box: sent only when it is ticked
+$autoRenew = ($_POST['auto_renew'] ?? '') === '1';
 $tierSlug = trim($_POST['tier'] ?? '');
 $billingCycle = trim($_POST['cycle'] ?? 'monthly');
 $discountCode = trim($_POST['discount_code'] ?? '');
@@ -113,9 +122,11 @@ if ($provider === 'paypal' || ($provider === 'stripe' && PaymentManager::unsettl
     }
 }
 
-$turnBack = static function (string $why) use ($tierSlug, $billingCycle): never {
+$turnBack = static function (string $why) use ($tierSlug, $billingCycle, $discountCode, $autoRenew): never {
     $_SESSION['checkout_error'] = $why . ' No new payment has been taken.';
-    header('Location: /checkout?' . http_build_query(['tier' => $tierSlug, 'cycle' => $billingCycle]));
+    // The box stays as the buyer left it
+    header('Location: /checkout?' . http_build_query(array_filter(['tier' => $tierSlug, 'cycle' => $billingCycle,
+        'discount' => $discountCode], 'strlen') + ['renew' => $autoRenew ? '1' : '0']));
     exit;
 };
 
@@ -149,6 +160,27 @@ $baseURL = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on' ? 'https' : '
 $successURL = $baseURL . '/checkout/success';
 $cancelURL = $baseURL . '/checkout/cancel';
 
+// The words the buyer saw must be the words for what is about to happen
+$agreedTerms = static function () use ($tier, $billingCycle, $autoRenew, $provider, $discountCode, $agreed, $turnBack): array {
+    $terms = CheckoutTerms::build($tier, $billingCycle, $autoRenew, $provider, $discountCode);
+    if (!hash_equals($terms['token'], $agreed)) {
+        $turnBack('The price or the terms did not match what you chose. Please check "Renew automatically" and the '
+            . 'wording, then press the button again.');
+    }
+    return $terms;
+};
+
+// A PayPal subscription started and not finished is dealt with before money is
+// taken another way. createSubscription() does this itself
+$earlierSubscription = static function () use ($userID): ?string {
+    if (!Database::fetchOne("SELECT choiceID FROM tblRenewalChoices WHERE userID = ? AND provider = 'paypal'
+            AND subscriptionID IS NULL AND closedAt IS NULL AND providerSubscriptionID IS NOT NULL LIMIT 1", [$userID], 'i')) {
+        return null;
+    }
+    require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'PayPalProvider.php';
+    return PayPalProvider::settleEarlierSubscriptions($userID);
+};
+
 // ========================================================================
 // ⚙️ ROUTE TO PROVIDER
 // ========================================================================
@@ -166,11 +198,20 @@ try {
                 throw new \RuntimeException('Stripe payments are not currently available.');
             }
 
-            $stop = $taken ?? PaymentManager::runningPlanBlocker($userID, 'a card')
-                ?? PaymentManager::unsettledPayPal($userID);
+            // Card payments cannot yet be made without renewing (step 7)
+            $stop = $autoRenew ? null : 'Card payments renew automatically for now. To pay by card, tick "Renew automatically".';
+            if ($stop === null && $discountCode !== '') {
+                // Stripe is not sent the discount (#223), so it is not quietly dropped
+                $stop = 'Discount codes cannot be used with card payments yet. Remove the code to pay by card.';
+            }
+            $stop ??= $taken ?? PaymentManager::runningPlanBlocker($userID, 'a card')
+                ?? PaymentManager::unsettledPayPal($userID) ?? $earlierSubscription();
             if ($stop !== null) {
                 $turnBack($stop);
             }
+            $terms = $agreedTerms();
+            CheckoutTerms::record($userID, (int) $tier['tierID'], $billingCycle, true, 'stripe', $terms);
+            $total = (float) $terms['price'];
 
             $result = StripeProvider::createCheckoutSession(
                 $userID,
@@ -219,7 +260,14 @@ try {
             }
 
             // Money is not taken for a plan that could not then be switched on
-            $stop = $taken ?? PaymentManager::purchaseBlocker($userID, (int) $tier['tierID']);
+            $stop = $taken;
+            if ($stop === null && $autoRenew && $discountCode !== '') {
+                $stop = 'Discount codes cannot be used with automatic renewal yet. Remove the code, or untick "Renew automatically".';
+            }
+            if ($stop === null && !$autoRenew) {
+                $stop = $earlierSubscription();
+            }
+            $stop ??= PaymentManager::purchaseBlocker($userID, (int) $tier['tierID']);
             if ($stop === null && $discountCode !== '' && !($discountResult['valid'] ?? false)) {
                 // Better said here than charging the full price without a word
                 $stop = ($discountResult['message'] ?? 'That discount code cannot be used') . '.';
@@ -232,7 +280,34 @@ try {
                 $turnBack($stop);
             }
 
+            $terms = $agreedTerms();
             $description = 'SIGNula ' . $tier['tierName'] . ' Plan (' . ucfirst($billingCycle) . ')';
+
+            if ($autoRenew) {
+                // A PayPal subscription; it records the choice itself
+                $result = PayPalProvider::createSubscription(
+                    (int) $tier['tierID'],
+                    $billingCycle,
+                    $successURL . '?provider=paypal',
+                    $cancelURL . '?provider=paypal',
+                    ['userID' => $userID, 'autoRenew' => true, 'wording' => $terms['wording'], 'price' => $terms['price']]
+                );
+                if (!($result['success'] ?? false)) {
+                    $turnBack(rtrim((string) $result['message'], '.') . '.');
+                }
+                $_SESSION['paypal_subscription_id'] = $result['subscriptionID'];
+                unset($_SESSION['paypal_order_id']);
+                ActivityLogger::log($userID, 'checkout_paypal_initiated', 'payment', 'info',
+                    'PayPal subscription started for ' . $tier['tierName'] . ' (' . $billingCycle . ')',
+                    ['subscriptionID' => $result['subscriptionID'], 'tierSlug' => $tierSlug, 'amount' => $terms['price']]);
+                header('Location: ' . $result['approvalURL']);
+                exit;
+            }
+
+            $choiceID = CheckoutTerms::record($userID, (int) $tier['tierID'], $billingCycle, false, 'paypal', $terms);
+            $total = (float) $terms['price'];
+            $taxAmount = (float) $terms['taxAmount'];
+            $discountAmount = $terms['discountAmount'];
 
             $result = PayPalProvider::createOrder(
                 $total,
@@ -248,6 +323,7 @@ try {
                     'metadata' => [
                         'tier_id' => (int) $tier['tierID'],
                         'billing_cycle' => $billingCycle,
+                        'renewal_choice_id' => $choiceID,
                     ],
                     'return_url' => $successURL . '?provider=paypal',
                     'cancel_url' => $cancelURL . '?provider=paypal',
@@ -257,6 +333,7 @@ try {
             if ($result['success'] ?? false) {
                 // 💾 Store order ID in session for capture on return
                 $_SESSION['paypal_order_id'] = $result['orderID'];
+                unset($_SESSION['paypal_subscription_id']);
                 $_SESSION['paypal_tier_id'] = (int) $tier['tierID'];
                 $_SESSION['paypal_billing_cycle'] = $billingCycle;
                 $_SESSION['paypal_amount'] = $total;
@@ -287,11 +364,16 @@ try {
         case 'coinbase':
             require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'CoinbaseProvider.php';
 
+            // A cryptocurrency payment pays once: a ticked box is not ignored
+            if ($autoRenew) {
+                $turnBack('Cryptocurrency cannot renew automatically. To use it, untick "Renew automatically".');
+            }
+
             if (!CoinbaseProvider::isEnabled()) {
                 throw new \RuntimeException('Cryptocurrency payments are not currently available.');
             }
 
-            $stop = PaymentManager::runningPlanBlocker($userID, 'cryptocurrency');
+            $stop = PaymentManager::runningPlanBlocker($userID, 'cryptocurrency') ?? $earlierSubscription();
             if ($stop !== null) {
                 $turnBack($stop);
             }
@@ -372,6 +454,7 @@ try {
         'tier' => $tierSlug,
         'cycle' => $billingCycle,
         'discount' => $discountCode,
+        'renew' => $autoRenew ? '1' : '0',
     ]));
     exit;
 }

@@ -2629,6 +2629,9 @@ class PaymentManager
                     );
                     Database::query('UPDATE tblPayments SET subscriptionID = ? WHERE paymentID = ?',
                         [$payment['subscriptionID'], $paymentID], 'ii');
+                    // What the buyer agreed to now points at the plan it bought
+                    Database::query('UPDATE tblRenewalChoices SET subscriptionID = ? WHERE choiceID = ? AND userID = ? AND subscriptionID IS NULL',
+                        [$payment['subscriptionID'], (int)($metadata['renewal_choice_id'] ?? 0), (int)$payment['userID']], 'iii');
                 } elseif ($created['retryable'] ?? false) {
                     throw new RuntimeException('The subscription could not be created');
                 } else {

@@ -100,6 +100,13 @@ if (file_exists($billingModePath)) {
  */
 class PayPalProvider
 {
+    /**
+     * How long a subscription nobody has approved still stops another payment,
+     * when PayPal will not cancel it. PayPal does not document how long the
+     * approval page stays usable: confirm in the sandbox (step 12).
+     */
+    public const APPROVAL_OPEN_SECONDS = 10800;
+
     // ========================================================================
     // 🔧 STATIC PROPERTIES (Token Cache)
     // ========================================================================
@@ -1248,6 +1255,11 @@ class PayPalProvider
         // Earlier orders first: what became of them decides whether this one may go on
         self::settleOpenOrders($userID, $paymentID);
         $notice = PaymentManager::takenNotice(array_diff($open, [$paymentID]));
+        // One started since this order was made must not be left to be approved too
+        if ($notice === null && $payment['status'] !== 'processing' && empty($metadata['abandoned'])
+            && self::openChoices($userID) !== []) {
+            $notice = self::clearEarlierSubscriptions($userID, null)['stop'];
+        }
 
         $result = null;
         $stop = '';
@@ -1438,45 +1450,14 @@ class PayPalProvider
         }
 
         // An earlier subscription the buyer may still approve, or has paid for
-        $earlier = Database::fetchAll(
-            "SELECT * FROM tblRenewalChoices WHERE userID = ? AND provider = 'paypal' AND subscriptionID IS NULL
-                AND closedAt IS NULL AND providerSubscriptionID IS NOT NULL ORDER BY choiceID",
-            [$userID],
-            'i'
-        );
-        foreach ($earlier as $choice) {
-            $id = (string) $choice['providerSubscriptionID'];
-            $there = self::readSubscription($id);
-            if (isset($there['error'])) {
-                if (($there['httpCode'] ?? 0) === 404) {
-                    self::closeChoice((int) $choice['choiceID']);
-                    continue;
-                }
-                return $no('PayPal could not be asked about an earlier subscription of yours. Please try again later.');
-            }
-            $status = (string) ($there['status'] ?? '');
-            if ((float) ($there['billing_info']['last_payment']['amount']['value'] ?? 0) > 0) {
-                $done = self::activateLocked((int) $choice['choiceID'], null);
-                return $no($done['outcome'] === 'active'
-                    ? PaymentManager::PAID_AND_ON
-                    : 'An earlier PayPal subscription of yours has taken a payment. Please contact support before paying again.');
-            }
-            $failed = (int) ($there['billing_info']['failed_payments_count'] ?? 0) > 0;
-            if ($status === 'APPROVED' || ($status === 'ACTIVE' && !$failed)) {
-                return $no('PayPal is still processing an earlier subscription of yours. Please try again later.');
-            }
-            if ($status === 'APPROVAL_PENDING' && $same($choice)) {
-                $url = self::approvalLink($there);
-                if ($url !== null) {
-                    return $made($id, $url, (string) $choice['providerPlanID'], (int) $choice['choiceID']);
-                }
-            }
-            if (!in_array($status, ['CANCELLED', 'EXPIRED'], true)) {
-                // PayPal may refuse to cancel one nobody approved. Closing our
-                // record means it is cancelled or refused if it comes back
-                self::cancelSubscription($id, 'Replaced by a newer choice');
-            }
-            self::closeChoice((int) $choice['choiceID']);
+        $earlier = self::clearEarlierSubscriptions($userID, $same);
+        if ($earlier['stop'] !== null) {
+            return $no($earlier['stop']);
+        }
+        if ($earlier['reuse'] !== null) {
+            [$choice, $url] = $earlier['reuse'];
+            return $made((string) $choice['providerSubscriptionID'], $url, (string) $choice['providerPlanID'],
+                (int) $choice['choiceID']);
         }
 
         $planID = self::billingPlan($tier, $terms);
@@ -1554,6 +1535,126 @@ class PayPalProvider
     }
 
     /**
+     * Before money is taken another way: see to any subscription the buyer
+     * started and did not finish, so they cannot also approve it later.
+     *
+     * @return string|null Why no payment may be taken now, or null
+     */
+    public static function settleEarlierSubscriptions(int $userID): ?string
+    {
+        if (self::openChoices($userID) === []) {
+            return null;
+        }
+        $done = self::oneAtATime($userID, static fn (): array => self::clearEarlierSubscriptions($userID, null));
+
+        return $done === null
+            ? 'Another payment of yours is being handled. Please try again in a moment.'
+            : $done['stop'];
+    }
+
+    /** The buyer's PayPal subscriptions that were started and not finished with */
+    private static function openChoices(int $userID): array
+    {
+        return Database::fetchAll(
+            "SELECT *, TIMESTAMPDIFF(SECOND, agreedAt, UTC_TIMESTAMP()) AS age FROM tblRenewalChoices
+              WHERE userID = ? AND provider = 'paypal' AND subscriptionID IS NULL
+                AND closedAt IS NULL AND providerSubscriptionID IS NOT NULL ORDER BY choiceID",
+            [$userID],
+            'i'
+        );
+    }
+
+    /**
+     * With the buyer's lock held. One that has taken money is switched on; one
+     * that cannot take any more is closed; one that might is cancelled at
+     * PayPal first, and while that fails nothing else is sold. One nobody
+     * approved is given up after APPROVAL_OPEN_SECONDS whatever PayPal says.
+     *
+     * @param callable|null $reusable Whether a choice has the terms now wanted,
+     *                                so its approval page can be used again
+     * @return array{stop: ?string, reuse: ?array{0: array, 1: string}}
+     */
+    private static function clearEarlierSubscriptions(int $userID, ?callable $reusable): array
+    {
+        $stop = static fn (string $why): array => ['stop' => $why, 'reuse' => null];
+        foreach (self::openChoices($userID) as $choice) {
+            $id = (string) $choice['providerSubscriptionID'];
+            $old = (int) $choice['age'] > self::APPROVAL_OPEN_SECONDS;
+            $there = self::readSubscription($id);
+            if (isset($there['error'])) {
+                if (($there['httpCode'] ?? 0) === 404) {
+                    self::closeChoice((int) $choice['choiceID']);
+                    continue;
+                }
+                // With PayPal switched off, an old one must not block for good
+                if ($old && !self::isEnabled()) {
+                    continue;
+                }
+                return $stop('PayPal could not be asked about an earlier subscription of yours. Please try again later.');
+            }
+            $status = (string) ($there['status'] ?? '');
+            if ((float) ($there['billing_info']['last_payment']['amount']['value'] ?? 0) > 0) {
+                $done = self::activateLocked((int) $choice['choiceID'], null);
+                return $stop($done['outcome'] === 'active'
+                    ? PaymentManager::PAID_AND_ON
+                    : 'An earlier PayPal subscription of yours has taken a payment. Please contact support before paying again.');
+            }
+            $failed = (int) ($there['billing_info']['failed_payments_count'] ?? 0) > 0;
+            if ($status === 'APPROVED' || ($status === 'ACTIVE' && !$failed)) {
+                return $stop('PayPal is still processing an earlier subscription of yours. Please try again later.');
+            }
+            if ($status === 'APPROVAL_PENDING' && !$old && $reusable !== null && $reusable($choice)) {
+                $url = self::approvalLink($there);
+                if ($url !== null) {
+                    return ['stop' => null, 'reuse' => [$choice, $url]];
+                }
+            }
+            if (!in_array($status, ['CANCELLED', 'EXPIRED'], true)) {
+                $cancelled = self::cancelSubscription($id, 'Replaced by a newer choice')['success'];
+                if (!$cancelled && !($status === 'APPROVAL_PENDING' && $old)) {
+                    return $stop('You started a PayPal subscription and did not finish it, and PayPal has not let us cancel it. '
+                        . 'So that you do not pay twice, finish it (tick "Renew automatically" and use PayPal for the same '
+                        . 'plan) or try again in a few hours.');
+                }
+            }
+            self::closeChoice((int) $choice['choiceID']);
+        }
+
+        return ['stop' => null, 'reuse' => null];
+    }
+
+    /**
+     * What has happened to a subscription the buyer left without finishing, for
+     * the cancel page. Reads only; changes nothing.
+     *
+     * @return array{state: string, id: string} 'none' (nothing unfinished),
+     *         'not_paid', 'approved' (PayPal may still take money), 'paid' or 'unknown'
+     */
+    public static function unfinishedSubscription(int $userID, string $paypalSubID = ''): array
+    {
+        $choice = null;
+        if ($paypalSubID !== '') {
+            $choice = self::choiceFor($paypalSubID);
+            $choice = $choice !== null && (int) $choice['userID'] === $userID ? $choice : null;
+        }
+        $open = $choice === null ? self::openChoices($userID) : [];
+        $choice ??= $open === [] ? null : $open[count($open) - 1];
+        if ($choice === null) {
+            return ['state' => 'none', 'id' => ''];
+        }
+        $id = (string) $choice['providerSubscriptionID'];
+        $there = self::readSubscription($id);
+        if (isset($there['error'])) {
+            return ['state' => ($there['httpCode'] ?? 0) === 404 ? 'not_paid' : 'unknown', 'id' => $id];
+        }
+        if ((float) ($there['billing_info']['last_payment']['amount']['value'] ?? 0) > 0) {
+            return ['state' => 'paid', 'id' => $id];
+        }
+
+        return ['state' => in_array($there['status'] ?? '', ['APPROVED', 'ACTIVE'], true) ? 'approved' : 'not_paid', 'id' => $id];
+    }
+
+    /**
      * The buyer has come back from PayPal. Only their own subscription is looked
      * at; what happens is decided from what PayPal says, not the address.
      *
@@ -1566,7 +1667,28 @@ class PayPalProvider
             [$paypalSubID, $userID],
             'si'
         );
-        return $own ? self::activateSubscription($paypalSubID) : ['outcome' => 'unknown'];
+        if (!$own) {
+            return ['outcome' => 'unknown'];
+        }
+        $result = self::activateSubscription($paypalSubID);
+        if ($result['outcome'] === 'waiting') {
+            if ((self::readSubscription($paypalSubID)['status'] ?? '') === 'APPROVAL_PENDING') {
+                $result['outcome'] = 'unapproved';
+            }
+        } elseif ($result['outcome'] === 'active') {
+            // What the page may say: PayPal is asked, as it may have been cancelled there
+            $plan = Database::fetchOne('SELECT autoRenew, currentPeriodEnd FROM tblSubscriptions WHERE subscriptionID = ?',
+                [$result['subscriptionID']], 'i');
+            $status = (string) (self::readSubscription($paypalSubID)['status'] ?? '');
+            $result['until'] = (string) $plan['currentPeriodEnd'];
+            $result['renews'] = match (true) {
+                (int) $plan['autoRenew'] !== 1, in_array($status, ['CANCELLED', 'EXPIRED', 'SUSPENDED'], true) => false,
+                $status === '' => null, // PayPal could not be asked
+                default => true,
+            };
+        }
+
+        return $result;
     }
 
     /**
@@ -2468,6 +2590,10 @@ class PayPalProvider
                 }
 
                 $there = self::readSubscription((string) $paypalSubID);
+                // Whether this message is late cannot be told while PayPal cannot be read
+                if ($localSub['subscriptionStatus'] === 'cancelled' && isset($there['error'])) {
+                    return ['handled' => true, 'success' => false, 'retry' => true, 'message' => 'PayPal could not be read'];
+                }
                 $period = self::salePeriod($there, $paidAt, (string) $localSub['billingCycle']);
                 // Cancelled on both sides: this message is late, and must not
                 // switch the plan back on

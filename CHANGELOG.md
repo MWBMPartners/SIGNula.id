@@ -9,9 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Checkout: the buyer chooses whether to renew (#220, step 4)
+
+- The checkout has a "Renew automatically" box, ticked unless the setting `payment.auto_renew_default` is off.
+  It works without JavaScript. The pay button says what is agreed to ("Subscribe and pay £X now, then £X every
+  month", or "Pay £X once"), with the price and any VAT, what happens at the end of the period, how to stop it
+  (contact support; there is no cancel button yet) and the 14-day right for UK and EU consumers.
+- The choice, those words, the price and the time are kept in `tblRenewalChoices`. A payment starts only if the
+  words on the page still match what would happen.
+- With PayPal, ticked starts a subscription and unticked takes one payment. A discount code works only unticked.
+- Card payments still always renew (step 7): the box must stay ticked, the page says so, and a card payment with
+  it unticked or with a discount code is now refused. Before, the code was silently not applied.
+- A PayPal subscription started and not finished is dealt with before another payment: cancelled, or, if PayPal
+  will not cancel it, nothing else is sold for up to 3 hours. One approved or paid stops the other payment.
+- The PayPal return and cancel pages say what happened, including a subscription already cancelled at PayPal.
+- Fixes (#225): a late payment message for a cancelled plan now waits (retry) while PayPal cannot be read;
+  migration 078 no longer loses an old provider id when a row's stored details were an empty list.
+- PayPal stays switched off, and none of this has been tried against PayPal or Stripe.
+
 ### Automatic renewal: database and PayPal subscriptions (#220, steps 2 and 3)
 
-**Run migration 078 before this code is used.** PayPal stays switched off, and no page starts a subscription yet.
+**Run migration 078 before this code is used.** PayPal stays switched off.
 
 - Migration 078 (also in the install script): a table of the provider's billing plans, a record of each buyer's
   renewal choice (price, tax, the words agreed to, when), the setting `payment.auto_renew_default` (on), and

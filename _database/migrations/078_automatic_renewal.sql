@@ -75,7 +75,11 @@ UPDATE `tblSubscriptions` AS o
          GROUP BY `paymentProviderSubscriptionID`
         HAVING COUNT(*) > 1) AS d
     ON o.`paymentProviderSubscriptionID` = d.id AND o.`subscriptionID` <> d.keep
-   SET o.`metadata` = JSON_SET(COALESCE(o.`metadata`, JSON_OBJECT()), '$.formerProviderSubscriptionID', d.id),
+   SET o.`metadata` = JSON_SET(
+           CASE WHEN o.`metadata` IS NULL OR JSON_LENGTH(o.`metadata`) = 0 THEN JSON_OBJECT()
+                WHEN JSON_TYPE(o.`metadata`) = 'OBJECT' THEN o.`metadata`
+                ELSE JSON_SET(JSON_OBJECT(), '$.previousMetadata', JSON_EXTRACT(o.`metadata`, '$')) END,
+           '$.formerProviderSubscriptionID', d.id),
        o.`paymentProviderSubscriptionID` = NULL;
 
 SET @sql = IF(

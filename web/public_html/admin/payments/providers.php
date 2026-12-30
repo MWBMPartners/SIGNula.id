@@ -380,9 +380,9 @@ $accessControl->requireSuperAdmin();
                     </div>
                     <div class="card-body">
                         <div class="alert alert-warning small" role="alert">
-                            <strong>Keep PayPal switched off.</strong> A PayPal purchase does not renew, and nothing
-                            yet ends the plan when the paid period is over. It must stay off until automatic renewal
-                            is built.
+                            <strong>Keep PayPal switched off.</strong> Automatic renewal is not finished: buyers have
+                            no cancel button and refunds are not automated. PayPal has also not been tried in its
+                            sandbox.
                         </div>
 
                         <!-- 🔘 Enabled toggle switch -->

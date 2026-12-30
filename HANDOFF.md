@@ -21,9 +21,17 @@ passwords · minimum age 13 · different user ID per app.
 ## ⏱️ Jobs in flight
 None.
 
-## Just landed on `claude/alpha-wip`: database and PayPal subscriptions (#220, steps 2 and 3)
+## Just landed on `claude/alpha-wip`: the checkout choice (#220, step 4)
 
-Migration 078 must be run. PayPal is still switched off and no page starts a subscription (step 4 is next).
+"Renew automatically" box on checkout (works without JavaScript); price and words come from
+`payments/CheckoutTerms.php` and are recorded. PayPal: ticked is a subscription, unticked one payment. Cards
+always renew (step 7). Unfinished PayPal subscriptions are cleared before another payment. Four #225 items done.
+PayPal stays off. **Next: step 5** (renewals and the daily check). Not tried against PayPal or Stripe; no
+second review yet. MariaDB and PHP 8.3 only.
+
+## Before that: database and PayPal subscriptions (#220, steps 2 and 3)
+
+Migration 078 must be run. PayPal is still switched off.
 What is left for later steps, and what only a PayPal sandbox can confirm, is at the end of
 `_docs/AUTOMATIC_RENEWAL_PLAN.md`. Tests: `Integration/Pages/PayPalSubscriptionPagesTest.php` and
 `Integration/Config/AutomaticRenewalMigrationTest.php`. Tested on PHP 8.3 and MariaDB on a test machine only,

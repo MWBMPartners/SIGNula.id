@@ -99,3 +99,7 @@ See `.claude/STANDING_RULES.md` rules 14 and 15 (consent on phone apps; local ac
   `Auth::reauthUrl()`; add the return address to `Auth::isReauthReturn()`.
 - Browser test: `_tests/e2e/passkey_e2e.py`. Never run it on a live copy.
 - Use `Auth::canConnectProvider()` wherever a sign-in provider is offered, started, comes back or counts as a way in.
+
+## Checkout renewal choice (#220 step 4, 2026-12-30)
+- Price and words at checkout come from `web/private_html/payments/CheckoutTerms.php` only; they are recorded in
+  `tblRenewalChoices`. Change the wording there when a cancel button (step 6) or withdrawal button (step 9) exists.

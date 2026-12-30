@@ -97,6 +97,10 @@ try {
             // A subscription comes back with its id in the address. It is only
             // looked at when this buyer started it, and PayPal is asked
             $paypalSubID = is_string($_GET['subscription_id'] ?? null) ? $_GET['subscription_id'] : '';
+            if ($paypalSubID === '') {
+                // Should PayPal not add the id, the one just started is looked at
+                $paypalSubID = (string) ($_SESSION['paypal_subscription_id'] ?? '');
+            }
             if ($paypalSubID !== '') {
                 require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'PayPalProvider.php';
 
@@ -104,8 +108,16 @@ try {
                 $subscriptionCreated = $result['outcome'] === 'active';
 
                 [$paymentStatus, $statusIcon, $statusColor, $statusMessage] = match ($result['outcome']) {
-                    'active' => ['success', 'fas fa-check-circle', 'success',
-                        'Your PayPal subscription is on. It renews automatically until you cancel it.'],
+                    'active' => ['success', 'fas fa-check-circle', 'success', match ($result['renews']) {
+                        true => 'Your PayPal subscription is on. It renews automatically until it is cancelled; '
+                            . 'the next payment is about ' . date('j F Y', (int) strtotime($result['until'])) . '. '
+                            . 'To stop renewal, contact support.',
+                        false => 'Your plan is on until ' . date('j F Y', (int) strtotime($result['until'])) . '. '
+                            . 'The PayPal subscription has been cancelled or paused, so as things stand it will not renew.',
+                        null => 'Your PayPal subscription is on. We could not ask PayPal just now whether it will renew.',
+                    }],
+                    'unapproved' => ['stopped', 'fas fa-info-circle', 'warning',
+                        'This subscription has not been approved at PayPal, so PayPal has not taken the first payment.'],
                     'ended' => ['received', 'fas fa-info-circle', 'info',
                         'The plan this PayPal subscription paid for is no longer active.'],
                     'duplicate' => ['received', 'fas fa-info-circle', 'warning',
@@ -276,7 +288,6 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                     <div class="alert alert-success border-0" role="alert">
                         <i class="fas fa-crown me-2"></i>
                         <strong>Your subscription is now active!</strong>
-                        You can manage it from your account settings.
                     </div>
                 <?php endif; ?>
 
