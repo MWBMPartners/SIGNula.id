@@ -233,7 +233,7 @@ final class LogRetention
         // new purchase finds the history still there
         $live = "(s.subscriptionStatus IN ('active','trial','past_due','paused','grace')
                   OR (s.subscriptionStatus IN ('cancelled','expired')
-                      AND s.endDate >= DATE_SUB(CURDATE(), INTERVAL " . self::ENDED_PLAN_KEEP_DAYS . " DAY)))";
+                      AND COALESCE(s.endDate, DATE(s.updatedAt)) >= DATE_SUB(CURDATE(), INTERVAL " . self::ENDED_PLAN_KEEP_DAYS . " DAY)))";
 
         return "SELECT userID, MAX(plan) AS plan FROM (
                     SELECT userID, {$rank('accountTier')} AS plan FROM tblUsers

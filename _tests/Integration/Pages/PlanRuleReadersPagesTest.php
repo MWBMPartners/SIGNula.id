@@ -97,6 +97,45 @@ class PlanRuleReadersPagesTest extends PageTestCase
             [$running['subscriptionID']]));
     }
 
+    public function testARefusedActivationKeepsTheMarkForALatePayment(): void
+    {
+        $over = $this->plan(-20, status: 'expired');
+        $this->sql('UPDATE tblSubscriptions SET cancellationReason = ? WHERE subscriptionID = ?',
+            [\SubscriptionRenewals::ENDED_REASON, $over['subscriptionID']]);
+        [$status] = $this->admin('/admin/api/payment-actions.php', ['action' => 'update_subscription_status',
+            'subscriptionID' => $over['subscriptionID'], 'status' => 'active']);
+        $this->assertSame(400, $status);
+        $this->assertSame(\SubscriptionRenewals::ENDED_REASON,
+            $this->value('SELECT cancellationReason FROM tblSubscriptions WHERE subscriptionID = ?', [$over['subscriptionID']]));
+    }
+
+    public function testEndingAPlanByHandDatesItToday(): void
+    {
+        $path = '/admin/api/payment-actions.php';
+        $end = fn (int $id): ?string => $this->value('SELECT endDate FROM tblSubscriptions WHERE subscriptionID = ?', [$id]);
+        $set = function (int $id, string $status) use ($path): void {
+            [$code, $answer] = $this->admin($path, ['action' => 'update_subscription_status', 'subscriptionID' => $id, 'status' => $status]);
+            $this->assertSame(200, $code, json_encode($answer));
+        };
+        foreach (['cancelled', 'expired'] as $status) {
+            $plan = $this->plan(5);
+            // Cancelled at the period end: a later date is already there
+            $this->sql('UPDATE tblSubscriptions SET endDate = currentPeriodEnd WHERE subscriptionID = ?', [$plan['subscriptionID']]);
+            $set($plan['subscriptionID'], $status);
+            $this->assertSame(gmdate('Y-m-d'), $end($plan['subscriptionID']), $status);
+        }
+        // Already ended: its date stays
+        $old = $this->plan(-50, status: 'expired');
+        $this->sql("UPDATE tblSubscriptions SET endDate = '2020-01-01' WHERE subscriptionID = ?", [$old['subscriptionID']]);
+        $set($old['subscriptionID'], 'cancelled');
+        $this->assertSame('2020-01-01', $end($old['subscriptionID']));
+
+        $back = $this->plan(5, status: 'cancelled');
+        $this->sql("UPDATE tblSubscriptions SET endDate = CURDATE() WHERE subscriptionID = ?", [$back['subscriptionID']]);
+        $set($back['subscriptionID'], 'active');
+        $this->assertNull($end($back['subscriptionID']));
+    }
+
     public function testTheAdminPaymentApiEndsOverduePlansFirst(): void
     {
         $over = $this->plan(-3);

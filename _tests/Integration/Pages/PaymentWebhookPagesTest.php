@@ -32,6 +32,7 @@ class PaymentWebhookPagesTest extends PageTestCase
                 $next = @file_get_contents(__DIR__ . "/paypal_next");
                 echo json_encode($next ? ["billing_info" => ["next_billing_time" => $next]] : new stdClass());
             } elseif (str_contains($uri, "checkout/sessions")) { // Stripe
+                file_put_contents(__DIR__ . "/stripe_sent", file_get_contents("php://input"));
                 echo json_encode(["id" => "cs_" . bin2hex(random_bytes(4)), "url" => "https://example.com/card"]);
             } elseif (preg_match("#/v2/payments/captures/CAP-(ORDER-[0-9a-f]+)$#", $uri, $m)) {
                 echo json_encode(["id" => "CAP-" . $m[1], "supplementary_data" => ["related_ids" => ["order_id" => $m[1]]]]);
@@ -472,6 +473,35 @@ class PaymentWebhookPagesTest extends PageTestCase
                 $this->value('SELECT currentPeriodStart FROM tblSubscriptions WHERE subscriptionID = ?', [$plan]));
             $this->assertSame(2, $this->count_("tblPayments WHERE subscriptionID = {$plan}"));
         }
+    }
+
+    public function testAStripeInvoiceThatPaysForNoPeriodMovesNothing(): void
+    {
+        $plan = $this->paidTo('sub_extra', 200, 'stripe', 'past_due');
+        $period = ['start' => self::on(0), 'end' => self::on(400)];
+        $lines = [
+            'part-period adjustment' => [200, ['type' => 'subscription', 'proration' => true, 'period' => $period]],
+            'one-off item' => [500, ['type' => 'invoiceitem', 'proration' => false, 'period' => $period]],
+            'nothing to pay' => [0, ['parent' => ['type' => 'invoice_item_details'], 'period' => $period]],
+        ];
+        $n = 0;
+        foreach ($lines as $what => [$amount, $line]) {
+            $invoice = ['id' => 'in_x' . ++$n, 'subscription' => 'sub_extra', 'amount_paid' => $amount, 'currency' => 'gbp',
+                'billing_reason' => 'subscription_update', 'lines' => ['data' => [$line]]];
+            $this->send_invoice("evt_x{$n}", $invoice);
+            $this->send_invoice("evt_y{$n}", $invoice, 'invoice.payment_succeeded');
+            $this->assertSame(gmdate('Y-m-d', self::on(200)), $this->ends($plan), $what);
+        }
+        $this->assertSame('past_due', $this->value('SELECT subscriptionStatus FROM tblSubscriptions WHERE subscriptionID = ?', [$plan]));
+        $this->assertSame(2, $this->count_("tblPayments WHERE subscriptionID = {$plan} AND status = 'completed'"), 'money taken is on record once');
+    }
+
+    public function testTheTrialLengthIsSentToStripeWithTheCheckout(): void
+    {
+        $this->chooseCard($this->user()['userID']);
+        parse_str((string) file_get_contents(self::$web . '/stripe_sent'), $sent);
+        $this->assertSame('14', $sent['subscription_data']['trial_period_days'] ?? null);
+        $this->assertSame('14', $sent['metadata']['signula_trial_days'] ?? null);
     }
 
     public function testARenewalWithoutADateCatchesUpAfterMissedNotices(): void

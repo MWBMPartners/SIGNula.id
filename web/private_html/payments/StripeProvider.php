@@ -2198,6 +2198,21 @@ class StripeProvider
             return ['success' => true, 'action' => 'first_invoice', 'message' => 'First invoice of a new subscription'];
         }
 
+        // An adjustment or a one-off item is money taken, not a period paid for
+        $period = self::invoicePeriod($invoice);
+        if ($period === null && ($invoice['billing_reason'] ?? '') !== 'subscription_cycle') {
+            $extra = PaymentManager::recordSubscriptionExtra(
+                (int)$subscription['subscriptionID'], 'stripe', $amountPaid / 100, $currency, $invoiceID
+            );
+
+            return [
+                'success' => $extra['success'],
+                'retry'   => !$extra['success'],
+                'action'  => 'invoice_paid_no_period',
+                'message' => $extra['message'],
+            ];
+        }
+
         $renewalResult = PaymentManager::recordSubscriptionRenewal(
             (int)$subscription['subscriptionID'],
             'stripe',
@@ -2207,7 +2222,7 @@ class StripeProvider
             // invoice.paid and invoice.payment_succeeded are one renewal
             'stripe:' . ($invoiceID !== '' ? 'invoice:' . $invoiceID : $eventID),
             'Stripe invoice.paid (renewal)',
-            self::invoicePeriod($invoice)
+            $period
         );
 
         // 📝 Log the invoice payment

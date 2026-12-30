@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A renewal now takes its end date from the provider: the Stripe invoice line's period, or PayPal's next
   billing time. An older message never moves the date back. When neither says, it is one cycle on from the old
   date, or from today if a notice was evidently missed.
+- A Stripe invoice that pays for no period (an adjustment or one-off item) is recorded as money received and
+  moves no date.
 - A renewal payment that arrives after a renewing plan was ended for lack of it switches the plan on again,
   unless the person has another paid plan by then.
 - Stripe: invoices in the newer API layout are now matched to their subscription (#224; the API version is
@@ -26,7 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   full price was received). A failed renewal ends the recorded paid days where the unpaid period began.
   **This was written without access to Stripe's or PayPal's documentation or accounts and has not been tried
   against either. Leave both switched off; if Stripe is on anywhere, check a renewal there first.**
-- Ended plans keep their longer activity-history period for 30 days. After that the next `maintenance.php` run
+- Ended plans keep their longer activity-history period for 30 days from their stored end date (so one that
+  ended longer ago loses older activity on the first run). The administrator ending a plan by hand now dates it
+  today. After the 30 days the next `maintenance.php` run
   permanently deletes activity older than the person's then plan keeps.
 - The administrator's "change status" refuses to set a plan active when its paid time is over. Deleting a
   subscription tier from the admin API no longer stops with a server error before doing anything.

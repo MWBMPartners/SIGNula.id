@@ -1970,6 +1970,10 @@ goes on applying for 30 days after a plan ends; after that the person's plan is 
 next `maintenance.php` run deletes, for good, activity older than that plan keeps. To keep the history of an
 ended plan, give the person a plan again within the 30 days.
 
+The 30 days count from the plan's stored end date (or, with none stored, its last change). On the first run
+after deploying, a plan whose end date is already more than 30 days ago (an old one-off purchase, say) loses
+its older activity in that same run. Back up first if you may want it.
+
 The plan for the rest of automatic renewal is in `_docs/AUTOMATIC_RENEWAL_PLAN.md`.
 
 ---

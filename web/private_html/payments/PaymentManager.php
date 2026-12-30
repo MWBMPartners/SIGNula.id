@@ -1624,6 +1624,70 @@ class PaymentManager
     }
 
     /**
+     * Money a provider took on a subscription that buys no period (an
+     * adjustment, a one-off item): recorded once, with its invoice. The plan's
+     * dates and status are left alone.
+     *
+     * @return array{success: bool, message: string}
+     */
+    public static function recordSubscriptionExtra(
+        int $subscriptionID,
+        string $provider,
+        float $amount,
+        string $currency,
+        string $providerTxnID
+    ): array {
+        if ($amount <= 0 || $providerTxnID === '') {
+            return ['success' => true, 'message' => 'Nothing to record'];
+        }
+
+        $inTransaction = false;
+        try {
+            Database::beginTransaction();
+            $inTransaction = true;
+
+            // The row lock makes two announcements of one invoice take turns
+            $sub = Database::fetchOne('SELECT userID FROM tblSubscriptions WHERE subscriptionID = ? FOR UPDATE', [$subscriptionID], 'i');
+            if (!$sub || Database::fetchOne('SELECT paymentID FROM tblPayments WHERE transactionID = ?', [$providerTxnID], 's')) {
+                Database::rollback();
+                return ['success' => true, 'message' => 'Already recorded'];
+            }
+
+            $result = self::recordPayment((int)$sub['userID'], $amount, $provider, $provider, [
+                'subscriptionID' => $subscriptionID,
+                'transactionID'  => $providerTxnID,
+                'currency'       => $currency,
+                'description'    => 'Subscription adjustment via ' . ucfirst($provider),
+            ]);
+            if (!($result['success'] ?? false)) {
+                throw new RuntimeException('The payment could not be recorded');
+            }
+            // Not markPaymentCompleted(): that would switch a late plan back on
+            Database::query(
+                "UPDATE tblPayments SET status = 'completed', paidAt = NOW() WHERE paymentID = ?",
+                [(int)$result['paymentID']],
+                'i'
+            );
+            $payment = Database::fetchOne('SELECT * FROM tblPayments WHERE paymentID = ?', [(int)$result['paymentID']], 'i');
+
+            Database::commit();
+            $inTransaction = false;
+            self::afterPaymentCompleted($payment, $providerTxnID, true);
+
+            return ['success' => true, 'message' => 'Payment recorded; no period changed'];
+        } catch (\Throwable $e) {
+            if ($inTransaction) {
+                Database::rollback();
+            }
+            ActivityLogger::log(null, 'subscription_extra_error', 'payment', 'error',
+                'Failed to record a payment for subscription #' . $subscriptionID . ': ' . $e->getMessage(),
+                ['subscriptionID' => $subscriptionID, 'provider' => $provider]);
+
+            return ['success' => false, 'message' => 'Failed to record the payment'];
+        }
+    }
+
+    /**
      * The period a paid renewal gives: what the provider says, else one cycle
      * on. The end never moves backwards, whatever order messages arrive in.
      *

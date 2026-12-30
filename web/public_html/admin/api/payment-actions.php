@@ -433,13 +433,6 @@ function handleUpdateSubscriptionStatus($input) {
         [$newStatus, $subscriptionID],
         'si'
     );
-    // An administrator's choice is not undone by a late payment
-    Database::query(
-        'UPDATE tblSubscriptions SET cancellationReason = NULL WHERE subscriptionID = ? AND cancellationReason = ?',
-        [$subscriptionID, SubscriptionRenewals::ENDED_REASON],
-        'is'
-    );
-
     // A plan whose paid time is over would be ended again at once: say so
     if ($newStatus === 'active' && $before && SubscriptionRenewals::state($subscriptionID) === 'over') {
         Database::query(
@@ -448,6 +441,24 @@ function handleUpdateSubscriptionStatus($input) {
             'si'
         );
         throw new Exception('This plan\'s paid time is over, so it cannot be set to active. It needs a new plan.');
+    }
+
+    // Only now that the change stands: an administrator's choice is not undone
+    // by a late payment
+    Database::query(
+        'UPDATE tblSubscriptions SET cancellationReason = NULL WHERE subscriptionID = ? AND cancellationReason = ?',
+        [$subscriptionID, SubscriptionRenewals::ENDED_REASON],
+        'is'
+    );
+
+    // The end date is when the plan ended; the history kept for it counts from there
+    $ended = ['cancelled', 'expired'];
+    if (in_array($newStatus, $ended, true)) {
+        // A plan already ended keeps its date
+        $date = $before && in_array($before['subscriptionStatus'], $ended, true) ? 'COALESCE(endDate, CURDATE())' : 'CURDATE()';
+        Database::query("UPDATE tblSubscriptions SET endDate = {$date} WHERE subscriptionID = ?", [$subscriptionID], 'i');
+    } elseif ($newStatus === 'active') {
+        Database::query('UPDATE tblSubscriptions SET endDate = NULL WHERE subscriptionID = ?', [$subscriptionID], 'i');
     }
 
     ActivityLogger::log(null, 'subscription_status_changed', 'admin', 'info', 'Subscription #' . $subscriptionID . ' status changed to ' . $newStatus, ['subscriptionID' => $subscriptionID, 'newStatus' => $newStatus]);

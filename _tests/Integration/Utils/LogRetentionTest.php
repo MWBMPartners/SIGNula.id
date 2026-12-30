@@ -220,6 +220,23 @@ class LogRetentionTest extends DatabaseTestCase
         $this->assertSame(['cancelled 30', 'expired 30'], $this->left());
     }
 
+    public function testAnEndedPlanWithNoEndDateCountsFromItsLastChange(): void
+    {
+        foreach ([30, 31] as $days) {
+            $userID = $this->subscriber('pro');
+            Database::query(
+                "UPDATE tblSubscriptions SET subscriptionStatus = 'cancelled', endDate = NULL,
+                        updatedAt = NOW() - INTERVAL ? DAY WHERE userID = ?",
+                [$days, $userID],
+                'ii'
+            );
+            $this->row($userID, 'account', 'profile_updated', self::AGES['year'][0], "changed {$days}");
+        }
+
+        $this->assertSame(1, LogRetention::database(self::NOW)['activity']);
+        $this->assertSame(['changed 30'], $this->left());
+    }
+
     public function testSecurityAlertsAfterSevenYears(): void
     {
         foreach (self::AGES['security'] as $when) {
