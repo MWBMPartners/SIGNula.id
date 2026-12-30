@@ -1811,6 +1811,60 @@ class PaymentWebhookPagesTest extends PageTestCase
         $this->assertEmpty(json_decode(file_get_contents(self::$web . "/{$second}"), true)['capture'] ?? null);
     }
 
+    public function testCryptocurrencyIsNeitherOfferedNorAcceptedWhileSwitchedOff(): void
+    {
+        $this->setting('payment.crypto.enabled', '0');
+        $this->secret('payment.crypto.api_key', 'key_test_only');
+        $user = $this->user()['userID'];
+        $this->login($user);
+        $slug = $this->value('SELECT tierSlug FROM tblSubscriptionTiers WHERE tierID = ?', [$this->otherTier()]);
+
+        foreach (['/pricing', "/checkout?tier={$slug}"] as $page) {
+            $body = $this->http('GET', $page)['body'];
+            $this->assertStringContainsString($page === '/pricing' ? 'Accepted Payment Methods' : 'Payment Method', $body);
+            foreach (['cryptocurrency (', 'Pay with Crypto', 'fa-bitcoin me-1'] as $offer) {
+                $this->assertStringNotContainsString($offer, $body, "{$page}: {$offer}");
+            }
+        }
+
+        $answer = $this->post('/checkout/process', ['provider' => 'coinbase', 'tier' => $slug, 'cycle' => 'monthly']);
+        $this->assertStringStartsWith('/checkout?', (string) $answer['location'], 'accepted');
+        $this->assertSame(0, $this->count_("tblPayments WHERE userID = {$user}"));
+        $this->assertStringContainsString('Cryptocurrency payments are not currently available', (string) $this->value(
+            "SELECT description FROM tblActivityLog WHERE userID = ? ORDER BY logID DESC LIMIT 1", [$user]));
+
+        // A charge made earlier is still recorded when Coinbase reports it
+        $payment = $this->payment($user, 'charge_earlier', 'coinbase');
+        $this->assertSame(200, $this->coinbase('evt_earlier', 'charge:confirmed', 'charge_earlier'));
+        $this->assertSame('completed', $this->paymentStatus($payment));
+
+        // and it is offered again only if someone switches it on
+        $this->setting('payment.crypto.enabled', '1');
+        $this->assertStringContainsString('Pay with Crypto', $this->http('GET', "/checkout?tier={$slug}")['body']);
+        $this->assertStringContainsString('cryptocurrency (', $this->http('GET', '/pricing')['body']);
+    }
+
+    public function testTheUpdateThatSwitchesCryptocurrencyOffRunsOnce(): void
+    {
+        $update = function (): void {
+            $this->db->multi_query((string) file_get_contents(PROJECT_ROOT . '/_database/migrations/076_crypto_off.sql'));
+            do {
+                if ($result = $this->db->store_result()) {
+                    $result->free();
+                }
+            } while ($this->db->more_results() && $this->db->next_result());
+        };
+        $enabled = fn (): string => (string) $this->value("SELECT settingValue FROM tblSettings WHERE settingKey = 'payment.crypto.enabled'");
+
+        $this->sql("DELETE FROM tblSettings WHERE settingKey = 'payment.crypto.off_applied'");
+        $this->setting('payment.crypto.enabled', '1');
+        $update();
+        $this->assertSame('0', $enabled());
+        $this->setting('payment.crypto.enabled', '1');
+        $update();
+        $this->assertSame('1', $enabled(), 'switched off again');
+    }
+
     public function testTheUpdateThatSwitchesPayPalOffRunsOnce(): void
     {
         $update = function (): void {
@@ -1837,6 +1891,6 @@ class PaymentWebhookPagesTest extends PageTestCase
         $this->setting('payment.paypal.enabled', '0');
         $this->assertStringNotContainsString('PayPal', $this->http('GET', '/pricing')['body']);
         $this->setting('payment.paypal.enabled', '1');
-        $this->assertStringContainsString('Google Pay, PayPal, and cryptocurrency', $this->http('GET', '/pricing')['body']);
+        $this->assertStringContainsString('Google Pay, PayPal.', $this->http('GET', '/pricing')['body']);
     }
 }

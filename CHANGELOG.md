@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Cryptocurrency payments are hidden for now
+
+- Cryptocurrency (Coinbase) is off on new installs, and database update 076 switches it off once on existing
+  ones. While off it is not offered at checkout or on the pricing page, and a checkout request for it is refused.
+  Payments already made, and Coinbase's messages about them, are still recorded.
+
 ### PayPal is switched off until automatic renewal is built (#220)
 
 - PayPal stays off on new installs, and database update 075 switches it off once on existing ones. A PayPal
@@ -22,7 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Just before the money is taken it checks that the plan can still be switched on (no other plan, no earlier
   payment still processing or unsettled, PayPal on), and returns by one buyer take turns.
 - While it is not known whether PayPal took an earlier payment, another PayPal or card payment cannot be
-  started (paying with cryptocurrency is not checked). The site asks PayPal again when the checkout is next
+  started (cryptocurrency, now switched off, is not checked). The site asks PayPal again when the checkout is next
   opened or used. An order PayPal still shows no capture for 15 minutes after it was asked for is given up and
   never captured by the site. An order PayPal no longer has (an expired one) is reported as not taken. A
   checkout nobody returned from stops nothing.

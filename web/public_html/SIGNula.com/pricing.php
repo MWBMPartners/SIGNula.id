@@ -511,7 +511,7 @@ require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                         </h2>
                         <div id="faq3" class="accordion-collapse collapse" data-bs-parent="#pricingFAQ">
                             <div class="accordion-body">
-                                We accept all major credit cards (Visa, MasterCard, American Express), PayPal, Apple Pay, Google Pay, and cryptocurrency. Enterprise customers can also arrange for invoice billing.
+                                We accept all major credit cards (Visa, MasterCard, American Express), PayPal, Apple Pay, and Google Pay. Enterprise customers can also arrange for invoice billing.
                             </div>
                         </div>
                     </div>
