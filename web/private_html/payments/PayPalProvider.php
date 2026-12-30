@@ -118,12 +118,6 @@ class PayPalProvider
      */
     private static int $tokenExpiresAt = 0;
 
-    /**
-     * @var array Cached billing plan IDs keyed by "tierID_billingCycle".
-     * Prevents recreating plans for the same tier/cycle combination.
-     * @see https://developer.paypal.com/docs/api/subscriptions/v1/#plans_create
-     */
-    private static array $billingPlanCache = [];
 
     // ========================================================================
     // 🔧 CONSTANTS
@@ -431,7 +425,8 @@ class PayPalProvider
         string $endpoint,
         ?array $data = null,
         ?string $idempotencyKey = null,
-        ?array $credentials = null
+        ?array $credentials = null,
+        ?string $body = null
     ): array {
         try {
             // 🔑 Obtain a valid access token (uses cache if available)
@@ -487,8 +482,8 @@ class PayPalProvider
 
             case 'POST':
                 curl_setopt($ch, CURLOPT_POST, true);
-                if ($data !== null) {
-                    curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
+                if ($body !== null || $data !== null) {
+                    curl_setopt($ch, CURLOPT_POSTFIELDS, $body ?? json_encode($data));
                 }
                 break;
 
@@ -1346,47 +1341,25 @@ class PayPalProvider
         return self::apiRequest('GET', '/v2/checkout/orders/' . urlencode($orderID));
     }
 
+    // ========================================================================
+    // 🔁 SUBSCRIPTIONS: automatic renewal (#220)
+    // ========================================================================
+    //
+    // Nothing is switched on until money has arrived. Creating a subscription
+    // writes only the buyer's choice (tblRenewalChoices). Our plan is made by
+    // activateSubscription(), from the buyer's verified return or from a
+    // PayPal message, whichever gets there first.
+
     /**
-     * 🔄 Create a PayPal Subscription
+     * Start a PayPal subscription for the buyer to approve.
      *
-     * Creates a recurring subscription via PayPal's Subscriptions API.
-     * First creates (or retrieves a cached) billing plan for the specified tier
-     * and billing cycle, then creates the subscription.
-     *
-     * The buyer must approve the subscription on PayPal before it becomes active.
-     *
-     * @param int    $tierID      Subscription tier ID from tblSubscriptionTiers
-     * @param string $billingCycle Billing frequency ('monthly' or 'yearly')
-     * @param string $returnURL   URL to redirect after buyer approves
-     * @param string $cancelURL   URL to redirect if buyer cancels
-     * @param array  $options     Optional parameters:
-     *                            - 'userID' (int)    User ID
-     *                            - 'email'  (string) Subscriber email for PayPal
-     *                            - 'custom_id' (string) Your internal reference
-     * @return array Result array with keys:
-     *               - success (bool)
-     *               - subscriptionID (string) PayPal subscription ID
-     *               - approvalURL (string) URL to redirect buyer to
-     *               OR error keys on failure
-     *
-     * @see https://developer.paypal.com/docs/api/subscriptions/v1/
-     * @see https://developer.paypal.com/docs/api/subscriptions/v1/#plans_create
-     * @see https://developer.paypal.com/docs/api/subscriptions/v1/#subscriptions_create
-     *
-     * @example
-     * ```php
-     * $result = PayPalProvider::createSubscription(
-     *     tierID: 2,
-     *     billingCycle: 'monthly',
-     *     returnURL: 'https://signula.id/payments/subscription-complete',
-     *     cancelURL: 'https://signula.id/payments/subscription-cancel',
-     *     options: ['userID' => 42, 'email' => 'user@example.com']
-     * );
-     *
-     * if ($result['success']) {
-     *     header('Location: ' . $result['approvalURL']);
-     * }
-     * ```
+     * @param array $options 'userID' (required), 'autoRenew' (must be true: a
+     *                       purchase that does not renew is a one-off order),
+     *                       'wording' (what the buyer agreed to, required),
+     *                       'price' (what they were shown; refused if it has
+     *                       changed), 'email', 'firstName', 'lastName'
+     * @return array success, and either subscriptionID, approvalURL, planID,
+     *               status and choiceID, or message
      */
     public static function createSubscription(
         int $tierID,
@@ -1395,256 +1368,39 @@ class PayPalProvider
         string $cancelURL,
         array $options = []
     ): array {
+        $no = static fn (string $message): array => ['success' => false, 'message' => $message];
         try {
-            // 🛡️ TEST-MODE GUARD (G-002 §0/§9.1) — checked FIRST, before any other
-            // logic or PayPal API call. If billing.test_mode_guard is ON and
-            // payment.paypal.mode is 'live', this throws BillingModeException,
-            // which the catch(\Exception) block below converts into the usual
-            // ['success' => false, 'message' => …] response — no HTTP call is
-            // ever reached. @see BillingMode::assertTestMode()
+            // 🛡️ Refuses live mode while the test-mode guard is on, before anything else
             BillingMode::assertTestMode('paypal');
 
-            // 🔍 Verify PayPal is enabled
             if (!self::isEnabled()) {
-                return [
-                    'success' => false,
-                    'message' => 'PayPal is not enabled or not configured',
-                ];
+                return $no('PayPal is not enabled or not configured');
             }
-
-            // 🔍 Get the subscription tier details from our database
+            $userID = (int) ($options['userID'] ?? 0);
+            if ($userID <= 0 || !in_array($billingCycle, ['monthly', 'yearly'], true)) {
+                return $no('A buyer and a monthly or yearly plan are required');
+            }
             $tier = PaymentManager::getTier($tierID);
             if (!$tier) {
-                return [
-                    'success' => false,
-                    'message' => 'Invalid subscription tier (ID: ' . $tierID . ')',
-                ];
+                return $no('Invalid subscription tier (ID: ' . $tierID . ')');
             }
-
-            // 💰 Determine the price based on billing cycle
-            $amount = match ($billingCycle) {
-                'yearly'  => (float)($tier['yearlyPrice'] ?? 0),
-                'monthly' => (float)($tier['monthlyPrice'] ?? 0),
-                default   => (float)($tier['monthlyPrice'] ?? 0),
-            };
-
-            // 🔍 Validate the amount is greater than zero (free tiers don't need PayPal)
-            if ($amount <= 0) {
-                return [
-                    'success' => false,
-                    'message' => 'Cannot create a PayPal subscription for a free tier',
-                ];
+            $quote = PaymentManager::quote($tier, $billingCycle);
+            if ((float) $quote['price'] <= 0) {
+                return $no('Cannot create a PayPal subscription for a free tier');
             }
-
-            $currency = $tier['currency'] ?? 'GBP';
-            $formattedAmount = number_format($amount, 2, '.', '');
-
-            // ═══════════════════════════════════════════════════════════════
-            // 📋 STEP 1: Create or retrieve the billing plan
-            // ═══════════════════════════════════════════════════════════════
-
-            // 🔍 Check the cache for an existing plan ID
-            $cacheKey = $tierID . '_' . $billingCycle;
-
-            if (!isset(self::$billingPlanCache[$cacheKey])) {
-                // 📋 Build the billing plan request body
-                // @see https://developer.paypal.com/docs/api/subscriptions/v1/#plans_create
-                $planData = [
-                    // 🏷️ Product/plan name — visible to subscribers
-                    'product_id'  => 'SIGNULA-TIER-' . $tierID,
-                    'name'        => self::BRAND_NAME . ' - ' . ($tier['tierName'] ?? 'Subscription') . ' (' . ucfirst($billingCycle) . ')',
-                    'description' => 'SIGNula ' . ($tier['tierName'] ?? 'Subscription') . ' - ' . ucfirst($billingCycle) . ' billing',
-                    'status'      => 'ACTIVE',
-
-                    // 💰 Billing cycles — defines how often and how much to charge
-                    'billing_cycles' => [
-                        [
-                            'frequency' => [
-                                'interval_unit'  => ($billingCycle === 'yearly') ? 'YEAR' : 'MONTH',
-                                'interval_count' => 1,
-                            ],
-                            'tenure_type'  => 'REGULAR',
-                            'sequence'     => 1,
-                            'total_cycles' => 0,  // 0 = infinite (until cancelled)
-                            'pricing_scheme' => [
-                                'fixed_price' => [
-                                    'value'         => $formattedAmount,
-                                    'currency_code' => strtoupper($currency),
-                                ],
-                            ],
-                        ],
-                    ],
-
-                    // 💳 Payment preferences
-                    'payment_preferences' => [
-                        'auto_bill_outstanding'     => true,
-                        'payment_failure_threshold' => 3,   // Cancel after 3 consecutive failures
-                        'setup_fee' => [
-                            'value'         => '0.00',
-                            'currency_code' => strtoupper($currency),
-                        ],
-                    ],
-                ];
-
-                // 🔍 First, ensure the product exists (PayPal requires a product for plans)
-                // Create a catalogue product for this tier if it doesn't exist
-                $productData = [
-                    'name'        => self::BRAND_NAME . ' - ' . ($tier['tierName'] ?? 'Subscription'),
-                    'description' => 'SIGNula subscription tier: ' . ($tier['tierName'] ?? 'Unknown'),
-                    'type'        => 'SERVICE',
-                    'category'    => 'SOFTWARE',
-                    'id'          => 'SIGNULA-TIER-' . $tierID,
-                ];
-
-                // 🚀 Create the product (PayPal returns existing product if ID matches)
-                $productResponse = self::apiRequest(
-                    'POST',
-                    '/v1/catalogs/products',
-                    $productData,
-                    'product_signula_tier_' . $tierID
-                );
-
-                // ⚠️ If product creation fails (and it's not a duplicate error), log but continue
-                // PayPal returns 422 if the product already exists — that's fine
-                if (isset($productResponse['error']) && $productResponse['error'] === true) {
-                    if (($productResponse['httpCode'] ?? 0) !== 422) {
-                        ActivityLogger::log(
-                            $options['userID'] ?? null,
-                            'paypal_product_error',
-                            'payment',
-                            'warning',
-                            'PayPal product creation warning: ' . ($productResponse['message'] ?? 'unknown'),
-                            ['tierID' => $tierID, 'response' => $productResponse]
-                        );
-                    }
-                    // Product may already exist — continue with plan creation
-                }
-
-                // 🚀 Create the billing plan
-                $planResponse = self::apiRequest(
-                    'POST',
-                    '/v1/billing/plans',
-                    $planData,
-                    'plan_signula_' . $cacheKey
-                );
-
-                if (isset($planResponse['error']) && $planResponse['error'] === true) {
-                    return [
-                        'success' => false,
-                        'message' => 'Failed to create PayPal billing plan: ' . ($planResponse['message'] ?? 'unknown'),
-                    ];
-                }
-
-                // 💾 Cache the plan ID for reuse within this request lifecycle
-                if (isset($planResponse['id'])) {
-                    self::$billingPlanCache[$cacheKey] = $planResponse['id'];
-                } else {
-                    return [
-                        'success' => false,
-                        'message' => 'PayPal billing plan created but no plan ID returned',
-                    ];
-                }
+            if (isset($options['price']) && number_format((float) $options['price'], 2, '.', '') !== $quote['price']) {
+                return $no('The price of this plan has changed. Please look at it again before paying.');
             }
-
-            $planID = self::$billingPlanCache[$cacheKey];
-
-            // ═══════════════════════════════════════════════════════════════
-            // 📋 STEP 2: Create the subscription
-            // ═══════════════════════════════════════════════════════════════
-
-            // 📋 Build the subscription request body
-            // @see https://developer.paypal.com/docs/api/subscriptions/v1/#subscriptions_create
-            $subscriptionData = [
-                'plan_id'    => $planID,
-                'start_time' => gmdate('Y-m-d\TH:i:s\Z', strtotime('+1 minute')),  // Start slightly in the future
-
-                // 📧 Subscriber information
-                'subscriber' => [
-                    'name' => [
-                        'given_name' => $options['firstName'] ?? '',
-                        'surname'    => $options['lastName'] ?? '',
-                    ],
-                ],
-
-                // 🔗 Application context — redirect URLs and display preferences
-                'application_context' => [
-                    'brand_name'          => self::BRAND_NAME,
-                    'locale'              => 'en-GB',
-                    'shipping_preference' => 'NO_SHIPPING',
-                    'user_action'         => 'SUBSCRIBE_NOW',
-                    'return_url'          => $returnURL,
-                    'cancel_url'          => $cancelURL,
-                ],
-            ];
-
-            // 📧 Add subscriber email if provided
-            if (!empty($options['email'])) {
-                $subscriptionData['subscriber']['email_address'] = $options['email'];
+            $wording = trim((string) ($options['wording'] ?? ''));
+            if (($options['autoRenew'] ?? false) !== true || $wording === '') {
+                return $no('Automatic renewal needs the buyer\'s agreement and the words they agreed to');
             }
+            $terms = $quote + ['tierID' => $tierID, 'cycle' => $billingCycle, 'wording' => $wording];
 
-            // 🏷️ Add custom_id for internal tracking
-            if (!empty($options['custom_id'])) {
-                $subscriptionData['custom_id'] = $options['custom_id'];
-            }
-
-            // 🚀 Create the subscription on PayPal
-            $subResponse = self::apiRequest(
-                'POST',
-                '/v1/billing/subscriptions',
-                $subscriptionData,
-                'sub_signula_' . ($options['userID'] ?? 0) . '_' . $tierID . '_' . time()
-            );
-
-            // ❌ Handle errors
-            if (isset($subResponse['error']) && $subResponse['error'] === true) {
-                return [
-                    'success' => false,
-                    'message' => 'Failed to create PayPal subscription: ' . ($subResponse['message'] ?? 'unknown'),
-                ];
-            }
-
-            // 🔍 Extract the approval URL from the response links
-            $approvalURL = null;
-            if (isset($subResponse['links']) && is_array($subResponse['links'])) {
-                foreach ($subResponse['links'] as $link) {
-                    if (isset($link['rel']) && $link['rel'] === 'approve') {
-                        $approvalURL = $link['href'];
-                        break;
-                    }
-                }
-            }
-
-            // 📝 Log the subscription creation
-            ActivityLogger::log(
-                $options['userID'] ?? null,
-                'paypal_subscription_created',
-                'payment',
-                'info',
-                'PayPal subscription created: ' . ($subResponse['id'] ?? 'unknown')
-                    . ' | Plan: ' . $planID
-                    . ' | Tier: ' . ($tier['tierName'] ?? $tierID),
-                [
-                    'subscriptionID'       => $subResponse['id'] ?? null,
-                    'planID'               => $planID,
-                    'tierID'               => $tierID,
-                    'billingCycle'         => $billingCycle,
-                    'amount'               => $formattedAmount,
-                    'currency'             => $currency,
-                    'paypalSubscriptionID' => $subResponse['id'] ?? null,
-                ]
-            );
-
-            // ✅ Return success with subscription details
-            return [
-                'success'        => true,
-                'subscriptionID' => $subResponse['id'] ?? null,
-                'approvalURL'    => $approvalURL,
-                'planID'         => $planID,
-                'status'         => $subResponse['status'] ?? 'APPROVAL_PENDING',
-            ];
-
-        } catch (\Exception $e) {
-            // ❌ Catch-all error handling
+            return self::oneAtATime($userID, static fn (): array => self::startSubscription(
+                $userID, $tier, $terms, $returnURL, $cancelURL, $options
+            )) ?? $no('Another payment of yours is being handled. Please try again in a moment.');
+        } catch (\Throwable $e) {
             ActivityLogger::log(
                 $options['userID'] ?? null,
                 'paypal_subscription_error',
@@ -1653,12 +1409,483 @@ class PayPalProvider
                 'Exception creating PayPal subscription: ' . $e->getMessage(),
                 ['tierID' => $tierID, 'billingCycle' => $billingCycle]
             );
-
-            return [
-                'success' => false,
-                'message' => 'An error occurred while creating the PayPal subscription',
-            ];
+            return $no('An error occurred while creating the PayPal subscription');
         }
+    }
+
+    /** createSubscription() once this buyer's lock is held */
+    private static function startSubscription(
+        int $userID,
+        array $tier,
+        array $terms,
+        string $returnURL,
+        string $cancelURL,
+        array $options
+    ): array {
+        $no = static fn (string $message): array => ['success' => false, 'message' => $message];
+        $made = static fn (string $id, string $url, string $plan, int $choiceID): array => [
+            'success' => true, 'subscriptionID' => $id, 'approvalURL' => $url, 'planID' => $plan,
+            'status' => 'APPROVAL_PENDING', 'choiceID' => $choiceID,
+        ];
+        $same = static fn (array $row): bool => (int) $row['tierID'] === $terms['tierID']
+            && $row['billingCycle'] === $terms['cycle'] && $row['price'] === $terms['price']
+            && $row['currency'] === $terms['currency'] && $row['taxRate'] === $terms['taxRate']
+            && $row['wording'] === $terms['wording'];
+
+        $blocker = PaymentManager::runningPlanBlocker($userID, 'PayPal') ?? PaymentManager::unsettledPayPal($userID);
+        if ($blocker !== null) {
+            return $no($blocker);
+        }
+
+        // An earlier subscription the buyer may still approve, or has paid for
+        $earlier = Database::fetchAll(
+            "SELECT * FROM tblRenewalChoices WHERE userID = ? AND provider = 'paypal' AND subscriptionID IS NULL
+                AND closedAt IS NULL AND providerSubscriptionID IS NOT NULL ORDER BY choiceID",
+            [$userID],
+            'i'
+        );
+        foreach ($earlier as $choice) {
+            $id = (string) $choice['providerSubscriptionID'];
+            $there = self::readSubscription($id);
+            if (isset($there['error'])) {
+                if (($there['httpCode'] ?? 0) === 404) {
+                    self::closeChoice((int) $choice['choiceID']);
+                    continue;
+                }
+                return $no('PayPal could not be asked about an earlier subscription of yours. Please try again later.');
+            }
+            $status = (string) ($there['status'] ?? '');
+            if ((float) ($there['billing_info']['last_payment']['amount']['value'] ?? 0) > 0) {
+                $done = self::activateLocked((int) $choice['choiceID'], null);
+                return $no($done['outcome'] === 'active'
+                    ? PaymentManager::PAID_AND_ON
+                    : 'An earlier PayPal subscription of yours has taken a payment. Please contact support before paying again.');
+            }
+            $failed = (int) ($there['billing_info']['failed_payments_count'] ?? 0) > 0;
+            if ($status === 'APPROVED' || ($status === 'ACTIVE' && !$failed)) {
+                return $no('PayPal is still processing an earlier subscription of yours. Please try again later.');
+            }
+            if ($status === 'APPROVAL_PENDING' && $same($choice)) {
+                $url = self::approvalLink($there);
+                if ($url !== null) {
+                    return $made($id, $url, (string) $choice['providerPlanID'], (int) $choice['choiceID']);
+                }
+            }
+            if (!in_array($status, ['CANCELLED', 'EXPIRED'], true)) {
+                // PayPal may refuse to cancel one nobody approved. Closing our
+                // record means it is cancelled or refused if it comes back
+                self::cancelSubscription($id, 'Replaced by a newer choice');
+            }
+            self::closeChoice((int) $choice['choiceID']);
+        }
+
+        $planID = self::billingPlan($tier, $terms);
+        if ($planID === null) {
+            return $no('Failed to create PayPal billing plan');
+        }
+
+        // A choice whose PayPal answer was lost is sent again under the same
+        // request id, so PayPal gives the same subscription back
+        $row = null;
+        foreach (Database::fetchAll(
+            "SELECT * FROM tblRenewalChoices WHERE userID = ? AND provider = 'paypal' AND subscriptionID IS NULL
+                AND closedAt IS NULL AND providerSubscriptionID IS NULL AND agreedAt > (UTC_TIMESTAMP() - INTERVAL 1 HOUR)",
+            [$userID],
+            'i'
+        ) as $candidate) {
+            if ($same($candidate) && $candidate['providerPlanID'] === $planID) {
+                $row = $candidate;
+            }
+        }
+        if ($row === null) {
+            Database::query(
+                "INSERT INTO tblRenewalChoices (userID, tierID, billingCycle, autoRenew, price, taxAmount, taxRate,
+                    currency, wording, agreedAt, provider, providerPlanID)
+                 VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), 'paypal', ?)",
+                [$userID, $terms['tierID'], $terms['cycle'], $terms['price'], $terms['taxAmount'], $terms['taxRate'],
+                    $terms['currency'], $terms['wording'], $planID],
+                'iisssssss'
+            );
+            $row = Database::fetchOne('SELECT * FROM tblRenewalChoices WHERE choiceID = ?', [Database::getLastInsertId()], 'i');
+        }
+        $choiceID = (int) $row['choiceID'];
+
+        $data = [
+            'plan_id'   => $planID,
+            'custom_id' => self::customID($choiceID),
+            'application_context' => [
+                'brand_name'          => self::BRAND_NAME,
+                'locale'              => 'en-GB',
+                'shipping_preference' => 'NO_SHIPPING',
+                'user_action'         => 'SUBSCRIBE_NOW',
+                'return_url'          => $returnURL,
+                'cancel_url'          => $cancelURL,
+            ],
+        ];
+        $subscriber = [];
+        $name = array_filter([
+            'given_name' => (string) ($options['firstName'] ?? ''),
+            'surname'    => (string) ($options['lastName'] ?? ''),
+        ]);
+        if ($name !== []) {
+            $subscriber['name'] = $name;
+        }
+        if (!empty($options['email'])) {
+            $subscriber['email_address'] = (string) $options['email'];
+        }
+        if ($subscriber !== []) {
+            $data['subscriber'] = $subscriber;
+        }
+
+        $answer = self::apiRequest('POST', '/v1/billing/subscriptions', $data,
+            self::requestID('subscription', (string) $choiceID, (string) $row['agreedAt']));
+        $id = (string) ($answer['id'] ?? '');
+        $url = self::approvalLink($answer);
+        if (isset($answer['error']) || $id === '' || $url === null) {
+            return $no('Failed to create PayPal subscription. Nothing has been taken.');
+        }
+        Database::query('UPDATE tblRenewalChoices SET providerSubscriptionID = ? WHERE choiceID = ?', [$id, $choiceID], 'si');
+
+        ActivityLogger::log($userID, 'paypal_subscription_created', 'payment', 'info',
+            'PayPal subscription started, awaiting the buyer: ' . $id,
+            ['paypalSubscriptionID' => $id, 'planID' => $planID, 'choiceID' => $choiceID]);
+
+        return $made($id, $url, $planID, $choiceID);
+    }
+
+    /**
+     * The buyer has come back from PayPal. Only their own subscription is looked
+     * at; what happens is decided from what PayPal says, not the address.
+     *
+     * @return array{outcome: string, subscriptionID?: int} See activateSubscription()
+     */
+    public static function finishSubscription(int $userID, string $paypalSubID): array
+    {
+        $own = Database::fetchOne(
+            "SELECT choiceID FROM tblRenewalChoices WHERE provider = 'paypal' AND providerSubscriptionID = ? AND userID = ?",
+            [$paypalSubID, $userID],
+            'si'
+        );
+        return $own ? self::activateSubscription($paypalSubID) : ['outcome' => 'unknown'];
+    }
+
+    /**
+     * Switch our plan on for a PayPal subscription that has taken money. Safe to
+     * call any number of times, from any side.
+     *
+     * Outcomes: 'active' (on, now or already), 'waiting' (no money yet),
+     * 'ended' (the plan it paid for is over), 'duplicate' (money for a plan the
+     * buyer replaced or did not need: cancelled at PayPal),
+     * 'replaced' (the buyer chose again: cancelled at PayPal), 'refused' (does
+     * not match what was agreed), 'retry' (ask again later), 'unknown' (not a
+     * subscription we started).
+     *
+     * @param array|null $sale A verified payment message: amount, currency, time
+     * @return array{outcome: string, subscriptionID?: int}
+     */
+    public static function activateSubscription(string $paypalSubID, ?array $sale = null): array
+    {
+        $choice = self::choiceFor($paypalSubID);
+        if ($choice === null) {
+            return ['outcome' => 'unknown'];
+        }
+        $choiceID = (int) $choice['choiceID'];
+
+        return self::oneAtATime((int) $choice['userID'], static fn (): array => self::activateLocked($choiceID, $sale))
+            ?? ['outcome' => 'retry'];
+    }
+
+    /** activateSubscription() once the buyer's lock is held */
+    private static function activateLocked(int $choiceID, ?array $sale): array
+    {
+        $choice = Database::fetchOne('SELECT * FROM tblRenewalChoices WHERE choiceID = ?', [$choiceID], 'i');
+        $id = (string) $choice['providerSubscriptionID'];
+        $userID = (int) $choice['userID'];
+        $plan = Database::fetchOne('SELECT * FROM tblSubscriptions WHERE paymentProviderSubscriptionID = ?', [$id], 's');
+        if ($plan && $plan['subscriptionStatus'] !== 'pending') {
+            Database::query('UPDATE tblRenewalChoices SET subscriptionID = ? WHERE choiceID = ? AND subscriptionID IS NULL',
+                [$plan['subscriptionID'], $choiceID], 'ii');
+            $over = in_array($plan['subscriptionStatus'], ['cancelled', 'expired'], true)
+                || SubscriptionRenewals::state((int) $plan['subscriptionID']) === 'over';
+            return ['outcome' => $over ? 'ended' : 'active', 'subscriptionID' => (int) $plan['subscriptionID']];
+        }
+
+        $there = self::readSubscription($id);
+        if (isset($there['error'])) {
+            return ['outcome' => 'retry'];
+        }
+        $refuse = static function (string $why) use ($userID, $id): array {
+            ActivityLogger::log($userID, 'paypal_subscription_refused', 'payment', 'critical',
+                'PayPal subscription ' . $id . ' was not switched on: ' . $why, ['paypalSubscriptionID' => $id]);
+            return ['outcome' => 'refused'];
+        };
+        if (($there['id'] ?? '') !== $id || ($there['custom_id'] ?? '') !== self::customID($choiceID)
+            || ($there['plan_id'] ?? '') !== $choice['providerPlanID']) {
+            return $refuse('it does not match what the buyer agreed to');
+        }
+
+        $status = (string) ($there['status'] ?? '');
+        $money = $sale ?? [
+            'amount'   => $there['billing_info']['last_payment']['amount']['value'] ?? 0,
+            'currency' => $there['billing_info']['last_payment']['amount']['currency_code'] ?? '',
+            'time'     => $there['billing_info']['last_payment']['time'] ?? null,
+        ];
+        if ((float) $money['amount'] <= 0) {
+            if ($choice['closedAt'] !== null) {
+                self::cancelSubscription($id, 'Replaced by a newer choice');
+                return ['outcome' => 'replaced'];
+            }
+            return ['outcome' => in_array($status, ['CANCELLED', 'EXPIRED'], true) ? 'replaced' : 'waiting'];
+        }
+        if (number_format((float) $money['amount'], 2, '.', '') !== $choice['price']
+            || strtoupper((string) $money['currency']) !== $choice['currency']) {
+            return $refuse('the amount taken is not the price agreed');
+        }
+
+        if ($choice['closedAt'] !== null || PaymentManager::runningPlanBlocker($userID, 'PayPal') !== null) {
+            // Money has been taken for a second plan. Stop any more of it
+            self::cancelSubscription($id, 'This account already has a plan');
+            self::closeChoice($choiceID);
+            ActivityLogger::log($userID, 'paypal_subscription_duplicate', 'payment', 'critical',
+                'PayPal subscription ' . $id . ' took money for a plan the buyer replaced or did not need. It has been asked'
+                    . ' to cancel; the payment needs looking at.',
+                ['paypalSubscriptionID' => $id]);
+            return ['outcome' => 'duplicate'];
+        }
+
+        if (!$plan) {
+            $created = PaymentManager::createSubscription($userID, (int) $choice['tierID'], (string) $choice['billingCycle'],
+                'paypal', ['paymentProviderSubscriptionID' => $id, 'trialDays' => 0]);
+            if (!($created['success'] ?? false)) {
+                ActivityLogger::log($userID, 'paypal_subscription_no_plan', 'payment', 'critical',
+                    'PayPal subscription ' . $id . ' has taken money but its plan could not be made',
+                    ['paypalSubscriptionID' => $id]);
+                return ['outcome' => 'retry'];
+            }
+            $plan = Database::fetchOne('SELECT * FROM tblSubscriptions WHERE subscriptionID = ?', [$created['subscriptionID']], 'i');
+        }
+        $subscriptionID = (int) $plan['subscriptionID'];
+
+        $paidAt = strtotime((string) ($money['time'] ?? '')) ?: time();
+        $start = gmdate('Y-m-d', $paidAt);
+        $end = self::paidUntil($there, $paidAt, (string) $choice['billingCycle']);
+        // Cancelled already: what was paid for is given, and nothing renews
+        $renews = in_array($status, ['CANCELLED', 'EXPIRED'], true) ? 0 : (int) $choice['autoRenew'];
+        Database::query(
+            "UPDATE tblSubscriptions SET amount = ?, currency = ?, autoRenew = ?, startDate = ?, currentPeriodStart = ?,
+                currentPeriodEnd = ?, nextBillingDate = ?, metadata = JSON_SET(COALESCE(metadata, JSON_OBJECT()), '$.renewalChoiceID', ?)
+              WHERE subscriptionID = ?",
+            [$choice['price'], $choice['currency'], $renews, $start, $start, $end, $end, $choiceID, $subscriptionID],
+            'ssissssii'
+        );
+        // Last, so that a half-made plan is finished by the next caller
+        Database::query("UPDATE tblSubscriptions SET subscriptionStatus = 'active' WHERE subscriptionID = ? AND subscriptionStatus = 'pending'",
+            [$subscriptionID], 'i');
+        Database::query('UPDATE tblRenewalChoices SET subscriptionID = ? WHERE choiceID = ?',
+            [$subscriptionID, $choiceID], 'ii');
+
+        ActivityLogger::log($userID, 'paypal_subscription_active', 'payment', 'info',
+            'PayPal subscription ' . $id . ' is on, paid to ' . $end,
+            ['paypalSubscriptionID' => $id, 'subscriptionID' => $subscriptionID]);
+
+        return ['outcome' => 'active', 'subscriptionID' => $subscriptionID];
+    }
+
+    /**
+     * Stop PayPal taking payments for now; it can be started again there.
+     *
+     * @return array{success: bool, message: string}
+     */
+    public static function suspendSubscription(string $paypalSubID, string $reason): array
+    {
+        return self::changeSubscription($paypalSubID, 'suspend', $reason, ['SUSPENDED', 'CANCELLED', 'EXPIRED']);
+    }
+
+    /**
+     * Stop PayPal taking payments for good.
+     *
+     * @return array{success: bool, message: string}
+     */
+    public static function cancelSubscription(string $paypalSubID, string $reason): array
+    {
+        return self::changeSubscription($paypalSubID, 'cancel', $reason, ['CANCELLED', 'EXPIRED']);
+    }
+
+    /**
+     * No test-mode guard here: stopping payments must never be refused. A refusal
+     * from PayPal is success when it shows the subscription already stopped.
+     */
+    private static function changeSubscription(string $id, string $action, string $reason, array $doneIf): array
+    {
+        if ($id === '') {
+            return ['success' => false, 'message' => 'No PayPal subscription given'];
+        }
+        $path = '/v1/billing/subscriptions/' . rawurlencode($id) . '/' . $action;
+        $answer = self::apiRequest('POST', $path, ['reason' => mb_substr($reason, 0, 127)]);
+        if (!isset($answer['error']) || in_array(self::readSubscription($id)['status'] ?? '', $doneIf, true)) {
+            return ['success' => true, 'message' => 'PayPal subscription ' . $action . ' done'];
+        }
+        ActivityLogger::log(null, 'paypal_subscription_' . $action . '_failed', 'payment', 'error',
+            'PayPal did not ' . $action . ' subscription ' . $id, ['paypalSubscriptionID' => $id]);
+        return ['success' => false, 'message' => 'PayPal did not ' . $action . ' the subscription'];
+    }
+
+    private static function readSubscription(string $id): array
+    {
+        return self::apiRequest('GET', '/v1/billing/subscriptions/' . rawurlencode($id));
+    }
+
+    private static function choiceFor(string $paypalSubID): ?array
+    {
+        return $paypalSubID === '' ? null : Database::fetchOne(
+            "SELECT * FROM tblRenewalChoices WHERE provider = 'paypal' AND providerSubscriptionID = ?",
+            [$paypalSubID],
+            's'
+        );
+    }
+
+    /** Given up or replaced: never switched on. Money taken for it is recorded and flagged */
+    private static function closeChoice(int $choiceID): void
+    {
+        Database::query('UPDATE tblRenewalChoices SET closedAt = UTC_TIMESTAMP() WHERE choiceID = ? AND closedAt IS NULL',
+            [$choiceID], 'i');
+    }
+
+    private static function customID(int $choiceID): string
+    {
+        return 'choice:' . $choiceID;
+    }
+
+    private static function approvalLink(array $answer): ?string
+    {
+        foreach ((array) ($answer['links'] ?? []) as $link) {
+            if (in_array($link['rel'] ?? '', ['approve', 'payer-action'], true) && !empty($link['href'])) {
+                return (string) $link['href'];
+            }
+        }
+        return null;
+    }
+
+    /** The same request gives the same id, so PayPal does it once */
+    private static function requestID(string ...$parts): string
+    {
+        return 'sig-' . substr(hash('sha256', implode('|', array_merge([self::account()], $parts))), 0, 32);
+    }
+
+    /** Which PayPal account products and plans belong to */
+    private static function account(): string
+    {
+        return substr(hash('sha256', (string) getSetting('payment.paypal.client_id', '')), 0, 16);
+    }
+
+    private static function mode(): string
+    {
+        return getSetting('payment.paypal.mode', 'sandbox') === 'live' ? 'live' : 'sandbox';
+    }
+
+    /**
+     * The billing plan for these exact terms, made once. A new price makes a new
+     * plan, so existing subscribers keep theirs.
+     */
+    private static function billingPlan(array $tier, array $terms): ?string
+    {
+        $key = [self::mode(), self::account(), $terms['tierID'], $terms['cycle'], $terms['currency'], $terms['price'], $terms['taxRate']];
+        $find = static fn (): ?string => Database::fetchOne(
+            "SELECT providerPlanID FROM tblProviderPlans WHERE provider = 'paypal' AND providerMode = ? AND providerAccount = ?
+                AND tierID = ? AND billingCycle = ? AND currency = ? AND price = ? AND taxRate = ?",
+            $key,
+            'ssissss'
+        )['providerPlanID'] ?? null;
+        if (($planID = $find()) !== null) {
+            return $planID;
+        }
+
+        // One maker at a time, so there is one product and one plan per price
+        if ((int) (Database::fetchOne("SELECT GET_LOCK('signula_paypal_plans', 30) AS got")['got'] ?? 0) !== 1) {
+            return null;
+        }
+        try {
+            if (($planID = $find()) !== null) {
+                return $planID;
+            }
+            $productID = self::product();
+            if ($productID === null) {
+                return null;
+            }
+            $data = [
+                'product_id' => $productID,
+                'name'       => self::BRAND_NAME . ' - ' . $tier['tierName'] . ' (' . ucfirst($terms['cycle']) . ')',
+                'status'     => 'ACTIVE',
+                'billing_cycles' => [[
+                    'frequency'      => ['interval_unit' => $terms['cycle'] === 'yearly' ? 'YEAR' : 'MONTH', 'interval_count' => 1],
+                    'tenure_type'    => 'REGULAR',
+                    'sequence'       => 1,
+                    'total_cycles'   => 0, // until cancelled
+                    'pricing_scheme' => ['fixed_price' => ['value' => $terms['price'], 'currency_code' => $terms['currency']]],
+                ]],
+                'payment_preferences' => [
+                    // Missed money is not added to a later payment: that time was not given
+                    'auto_bill_outstanding'     => false,
+                    // PayPal stops trying after this many failures in a row
+                    'payment_failure_threshold' => 2,
+                ],
+            ];
+            if ((float) $terms['taxRate'] > 0) {
+                $data['taxes'] = ['percentage' => $terms['taxRate'], 'inclusive' => true];
+            }
+            $answer = self::apiRequest('POST', '/v1/billing/plans', $data,
+                self::requestID('plan', $productID, ...array_map('strval', $key)));
+            $planID = (string) ($answer['id'] ?? '');
+            if (isset($answer['error']) || $planID === '') {
+                return null;
+            }
+            Database::query(
+                "INSERT INTO tblProviderPlans (provider, providerMode, providerAccount, tierID, billingCycle, currency,
+                    price, taxRate, providerProductID, providerPlanID) VALUES ('paypal', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                array_merge($key, [$productID, $planID]),
+                'ssissssss'
+            );
+            return $planID;
+        } finally {
+            Database::fetchOne("SELECT RELEASE_LOCK('signula_paypal_plans') AS done");
+        }
+    }
+
+    /** The one product all plans belong to; call with the plan lock held */
+    private static function product(): ?string
+    {
+        $key = 'payment.paypal.product.' . self::mode() . '.' . self::account();
+        $row = Database::fetchOne('SELECT settingValue FROM tblSettings WHERE settingKey = ?', [$key], 's');
+        if (!empty($row['settingValue'])) {
+            return (string) $row['settingValue'];
+        }
+        $answer = self::apiRequest('POST', '/v1/catalogs/products',
+            ['name' => self::BRAND_NAME, 'type' => 'SERVICE', 'category' => 'SOFTWARE'], self::requestID('product'));
+        $id = (string) ($answer['id'] ?? '');
+        if (isset($answer['error']) || $id === '') {
+            return null;
+        }
+        Database::query(
+            "INSERT INTO tblSettings (settingKey, settingValue, settingType, settingCategory, isSensitive, description)
+             VALUES (?, ?, 'string', 'payment', 0, 'PayPal product the subscription plans belong to')
+             ON DUPLICATE KEY UPDATE settingValue = VALUES(settingValue)",
+            [$key, $id],
+            'ss'
+        );
+        return $id;
+    }
+
+    /**
+     * The last day a payment made at $paidAt pays for. PayPal's next billing
+     * time when it is about one cycle after the payment; otherwise (PayPal has
+     * not moved it on, or has moved past this payment) one cycle from the payment.
+     */
+    private static function paidUntil(array $details, int $paidAt, string $cycle): string
+    {
+        $one = strtotime($cycle === 'yearly' ? '+1 year' : '+1 month', $paidAt);
+        $next = strtotime((string) ($details['billing_info']['next_billing_time'] ?? ''));
+
+        return gmdate('Y-m-d', $next !== false && $next > $paidAt + 86400 && $next <= $one + 3 * 86400 ? $next : $one);
     }
 
     /**
@@ -1753,7 +1980,7 @@ class PayPalProvider
 
             // 📦 Parse the webhook event payload
             $webhookEvent = json_decode($payload, true);
-            if ($webhookEvent === null) {
+            if (!is_array($webhookEvent) || !str_starts_with(ltrim($payload), '{')) {
                 ActivityLogger::log(
                     null,
                     'paypal_webhook_invalid',
@@ -1775,11 +2002,13 @@ class PayPalProvider
                 'transmission_sig'  => $transmissionSig,
                 'transmission_time' => $transmissionTime,
                 'webhook_id'        => $webhookID,
-                'webhook_event'     => $webhookEvent,
             ];
+            // The event goes to PayPal byte for byte as it arrived: the signature
+            // is over those bytes, and encoding it again can change them
+            $body = substr((string) json_encode($verificationData), 0, -1) . ',"webhook_event":' . $payload . '}';
 
             // 🚀 Send verification request to PayPal
-            $response = self::apiRequest('POST', '/v1/notifications/verify-webhook-signature', $verificationData);
+            $response = self::apiRequest('POST', '/v1/notifications/verify-webhook-signature', null, null, null, $body);
 
             // 🔍 Check the verification result
             // PayPal returns verification_status: 'SUCCESS' or 'FAILURE'
@@ -2062,6 +2291,22 @@ class PayPalProvider
             // ✅ BILLING.SUBSCRIPTION.ACTIVATED — Subscription activated
             // ═══════════════════════════════════════════════════════════
             case 'BILLING.SUBSCRIPTION.ACTIVATED':
+                // One we started and have not switched on yet. The message alone
+                // is not proof of money, so PayPal is asked
+                $startedID = (string) ($resource['id'] ?? '');
+                if (self::choiceFor($startedID) !== null && !Database::fetchOne(
+                    "SELECT 1 AS x FROM tblSubscriptions WHERE paymentProviderSubscriptionID = ? AND subscriptionStatus <> 'pending'",
+                    [$startedID],
+                    's'
+                )) {
+                    $outcome = self::activateSubscription($startedID)['outcome'];
+                    return [
+                        'handled' => true,
+                        'success' => $outcome !== 'retry',
+                        'retry'   => $outcome === 'retry',
+                        'message' => 'Subscription activation: ' . $outcome,
+                    ];
+                }
                 return self::handleSubscriptionLifecycleWebhook(
                     $resource,
                     $eventID,
@@ -2162,11 +2407,46 @@ class PayPalProvider
                 $amount = (float)($resource['amount']['total'] ?? $resource['amount']['value'] ?? 0);
                 $currency = strtoupper((string)($resource['amount']['currency'] ?? $resource['amount']['currency_code'] ?? 'GBP'));
 
-                $localSub = Database::fetchOne(
-                    "SELECT subscriptionID, userID FROM tblSubscriptions WHERE paymentProviderSubscriptionID = ? ORDER BY createdAt DESC LIMIT 1",
+                $find = static fn (): ?array => Database::fetchOne(
+                    "SELECT subscriptionID, userID, billingCycle, subscriptionStatus, metadata FROM tblSubscriptions
+                      WHERE paymentProviderSubscriptionID = ?",
                     [$paypalSubID],
                     's'
                 );
+                $localSub = $find();
+                $choice = self::choiceFor((string) $paypalSubID);
+                $paidAt = strtotime((string) ($resource['create_time'] ?? '')) ?: null;
+                $tax = null;
+                if ($choice !== null) {
+                    $rate = (float) $choice['taxRate'];
+                    $tax = ['amount' => round($amount - $amount / (1 + $rate / 100), 2), 'rate' => $rate];
+                }
+
+                // Money for one we started and have not switched on yet
+                $unplaced = false;
+                if ($choice !== null && (!$localSub || $localSub['subscriptionStatus'] === 'pending')) {
+                    $outcome = self::activateSubscription((string) $paypalSubID, [
+                        'amount' => $amount, 'currency' => $currency, 'time' => $resource['create_time'] ?? null,
+                    ])['outcome'];
+                    if ($outcome === 'retry') {
+                        return ['handled' => true, 'success' => false, 'retry' => true, 'message' => 'Not switched on yet'];
+                    }
+                    $unplaced = !in_array($outcome, ['active', 'ended'], true);
+                    $localSub = $find();
+                }
+
+                if ($unplaced) {
+                    // No plan for this money, but it is still on record
+                    $recorded = PaymentManager::recordUnplacedPayment(
+                        (int) $choice['userID'], 'paypal', $amount, $currency, (string) $saleID, $tax
+                    );
+                    return [
+                        'handled' => true,
+                        'success' => $recorded,
+                        'retry'   => !$recorded,
+                        'message' => 'Payment taken with no plan to put it against',
+                    ];
+                }
 
                 if (!$localSub) {
                     ActivityLogger::log(
@@ -2187,7 +2467,19 @@ class PayPalProvider
                     ];
                 }
 
-                $renewalResult = PaymentManager::recordSubscriptionRenewal(
+                $there = self::readSubscription((string) $paypalSubID);
+                $period = self::salePeriod($there, $paidAt, (string) $localSub['billingCycle']);
+                // Cancelled on both sides: this message is late, and must not
+                // switch the plan back on
+                $over = $localSub['subscriptionStatus'] === 'cancelled'
+                    && in_array($there['status'] ?? '', ['CANCELLED', 'EXPIRED'], true);
+                if ($period === null && $choice !== null && !$over) {
+                    // Guessing could give a cycle twice
+                    return ['handled' => true, 'success' => false, 'retry' => true, 'message' => 'PayPal gave no period yet'];
+                }
+
+                $renewalResult = $over ? ['success' => false, 'message' => 'Payment recorded; the plan stays cancelled']
+                    : PaymentManager::recordSubscriptionRenewal(
                     (int)$localSub['subscriptionID'],
                     'paypal',
                     $amount,
@@ -2195,8 +2487,22 @@ class PayPalProvider
                     $saleID,
                     'paypal:sale:' . ($saleID ?? $eventID), // one key per sale, however often it is announced
                     'PayPal PAYMENT.SALE.COMPLETED (recurring)',
-                    self::nextBillingPeriod((string)$paypalSubID)
+                    $period,
+                    $tax
                 );
+
+                // A plan that cannot renew (cancelled, say) still had money
+                // taken: record it, and leave the plan as it is
+                if (!($renewalResult['success'] ?? false) && !($renewalResult['retry'] ?? false) && $saleID !== null) {
+                    $extra = PaymentManager::recordSubscriptionExtra(
+                        (int) $localSub['subscriptionID'], 'paypal', $amount, $currency, (string) $saleID, $tax
+                    );
+                    $renewalResult['retry'] = !$extra['success'];
+                    $renewalResult['success'] = $extra['success'];
+                    ActivityLogger::log((int) $localSub['userID'], 'paypal_payment_without_renewal', 'payment', 'critical',
+                        'PayPal took a payment for subscription #' . $localSub['subscriptionID'] . ' which cannot renew',
+                        ['subscriptionID' => (int) $localSub['subscriptionID'], 'saleID' => $saleID]);
+                }
 
                 return [
                     'handled' => true,
@@ -2230,19 +2536,19 @@ class PayPalProvider
     }
 
     /**
-     * Where PayPal says the paid period now ends: the subscription's next
-     * billing time. Null when PayPal does not answer or has not moved it on
-     * yet (the sale message itself carries no date).
+     * The period a sale paid for, from PayPal's dates (see paidUntil()). With no
+     * sale time, PayPal's next billing time if it has moved on, else null.
      *
      * @return array{end: string}|null UTC date
      */
-    private static function nextBillingPeriod(string $paypalSubID): ?array
+    private static function salePeriod(array $details, ?int $paidAt, string $cycle): ?array
     {
-        $details = self::apiRequest('GET', '/v1/billing/subscriptions/' . rawurlencode($paypalSubID));
-        $next = $details['billing_info']['next_billing_time'] ?? null;
-        $time = is_string($next) ? strtotime($next) : false;
+        if ($paidAt !== null) {
+            return ['end' => self::paidUntil($details, $paidAt, $cycle)];
+        }
+        $next = strtotime((string) ($details['billing_info']['next_billing_time'] ?? ''));
 
-        return $time !== false && $time > time() + 86400 ? ['end' => gmdate('Y-m-d', $time)] : null;
+        return $next !== false && $next > time() + 86400 ? ['end' => gmdate('Y-m-d', $next)] : null;
     }
 
     /**
@@ -2327,6 +2633,13 @@ class PayPalProvider
         // activation must not switch one back on.
         if ($targetStatus === 'active' && $localSub['subscriptionStatus'] === 'cancelled') {
             return ['handled' => true, 'success' => true, 'message' => 'Subscription is cancelled — activation ignored'];
+        }
+
+        // Messages can arrive out of order: a failure PayPal no longer counts
+        // has been paid since
+        if ($targetStatus === 'past_due'
+            && (self::readSubscription((string) $paypalSubID)['billing_info']['failed_payments_count'] ?? null) === 0) {
+            return ['handled' => true, 'success' => true, 'message' => 'That payment has since succeeded — ignored'];
         }
 
         $result = PaymentManager::applyWebhookTransition(

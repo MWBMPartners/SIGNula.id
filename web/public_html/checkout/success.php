@@ -94,6 +94,37 @@ try {
         // 🟡 PAYPAL — Capture approved order
         // ==============================================================
         case 'paypal':
+            // A subscription comes back with its id in the address. It is only
+            // looked at when this buyer started it, and PayPal is asked
+            $paypalSubID = is_string($_GET['subscription_id'] ?? null) ? $_GET['subscription_id'] : '';
+            if ($paypalSubID !== '') {
+                require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'PayPalProvider.php';
+
+                $result = PayPalProvider::finishSubscription($userID, $paypalSubID);
+                $subscriptionCreated = $result['outcome'] === 'active';
+
+                [$paymentStatus, $statusIcon, $statusColor, $statusMessage] = match ($result['outcome']) {
+                    'active' => ['success', 'fas fa-check-circle', 'success',
+                        'Your PayPal subscription is on. It renews automatically until you cancel it.'],
+                    'ended' => ['received', 'fas fa-info-circle', 'info',
+                        'The plan this PayPal subscription paid for is no longer active.'],
+                    'duplicate' => ['received', 'fas fa-info-circle', 'warning',
+                        'This subscription was not needed (you had a plan, or had chosen again), so PayPal has been '
+                            . 'asked to cancel it. It has taken a payment: contact support, and do not pay again.'],
+                    'replaced' => ['stopped', 'fas fa-info-circle', 'warning',
+                        'This PayPal subscription was replaced or cancelled. No payment has been taken for it.'],
+                    'refused' => ['received', 'fas fa-info-circle', 'warning',
+                        'We could not switch this subscription on. Please do not pay again: contact support.'],
+                    'waiting' => ['pending', 'fas fa-hourglass-half', 'info',
+                        'PayPal has not taken the first payment yet. Your plan is switched on when it does. '
+                            . 'Please do not pay again.'],
+                    default => ['checking', 'fas fa-hourglass-half', 'warning',
+                        'We could not yet confirm this with PayPal. Please do not pay again. '
+                            . 'Reload this page in a few minutes, and contact support if it still says this.'],
+                };
+                break;
+            }
+
             $paypalOrderID = $_SESSION['paypal_order_id'] ?? '';
 
             if (!empty($paypalOrderID)) {

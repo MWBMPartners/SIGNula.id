@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Automatic renewal: database and PayPal subscriptions (#220, steps 2 and 3)
+
+**Run migration 078 before this code is used.** PayPal stays switched off, and no page starts a subscription yet.
+
+- Migration 078 (also in the install script): a table of the provider's billing plans, a record of each buyer's
+  renewal choice (price, tax, the words agreed to, when), the setting `payment.auto_renew_default` (on), and
+  one plan only for each provider subscription id. Where two rows already held one id, the newest keeps it and
+  the older ones keep a note of it in their `metadata`.
+- PayPal subscriptions: one product, a billing plan for each price shown (tax included), and a subscription the
+  buyer approves. Our plan is switched on only once money has been taken, from the buyer's return or a PayPal
+  message. Each payment is recorded once, with its tax, and the paid-to date follows PayPal's dates.
+- A second subscription, or one the buyer has replaced, is asked to cancel at PayPal; money already taken for it
+  is recorded with no plan and logged for a refund (refunds are not automated).
+- A "payment failed" message that PayPal no longer counts as failed is ignored. A late payment message for a plan
+  cancelled on both sides is recorded and does not switch it back on.
+- Calls to cancel and suspend a PayPal subscription (nothing uses them for customers yet).
+- PayPal webhook signatures are now checked against the message body exactly as it arrived.
+- **Not tried against PayPal.** Built from the field names in PayPal's published SDK and a stand-in in the tests.
+
 ### Paid plans now end (#220, step 1 of automatic renewal)
 
 - A paid plan that will not renew ends with its paid period (or trial). A renewing plan stays on for 7 days
