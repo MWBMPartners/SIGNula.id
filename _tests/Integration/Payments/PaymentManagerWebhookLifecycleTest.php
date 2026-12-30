@@ -113,8 +113,8 @@ class PaymentManagerWebhookLifecycleTest extends DatabaseTestCase
         $sub = $this->createTestSubscription($tierID, [
             'subscriptionStatus' => 'active',
             'amount'             => 10.00,
-            'currentPeriodStart' => '2026-06-01',
-            'currentPeriodEnd'   => '2026-07-01',
+            'currentPeriodStart' => '2096-06-01',
+            'currentPeriodEnd'   => '2096-07-01',
         ]);
 
         $result = PaymentManager::recordSubscriptionRenewal(
@@ -127,14 +127,14 @@ class PaymentManagerWebhookLifecycleTest extends DatabaseTestCase
         );
 
         $this->assertTrue($result['success']);
-        $this->assertSame('2026-07-01', $result['currentPeriodStart'], 'new start MUST be the OLD end, not "today"');
-        $this->assertSame('2026-08-01', $result['currentPeriodEnd'], 'new end MUST be old end + 1 cycle');
+        $this->assertSame('2096-07-01', $result['currentPeriodStart'], 'new start MUST be the OLD end, not "today"');
+        $this->assertSame('2096-08-01', $result['currentPeriodEnd'], 'new end MUST be old end + 1 cycle');
 
         $row = $this->getRecord('tblSubscriptions', ['subscriptionID' => $sub['subscriptionID']]);
         $this->assertSame('active', $row['subscriptionStatus']);
-        $this->assertSame('2026-07-01', $row['currentPeriodStart']);
-        $this->assertSame('2026-08-01', $row['currentPeriodEnd']);
-        $this->assertSame('2026-08-01', $row['nextBillingDate']);
+        $this->assertSame('2096-07-01', $row['currentPeriodStart']);
+        $this->assertSame('2096-08-01', $row['currentPeriodEnd']);
+        $this->assertSame('2096-08-01', $row['nextBillingDate']);
 
         $this->assertSame(1, $this->countRecords('tblPayments', ['subscriptionID' => $sub['subscriptionID'], 'status' => 'completed']));
         $this->assertSame(1, $this->countRecords('tblInvoices', ['subscriptionID' => $sub['subscriptionID']]));
@@ -150,7 +150,7 @@ class PaymentManagerWebhookLifecycleTest extends DatabaseTestCase
             'billingCycle'       => 'yearly',
             'amount'             => 100.00,
             'currentPeriodStart' => '2025-07-10',
-            'currentPeriodEnd'   => '2026-07-10',
+            'currentPeriodEnd'   => '2096-07-10',
         ]);
 
         $result = PaymentManager::recordSubscriptionRenewal(
@@ -158,8 +158,8 @@ class PaymentManagerWebhookLifecycleTest extends DatabaseTestCase
         );
 
         $this->assertTrue($result['success']);
-        $this->assertSame('2026-07-10', $result['currentPeriodStart']);
-        $this->assertSame('2027-07-10', $result['currentPeriodEnd']);
+        $this->assertSame('2096-07-10', $result['currentPeriodStart']);
+        $this->assertSame('2097-07-10', $result['currentPeriodEnd']);
     }
 
     public function testRenewalMovesPastDueBackToActive(): void
@@ -194,8 +194,8 @@ class PaymentManagerWebhookLifecycleTest extends DatabaseTestCase
     {
         $tierID = $this->createTestTier();
         $sub = $this->createTestSubscription($tierID, [
-            'currentPeriodStart' => '2026-06-01',
-            'currentPeriodEnd'   => '2026-07-01',
+            'currentPeriodStart' => '2096-06-01',
+            'currentPeriodEnd'   => '2096-07-01',
         ]);
 
         $first = PaymentManager::recordSubscriptionRenewal($sub['subscriptionID'], 'paypal', 10.00, 'GBP', 'SALE-TXN-4', 'paypal:evt-replay-1');
@@ -212,8 +212,8 @@ class PaymentManagerWebhookLifecycleTest extends DatabaseTestCase
         ]));
 
         $row = $this->getRecord('tblSubscriptions', ['subscriptionID' => $sub['subscriptionID']]);
-        $this->assertSame('2026-07-01', $row['currentPeriodStart'], 'the period must NOT have advanced a second time');
-        $this->assertSame('2026-08-01', $row['currentPeriodEnd']);
+        $this->assertSame('2096-07-01', $row['currentPeriodStart'], 'the period must NOT have advanced a second time');
+        $this->assertSame('2096-08-01', $row['currentPeriodEnd']);
     }
 
     public function testRenewalForAnExpiredTerminalSubscriptionIsRefusedWithZeroMutation(): void
@@ -221,8 +221,8 @@ class PaymentManagerWebhookLifecycleTest extends DatabaseTestCase
         $tierID = $this->createTestTier();
         $sub = $this->createTestSubscription($tierID, [
             'subscriptionStatus' => 'expired',
-            'currentPeriodStart' => '2026-06-01',
-            'currentPeriodEnd'   => '2026-07-01',
+            'currentPeriodStart' => '2096-06-01',
+            'currentPeriodEnd'   => '2096-07-01',
         ]);
 
         $result = PaymentManager::recordSubscriptionRenewal(
@@ -233,8 +233,8 @@ class PaymentManagerWebhookLifecycleTest extends DatabaseTestCase
 
         $row = $this->getRecord('tblSubscriptions', ['subscriptionID' => $sub['subscriptionID']]);
         $this->assertSame('expired', $row['subscriptionStatus']);
-        $this->assertSame('2026-06-01', $row['currentPeriodStart'], 'ZERO mutation — the period must be untouched');
-        $this->assertSame('2026-07-01', $row['currentPeriodEnd']);
+        $this->assertSame('2096-06-01', $row['currentPeriodStart'], 'ZERO mutation — the period must be untouched');
+        $this->assertSame('2096-07-01', $row['currentPeriodEnd']);
 
         $this->assertSame(0, $this->countRecords('tblPayments', ['subscriptionID' => $sub['subscriptionID']]));
         $this->assertSame(0, $this->countRecords('tblInvoices', ['subscriptionID' => $sub['subscriptionID']]));
@@ -261,16 +261,16 @@ class PaymentManagerWebhookLifecycleTest extends DatabaseTestCase
                 'newTierID'       => $newTierID,
                 'newBillingCycle' => 'monthly',
                 'newAmount'       => '25.00',
-                'effectiveAt'     => '2026-07-01',
+                'effectiveAt'     => '2096-07-01',
                 'idempotencyKey'  => 'tier-change-key-1',
-                'requestedAt'     => '2026-06-15 10:00:00',
+                'requestedAt'     => '2096-06-15 10:00:00',
             ],
         ]);
 
         $sub = $this->createTestSubscription($oldTierID, [
             'amount'             => 10.00,
-            'currentPeriodStart' => '2026-06-01',
-            'currentPeriodEnd'   => '2026-07-01',
+            'currentPeriodStart' => '2096-06-01',
+            'currentPeriodEnd'   => '2096-07-01',
             'metadata'           => $pendingMetadata,
         ]);
 
@@ -314,7 +314,7 @@ class PaymentManagerWebhookLifecycleTest extends DatabaseTestCase
         $sub = $this->createTestSubscription($oldTierID, [
             'metadata' => json_encode(['pendingTierChange' => [
                 'newTierID' => $newTierID, 'newBillingCycle' => 'monthly', 'newAmount' => '25.00',
-                'effectiveAt' => '2026-07-01', 'idempotencyKey' => 'k', 'requestedAt' => '2026-06-15 10:00:00',
+                'effectiveAt' => '2096-07-01', 'idempotencyKey' => 'k', 'requestedAt' => '2096-06-15 10:00:00',
             ]]),
         ]);
 

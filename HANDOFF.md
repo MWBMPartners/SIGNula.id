@@ -21,6 +21,15 @@ passwords · minimum age 13 · different user ID per app.
 ## ⏱️ Jobs in flight
 None.
 
+## Just landed on `claude/alpha-wip`: paid plans end (#220, step 1 of automatic renewal)
+
+The plan and what is left: **`_docs/AUTOMATIC_RENEWAL_PLAN.md`** (read it before touching billing).
+The rule is `private_html/payments/SubscriptionRenewals.php`; ask it, do not copy it. Tests:
+`_tests/Integration/Payments/SubscriptionRenewalsTest.php`, `_tests/Integration/Pages/PlanExpiryPagesTest.php`.
+Deploying needs migration 077; read the CHANGELOG notes (old subscriptions, activity history) first.
+Provider date handling is untried against Stripe or PayPal. Tested on PHP and
+MariaDB on a test machine only. No second review yet. PayPal stays off.
+
 ## Just landed on `claude/alpha-wip`: account API permissions and sign-out (#213)
 
 `BaseController::requireAuth()` checks a token's permissions. Sign-out ends the token (`TokenService::signOut()`). Not done: the API-key branch of `BaseController` asks for a `tblAPIKeys.userID` column that does not exist, so a key never signs in as a person there (it fails closed).

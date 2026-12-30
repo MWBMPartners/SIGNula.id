@@ -67,6 +67,8 @@ if (!defined('SIGNULA_INIT')) {
     die('Direct access not permitted');
 }
 
+require_once __DIR__ . DIRECTORY_SEPARATOR . 'SubscriptionRenewals.php';
+
 /**
  * 📊 Usage Tracker Class
  *
@@ -1257,9 +1259,9 @@ class UsageTracker
             // 🔍 Look up the user's active subscription
             // Checks for active, trial, or past_due subscriptions (all still "in use")
             $sql = "SELECT nextBillingDate, billingCycle
-                    FROM tblSubscriptions
+                    FROM tblSubscriptions s
                     WHERE userID = ?
-                      AND subscriptionStatus IN ('active', 'trial', 'past_due')";
+                      AND " . SubscriptionRenewals::runningSql('s');
 
             $params = [$userID];
             $types = 'i';

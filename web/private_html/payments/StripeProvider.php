@@ -371,6 +371,7 @@ class StripeProvider
                 $trialDays = (int)($options['trialDays'] ?? $tier['trialDays'] ?? 0);
                 if ($trialDays > 0) {
                     $params['subscription_data[trial_period_days]'] = $trialDays;
+                    $params['metadata[signula_trial_days]'] = $trialDays;
                 }
             } else {
                 // 💰 One-time payment mode (e.g., lifetime purchase)
@@ -1876,7 +1877,10 @@ class StripeProvider
         }
 
         if (($session['mode'] ?? '') === 'subscription' && $tierID) {
-            $failure = self::startCheckoutSubscription($userID, $tierID, $billingCycle, $subscriptionID, $stripeSessionID);
+            $failure = self::startCheckoutSubscription(
+                $userID, $tierID, $billingCycle, $subscriptionID, $stripeSessionID,
+                max(0, (int)($metadata['signula_trial_days'] ?? 0))
+            );
             if ($failure !== null) {
                 return $failure;
             }
@@ -1923,7 +1927,8 @@ class StripeProvider
         int $tierID,
         string $billingCycle,
         ?string $providerSubscriptionID,
-        string $stripeSessionID
+        string $stripeSessionID,
+        int $trialDays = 0
     ): ?array {
         $existing = $providerSubscriptionID === null ? null : Database::fetchOne(
             'SELECT subscriptionID, subscriptionStatus FROM tblSubscriptions
@@ -1940,7 +1945,7 @@ class StripeProvider
                 'stripe',
                 [
                     'partnerID' => null,
-                    'trialDays' => 0, // 📌 Trial would have already started via Stripe
+                    'trialDays' => $trialDays, // the trial Stripe was asked for
                     'paymentProviderSubscriptionID' => $providerSubscriptionID,
                 ]
             );
@@ -2131,7 +2136,7 @@ class StripeProvider
     private static function handleInvoicePaid(array $invoice, string $eventID): array
     {
         $invoiceID = $invoice['id'] ?? '';
-        $stripeSubID = $invoice['subscription'] ?? null;
+        $stripeSubID = self::invoiceSubscriptionID($invoice);
         $amountPaid = $invoice['amount_paid'] ?? 0;
         $currency = strtoupper($invoice['currency'] ?? 'GBP');
         $customerEmail = $invoice['customer_email'] ?? '';
@@ -2193,6 +2198,21 @@ class StripeProvider
             return ['success' => true, 'action' => 'first_invoice', 'message' => 'First invoice of a new subscription'];
         }
 
+        // An adjustment or a one-off item is money taken, not a period paid for
+        $period = self::invoicePeriod($invoice);
+        if ($period === null && ($invoice['billing_reason'] ?? '') !== 'subscription_cycle') {
+            $extra = PaymentManager::recordSubscriptionExtra(
+                (int)$subscription['subscriptionID'], 'stripe', $amountPaid / 100, $currency, $invoiceID
+            );
+
+            return [
+                'success' => $extra['success'],
+                'retry'   => !$extra['success'],
+                'action'  => 'invoice_paid_no_period',
+                'message' => $extra['message'],
+            ];
+        }
+
         $renewalResult = PaymentManager::recordSubscriptionRenewal(
             (int)$subscription['subscriptionID'],
             'stripe',
@@ -2201,7 +2221,8 @@ class StripeProvider
             $invoiceID,
             // invoice.paid and invoice.payment_succeeded are one renewal
             'stripe:' . ($invoiceID !== '' ? 'invoice:' . $invoiceID : $eventID),
-            'Stripe invoice.paid (renewal)'
+            'Stripe invoice.paid (renewal)',
+            $period
         );
 
         // 📝 Log the invoice payment
@@ -2230,6 +2251,43 @@ class StripeProvider
     }
 
     /**
+     * The subscription an invoice belongs to. Older API versions say
+     * `subscription`; newer ones put it under parent.subscription_details (#224).
+     */
+    private static function invoiceSubscriptionID(array $invoice): ?string
+    {
+        $id = $invoice['subscription'] ?? $invoice['parent']['subscription_details']['subscription'] ?? null;
+        $id = is_array($id) ? ($id['id'] ?? null) : $id;
+
+        return is_string($id) && $id !== '' ? $id : null;
+    }
+
+    /**
+     * The period an invoice charges for, from its subscription line (not the
+     * invoice's own period, and not a part-period adjustment line). Null when
+     * no line says.
+     *
+     * @return array{start: string, end: string}|null UTC dates
+     */
+    private static function invoicePeriod(array $invoice): ?array
+    {
+        $best = null;
+        foreach ($invoice['lines']['data'] ?? [] as $line) {
+            $type = $line['parent']['type'] ?? $line['type'] ?? '';
+            $proration = $line['proration'] ?? $line['parent']['subscription_item_details']['proration'] ?? false;
+            $start = (int)($line['period']['start'] ?? 0);
+            $end = (int)($line['period']['end'] ?? 0);
+            if (!in_array($type, ['subscription', 'subscription_item_details'], true) || $proration
+                || $start <= 0 || $end <= $start || ($best !== null && $end <= $best[1])) {
+                continue;
+            }
+            $best = [$start, $end];
+        }
+
+        return $best === null ? null : ['start' => gmdate('Y-m-d', $best[0]), 'end' => gmdate('Y-m-d', $best[1])];
+    }
+
+    /**
      * ❌ Handle invoice.payment_failed event
      *
      * Called when a subscription's recurring invoice payment fails —
@@ -2246,7 +2304,7 @@ class StripeProvider
     private static function handleInvoicePaymentFailed(array $invoice, string $eventID): array
     {
         $invoiceID = $invoice['id'] ?? '';
-        $stripeSubID = $invoice['subscription'] ?? null;
+        $stripeSubID = self::invoiceSubscriptionID($invoice);
 
         if (!$stripeSubID) {
             return ['success' => true, 'action' => 'ignored', 'message' => 'Invoice payment failure not linked to a subscription'];
@@ -2269,6 +2327,20 @@ class StripeProvider
             );
 
             return ['success' => true, 'action' => 'ignored', 'message' => 'No matching local subscription — ignored'];
+        }
+
+        // A failure told late, for an invoice that has since been paid
+        if ($invoiceID !== '' && Database::fetchOne(
+            "SELECT paymentID FROM tblPayments WHERE transactionID = ? AND status = 'completed'",
+            [$invoiceID],
+            's'
+        )) {
+            return ['success' => true, 'action' => 'ignored', 'message' => 'Invoice already paid — ignored'];
+        }
+
+        $unpaid = self::invoicePeriod($invoice);
+        if ($unpaid !== null && ($invoice['billing_reason'] ?? '') === 'subscription_cycle') {
+            PaymentManager::noteUnpaidFrom((int)$subscription['subscriptionID'], $unpaid['start']);
         }
 
         $result = PaymentManager::applyWebhookTransition(

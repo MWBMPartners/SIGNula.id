@@ -63,6 +63,7 @@
  *   past_due  -> active     (dunning retry webhook: payment OK — auto-restore) [S3]
  *   past_due  -> grace      (retry ladder exhausted — scheduler tick)         [S4]
  *   past_due  -> cancelled  (user cancelSubscription(immediate))
+ *   trial, past_due -> expired (time is up: see SubscriptionRenewals)
  *   grace     -> active     (payment OK / reactivateSubscription() before grace end) [S4]
  *   grace     -> expired    (grace window lapses — scheduler tick, + provider cancel) [S4]
  *   grace     -> cancelled  (user cancelSubscription(immediate))
@@ -143,9 +144,9 @@ class SubscriptionStateMachine
      */
     private const VALID_TRANSITIONS = [
         'pending'   => ['active', 'trial', 'cancelled'],
-        'trial'     => ['active', 'past_due', 'paused', 'cancelled'],
+        'trial'     => ['active', 'past_due', 'paused', 'cancelled', 'expired'],
         'active'    => ['past_due', 'paused', 'cancelled', 'expired'],
-        'past_due'  => ['active', 'grace', 'cancelled'],
+        'past_due'  => ['active', 'grace', 'cancelled', 'expired'],
         'grace'     => ['active', 'expired', 'cancelled'],
         'paused'    => ['active', 'cancelled'],
         'cancelled' => ['active'],

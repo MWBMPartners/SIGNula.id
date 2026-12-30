@@ -1032,8 +1032,8 @@ function handleDeleteTier(?array $input): void
     // 📋 Fetch the existing tier to verify it exists and check permissions
     $existingTier = Database::fetchOne(
         "SELECT * FROM `tblSubscriptionTiers` WHERE `tierID` = ?",
-        'i',
-        $tierID
+        [$tierID],
+        'i'
     );
 
     if (!$existingTier) {
@@ -1065,10 +1065,11 @@ function handleDeleteTier(?array $input): void
     // 🔍 Check for active subscriptions on this tier
     // Cannot deactivate a tier if users are actively subscribed to it
     // @see tblSubscriptions — User subscription records
+    require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'SubscriptionRenewals.php';
     $activeSubscriptions = Database::fetchOne(
-        "SELECT COUNT(*) AS cnt FROM `tblSubscriptions` WHERE `tierID` = ? AND `subscriptionStatus` IN ('active', 'trial', 'past_due')",
-        'i',
-        $tierID
+        'SELECT COUNT(*) AS cnt FROM tblSubscriptions s WHERE s.tierID = ? AND ' . SubscriptionRenewals::runningSql('s'),
+        [$tierID],
+        'i'
     );
 
     if ((int) ($activeSubscriptions['cnt'] ?? 0) > 0) {
@@ -1084,8 +1085,8 @@ function handleDeleteTier(?array $input): void
     // This preserves historical data and prevents referential integrity issues
     Database::query(
         "UPDATE `tblSubscriptionTiers` SET `isActive` = 0 WHERE `tierID` = ?",
-        'i',
-        $tierID
+        [$tierID],
+        'i'
     );
 
     // 📝 Log the tier deletion in the activity log

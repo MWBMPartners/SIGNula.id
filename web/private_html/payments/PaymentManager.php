@@ -11,6 +11,8 @@
  * @version 2.9.0-beta
  */
 
+require_once __DIR__ . DIRECTORY_SEPARATOR . 'SubscriptionRenewals.php';
+
 /**
  * ============================================================================
  * 💳 SIGNula - Payment Manager
@@ -210,21 +212,23 @@ class PaymentManager
                 return ['success' => false, 'message' => 'Invalid subscription tier'];
             }
 
-            // A plan whose paid period is over and which will not renew makes
-            // way, and so does a free plan when a paid one is being started
+            // A plan whose time is up makes way, and so does a free plan when a
+            // paid one is being started
+            SubscriptionRenewals::expireOverdue($userID);
             $paid = (float)$tier['monthlyPrice'] > 0 || (float)$tier['yearlyPrice'] > 0;
-            Database::query(
-                "UPDATE tblSubscriptions SET subscriptionStatus = 'expired'
-                  WHERE userID = ? AND subscriptionStatus IN ('active', 'trial', 'past_due')
-                    AND ((autoRenew = 0 AND currentPeriodEnd < CURDATE())
-                      OR (? = 1 AND tierID IN (" . self::FREE_TIERS_SQL . ")))",
-                [$userID, (int)$paid],
-                'ii'
-            );
+            if ($paid) {
+                Database::query(
+                    "UPDATE tblSubscriptions SET subscriptionStatus = 'expired'
+                      WHERE userID = ? AND subscriptionStatus IN ('active', 'trial', 'past_due', 'grace')
+                        AND tierID IN (" . SubscriptionRenewals::FREE_TIERS_SQL . ")",
+                    [$userID],
+                    'i'
+                );
+            }
 
             // 🔍 Check for existing active subscription
             $existing = Database::fetchOne(
-                "SELECT subscriptionID FROM tblSubscriptions WHERE userID = ? AND subscriptionStatus IN ('active', 'trial', 'past_due')",
+                'SELECT s.subscriptionID FROM tblSubscriptions s WHERE s.userID = ? AND ' . SubscriptionRenewals::runningSql('s'),
                 [$userID],
                 'i'
             );
@@ -295,6 +299,11 @@ class PaymentManager
                 'lifetime' => null,
                 default => date('Y-m-d', strtotime('+1 month')),
             };
+
+            // A trial's period is the trial itself: the first paid one follows it
+            if ($trialEndsAt !== null) {
+                $periodEnd = date('Y-m-d', strtotime($trialEndsAt));
+            }
 
             $nextBillingDate = ($status === 'trial' && $trialEndsAt)
                 ? date('Y-m-d', strtotime($trialEndsAt))
@@ -403,7 +412,7 @@ class PaymentManager
              FROM tblSubscriptions s
              JOIN tblSubscriptionTiers t ON s.tierID = t.tierID
              WHERE s.userID = ?
-               AND s.subscriptionStatus IN ('active', 'trial', 'past_due')
+               AND " . SubscriptionRenewals::runningSql('s') . "
              ORDER BY s.createdAt DESC
              LIMIT 1",
             [$userID],
@@ -424,7 +433,7 @@ class PaymentManager
     {
         try {
             $sub = Database::fetchOne(
-                "SELECT * FROM tblSubscriptions WHERE subscriptionID = ? AND userID = ? AND subscriptionStatus IN ('active', 'trial', 'past_due')",
+                'SELECT s.* FROM tblSubscriptions s WHERE s.subscriptionID = ? AND s.userID = ? AND ' . SubscriptionRenewals::runningSql('s'),
                 [$subscriptionID, $userID],
                 'ii'
             );
@@ -1397,7 +1406,8 @@ class PaymentManager
         string $currency,
         ?string $providerTxnID,
         string $idempotencyKey,
-        string $reason = 'Subscription renewal'
+        string $reason = 'Subscription renewal',
+        ?array $period = null
     ): array {
         $inTransaction = false;
 
@@ -1460,7 +1470,15 @@ class PaymentManager
 
             $modeForLog = self::resolveProviderModeForLog($providerKey);
 
-            if ($fromStatus !== 'active' && !SubscriptionStateMachine::canTransition($fromStatus, 'active')) {
+            // A renewing plan that was ended because no payment had arrived in
+            // time comes back when the provider does take the money, unless the
+            // person has another paid plan by now
+            $comingBack = $fromStatus === 'expired' && (int)$sub['autoRenew'] === 1
+                && !empty($sub['paymentProviderSubscriptionID'])
+                && ($sub['cancellationReason'] ?? '') === SubscriptionRenewals::ENDED_REASON
+                && self::runningPlanBlocker($userID, $providerKey) === null;
+
+            if ($fromStatus !== 'active' && !$comingBack && !SubscriptionStateMachine::canTransition($fromStatus, 'active')) {
                 Database::rollback();
                 $inTransaction = false;
 
@@ -1504,11 +1522,8 @@ class PaymentManager
                 }
             }
 
-            // 4️⃣ Precise, spec-authoritative period advance
-            $oldPeriodEnd = (string)$sub['currentPeriodEnd'];
-            $billingCycle = (string)($sub['billingCycle'] ?? 'monthly');
-            $newPeriodStart = $oldPeriodEnd;
-            $newPeriodEnd = self::advancePeriodDate($oldPeriodEnd, $billingCycle);
+            // 4️⃣ The period this money pays for
+            [$newPeriodStart, $newPeriodEnd] = self::renewedPeriod($sub, $period);
 
             Database::query(
                 "UPDATE tblSubscriptions
@@ -1524,7 +1539,16 @@ class PaymentManager
 
             // 6️⃣ Ensure the final status is 'active' — idempotent no-op if
             // already active; correctly resolves 'grace'/'past_due' -> 'active'.
-            SubscriptionStateMachine::transition($subscriptionID, 'active', $reason, $idempotencyKey);
+            if ($comingBack) {
+                // 'expired' has no transition out, so this one is written here
+                Database::query(
+                    "UPDATE tblSubscriptions SET subscriptionStatus = 'active', endDate = NULL, cancellationReason = NULL WHERE subscriptionID = ?",
+                    [$subscriptionID],
+                    'i'
+                );
+            } else {
+                SubscriptionStateMachine::transition($subscriptionID, 'active', $reason, $idempotencyKey);
+            }
 
             // 7️⃣ Audit + activity + outbound webhook.
             self::recordWebhookAuditRow($subscriptionID, $userID, $providerKey, 'webhook_renewal', $modeForLog, $idempotencyKey, 'succeeded', [
@@ -1597,6 +1621,118 @@ class PaymentManager
 
             return ['success' => false, 'retry' => true, 'message' => 'Failed to process subscription renewal'];
         }
+    }
+
+    /**
+     * Money a provider took on a subscription that buys no period (an
+     * adjustment, a one-off item): recorded once, with its invoice. The plan's
+     * dates and status are left alone.
+     *
+     * @return array{success: bool, message: string}
+     */
+    public static function recordSubscriptionExtra(
+        int $subscriptionID,
+        string $provider,
+        float $amount,
+        string $currency,
+        string $providerTxnID
+    ): array {
+        if ($amount <= 0 || $providerTxnID === '') {
+            return ['success' => true, 'message' => 'Nothing to record'];
+        }
+
+        $inTransaction = false;
+        try {
+            Database::beginTransaction();
+            $inTransaction = true;
+
+            // The row lock makes two announcements of one invoice take turns
+            $sub = Database::fetchOne('SELECT userID FROM tblSubscriptions WHERE subscriptionID = ? FOR UPDATE', [$subscriptionID], 'i');
+            if (!$sub || Database::fetchOne('SELECT paymentID FROM tblPayments WHERE transactionID = ?', [$providerTxnID], 's')) {
+                Database::rollback();
+                return ['success' => true, 'message' => 'Already recorded'];
+            }
+
+            $result = self::recordPayment((int)$sub['userID'], $amount, $provider, $provider, [
+                'subscriptionID' => $subscriptionID,
+                'transactionID'  => $providerTxnID,
+                'currency'       => $currency,
+                'description'    => 'Subscription adjustment via ' . ucfirst($provider),
+            ]);
+            if (!($result['success'] ?? false)) {
+                throw new RuntimeException('The payment could not be recorded');
+            }
+            // Not markPaymentCompleted(): that would switch a late plan back on
+            Database::query(
+                "UPDATE tblPayments SET status = 'completed', paidAt = NOW() WHERE paymentID = ?",
+                [(int)$result['paymentID']],
+                'i'
+            );
+            $payment = Database::fetchOne('SELECT * FROM tblPayments WHERE paymentID = ?', [(int)$result['paymentID']], 'i');
+
+            Database::commit();
+            $inTransaction = false;
+            self::afterPaymentCompleted($payment, $providerTxnID, true);
+
+            return ['success' => true, 'message' => 'Payment recorded; no period changed'];
+        } catch (\Throwable $e) {
+            if ($inTransaction) {
+                Database::rollback();
+            }
+            ActivityLogger::log(null, 'subscription_extra_error', 'payment', 'error',
+                'Failed to record a payment for subscription #' . $subscriptionID . ': ' . $e->getMessage(),
+                ['subscriptionID' => $subscriptionID, 'provider' => $provider]);
+
+            return ['success' => false, 'message' => 'Failed to record the payment'];
+        }
+    }
+
+    /**
+     * The period a paid renewal gives: what the provider says, else one cycle
+     * on. The end never moves backwards, whatever order messages arrive in.
+     *
+     * @param array      $sub    The subscription row
+     * @param array|null $period ['start' => Y-m-d, 'end' => Y-m-d] from the provider
+     *
+     * @return array{0: string, 1: string} Start and end
+     */
+    private static function renewedPeriod(array $sub, ?array $period): array
+    {
+        $oldStart = (string)$sub['currentPeriodStart'];
+        $oldEnd = (string)$sub['currentPeriodEnd'];
+        $cycle = (string)($sub['billingCycle'] ?? 'monthly');
+
+        $given = (string)($period['end'] ?? '');
+        if ($given !== '') {
+            // An older message says nothing new about where the period ends
+            return $given > $oldEnd ? [(string)($period['start'] ?? $oldEnd), $given] : [$oldStart, $oldEnd];
+        }
+
+        // No date from the provider: one cycle on from the old end. If that is
+        // more than the grace days short of a cycle from today, a notice was
+        // missed, so count from today rather than stay behind for good
+        $end = self::advancePeriodDate($oldEnd, $cycle);
+        $today = date('Y-m-d');
+        $floor = self::advancePeriodDate(date('Y-m-d', strtotime('-' . SubscriptionRenewals::GRACE_DAYS . ' days')), $cycle);
+
+        return $end < $floor ? [$today, self::advancePeriodDate($today, $cycle)] : [$oldEnd, $end];
+    }
+
+    /**
+     * A renewal payment failed for the period starting on $unpaidFrom, so the
+     * plan is paid only up to that day. Corrects an end date that runs past it
+     * (a first year recorded before any money was taken, say). Nothing changes
+     * for a period already paid: its start is the one on record or earlier.
+     */
+    public static function noteUnpaidFrom(int $subscriptionID, string $unpaidFrom): void
+    {
+        Database::query(
+            "UPDATE tblSubscriptions SET currentPeriodEnd = ?, nextBillingDate = ?
+              WHERE subscriptionID = ? AND subscriptionStatus IN ('active', 'trial', 'past_due', 'grace')
+                AND currentPeriodStart < ? AND currentPeriodEnd > ?",
+            [$unpaidFrom, $unpaidFrom, $subscriptionID, $unpaidFrom, $unpaidFrom],
+            'ssiss'
+        );
     }
 
     /**
@@ -2449,16 +2585,6 @@ class PaymentManager
     }
 
     /**
-     * A plan that still stands: not one whose paid period is over and which will
-     * not renew. Nothing yet changes such a row's status by itself (#220).
-     */
-    public const RUNNING_PLAN_SQL = "subscriptionStatus IN ('active', 'trial', 'past_due')
-        AND (autoRenew = 1 OR currentPeriodEnd >= CURDATE())";
-
-    /** The plans that cost nothing: holding one does not stop buying a paid one */
-    public const FREE_TIERS_SQL = 'SELECT tierID FROM tblSubscriptionTiers WHERE monthlyPrice <= 0 AND yearlyPrice <= 0';
-
-    /**
      * Why nothing more may be bought while a paid plan is running, or null.
      * One rule for every way of paying: a second purchase would take money
      * for a plan that could not then be switched on.
@@ -2468,8 +2594,8 @@ class PaymentManager
     public static function runningPlanBlocker(int $userID, string $way): ?string
     {
         $running = Database::fetchOne(
-            'SELECT subscriptionID FROM tblSubscriptions WHERE userID = ? AND ' . self::RUNNING_PLAN_SQL
-                . ' AND tierID NOT IN (' . self::FREE_TIERS_SQL . ')',
+            'SELECT s.subscriptionID FROM tblSubscriptions s WHERE s.userID = ? AND ' . SubscriptionRenewals::runningSql('s')
+                . ' AND s.tierID NOT IN (' . SubscriptionRenewals::FREE_TIERS_SQL . ')',
             [$userID],
             'i'
         );

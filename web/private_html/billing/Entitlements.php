@@ -61,7 +61,7 @@
  *      ALLOW-ALL sentinel without touching the database at all.
  *   1. Base layer: tblFeatureCatalog.defaultValue for every active feature
  *      — the "no subscription at all" floor.
- *   2. Plan layer: the account's active/trial/grace/past_due subscription
+ *   2. Plan layer: the account's running subscription (SubscriptionRenewals)
  *      (or the catalog's isDefault=1 free tier if none exists). If the
  *      subscription is grandfathered, overlay its frozen
  *      entitlementSnapshot JSON and skip 2a entirely.
@@ -169,9 +169,6 @@ class Entitlements
 
     /** @var int Fallback cache TTL (seconds) used if the setting is missing. */
     private const DEFAULT_CACHE_TTL = 300;
-
-    /** @var array<int,string> Subscription statuses that still carry entitlements. */
-    private const ENTITLED_STATUSES = ['active', 'trial', 'grace', 'past_due'];
 
     /**
      * @var array<string,string> Best-effort bridge from the LEGACY
@@ -775,14 +772,14 @@ class Entitlements
             return self::defaultFreeTierPseudoSubscription();
         }
 
-        $statusPlaceholders = implode(',', array_fill(0, count(self::ENTITLED_STATUSES), '?'));
+        require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'SubscriptionRenewals.php';
 
         $sql = "SELECT subscriptionID, tierID, partnerTierID, isGrandfathered, entitlementSnapshot
-                FROM tblSubscriptions
-                WHERE subscriptionStatus IN ({$statusPlaceholders})";
+                FROM tblSubscriptions s
+                WHERE " . SubscriptionRenewals::runningSql('s');
 
-        $params = self::ENTITLED_STATUSES;
-        $types = str_repeat('s', count(self::ENTITLED_STATUSES));
+        $params = [];
+        $types = '';
 
         // 🔀 Scope filter per account type — see migration 046 header note:
         // tblSubscriptions already carries userID/partnerID/organizationID.

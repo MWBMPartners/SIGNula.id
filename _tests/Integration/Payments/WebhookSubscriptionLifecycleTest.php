@@ -238,8 +238,8 @@ class WebhookSubscriptionLifecycleTest extends DatabaseTestCase
         $sub = $this->createTestSubscription($tierID, 'paypal', 'I-PAYPAL-007', [
             'subscriptionStatus' => 'active',
             'amount'             => 10.00,
-            'currentPeriodStart' => '2026-06-10',
-            'currentPeriodEnd'   => '2026-07-10',
+            'currentPeriodStart' => '2096-06-10',
+            'currentPeriodEnd'   => '2096-07-10',
         ]);
 
         $event = [
@@ -258,8 +258,8 @@ class WebhookSubscriptionLifecycleTest extends DatabaseTestCase
 
         $row = $this->getRecord('tblSubscriptions', ['subscriptionID' => $sub['subscriptionID']]);
         $this->assertSame('active', $row['subscriptionStatus']);
-        $this->assertSame('2026-07-10', $row['currentPeriodStart']);
-        $this->assertSame('2026-08-10', $row['currentPeriodEnd']);
+        $this->assertSame('2096-07-10', $row['currentPeriodStart']);
+        $this->assertSame('2096-08-10', $row['currentPeriodEnd']);
 
         $this->assertSame(1, $this->countRecords('tblPayments', ['subscriptionID' => $sub['subscriptionID'], 'status' => 'completed']));
         $this->assertSame(1, $this->countRecords('tblInvoices', ['subscriptionID' => $sub['subscriptionID']]));
@@ -361,8 +361,8 @@ class WebhookSubscriptionLifecycleTest extends DatabaseTestCase
     {
         $tierID = $this->createTestTier();
         $sub = $this->createTestSubscription($tierID, 'paypal', 'I-PAYPAL-009', [
-            'currentPeriodStart' => '2026-06-10',
-            'currentPeriodEnd'   => '2026-07-10',
+            'currentPeriodStart' => '2096-06-10',
+            'currentPeriodEnd'   => '2096-07-10',
         ]);
 
         $event = [
@@ -381,8 +381,8 @@ class WebhookSubscriptionLifecycleTest extends DatabaseTestCase
         $this->assertSame(1, $this->countRecords('tblInvoices', ['subscriptionID' => $sub['subscriptionID']]));
 
         $row = $this->getRecord('tblSubscriptions', ['subscriptionID' => $sub['subscriptionID']]);
-        $this->assertSame('2026-07-10', $row['currentPeriodStart'], 'period must not have advanced twice');
-        $this->assertSame('2026-08-10', $row['currentPeriodEnd']);
+        $this->assertSame('2096-07-10', $row['currentPeriodStart'], 'period must not have advanced twice');
+        $this->assertSame('2096-08-10', $row['currentPeriodEnd']);
     }
 
     // ========================================================================
@@ -484,15 +484,15 @@ class WebhookSubscriptionLifecycleTest extends DatabaseTestCase
         $tierID = $this->createTestTier(['monthlyPrice' => 15.00]);
         $sub = $this->createTestSubscription($tierID, 'stripe', 'sub_stripe_005', [
             'amount'             => 15.00,
-            'currentPeriodStart' => '2026-06-15',
-            'currentPeriodEnd'   => '2026-07-15',
+            'currentPeriodStart' => '2096-06-15',
+            'currentPeriodEnd'   => '2096-07-15',
         ]);
 
         $event = [
             'id'   => 'evt_invpaid_1',
             'type' => 'invoice.paid',
             'data' => ['object' => [
-                'id' => 'in_renewal_1', 'subscription' => 'sub_stripe_005',
+                'id' => 'in_renewal_1', 'subscription' => 'sub_stripe_005', 'billing_reason' => 'subscription_cycle',
                 'amount_paid' => 1500, 'currency' => 'gbp', 'customer_email' => 'x@example.com',
             ]],
         ];
@@ -503,8 +503,8 @@ class WebhookSubscriptionLifecycleTest extends DatabaseTestCase
 
         $row = $this->getRecord('tblSubscriptions', ['subscriptionID' => $sub['subscriptionID']]);
         $this->assertSame('active', $row['subscriptionStatus']);
-        $this->assertSame('2026-07-15', $row['currentPeriodStart']);
-        $this->assertSame('2026-08-15', $row['currentPeriodEnd']);
+        $this->assertSame('2096-07-15', $row['currentPeriodStart']);
+        $this->assertSame('2096-08-15', $row['currentPeriodEnd']);
 
         $this->assertSame(1, $this->countRecords('tblPayments', ['subscriptionID' => $sub['subscriptionID'], 'status' => 'completed']));
         $this->assertSame(1, $this->countRecords('tblInvoices', ['subscriptionID' => $sub['subscriptionID']]));
@@ -517,36 +517,36 @@ class WebhookSubscriptionLifecycleTest extends DatabaseTestCase
     {
         $tierID = $this->createTestTier(['monthlyPrice' => 10.00]);
         $sub = $this->createTestSubscription($tierID, 'stripe', 'sub_stripe_006', [
-            'currentPeriodStart' => '2026-06-01',
-            'currentPeriodEnd'   => '2026-07-01',
+            'currentPeriodStart' => '2096-06-01',
+            'currentPeriodEnd'   => '2096-07-01',
         ]);
 
         $event = [
             'id'   => 'evt_invsucceeded_1',
             'type' => 'invoice.payment_succeeded',
-            'data' => ['object' => ['id' => 'in_renewal_2', 'subscription' => 'sub_stripe_006', 'amount_paid' => 1000, 'currency' => 'gbp']],
+            'data' => ['object' => ['id' => 'in_renewal_2', 'billing_reason' => 'subscription_cycle', 'subscription' => 'sub_stripe_006', 'amount_paid' => 1000, 'currency' => 'gbp']],
         ];
 
         $result = StripeProvider::handleWebhookEvent($event);
 
         $this->assertTrue($result['success']);
         $row = $this->getRecord('tblSubscriptions', ['subscriptionID' => $sub['subscriptionID']]);
-        $this->assertSame('2026-07-01', $row['currentPeriodStart']);
-        $this->assertSame('2026-08-01', $row['currentPeriodEnd']);
+        $this->assertSame('2096-07-01', $row['currentPeriodStart']);
+        $this->assertSame('2096-08-01', $row['currentPeriodEnd']);
     }
 
     public function testReplayingTheSameStripeInvoicePaidEventDoesNotDoubleInvoice(): void
     {
         $tierID = $this->createTestTier();
         $sub = $this->createTestSubscription($tierID, 'stripe', 'sub_stripe_007', [
-            'currentPeriodStart' => '2026-06-01',
-            'currentPeriodEnd'   => '2026-07-01',
+            'currentPeriodStart' => '2096-06-01',
+            'currentPeriodEnd'   => '2096-07-01',
         ]);
 
         $event = [
             'id'   => 'evt_invpaid_replay_1',
             'type' => 'invoice.paid',
-            'data' => ['object' => ['id' => 'in_replay_1', 'subscription' => 'sub_stripe_007', 'amount_paid' => 1000, 'currency' => 'gbp']],
+            'data' => ['object' => ['id' => 'in_replay_1', 'billing_reason' => 'subscription_cycle', 'subscription' => 'sub_stripe_007', 'amount_paid' => 1000, 'currency' => 'gbp']],
         ];
 
         StripeProvider::handleWebhookEvent($event);
@@ -556,7 +556,7 @@ class WebhookSubscriptionLifecycleTest extends DatabaseTestCase
         $this->assertSame(1, $this->countRecords('tblInvoices', ['subscriptionID' => $sub['subscriptionID']]));
 
         $row = $this->getRecord('tblSubscriptions', ['subscriptionID' => $sub['subscriptionID']]);
-        $this->assertSame('2026-07-01', $row['currentPeriodStart']);
-        $this->assertSame('2026-08-01', $row['currentPeriodEnd']);
+        $this->assertSame('2096-07-01', $row['currentPeriodStart']);
+        $this->assertSame('2096-08-01', $row['currentPeriodEnd']);
     }
 }
