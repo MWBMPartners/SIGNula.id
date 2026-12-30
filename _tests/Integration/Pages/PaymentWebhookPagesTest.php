@@ -32,11 +32,34 @@ class PaymentWebhookPagesTest extends PageTestCase
             } elseif (str_ends_with($uri, "/v2/checkout/orders")) {
                 $id = "ORDER-" . bin2hex(random_bytes(4));
                 // Kept so a capture answers with the amount that was ordered
-                file_put_contents(__DIR__ . "/$id", json_encode($body["purchase_units"][0]["amount"]));
+                file_put_contents(__DIR__ . "/$id", json_encode(["amount" => $body["purchase_units"][0]["amount"]]));
                 echo json_encode(["id" => $id, "status" => "CREATED", "links" => [["rel" => "approve", "href" => "https://example.com/approve"]]]);
-            } elseif (preg_match("#/v2/checkout/orders/(ORDER-[0-9a-f]+)/capture$#", $uri, $m)) {
-                echo json_encode(["id" => $m[1], "status" => "COMPLETED", "purchase_units" => [["payments" => ["captures" => [
-                    ["id" => "CAP-" . $m[1], "status" => "COMPLETED", "amount" => json_decode(file_get_contents(__DIR__ . "/" . $m[1]), true)]]]]]]);
+            } elseif (preg_match("#/v2/checkout/orders/(ORDER-[0-9a-f]+)(/capture)?$#", $uri, $m)) {
+                // As PayPal does: an order is captured once, and can then be looked at
+                $mode = (string) @file_get_contents(__DIR__ . "/paypal_mode");
+                $file = __DIR__ . "/" . $m[1];
+                $order = json_decode(file_get_contents($file), true);
+                $view = static function (array $order) use ($m): array {
+                    $capture = empty($order["capture"]) ? [] : ["purchase_units" => [["payments" => ["captures" => [
+                        ["id" => "CAP-" . $m[1], "status" => $order["capture"], "amount" => $order["amount"]]]]]]];
+                    return ["id" => $m[1], "status" => empty($order["capture"]) ? "APPROVED" : "COMPLETED"] + $capture;
+                };
+                if (empty($m[2])) {
+                    if ($mode === "unreachable") { http_response_code(500); exit; }
+                    echo json_encode($view($order));
+                } elseif ($mode === "refuse" || !empty($order["capture"])) {
+                    http_response_code(422);
+                    echo json_encode(["name" => "UNPROCESSABLE_ENTITY", "details" => [
+                        ["issue" => $mode === "refuse" ? "INSTRUMENT_DECLINED" : "ORDER_ALREADY_CAPTURED"]]]);
+                } else {
+                    $order["capture"] = in_array($mode, ["PENDING", "DECLINED"], true) ? $mode : "COMPLETED";
+                    if ($mode === "amount") { $order["amount"]["value"] = "0.01"; }
+                    if ($mode === "currency") { $order["amount"]["currency_code"] = "USD"; }
+                    file_put_contents($file, json_encode($order));
+                    // The money moves but the answer never arrives
+                    if ($mode === "lost" || $mode === "unreachable") { http_response_code(500); exit; }
+                    echo json_encode($view($order));
+                }
             } else {
                 echo json_encode(["verification_status" => ($body["transmission_sig"] ?? "") === "good" ? "SUCCESS" : "FAILURE"]);
             }');
@@ -74,9 +97,11 @@ class PaymentWebhookPagesTest extends PageTestCase
     protected function setUp(): void
     {
         $this->truncateTables = array_merge($this->truncateTables,
-            ['tblInboundWebhooks', 'tblPayments', 'tblSubscriptions', 'tblBillingAttempts', 'tblInvoices', 'tblBillingSchedule']);
+            ['tblInboundWebhooks', 'tblPayments', 'tblSubscriptions', 'tblBillingAttempts', 'tblInvoices', 'tblBillingSchedule',
+                'tblEmailQueue', 'tblDiscountCodes']);
         parent::setUp();
         $this->mendWrites();
+        $this->paypalDoes('');
         foreach (['payment.stripe.webhook_secret', 'payment.crypto.webhook_secret', 'payment.patreon.webhook_secret',
             'payment.kofi.verification_token', 'payment.paypal.webhook_id', 'payment.paypal.client_id',
             'payment.paypal.client_secret'] as $key) {
@@ -762,12 +787,50 @@ class PaymentWebhookPagesTest extends PageTestCase
     }
 
     /** Sign in and choose PayPal at the checkout */
-    private function choosePayPal(int $user): array
+    private function choosePayPal(int $user, array $more = [], string $browser = 'one'): array
     {
         $this->setting('payment.paypal.enabled', '1');
-        $this->login($user);
+        $this->login($user, $browser);
         $tier = $this->value('SELECT tierSlug FROM tblSubscriptionTiers WHERE tierID = ?', [$this->otherTier()]);
-        return $this->post('/checkout/process', ['provider' => 'paypal', 'tier' => $tier, 'cycle' => 'monthly']);
+        return $this->post('/checkout/process', $more + ['provider' => 'paypal', 'tier' => $tier, 'cycle' => 'monthly'], $browser);
+    }
+
+    private function paypalDoes(string $mode): void
+    {
+        file_put_contents(self::$web . '/paypal_mode', $mode);
+    }
+
+    private function comeBack(string $browser = 'one'): string
+    {
+        return $this->http('GET', '/checkout/success?provider=paypal', null, [], $browser)['body'];
+    }
+
+    private function order(int $user): string
+    {
+        return (string) $this->value("SELECT JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.paypal_order_id')) FROM tblPayments
+            WHERE userID = ? ORDER BY paymentID DESC LIMIT 1", [$user]);
+    }
+
+    /** Whether PayPal took the money for the buyer's last order */
+    private function moneyTaken(int $user): bool
+    {
+        return !empty(json_decode(file_get_contents(self::$web . '/' . $this->order($user)), true)['capture']);
+    }
+
+    private function code(int $maxUses = 1): void
+    {
+        $this->insertRecord('tblDiscountCodes', ['code' => 'ONCE', 'discountType' => 'percentage',
+            'discountValue' => '50.00', 'maxUses' => $maxUses, 'validFrom' => '2020-01-01 00:00:00']);
+    }
+
+    private function uses(): int
+    {
+        return (int) $this->value("SELECT currentUses FROM tblDiscountCodes WHERE code = 'ONCE'");
+    }
+
+    private function mails(int $user): int
+    {
+        return (int) $this->value('SELECT COUNT(*) FROM tblEmailQueue WHERE userID = ?', [$user]);
     }
 
     private function captured(string $order, ?string $value = null): array
@@ -870,6 +933,298 @@ class PaymentWebhookPagesTest extends PageTestCase
             }, 'paypal');
 
         $this->assertSame(200, $status);
+        $this->assertOnePaidPlan($user);
+    }
+
+    public function testAnyAnswerFromPayPalIsReportedTruthfully(): void
+    {
+        foreach (['PENDING' => 'still processing', 'lost' => 'does not renew automatically',
+            'unreachable' => 'Please do not pay again'] as $mode => $words) {
+            $user = $this->user()['userID'];
+            $this->choosePayPal($user);
+            $this->paypalDoes($mode);
+            foreach ([1, 2] as $visit) { // and again on reload
+                $body = $this->comeBack();
+                $this->assertStringContainsString($words, $body, "{$mode}, visit {$visit}");
+                $this->assertStringNotContainsString('Try Again', $body, $mode);
+                $this->assertStringNotContainsString('Payment Failed', $body, $mode);
+            }
+            $this->assertTrue($this->moneyTaken($user));
+        }
+
+        // A payment still waiting at PayPal is not paid for twice
+        $user = $this->user()['userID'];
+        $this->choosePayPal($user);
+        $this->paypalDoes('PENDING');
+        $this->comeBack();
+        $this->assertSame(1, $this->count_("tblPayments WHERE userID = {$user} AND status = 'processing'"));
+        $this->assertStringStartsWith('/checkout?', (string) $this->choosePayPal($user)['location']);
+        $this->assertSame(1, $this->count_("tblPayments WHERE userID = {$user}"));
+
+        // and it is switched on by PayPal's message
+        $this->paypalDoes('');
+        $this->assertSame(200, $this->paypal('WH-W', 'PAYMENT.CAPTURE.COMPLETED', $this->captured($this->order($user))));
+        $this->assertSame(1, $this->count_("tblSubscriptions WHERE userID = {$user} AND subscriptionStatus = 'active'"));
+    }
+
+    public function testARefusedPaymentCanBeTriedAgain(): void
+    {
+        foreach (['refuse', 'DECLINED'] as $mode) {
+            $user = $this->user()['userID'];
+            $this->choosePayPal($user);
+            $this->paypalDoes($mode);
+            $body = $this->comeBack();
+            $this->assertStringContainsString('did not take your payment', $body, $mode);
+            $this->assertStringContainsString('Try Again', $body, $mode);
+            $this->assertSame(0, $this->count_("tblSubscriptions WHERE userID = {$user}"), $mode);
+        }
+    }
+
+    public function testMoneyIsNotTakenWhenThePlanCouldNotBeSwitchedOn(): void
+    {
+        // A plan bought another way while the buyer was at PayPal
+        foreach (['active', 'trial', 'past_due'] as $status) {
+            $user = $this->user()['userID'];
+            $this->choosePayPal($user);
+            $this->subscription($user, "other-{$status}", 'stripe', $status);
+            $body = $this->comeBack();
+            $this->assertStringContainsString('No payment has been taken', $body, $status);
+            $this->assertFalse($this->moneyTaken($user), $status);
+            $this->assertStringStartsWith('/checkout?', (string) $this->choosePayPal($user)['location'], $status);
+        }
+
+        // Two orders of one person, open in two browsers
+        $user = $this->user()['userID'];
+        $this->choosePayPal($user);
+        $this->choosePayPal($user, [], 'two');
+        $this->assertStringContainsString('does not renew automatically', $this->comeBack('two'));
+        $first = (string) $this->value("SELECT transactionID FROM tblPayments WHERE userID = ? ORDER BY paymentID LIMIT 1", [$user]);
+        $this->assertStringContainsString('No payment has been taken', $this->comeBack());
+        $this->assertEmpty(json_decode(file_get_contents(self::$web . "/{$first}"), true)['capture'] ?? null);
+
+        // PayPal switched off meanwhile
+        $user = $this->user()['userID'];
+        $this->choosePayPal($user);
+        $this->setting('payment.paypal.enabled', '0');
+        $this->assertStringContainsString('No payment has been taken', $this->comeBack());
+        $this->assertFalse($this->moneyTaken($user));
+    }
+
+    public function testTheCheckoutSaysWhyTheBuyerCameBack(): void
+    {
+        $user = $this->user()['userID'];
+        $this->subscription($user, 'sub_shown');
+        $location = (string) $this->choosePayPal($user)['location'];
+        $this->assertStringContainsString('You already have a plan', $this->http('GET', $location)['body']);
+        $this->assertStringNotContainsString('You already have a plan', $this->http('GET', $location)['body'], 'shown twice');
+    }
+
+    public function testTheCheckoutDoesNotPromiseATrialWithPayPal(): void
+    {
+        $this->setting('payment.paypal.enabled', '1');
+        $tier = $this->otherTier();
+        $this->sql('UPDATE tblSubscriptionTiers SET trialDays = 14 WHERE tierID = ?', [$tier]);
+        $slug = $this->value('SELECT tierSlug FROM tblSubscriptionTiers WHERE tierID = ?', [$tier]);
+        $this->login($this->user()['userID']);
+        try {
+            $this->setting('payment.stripe.enabled', '0');
+            $body = $this->http('GET', "/checkout?tier={$slug}")['body'];
+            $this->assertStringContainsString('no free trial applies', $body);
+            $this->assertStringContainsString('does not renew automatically', $body);
+            $this->assertStringNotContainsString('free trial starts today', $body);
+
+            $this->setting('payment.stripe.enabled', '1');
+            $body = $this->http('GET', "/checkout?tier={$slug}")['body'];
+            $this->assertStringContainsString('Paying by Card / Link: your', $body);
+        } finally {
+            $this->setting('payment.stripe.enabled', '0');
+            $this->sql('UPDATE tblSubscriptionTiers SET trialDays = 0 WHERE tierID = ?', [$tier]);
+        }
+    }
+
+    public function testTheInvoiceIsForWhatWasPaidAndIsMarkedPaid(): void
+    {
+        $this->setting('payment.tax_enabled', '1');
+        $this->setting('payment.tax_rate', '20.00');
+        $this->code(5);
+        foreach ([[], ['discount_code' => 'ONCE']] as $more) {
+            $user = $this->user()['userID'];
+            $this->choosePayPal($user, $more);
+            $this->comeBack();
+            $payment = $this->sql('SELECT amount, taxAmount, netAmount, discountAmount FROM tblPayments WHERE userID = ?', [$user])[0];
+            $invoice = $this->sql('SELECT subtotal, discountAmount, taxAmount, total, status FROM tblInvoices WHERE userID = ?', [$user])[0];
+            $this->assertSame($payment['amount'], $invoice['total']);
+            $this->assertSame($payment['taxAmount'], $invoice['taxAmount']);
+            $this->assertEqualsWithDelta($payment['amount'] / 1.2, $payment['netAmount'], 0.011);
+            $this->assertEqualsWithDelta($payment['netAmount'] + $payment['discountAmount'], $invoice['subtotal'], 0.001);
+            $this->assertSame('paid', $invoice['status']);
+        }
+    }
+
+    public function testADiscountCodeIsCountedWhenTheMoneyIsTaken(): void
+    {
+        $this->code();
+        $code = ['discount_code' => 'ONCE'];
+
+        // Abandoned and refused payments use nothing up
+        $first = $this->user()['userID'];
+        $this->choosePayPal($first, $code);
+        $this->assertSame(0, $this->uses(), 'used up by an order nobody paid');
+        $this->paypalDoes('refuse');
+        $this->comeBack();
+        $this->assertSame(0, $this->uses(), 'used up by a refused payment');
+
+        // Two buyers have an order each; only one may have the price
+        $this->paypalDoes('');
+        $second = $this->user()['userID'];
+        $this->choosePayPal($second, $code, 'two');
+        $this->assertStringContainsString('does not renew automatically', $this->comeBack('two'));
+        $this->comeBack('two');
+        $this->assertSame(1, $this->uses(), 'counted once however often the page is loaded');
+        $this->assertStringContainsString('used up', $this->comeBack());
+        $this->assertFalse($this->moneyTaken($first));
+        $this->assertSame(1, $this->uses());
+
+        // and a later buyer is told before being sent to PayPal
+        $third = $this->user()['userID'];
+        $this->assertStringStartsWith('/checkout?', (string) $this->choosePayPal($third, $code)['location']);
+        $this->assertSame(0, $this->count_("tblPayments WHERE userID = {$third}"));
+    }
+
+    public function testTheLastUseGoesToOneOfTwoBuyersAtOnce(): void
+    {
+        $this->code();
+        $this->choosePayPal($user = $this->user()['userID'], ['discount_code' => 'ONCE']);
+        // Another buyer takes the last use while this one's count is being made
+        $this->db->begin_transaction();
+        $this->sql("UPDATE tblDiscountCodes SET currentUses = 1 WHERE code = 'ONCE'");
+        $curl = curl_init(self::$base . '/checkout/success?provider=paypal');
+        curl_setopt_array($curl, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 30, CURLOPT_USERAGENT => 'page-test',
+            CURLOPT_COOKIE => implode('; ', array_map(static fn ($k, $v) => "{$k}={$v}",
+                array_keys($this->cookies['one']), $this->cookies['one']))]);
+        $multi = curl_multi_init();
+        curl_multi_add_handle($multi, $curl);
+        $running = 1;
+        for ($until = microtime(true) + 2; $running && microtime(true) < $until;) {
+            curl_multi_exec($multi, $running);
+            curl_multi_select($multi, 0.05);
+        }
+        $this->assertSame(1, $running, 'the count did not wait');
+        $this->db->commit();
+        while ($running) {
+            curl_multi_exec($multi, $running);
+            curl_multi_select($multi, 0.05);
+        }
+        $this->assertStringContainsString('used up', (string) curl_multi_getcontent($curl));
+        $this->assertFalse($this->moneyTaken($user));
+        $this->assertSame(1, $this->uses());
+    }
+
+    public function testWhatWasOrderedIsWhatIsSwitchedOn(): void
+    {
+        $user = $this->user()['userID'];
+        $this->choosePayPal($user, ['cycle' => 'yearly']);
+        $this->assertStringContainsString('one year', $this->comeBack());
+        $plan = $this->sql('SELECT tierID, billingCycle, currentPeriodEnd, endDate FROM tblSubscriptions WHERE userID = ?', [$user])[0];
+        $this->assertSame((int) $this->value('SELECT MAX(tierID) FROM tblSubscriptionTiers'), (int) $plan['tierID']);
+        $this->assertNotSame(1, (int) $plan['tierID']);
+        $this->assertSame('yearly', $plan['billingCycle']);
+        $this->assertSame(date('Y-m-d', strtotime('+1 year')), substr((string) $plan['currentPeriodEnd'], 0, 10));
+        $this->assertSame(substr((string) $plan['currentPeriodEnd'], 0, 10), substr((string) $plan['endDate'], 0, 10));
+    }
+
+    public function testACaptureThatDoesNotMatchTheOrderSwitchesNothingOn(): void
+    {
+        foreach (['amount', 'currency'] as $mode) {
+            $user = $this->user()['userID'];
+            $this->choosePayPal($user);
+            $this->paypalDoes($mode);
+            $this->assertStringContainsString('plan is not switched on', $this->comeBack(), $mode);
+            $this->assertSame(0, $this->count_("tblSubscriptions WHERE userID = {$user}"), $mode);
+        }
+    }
+
+    public function testAPurchaseReportedAgainSendsNothingMore(): void
+    {
+        $user = $this->user()['userID'];
+        $this->choosePayPal($user);
+        $this->comeBack();
+        $invoices = $this->count_('tblInvoices');
+        $mails = $this->mails($user);
+        $this->assertSame(1, $invoices);
+        $this->assertGreaterThan(0, $mails);
+
+        $this->comeBack();
+        $this->assertSame(200, $this->paypal('WH-AGAIN', 'PAYMENT.CAPTURE.COMPLETED', $this->captured($this->order($user))));
+        $this->assertSame($invoices, $this->count_('tblInvoices'));
+        $this->assertSame($mails, $this->mails($user));
+        $this->assertOnePaidPlan($user);
+    }
+
+    public function testMoneyTakenWithNoPlanIsSaidToBeSo(): void
+    {
+        $user = $this->user()['userID'];
+        $this->choosePayPal($user);
+        $this->subscription($user, 'sub_first');
+        $this->assertSame(200, $this->paypal('WH-NP', 'PAYMENT.CAPTURE.COMPLETED', $this->captured($this->order($user))));
+        $this->assertSame(0, $this->processed('paypal'), 'marked done');
+        $this->assertSame(1, $this->count_("tblPayments WHERE status = 'completed' AND subscriptionID IS NULL"));
+        $body = $this->comeBack();
+        $this->assertStringContainsString('plan is not switched on', $body);
+        $this->assertStringNotContainsString('Your subscription is now active', $body);
+    }
+
+    public function testARefundedPurchaseSwitchesNothingOn(): void
+    {
+        $user = $this->user()['userID'];
+        $this->choosePayPal($user);
+        $capture = $this->captured($this->order($user));
+        $this->sql("UPDATE tblPayments SET status = 'refunded'");
+        $this->assertSame(200, $this->paypal('WH-RF', 'PAYMENT.CAPTURE.COMPLETED', $capture));
+        $this->assertStringContainsString('has been refunded', $this->comeBack());
+        $this->assertSame(0, $this->count_('tblSubscriptions'));
+        $this->assertFalse($this->moneyTaken($user));
+    }
+
+    public function testAPurchaseWaitsForARefundBeingRecorded(): void
+    {
+        $user = $this->user()['userID'];
+        $this->choosePayPal($user);
+        $payment = (int) $this->value('SELECT paymentID FROM tblPayments WHERE userID = ?', [$user]);
+        $body = (string) json_encode(['id' => 'WH-RW', 'event_type' => 'PAYMENT.CAPTURE.COMPLETED',
+            'resource' => $this->captured($this->order($user))]);
+        $status = $this->deliverWhileRowIsHeld("SELECT * FROM tblPayments WHERE paymentID = {$payment} FOR UPDATE", $body,
+            fn () => $this->sql("UPDATE tblPayments SET status = 'refunded' WHERE paymentID = ?", [$payment]), 'paypal');
+        $this->assertSame(200, $status);
+        $this->assertSame(0, $this->count_('tblSubscriptions'));
+    }
+
+    public function testOneBuyersReturnsTakeTurns(): void
+    {
+        $user = $this->user()['userID'];
+        $this->choosePayPal($user);
+        $this->assertSame(1, (int) $this->value('SELECT GET_LOCK(?, 0)', ["signula_buy_{$user}"]));
+        $curl = curl_init(self::$base . '/checkout/success?provider=paypal');
+        curl_setopt_array($curl, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 30, CURLOPT_USERAGENT => 'page-test',
+            CURLOPT_COOKIE => implode('; ', array_map(static fn ($k, $v) => "{$k}={$v}",
+                array_keys($this->cookies['one']), $this->cookies['one']))]);
+        $multi = curl_multi_init();
+        curl_multi_add_handle($multi, $curl);
+        $running = 1;
+        try {
+            for ($until = microtime(true) + 2; $running && microtime(true) < $until;) {
+                curl_multi_exec($multi, $running);
+                curl_multi_select($multi, 0.05);
+            }
+            $this->assertSame(1, $running, 'did not wait for the other return');
+            $this->assertFalse($this->moneyTaken($user));
+        } finally {
+            $this->sql('SELECT RELEASE_LOCK(?)', ["signula_buy_{$user}"]);
+        }
+        while ($running) {
+            curl_multi_exec($multi, $running);
+            curl_multi_select($multi, 0.05);
+        }
         $this->assertOnePaidPlan($user);
     }
 }

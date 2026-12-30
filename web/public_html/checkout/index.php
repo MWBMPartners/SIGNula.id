@@ -124,6 +124,10 @@ $stripePublishableKey = getSetting('payment.stripe.publishable_key', '');
 // 🔐 CSRF token for forms
 $csrfToken = SecurityUtils::generateCSRFToken();
 
+// Why the last try went nowhere: shown once
+$checkoutError = (string) ($_SESSION['checkout_error'] ?? '');
+unset($_SESSION['checkout_error']);
+
 // 🎨 Page metadata
 $pageTitle = 'Checkout - ' . htmlspecialchars($tier['tierName']) . ' Plan - SIGNula';
 $metaDescription = 'Complete your subscription to SIGNula ' . htmlspecialchars($tier['tierName']) . ' plan.';
@@ -150,6 +154,12 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
 <!-- 🛒 Checkout Content -->
 <section class="checkout-content py-5">
     <div class="container">
+        <?php if ($checkoutError !== ''): ?>
+            <div class="alert alert-danger" role="alert">
+                <i class="fas fa-exclamation-circle me-2"></i><?php echo htmlspecialchars($checkoutError); ?>
+            </div>
+        <?php endif; ?>
+
         <div class="row g-4">
 
             <!-- ========================================================== -->
@@ -416,11 +426,12 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                             </span>
                         </div>
 
-                        <?php if (!empty($tier['trialDays']) && $tier['trialDays'] > 0): ?>
+                        <?php if ($stripeEnabled && !empty($tier['trialDays']) && $tier['trialDays'] > 0): ?>
                             <div class="alert alert-info border-0 py-2 mb-3" role="alert">
                                 <small>
                                     <i class="fas fa-clock me-1"></i>
-                                    Your <?php echo intval($tier['trialDays']); ?>-day free trial starts today.
+                                    <?php echo ($paypalEnabled || $cryptoEnabled) ? 'Paying by Card / Link: your' : 'Your'; ?>
+                                    <?php echo intval($tier['trialDays']); ?>-day free trial starts today.
                                     You will not be charged until the trial ends.
                                 </small>
                             </div>

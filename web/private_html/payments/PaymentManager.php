@@ -430,7 +430,7 @@ class PaymentManager
             } else {
                 // 📅 Cancel at end of current billing period
                 Database::query(
-                    "UPDATE tblSubscriptions SET autoRenew = 0, cancelledAt = NOW(), cancellationReason = ?, endDate = currentPeriodEnd WHERE subscriptionID = ?",
+                    "UPDATE tblSubscriptions SET autoRenew = 0, cancelledAt = NOW(), cancellationReason = ? WHERE subscriptionID = ?",
                     [$reason, $subscriptionID],
                     'si'
                 );
@@ -2201,6 +2201,14 @@ class PaymentManager
             $taxAmount = $taxEnabled ? round($amount * ($taxRate / 100), 2) : 0;
             $netAmount = round($amount - ($options['discountAmount'] ?? 0), 2);
 
+            // A caller that already added the tax says so: the amount includes it
+            if (isset($options['taxAmount'], $options['taxRate'])) {
+                $taxAmount = round((float)$options['taxAmount'], 2);
+                $taxRate = (float)$options['taxRate'];
+                $netAmount = round($amount - $taxAmount, 2);
+                $options['metadata']['tax_included'] = true;
+            }
+
             // 🔢 Generate invoice number
             $invoicePrefix = self::getSetting('payment.invoice_prefix', self::DEFAULT_INVOICE_PREFIX);
             $invoiceNumber = $invoicePrefix . '-' . date('Ymd') . '-' . str_pad(random_int(1, 99999), 5, '0', STR_PAD_LEFT);
@@ -2429,6 +2437,84 @@ class PaymentManager
     }
 
     /**
+     * Why a one-off purchase could not be switched on, or null when it could.
+     * Asked before the order is made and again before the money is captured.
+     *
+     * @param int $exceptPaymentID The payment being finished, if there is one
+     */
+    public static function purchaseBlocker(int $userID, int $tierID, int $exceptPaymentID = 0): ?string
+    {
+        if (getSetting('payment.paypal.enabled', '0') !== '1') {
+            return 'PayPal payments are switched off.';
+        }
+        if (self::getTier($tierID) === null) {
+            return 'That plan is no longer offered.';
+        }
+        if (Database::fetchOne(
+            "SELECT subscriptionID FROM tblSubscriptions WHERE userID = ? AND subscriptionStatus IN ('active', 'trial', 'past_due')",
+            [$userID],
+            'i'
+        )) {
+            return 'You already have a plan, so PayPal cannot be used for this purchase.';
+        }
+        if (Database::fetchOne(
+            "SELECT paymentID FROM tblPayments WHERE userID = ? AND paymentProvider = 'paypal' AND status = 'processing' AND paymentID <> ?",
+            [$userID, $exceptPaymentID],
+            'ii'
+        )) {
+            return 'PayPal is still processing an earlier payment of yours, so another cannot be taken yet.';
+        }
+        return null;
+    }
+
+    /**
+     * Count the discount code of a purchase as used, once per payment. Done just
+     * before the money is captured, so an abandoned order uses nothing up.
+     *
+     * @return bool False when the code has no uses left
+     */
+    public static function claimPurchaseDiscount(int $paymentID): bool
+    {
+        return self::countPurchaseDiscount($paymentID, true);
+    }
+
+    /** Give the use back when the provider says no money was taken */
+    public static function releasePurchaseDiscount(int $paymentID): void
+    {
+        self::countPurchaseDiscount($paymentID, false);
+    }
+
+    private static function countPurchaseDiscount(int $paymentID, bool $use): bool
+    {
+        Database::beginTransaction();
+        try {
+            $payment = Database::fetchOne('SELECT discountCode, metadata FROM tblPayments WHERE paymentID = ? FOR UPDATE', [$paymentID], 'i');
+            $code = (string)($payment['discountCode'] ?? '');
+            $metadata = json_decode((string)($payment['metadata'] ?? ''), true) ?: [];
+            if ($code === '' || !empty($metadata['discount_counted']) === $use) {
+                Database::commit();
+                return true;
+            }
+            if ($use) {
+                // The guarded update is what holds under two buyers at once
+                if (!self::incrementDiscountUsage($code)) {
+                    Database::rollback();
+                    return false;
+                }
+            } else {
+                Database::query('UPDATE tblDiscountCodes SET currentUses = currentUses - 1 WHERE code = ? AND currentUses > 0', [$code], 's');
+            }
+            $metadata['discount_counted'] = $use;
+            Database::query('UPDATE tblPayments SET metadata = ? WHERE paymentID = ?', [json_encode($metadata), $paymentID], 'si');
+            Database::commit();
+            return true;
+        } catch (\Throwable $e) {
+            Database::rollback();
+            throw $e;
+        }
+    }
+
+    /**
      * The database half of completing a payment. Call it inside a transaction.
      *
      * @return bool False when the payment is not in a state that can be completed
@@ -2494,6 +2580,13 @@ class PaymentManager
 
                 if (class_exists('InvoiceManager')) {
                     try {
+                        // Where the amount already holds the tax, the invoice line
+                        // is what came before the tax and the discount
+                        $line = (float)$payment['amount'];
+                        if (!empty(json_decode((string)($payment['metadata'] ?? ''), true)['tax_included'])) {
+                            $line = round($line - (float)$payment['taxAmount'] + (float)($payment['discountAmount'] ?? 0), 2);
+                        }
+
                         $invoiceResult = InvoiceManager::createInvoice(
                             $userID,
                             'subscription',
@@ -2501,8 +2594,8 @@ class PaymentManager
                                 [
                                     'description' => $payment['description'] ?? 'SIGNula Subscription Payment',
                                     'quantity'    => 1,
-                                    'unitPrice'   => (float)$payment['amount'],
-                                    'total'       => (float)$payment['amount'],
+                                    'unitPrice'   => $line,
+                                    'total'       => $line,
                                 ],
                             ],
                             [
@@ -2518,6 +2611,8 @@ class PaymentManager
 
                         // 📧 Send invoice email if creation succeeded
                         if ($invoiceResult['success'] ?? false) {
+                            // The money is in, so it is not an amount still owed
+                            InvoiceManager::markPaid((int)$invoiceResult['invoiceID'], $transactionID);
                             InvoiceManager::sendInvoiceEmail((int)$invoiceResult['invoiceID']);
                         }
                     } catch (\Throwable $e) {

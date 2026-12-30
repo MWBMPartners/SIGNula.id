@@ -99,46 +99,38 @@ try {
             if (!empty($paypalOrderID)) {
                 require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'PayPalProvider.php';
 
-                // 💰 Capture the approved order
-                $captureResult = PayPalProvider::captureOrder($paypalOrderID);
+                // 💰 Capture it, or find out what already happened to it. The
+                // order stays in the session so a reload asks again
+                $result = PayPalProvider::finishCheckout($userID, $paypalOrderID);
+                $subscriptionCreated = $result['outcome'] === 'done';
 
-                if ($captureResult['success'] ?? false) {
-                    // Capturing also records the money and switches the plan on
-                    $subscriptionCreated = $captureResult['subscriptionActive'] ?? false;
+                [$paymentStatus, $statusIcon, $statusColor, $statusMessage] = match ($result['outcome']) {
+                    'done' => ['success', 'fas fa-check-circle', 'success',
+                        'Your PayPal payment has been received. It pays for one '
+                            . ($result['cycle'] === 'yearly' ? 'year' : 'month') . ' and does not renew automatically.'],
+                    'paid_no_plan' => ['received', 'fas fa-hourglass-half', 'info',
+                        'PayPal has taken your payment, but your plan is not switched on. Please do not pay again: contact support.'],
+                    'refunded' => ['refunded', 'fas fa-undo', 'info', 'This PayPal payment has been refunded.'],
+                    'pending' => ['pending', 'fas fa-hourglass-half', 'info',
+                        'PayPal is still processing your payment. Your plan is switched on when PayPal confirms it. '
+                            . 'Please do not pay again.'],
+                    'stopped' => ['stopped', 'fas fa-info-circle', 'warning',
+                        $result['message'] . ' No payment has been taken.'],
+                    'declined' => ['failed', 'fas fa-times-circle', 'danger',
+                        'PayPal did not take your payment. No money has left your account.'],
+                    default => ['checking', 'fas fa-hourglass-half', 'warning',
+                        'We could not yet confirm with PayPal whether your payment was taken. Please do not pay again. '
+                            . 'Reload this page in a few minutes, and contact support if it still says this.'],
+                };
 
-                    if ($subscriptionCreated) {
-                        $paymentStatus = 'success';
-                        $statusMessage = 'Your PayPal payment has been received. It pays for one '
-                            . (($_SESSION['paypal_billing_cycle'] ?? 'monthly') === 'yearly' ? 'year' : 'month')
-                            . ' and does not renew automatically.';
-                        $statusIcon = 'fas fa-check-circle';
-                        $statusColor = 'success';
-                    } else {
-                        $paymentStatus = 'pending';
-                        $statusMessage = 'PayPal has taken your payment, but your plan is not switched on yet. '
-                            . 'If it does not appear shortly, please contact support.';
-                        $statusIcon = 'fas fa-hourglass-half';
-                        $statusColor = 'info';
-                    }
-
-                    // 🧹 Clean up session
-                    unset($_SESSION['paypal_order_id'], $_SESSION['paypal_tier_id'],
-                          $_SESSION['paypal_billing_cycle'], $_SESSION['paypal_amount']);
-
-                    ActivityLogger::log(
-                        $userID,
-                        'checkout_paypal_completed',
-                        'payment',
-                        'info',
-                        'PayPal checkout completed and captured',
-                        ['orderID' => $paypalOrderID, 'subscriptionCreated' => $subscriptionCreated]
-                    );
-                } else {
-                    $paymentStatus = 'failed';
-                    $statusMessage = 'We were unable to capture your PayPal payment. Please try again.';
-                    $statusIcon = 'fas fa-times-circle';
-                    $statusColor = 'danger';
-                }
+                ActivityLogger::log(
+                    $userID,
+                    'checkout_paypal_completed',
+                    'payment',
+                    'info',
+                    'Returned from PayPal: ' . $result['outcome'],
+                    ['orderID' => $paypalOrderID, 'outcome' => $result['outcome']]
+                );
             }
             break;
 
@@ -224,6 +216,18 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                             break;
                         case 'failed':
                             echo 'Payment Failed';
+                            break;
+                        case 'received':
+                            echo 'Payment Received';
+                            break;
+                        case 'refunded':
+                            echo 'Payment Refunded';
+                            break;
+                        case 'stopped':
+                            echo 'No Payment Taken';
+                            break;
+                        case 'checking':
+                            echo 'Checking Your Payment';
                             break;
                         default:
                             echo 'Payment Status';

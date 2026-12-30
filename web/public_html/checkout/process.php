@@ -194,12 +194,13 @@ try {
             }
 
             // Money is not taken for a plan that could not then be switched on
-            if (Database::fetchOne(
-                "SELECT subscriptionID FROM tblSubscriptions WHERE userID = ? AND subscriptionStatus IN ('active', 'trial', 'past_due')",
-                [$userID],
-                'i'
-            )) {
-                $_SESSION['checkout_error'] = 'You already have a plan, so PayPal cannot be used for this purchase. No payment has been taken.';
+            $stop = PaymentManager::purchaseBlocker($userID, (int) $tier['tierID']);
+            if ($stop === null && $discountCode !== '' && !($discountResult['valid'] ?? false)) {
+                // Better said here than charging the full price without a word
+                $stop = ($discountResult['message'] ?? 'That discount code cannot be used') . '.';
+            }
+            if ($stop !== null) {
+                $_SESSION['checkout_error'] = $stop . ' No payment has been taken.';
                 header('Location: /checkout?' . http_build_query(['tier' => $tierSlug, 'cycle' => $billingCycle]));
                 exit;
             }
@@ -212,11 +213,14 @@ try {
                 $description,
                 [
                     'userID' => $userID,
+                    'taxAmount' => $taxAmount,
+                    'taxRate' => $taxEnabled ? $taxRate : 0,
+                    'discountCode' => $discountAmount > 0 ? $discountCode : null,
+                    'discountAmount' => $discountAmount,
                     // What was ordered, read back when the money is captured
                     'metadata' => [
                         'tier_id' => (int) $tier['tierID'],
                         'billing_cycle' => $billingCycle,
-                        'discount_code' => $discountCode,
                     ],
                     'return_url' => $successURL . '?provider=paypal',
                     'cancel_url' => $cancelURL . '?provider=paypal',
@@ -330,7 +334,8 @@ try {
     );
 
     // 🔙 Redirect back to checkout with error
-    $_SESSION['checkout_error'] = 'An error occurred processing your payment. Please try again.';
+    // Starting a checkout takes no money, whatever went wrong
+    $_SESSION['checkout_error'] = 'We could not start your payment. No payment has been taken. Please try again.';
     header('Location: /checkout?' . http_build_query([
         'tier' => $tierSlug,
         'cycle' => $billingCycle,

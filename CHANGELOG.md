@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### PayPal is switched off until automatic renewal is built (#220)
+
+- PayPal stays off on new installs, and database update 075 switches it off once on existing ones. A PayPal
+  purchase does not renew and nothing yet ends the plan when the paid period is over. The admin page and the
+  setup guide say to keep it off until automatic renewal is built.
+
+### PayPal checkout tells buyers the truth about their money (#219)
+
+- The return page no longer says a payment failed when PayPal is still processing it, has already taken it,
+  or did not answer. It asks PayPal, and offers to try again only when PayPal says nothing was taken.
+- Just before the money is taken it checks that the plan can still be switched on (no other plan, no earlier
+  payment still processing, PayPal on), and returns by one buyer take turns.
+- The reason a checkout sent you back is now shown on the checkout page.
+- Invoices for PayPal purchases match what was paid. Invoices for completed payments are marked paid.
+- The trial notice is only shown for card payments.
+- A discount code's use is counted just before the money is taken (not when the order is made), and given back
+  if PayPal refuses the payment. If PayPal's answer is lost, the use stays counted.
+
 ### PayPal checkout records the purchase and switches the plan on (#219)
 
 - A PayPal order is saved against the buyer before they are sent to PayPal; if it cannot be saved, no payment

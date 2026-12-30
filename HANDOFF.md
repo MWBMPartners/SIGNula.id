@@ -3,7 +3,7 @@
 > **For every AI tool.** Read `.claude/STANDING_RULES.md`, then this file.
 > Older history: `.claude/archive/`.
 
-_Last updated: 2026-12-29 · working branch `claude/alpha-wip` (from `alpha`)_
+_Last updated: 2026-12-30 · working branch `claude/alpha-wip` (from `alpha`)_
 
 ## Where we are
 - `alpha` has the first batch of roll-out fixes (PR #169) on top of the old-branch work (#160).
@@ -51,8 +51,11 @@ Partner webhooks can be delivered, off by default (migration 074, `webhook.enabl
   Patreon payment from an unknown e-mail ends up there, not in `tblPayments`.
 - Part refunds add up (#214); a renewal is one all-or-nothing step. Open follow-ups: #215 (currencies without
   pence), #216 (partner revenue figure), #217 (endpoint delete message), #218 (the rest).
-- PayPal checkout (#219): records and switches on a purchase (`PaymentManager::completePurchase`). Keep PayPal
-  switched off until something ends a one-off plan at its end date (#220). Not tried with a real PayPal account.
+- PayPal checkout (#219): `PayPalProvider::finishCheckout` is the return page's one path (safe to reload);
+  `PaymentManager::completePurchase` records a purchase, `purchaseBlocker` is asked before the order and before
+  the capture. **PayPal is off (migration 075) and must stay off until automatic renewal is built** (#220: the
+  owner has decided to build it; not started). Not tried with a real PayPal account: the test stand-in captures
+  an order once, as PayPal's documentation describes. Not enforced: a code's per-person limit (`maxUsesPerUser`).
 - Older payment faults still open: #221 (Coinbase makes no subscription), #222 (Stripe trial recorded as paid),
   #223 (Stripe not sent tax or discount), #224 (Stripe API version not pinned).
 - Not changed: refunds and disputes are handled only as far as each provider class already did; 3 tests in

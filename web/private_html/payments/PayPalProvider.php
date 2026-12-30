@@ -793,6 +793,10 @@ class PayPalProvider
                     'description'    => $description,
                     'currency'       => $currency,
                     'subscriptionID' => $options['subscriptionID'] ?? null,
+                    'discountCode'   => $options['discountCode'] ?? null,
+                    'discountAmount' => $options['discountAmount'] ?? 0,
+                    'taxAmount'      => $options['taxAmount'] ?? null,
+                    'taxRate'        => $options['taxRate'] ?? null,
                     'metadata'       => array_merge(
                         $options['metadata'] ?? [],
                         [
@@ -926,85 +930,25 @@ class PayPalProvider
                     ]
                 );
 
-                return [
+                // Only PayPal refusing this order says no money moved. Anything
+                // else (no answer, or captured already) means: go and look
+                $issue = $response['errorDetails'][0]['issue'] ?? '';
+                $refused = ($response['httpCode'] ?? 0) === 422 && $issue !== 'ORDER_ALREADY_CAPTURED';
+                $found = $refused ? null : self::settleOrder($orderID, self::getOrderDetails($orderID));
+
+                return $found ?? [
                     'success' => false,
+                    'notTaken' => $refused,
+                    'subscriptionActive' => false,
                     'message' => $response['message'] ?? 'Failed to capture PayPal order',
                 ];
             }
 
-            // 🔍 Extract capture details from the response
-            // The capture ID is nested under purchase_units[0].payments.captures[0]
-            $transactionID = null;
-            $captureStatus = null;
-            $captureAmount = null;
-            $captureCurrency = null;
-
-            if (isset($response['purchase_units'][0]['payments']['captures'][0])) {
-                $capture = $response['purchase_units'][0]['payments']['captures'][0];
-                $transactionID = $capture['id'] ?? null;
-                $captureStatus = $capture['status'] ?? null;
-                $captureAmount = $capture['amount']['value'] ?? null;
-                $captureCurrency = $capture['amount']['currency_code'] ?? null;
-            }
-
-            // 🔍 Extract payer information
-            $payerEmail = $response['payer']['email_address'] ?? null;
-            $payerName = trim(
-                ($response['payer']['name']['given_name'] ?? '') . ' '
-                . ($response['payer']['name']['surname'] ?? '')
-            );
-
-            // ✅ If capture was successful, update our internal payment record
-            $purchase = ['success' => false, 'subscriptionActive' => false];
-            if ($captureStatus === 'COMPLETED') {
-                // The provider's message may have got here first, so the row
-                // can already carry the capture ID
-                $payment = Database::fetchOne(
-                    "SELECT paymentID FROM tblPayments WHERE transactionID IN (?, ?) ORDER BY paymentID DESC LIMIT 1",
-                    [$orderID, (string)$transactionID],
-                    'ss'
-                );
-
-                if ($payment) {
-                    $purchase = PaymentManager::completePurchase(
-                        (int)$payment['paymentID'],
-                        (string)$transactionID, // The capture ID (used for refunds later)
-                        $captureAmount,
-                        $captureCurrency
-                    );
-                }
-            }
-
-            ActivityLogger::log(
-                null,
-                'paypal_order_captured',
-                'payment',
-                $captureStatus === 'COMPLETED' ? 'info' : 'warning',
-                'PayPal order captured: ' . $orderID . ' | Status: ' . ($captureStatus ?? 'unknown')
-                    . ' | Amount: ' . ($captureCurrency ?? '') . ' ' . ($captureAmount ?? '0.00'),
-                [
-                    'orderID'       => $orderID,
-                    'transactionID' => $transactionID,
-                    'captureStatus' => $captureStatus,
-                    'amount'        => $captureAmount,
-                    'currency'      => $captureCurrency,
-                    'payerEmail'    => $payerEmail,
-                    'payerName'     => $payerName,
-                ]
-            );
-
-            // ✅ Return the capture result
-            return [
-                'success'       => ($captureStatus === 'COMPLETED'),
-                'recorded'      => $purchase['success'],
-                'subscriptionActive' => $purchase['subscriptionActive'],
-                'orderID'       => $orderID,
-                'transactionID' => $transactionID,
-                'status'        => $captureStatus ?? ($response['status'] ?? 'UNKNOWN'),
-                'amount'        => $captureAmount,
-                'currency'      => $captureCurrency,
-                'payerEmail'    => $payerEmail,
-                'payerName'     => $payerName,
+            return self::settleOrder($orderID, $response) ?? [
+                'success' => false,
+                'notTaken' => false,
+                'subscriptionActive' => false,
+                'message' => 'PayPal did not say whether the order was captured',
             ];
 
         } catch (\Exception $e) {
@@ -1020,9 +964,175 @@ class PayPalProvider
 
             return [
                 'success' => false,
+                'notTaken' => false,
+                'subscriptionActive' => false,
                 'message' => 'An error occurred while capturing the PayPal order',
             ];
         }
+    }
+
+    /**
+     * Record what PayPal says about an order's capture.
+     *
+     * @param array $response A capture answer or the order's details
+     * @return array|null Null when it holds no capture
+     */
+    private static function settleOrder(string $orderID, array $response): ?array
+    {
+        $capture = $response['purchase_units'][0]['payments']['captures'][0] ?? null;
+        if (!is_array($capture) || empty($capture['status'])) {
+            return null;
+        }
+
+        $transactionID = (string)($capture['id'] ?? '');
+        $captureStatus = $capture['status'];
+        $captureAmount = $capture['amount']['value'] ?? null;
+        $captureCurrency = $capture['amount']['currency_code'] ?? null;
+        $notTaken = in_array($captureStatus, ['DECLINED', 'FAILED'], true);
+        $purchase = ['success' => false, 'subscriptionActive' => false];
+
+        // The provider's message may have got here first, so the row can
+        // already carry the capture ID
+        $payment = Database::fetchOne(
+            "SELECT paymentID FROM tblPayments WHERE transactionID IN (?, ?) ORDER BY paymentID DESC LIMIT 1",
+            [$orderID, $transactionID],
+            'ss'
+        );
+
+        if ($payment && $captureStatus === 'COMPLETED') {
+            $purchase = PaymentManager::completePurchase(
+                (int)$payment['paymentID'],
+                $transactionID, // The capture ID (used for refunds later)
+                $captureAmount,
+                $captureCurrency
+            );
+        } elseif ($payment && ($captureStatus === 'PENDING' || $notTaken)) {
+            // Keep the capture ID: PayPal's later message about it is matched by it
+            Database::query(
+                "UPDATE tblPayments SET status = ?, transactionID = ? WHERE paymentID = ? AND status IN ('pending', 'processing')",
+                [$notTaken ? 'failed' : 'processing', $transactionID, (int)$payment['paymentID']],
+                'ssi'
+            );
+        }
+
+        ActivityLogger::log(
+            null,
+            'paypal_order_captured',
+            'payment',
+            $captureStatus === 'COMPLETED' ? 'info' : 'warning',
+            'PayPal order captured: ' . $orderID . ' | Status: ' . $captureStatus
+                . ' | Amount: ' . ($captureCurrency ?? '') . ' ' . ($captureAmount ?? '0.00'),
+            [
+                'orderID'       => $orderID,
+                'transactionID' => $transactionID,
+                'captureStatus' => $captureStatus,
+                'amount'        => $captureAmount,
+                'currency'      => $captureCurrency,
+            ]
+        );
+
+        return [
+            'success'       => ($captureStatus === 'COMPLETED'),
+            'notTaken'      => $notTaken,
+            'recorded'      => $purchase['success'],
+            'subscriptionActive' => $purchase['subscriptionActive'],
+            'orderID'       => $orderID,
+            'transactionID' => $transactionID,
+            'status'        => $captureStatus,
+            'amount'        => $captureAmount,
+            'currency'      => $captureCurrency,
+        ];
+    }
+
+    /**
+     * The buyer is back from PayPal: capture their order if it can be used, and
+     * say what became of their money. Safe to call again for the same order.
+     *
+     * @return array outcome: done, paid_no_plan, refunded, pending, stopped (no
+     *               money taken), declined (the same, and worth trying again) or
+     *               unknown; message (why it stopped); cycle
+     */
+    public static function finishCheckout(int $userID, string $orderID): array
+    {
+        // One at a time for each buyer, so the check below still holds when the
+        // money is captured
+        $lock = 'signula_buy_' . $userID;
+        if ((int)(Database::fetchOne('SELECT GET_LOCK(?, 30) AS got', [$lock], 's')['got'] ?? 0) !== 1) {
+            return ['outcome' => 'unknown', 'message' => '', 'cycle' => ''];
+        }
+        try {
+            return self::finishLockedCheckout($userID, $orderID);
+        } finally {
+            Database::fetchOne('SELECT RELEASE_LOCK(?) AS done', [$lock], 's');
+        }
+    }
+
+    private static function finishLockedCheckout(int $userID, string $orderID): array
+    {
+        $find = static fn (): ?array => Database::fetchOne(
+            "SELECT paymentID, status, subscriptionID, metadata FROM tblPayments
+              WHERE userID = ? AND JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.paypal_order_id')) = ?",
+            [$userID, $orderID],
+            'is'
+        );
+        $payment = $find();
+        if (!$payment) {
+            return ['outcome' => 'unknown', 'message' => '', 'cycle' => ''];
+        }
+        $paymentID = (int)$payment['paymentID'];
+        $metadata = json_decode((string)$payment['metadata'], true) ?: [];
+        $answer = static function (string $outcome, string $message = '') use ($metadata): array {
+            return ['outcome' => $outcome, 'message' => $message, 'cycle' => (string)($metadata['billing_cycle'] ?? '')];
+        };
+        $recorded = static function (?array $row) use ($answer): ?array {
+            return match ($row['status'] ?? '') {
+                'completed', 'partially_refunded' => $answer(empty($row['subscriptionID']) ? 'paid_no_plan' : 'done'),
+                'refunded' => $answer('refunded'),
+                default => null,
+            };
+        };
+        if ($already = $recorded($payment)) {
+            return $already;
+        }
+
+        $result = null;
+        $stop = '';
+        if ($payment['status'] !== 'processing') {
+            $stop = PaymentManager::purchaseBlocker($userID, (int)($metadata['tier_id'] ?? 0), $paymentID) ?? '';
+            if ($stop === '' && !PaymentManager::claimPurchaseDiscount($paymentID)) {
+                $stop = 'That discount code has been used up.';
+            }
+        }
+
+        if ($payment['status'] === 'processing' || $stop !== '') {
+            // Never say nothing was taken without asking: an earlier try may have
+            $order = self::getOrderDetails($orderID);
+            $result = self::settleOrder($orderID, $order);
+            if ($result === null) {
+                return $stop !== '' && in_array($order['status'] ?? '', ['CREATED', 'APPROVED', 'PAYER_ACTION_REQUIRED', 'VOIDED'], true)
+                    ? $answer('stopped', $stop)
+                    : $answer('unknown');
+            }
+        } else {
+            $result = self::captureOrder($orderID);
+        }
+
+        if ($result['notTaken']) {
+            PaymentManager::releasePurchaseDiscount($paymentID);
+        }
+
+        // The record decides: PayPal's message may have finished the job
+        if ($already = $recorded($find())) {
+            return $already;
+        }
+        if ($result['notTaken']) {
+            return $answer('declined');
+        }
+        return $answer(match ($result['status'] ?? '') {
+            'PENDING' => 'pending',
+            'COMPLETED' => 'paid_no_plan',
+            default => 'unknown',
+        });
     }
 
     /**
@@ -1671,6 +1781,7 @@ class PayPalProvider
                             [(int)$payment['paymentID']],
                             'i'
                         );
+                        PaymentManager::releasePurchaseDiscount((int)$payment['paymentID']);
                     }
                 }
 
