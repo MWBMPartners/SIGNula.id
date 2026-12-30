@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (contact support; there is no cancel button yet) and the 14-day right for UK and EU consumers.
 - For PayPal and cards, the choice, those words, the price and the time are kept in `tblRenewalChoices`, and a
   payment starts only if the words on the page still match what would happen. Nothing is recorded for crypto.
-- The Order Summary shows what each way of paying charges, each labelled; there is no single total when they
+- The Order Summary shows what card and PayPal each charge, each labelled; there is no single total when they
   differ. Pressing Enter in the form chooses nothing. A discount code can be removed again.
 - With PayPal, ticked starts a subscription and unticked takes one payment. A discount code works only unticked.
 - Card payments still always renew (step 7): the box must stay ticked, the page says so, and a card payment with
