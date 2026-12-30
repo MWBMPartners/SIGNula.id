@@ -320,6 +320,8 @@ class PaymentManager
             $paymentProviderSubscriptionID = $options['paymentProviderSubscriptionID']
                 ?? $options['providerSubscriptionID']
                 ?? null;
+            // Each id can be on one plan only, so "none" must be NULL, not ''
+            $paymentProviderSubscriptionID = $paymentProviderSubscriptionID ?: null;
 
             // 💾 Insert subscription
             Database::query(
