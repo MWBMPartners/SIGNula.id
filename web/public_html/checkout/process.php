@@ -226,9 +226,10 @@ try {
                 (int) $tier['tierID'],
                 $billingCycle,
                 [
-                    'customer_email' => $userEmail,
-                    'success_url' => $successURL . '?session_id={CHECKOUT_SESSION_ID}&provider=stripe',
-                    'cancel_url' => $cancelURL . '?provider=stripe',
+                    // createCheckoutSession() adds the session id to successURL
+                    'customerEmail' => $userEmail,
+                    'successURL' => $successURL . '?provider=stripe',
+                    'cancelURL' => $cancelURL . '?provider=stripe',
                     'discount_code' => $discountCode,
                     'discount_amount' => $discountAmount,
                     'tax_amount' => $taxAmount,
