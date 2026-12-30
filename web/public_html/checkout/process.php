@@ -166,7 +166,8 @@ try {
                 throw new \RuntimeException('Stripe payments are not currently available.');
             }
 
-            $stop = $taken ?? PaymentManager::unsettledPayPal($userID);
+            $stop = $taken ?? PaymentManager::runningPlanBlocker($userID, 'a card')
+                ?? PaymentManager::unsettledPayPal($userID);
             if ($stop !== null) {
                 $turnBack($stop);
             }
@@ -288,6 +289,11 @@ try {
 
             if (!CoinbaseProvider::isEnabled()) {
                 throw new \RuntimeException('Cryptocurrency payments are not currently available.');
+            }
+
+            $stop = PaymentManager::runningPlanBlocker($userID, 'cryptocurrency');
+            if ($stop !== null) {
+                $turnBack($stop);
             }
 
             $description = 'SIGNula ' . $tier['tierName'] . ' Plan (' . ucfirst($billingCycle) . ')';

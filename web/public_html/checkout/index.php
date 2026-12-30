@@ -144,6 +144,12 @@ if ($taken !== null) {
     $checkoutError = $taken;
 }
 
+// Nothing is offered to somebody who already has a paid plan running
+$planRunning = PaymentManager::runningPlanBlocker($userID, 'this checkout');
+if ($checkoutError === '') {
+    $checkoutError = (string) $planRunning;
+}
+
 // 🎨 Page metadata
 $pageTitle = 'Checkout - ' . htmlspecialchars($tier['tierName']) . ' Plan - SIGNula';
 $metaDescription = 'Complete your subscription to SIGNula ' . htmlspecialchars($tier['tierName']) . ' plan.';
@@ -190,8 +196,8 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                     </div>
                     <div class="card-body p-4">
 
-                        <?php if ($taken !== null): ?>
-                            <!-- Nothing is offered on the visit that found the payment -->
+                        <?php if ($taken !== null || $planRunning !== null): ?>
+                            <!-- A payment just found, or a plan already running -->
                             <a href="/dashboard" class="btn btn-primary rounded-pill">Go to Dashboard</a>
                         <?php elseif (!$stripeEnabled && !$paypalEnabled && !$cryptoEnabled): ?>
                             <!-- 🚫 No payment methods available -->

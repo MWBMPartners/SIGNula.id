@@ -210,13 +210,16 @@ class PaymentManager
                 return ['success' => false, 'message' => 'Invalid subscription tier'];
             }
 
-            // A plan whose paid period is over and which will not renew makes way
+            // A plan whose paid period is over and which will not renew makes
+            // way, and so does a free plan when a paid one is being started
+            $paid = (float)$tier['monthlyPrice'] > 0 || (float)$tier['yearlyPrice'] > 0;
             Database::query(
                 "UPDATE tblSubscriptions SET subscriptionStatus = 'expired'
                   WHERE userID = ? AND subscriptionStatus IN ('active', 'trial', 'past_due')
-                    AND autoRenew = 0 AND currentPeriodEnd < CURDATE()",
-                [$userID],
-                'i'
+                    AND ((autoRenew = 0 AND currentPeriodEnd < CURDATE())
+                      OR (? = 1 AND tierID IN (" . self::FREE_TIERS_SQL . ")))",
+                [$userID, (int)$paid],
+                'ii'
             );
 
             // 🔍 Check for existing active subscription
@@ -2452,6 +2455,27 @@ class PaymentManager
     public const RUNNING_PLAN_SQL = "subscriptionStatus IN ('active', 'trial', 'past_due')
         AND (autoRenew = 1 OR currentPeriodEnd >= CURDATE())";
 
+    /** The plans that cost nothing: holding one does not stop buying a paid one */
+    public const FREE_TIERS_SQL = 'SELECT tierID FROM tblSubscriptionTiers WHERE monthlyPrice <= 0 AND yearlyPrice <= 0';
+
+    /**
+     * Why nothing more may be bought while a paid plan is running, or null.
+     * One rule for every way of paying: a second purchase would take money
+     * for a plan that could not then be switched on.
+     *
+     * @param string $way How the buyer is paying, as it reads in the sentence
+     */
+    public static function runningPlanBlocker(int $userID, string $way): ?string
+    {
+        $running = Database::fetchOne(
+            'SELECT subscriptionID FROM tblSubscriptions WHERE userID = ? AND ' . self::RUNNING_PLAN_SQL
+                . ' AND tierID NOT IN (' . self::FREE_TIERS_SQL . ')',
+            [$userID],
+            'i'
+        );
+        return $running ? "You already have a plan, so {$way} cannot be used for this purchase." : null;
+    }
+
     /**
      * A PayPal payment whose outcome is still open: PayPal is processing it, or
      * a capture was asked for and no outcome recorded. An earlier refusal leaves
@@ -2536,14 +2560,8 @@ class PaymentManager
         if (self::getTier($tierID) === null) {
             return 'That plan is no longer offered.';
         }
-        if (Database::fetchOne(
-            'SELECT subscriptionID FROM tblSubscriptions WHERE userID = ? AND ' . self::RUNNING_PLAN_SQL,
-            [$userID],
-            'i'
-        )) {
-            return 'You already have a plan, so PayPal cannot be used for this purchase.';
-        }
-        return self::unsettledPayPal($userID, $exceptPaymentID);
+        return self::runningPlanBlocker($userID, 'PayPal')
+            ?? self::unsettledPayPal($userID, $exceptPaymentID);
     }
 
     /**

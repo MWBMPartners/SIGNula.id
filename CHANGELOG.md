@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Checkout refuses a second purchase while a paid plan is running (#219)
+
+- Card checkout now refuses, as PayPal already did, when the buyer has a paid plan that is running, and the
+  checkout page offers nothing to pay with. Before, the card was charged and the new plan could not be switched
+  on. A free plan, a cancelled one and one whose paid period is over and will not renew do not count.
+
 ### Cryptocurrency payments are hidden for now
 
 - Cryptocurrency (Coinbase) is off on new installs, and database update 076 switches it off once on existing

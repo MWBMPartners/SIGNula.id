@@ -398,7 +398,7 @@ class PaymentWebhookPagesTest extends PageTestCase
     private function subscription(int $user, string $providerID, string $provider = 'stripe', string $status = 'active'): int
     {
         return $this->insertRecord('tblSubscriptions', [
-            'userID' => $user, 'tierID' => 1, 'subscriptionStatus' => $status, 'billingCycle' => 'monthly',
+            'userID' => $user, 'tierID' => 2, 'subscriptionStatus' => $status, 'billingCycle' => 'monthly',
             'amount' => '10.00', 'currency' => 'GBP', 'paymentMethod' => $provider,
             'paymentProviderSubscriptionID' => $providerID, 'startDate' => '2027-01-10',
             'currentPeriodStart' => '2027-01-10', 'currentPeriodEnd' => '2027-02-10',
@@ -1067,8 +1067,8 @@ class PaymentWebhookPagesTest extends PageTestCase
         $user = $this->user()['userID'];
         $this->subscription($user, 'sub_shown');
         $location = (string) $this->choosePayPal($user)['location'];
-        $this->assertStringContainsString('You already have a plan', $this->http('GET', $location)['body']);
-        $this->assertStringNotContainsString('You already have a plan', $this->http('GET', $location)['body'], 'shown twice');
+        $this->assertStringContainsString('so PayPal cannot be used', $this->http('GET', $location)['body']);
+        $this->assertStringNotContainsString('so PayPal cannot be used', $this->http('GET', $location)['body'], 'shown twice');
     }
 
     public function testTheCheckoutDoesNotPromiseATrialWithPayPal(): void
@@ -1920,6 +1920,56 @@ class PaymentWebhookPagesTest extends PageTestCase
                 [$plan]), "renews {$renews}, {$days} days");
             $this->assertSame(1, $this->count_("tblSubscriptions WHERE userID = {$user}"));
         }
+    }
+
+    public function testNothingMoreIsSoldWhileAPaidPlanRuns(): void
+    {
+        $this->setting('payment.crypto.enabled', '1');
+        $this->secret('payment.crypto.api_key', 'key_test_only');
+        $holding = function (string $status, int $renews, int $days, int $tier = 1): int {
+            $user = $this->user()['userID'];
+            $plan = $this->subscription($user, "held-{$user}", 'stripe', $status);
+            $this->sql('UPDATE tblSubscriptions SET tierID = ?, autoRenew = ?, currentPeriodEnd = CURDATE() + INTERVAL ? DAY
+                WHERE subscriptionID = ?', [$tier, $renews, $days, $plan]);
+            $this->paypalDoes('');
+            $this->login($user);
+            $this->setting('payment.stripe.enabled', '1');
+            return $user;
+        };
+        $paid = $this->otherTier();
+        $free = (int) $this->value('SELECT tierID FROM tblSubscriptionTiers WHERE monthlyPrice <= 0 AND yearlyPrice <= 0 LIMIT 1');
+
+        // renewing, ending with days left, on trial, or behind with a renewal
+        foreach ([['active', 1, -3], ['active', 0, 20], ['trial', 1, 10], ['past_due', 1, -3]] as [$status, $renews, $days]) {
+            $user = $holding($status, $renews, $days, $paid);
+            $body = $this->checkoutPage();
+            $this->assertStringContainsString('You already have a plan', $body, "{$status} {$renews}");
+            $this->assertStringNotContainsString('action="/checkout/process"', $body, "{$status} {$renews}");
+            foreach (['a card' => 'chooseCard', 'PayPal' => 'choosePayPal'] as $way => $choose) {
+                $answer = $this->$choose($user);
+                $this->assertStringStartsWith('/checkout?', (string) $answer['location'], "{$status} {$renews}: {$way}");
+                $this->assertStringContainsString("so {$way} cannot be used", $this->http('GET', $answer['location'])['body']);
+            }
+            $slug = $this->value('SELECT tierSlug FROM tblSubscriptionTiers WHERE tierID = ?', [$paid]);
+            $answer = $this->post('/checkout/process', ['provider' => 'coinbase', 'tier' => $slug, 'cycle' => 'monthly']);
+            $this->assertStringContainsString('so cryptocurrency cannot be used',
+                $this->http('GET', $answer['location'])['body'], "{$status} {$renews}");
+        }
+
+        // a free plan, a run-out one or a cancelled one does not count
+        foreach ([['active', 1, 20, $free], ['active', 0, -1, $paid], ['cancelled', 0, 20, $paid]] as $i => [$status, $renews, $days, $tier]) {
+            $user = $holding($status, $renews, $days, $tier);
+            $this->assertStringContainsString('action="/checkout/process"', $this->checkoutPage(), "case {$i}");
+            $this->assertSame('https://example.com/card', $this->chooseCard($user)['location'], "case {$i}");
+            $this->assertTrue($this->sentToPayPal($this->choosePayPal($user)), "case {$i}");
+        }
+
+        // and paying over a free plan switches the paid one on in its place
+        $user = $holding('active', 1, 20, $free);
+        $this->choosePayPal($user);
+        $this->assertStringContainsString('does not renew automatically', $this->comeBack());
+        $this->assertSame(1, $this->count_("tblSubscriptions WHERE userID = {$user} AND subscriptionStatus = 'active' AND tierID <> {$free}"));
+        $this->assertSame(1, $this->count_("tblSubscriptions WHERE userID = {$user} AND subscriptionStatus = 'expired' AND tierID = {$free}"));
     }
 
     public function testNoCardPaymentIsTakenWhilePayPalReviewsOne(): void
