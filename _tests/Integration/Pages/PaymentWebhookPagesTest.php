@@ -1865,6 +1865,72 @@ class PaymentWebhookPagesTest extends PageTestCase
         $this->assertSame('1', $enabled(), 'switched off again');
     }
 
+    public function testAnEarlierPaymentFoundTakenStopsThatRequest(): void
+    {
+        $words = 'has gone through';
+
+        foreach (['choosePayPal', 'chooseCard'] as $way) {
+            $user = $this->unknownPayment();
+            $this->paypalDoes('');
+            $answer = $this->$way($user);
+            $this->assertStringStartsWith('/checkout?', (string) $answer['location'], "{$way}: a second payment was started");
+            $this->assertStringContainsString($words, $this->http('GET', $answer['location'])['body'], $way);
+            $this->assertOnePlanFor($user);
+        }
+
+        // the checkout page says so, and offers nothing to pay with
+        $user = $this->unknownPayment();
+        $this->paypalDoes('');
+        $this->setting('payment.stripe.enabled', '1');
+        $body = $this->checkoutPage();
+        $this->assertStringContainsString($words, $body);
+        $this->assertStringNotContainsString('action="/checkout/process"', $body);
+        $this->assertOnePlanFor($user);
+
+        // and on returning with another order, which is not then captured
+        $user = $this->user()['userID'];
+        $this->choosePayPal($user);
+        $this->choosePayPal($user, [], 'two');
+        $second = $this->order($user);
+        $this->paypalDoes('unreachable');
+        $this->comeBack();
+        $this->paypalDoes('');
+        $this->assertStringContainsString($words, $this->comeBack('two'));
+        $this->comeBack('two');
+        $this->assertEmpty(json_decode(file_get_contents(self::$web . "/{$second}"), true)['capture'] ?? null);
+    }
+
+    private function assertOnePlanFor(int $user): void
+    {
+        $this->assertSame(1, $this->count_("tblSubscriptions WHERE userID = {$user} AND subscriptionStatus = 'active'"));
+        $this->assertSame(1, $this->count_("tblPayments WHERE userID = {$user}"));
+    }
+
+    public function testBuyingLeavesAPlanThatStillRunsAlone(): void
+    {
+        // ending but with days left, and one past its date that renews
+        foreach ([[0, 20], [1, -20]] as [$renews, $days]) {
+            $user = $this->user()['userID'];
+            $this->choosePayPal($user);
+            $plan = $this->subscription($user, "running-{$renews}");
+            $this->sql('UPDATE tblSubscriptions SET autoRenew = ?, currentPeriodEnd = CURDATE() + INTERVAL ? DAY
+                WHERE subscriptionID = ?', [$renews, $days, $plan]);
+            $this->paypal("WH-run-{$renews}", 'PAYMENT.CAPTURE.COMPLETED', $this->captured($this->order($user)));
+            $this->assertSame('active', $this->value('SELECT subscriptionStatus FROM tblSubscriptions WHERE subscriptionID = ?',
+                [$plan]), "renews {$renews}, {$days} days");
+            $this->assertSame(1, $this->count_("tblSubscriptions WHERE userID = {$user}"));
+        }
+    }
+
+    public function testNoCardPaymentIsTakenWhilePayPalReviewsOne(): void
+    {
+        $user = $this->unknownPayment('PENDING');
+        $this->paypalDoes('');
+        $answer = $this->chooseCard($user);
+        $this->assertStringStartsWith('/checkout?', (string) $answer['location'], 'sent to pay twice');
+        $this->assertStringContainsString('still processing', $this->http('GET', $answer['location'])['body']);
+    }
+
     public function testTheUpdateThatSwitchesPayPalOffRunsOnce(): void
     {
         $update = function (): void {

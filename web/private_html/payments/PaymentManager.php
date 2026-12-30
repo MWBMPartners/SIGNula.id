@@ -2466,6 +2466,44 @@ class PaymentManager
     public const PAID_WITHOUT_PLAN = 'An earlier PayPal payment of yours has been taken, but its plan is not switched on. '
         . 'Please contact support before paying again.';
 
+    /** Said when an earlier payment is found to have gone through and its plan is on */
+    public const PAID_AND_ON = 'An earlier PayPal payment of yours has gone through, and the plan it paid for is now on. '
+        . 'You do not need to pay again.';
+
+    /** The PayPal payments of a buyer whose outcome is open, to look at again after settling */
+    public static function openPayPalIDs(int $userID, int $exceptPaymentID = 0): array
+    {
+        return array_map(static fn (array $row): int => (int)$row['paymentID'], Database::fetchAll(
+            'SELECT paymentID FROM tblPayments WHERE userID = ? AND paymentID <> ? AND ' . self::OPEN_PAYPAL_SQL,
+            [$userID, $exceptPaymentID],
+            'ii'
+        ));
+    }
+
+    /**
+     * What to tell the buyer when any of these once open payments turns out to
+     * have been taken, or null. Whoever recorded it, this request or another,
+     * no further money is to be taken on the same press.
+     */
+    public static function takenNotice(array $paymentIDs): ?string
+    {
+        $notice = null;
+        foreach ($paymentIDs as $paymentID) {
+            $row = Database::fetchOne(
+                "SELECT subscriptionID FROM tblPayments WHERE paymentID = ? AND status IN ('completed', 'partially_refunded')",
+                [$paymentID],
+                'i'
+            );
+            if ($row && empty($row['subscriptionID'])) {
+                return self::PAID_WITHOUT_PLAN;
+            }
+            if ($row) {
+                $notice = self::PAID_AND_ON;
+            }
+        }
+        return $notice;
+    }
+
     /** Why no more money may be taken while a PayPal payment's outcome is open, or null */
     public static function unsettledPayPal(int $userID, int $exceptPaymentID = 0): ?string
     {

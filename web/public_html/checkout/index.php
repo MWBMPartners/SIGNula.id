@@ -97,12 +97,12 @@ $currencySymbol = $currencySymbols[$currency] ?? $currency . ' ';
 
 // Earlier PayPal orders are settled before the price is worked out: one given up
 // gives its discount code back
-$paidWithoutPlan = false;
+$taken = null; // set when one of them turns out to have been paid
 $userID = (int) $currentUser['userID'];
 if (PaymentManager::unsettledPayPal($userID) !== null) {
     try {
         require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'PayPalProvider.php';
-        $paidWithoutPlan = PayPalProvider::settleEarlierOrders($userID);
+        $taken = PayPalProvider::settleEarlierOrders($userID);
     } catch (\Throwable $e) {
         app_log('[checkout] earlier PayPal orders: ' . $e->getMessage());
     }
@@ -140,8 +140,8 @@ $csrfToken = SecurityUtils::generateCSRFToken();
 // Why the last try went nowhere: shown once
 $checkoutError = (string) ($_SESSION['checkout_error'] ?? '');
 unset($_SESSION['checkout_error']);
-if ($paidWithoutPlan) {
-    $checkoutError = PaymentManager::PAID_WITHOUT_PLAN;
+if ($taken !== null) {
+    $checkoutError = $taken;
 }
 
 // 🎨 Page metadata
@@ -190,7 +190,10 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                     </div>
                     <div class="card-body p-4">
 
-                        <?php if (!$stripeEnabled && !$paypalEnabled && !$cryptoEnabled): ?>
+                        <?php if ($taken !== null): ?>
+                            <!-- Nothing is offered on the visit that found the payment -->
+                            <a href="/dashboard" class="btn btn-primary rounded-pill">Go to Dashboard</a>
+                        <?php elseif (!$stripeEnabled && !$paypalEnabled && !$cryptoEnabled): ?>
                             <!-- 🚫 No payment methods available -->
                             <div class="alert alert-warning" role="alert">
                                 <i class="fas fa-exclamation-triangle me-2"></i>

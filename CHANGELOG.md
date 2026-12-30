@@ -34,8 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   checkout nobody returned from stops nothing.
 - A payment refunded in PayPal before it was recorded here is now recorded as refunded (in full or in part),
   and no longer stops further purchases.
-- When that check finds an earlier payment that was taken but has no plan switched on, the buyer is told before
-  paying again.
+- When that check finds that an earlier payment had been taken, whether or not its plan is now on, the buyer is
+  told and no new payment is started by that request.
 - A checkout works whether PayPal names the buyer's link `approve` or `payer-action`.
 - A code that takes nothing off the price (such as a free trial code) is refused with PayPal, with the reason.
 - The return page no longer calls a plan active once it has been cancelled at once, or its paid period is over

@@ -1086,7 +1086,9 @@ class PayPalProvider
      */
     public static function finishCheckout(int $userID, string $orderID): array
     {
-        return self::oneAtATime($userID, static fn (): array => self::finishLockedCheckout($userID, $orderID))
+        // Every open payment, this order's included until it is told apart below
+        $open = PaymentManager::openPayPalIDs($userID);
+        return self::oneAtATime($userID, static fn (): array => self::finishLockedCheckout($userID, $orderID, $open))
             ?? ['outcome' => 'unknown', 'message' => '', 'cycle' => ''];
     }
 
@@ -1094,11 +1096,18 @@ class PayPalProvider
      * Ask PayPal what became of the buyer's earlier orders whose outcome is not
      * yet known, and record the answers. Asked before new money is taken.
      *
-     * @return bool True when this found money taken that has no plan to show for it
+     * @return string|null What to tell the buyer when one had been taken: no new
+     *                     money may then be asked for in this request
      */
-    public static function settleEarlierOrders(int $userID): bool
+    public static function settleEarlierOrders(int $userID): ?string
     {
-        return (bool)self::oneAtATime($userID, static fn (): bool => self::settleOpenOrders($userID, 0));
+        // Listed before waiting: another request may record one meanwhile
+        $open = PaymentManager::openPayPalIDs($userID);
+        self::oneAtATime($userID, static function () use ($userID): bool {
+            self::settleOpenOrders($userID, 0);
+            return true;
+        });
+        return PaymentManager::takenNotice($open);
     }
 
     /**
@@ -1123,10 +1132,8 @@ class PayPalProvider
      * shows no capture for, long enough after it was asked, is given up: it is
      * never captured by this site again, so it no longer stops another purchase.
      * While PayPal cannot be read it stays open.
-     *
-     * @return bool True when one turned out to be paid, with no plan switched on
      */
-    private static function settleOpenOrders(int $userID, int $exceptPaymentID): bool
+    private static function settleOpenOrders(int $userID, int $exceptPaymentID): void
     {
         $rows = Database::fetchAll(
             'SELECT paymentID, status, metadata FROM tblPayments WHERE userID = ? AND paymentID <> ? AND '
@@ -1134,7 +1141,6 @@ class PayPalProvider
             [$userID, $exceptPaymentID],
             'ii'
         );
-        $paidWithoutPlan = false;
         foreach ($rows as $row) {
             $paymentID = (int)$row['paymentID'];
             $metadata = json_decode((string)$row['metadata'], true) ?: [];
@@ -1147,13 +1153,6 @@ class PayPalProvider
             if ($result !== null) {
                 if ($result['notTaken']) {
                     self::nothingWasTaken($paymentID);
-                } elseif (Database::fetchOne(
-                    "SELECT paymentID FROM tblPayments WHERE paymentID = ? AND subscriptionID IS NULL
-                        AND status IN ('completed', 'partially_refunded')",
-                    [$paymentID],
-                    'i'
-                )) {
-                    $paidWithoutPlan = true;
                 }
             } elseif ($row['status'] !== 'processing' && !self::askedRecently($metadata) && self::nothingTaken($order)) {
                 // 'failed' still accepts PayPal's message, should money turn up.
@@ -1169,7 +1168,6 @@ class PayPalProvider
                 }
             }
         }
-        return $paidWithoutPlan;
     }
 
     /** PayPal refused this capture: give the code back and stop waiting for an outcome */
@@ -1215,7 +1213,7 @@ class PayPalProvider
         }
     }
 
-    private static function finishLockedCheckout(int $userID, string $orderID): array
+    private static function finishLockedCheckout(int $userID, string $orderID, array $open): array
     {
         $find = static fn (): ?array => Database::fetchOne(
             "SELECT paymentID, status, subscriptionID, metadata FROM tblPayments
@@ -1253,12 +1251,13 @@ class PayPalProvider
         }
 
         // Earlier orders first: what became of them decides whether this one may go on
-        $paidWithoutPlan = self::settleOpenOrders($userID, $paymentID);
+        self::settleOpenOrders($userID, $paymentID);
+        $notice = PaymentManager::takenNotice(array_diff($open, [$paymentID]));
 
         $result = null;
         $stop = '';
-        if ($paidWithoutPlan) {
-            $stop = PaymentManager::PAID_WITHOUT_PLAN;
+        if ($notice !== null) {
+            $stop = $notice;
             // Said once, so a reload must not then take this order's money
             Database::query(
                 "UPDATE tblPayments SET metadata = JSON_SET(metadata, '$.abandoned', 1)
