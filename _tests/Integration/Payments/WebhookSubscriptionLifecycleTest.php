@@ -492,7 +492,7 @@ class WebhookSubscriptionLifecycleTest extends DatabaseTestCase
             'id'   => 'evt_invpaid_1',
             'type' => 'invoice.paid',
             'data' => ['object' => [
-                'id' => 'in_renewal_1', 'subscription' => 'sub_stripe_005',
+                'id' => 'in_renewal_1', 'subscription' => 'sub_stripe_005', 'billing_reason' => 'subscription_cycle',
                 'amount_paid' => 1500, 'currency' => 'gbp', 'customer_email' => 'x@example.com',
             ]],
         ];
@@ -524,7 +524,7 @@ class WebhookSubscriptionLifecycleTest extends DatabaseTestCase
         $event = [
             'id'   => 'evt_invsucceeded_1',
             'type' => 'invoice.payment_succeeded',
-            'data' => ['object' => ['id' => 'in_renewal_2', 'subscription' => 'sub_stripe_006', 'amount_paid' => 1000, 'currency' => 'gbp']],
+            'data' => ['object' => ['id' => 'in_renewal_2', 'billing_reason' => 'subscription_cycle', 'subscription' => 'sub_stripe_006', 'amount_paid' => 1000, 'currency' => 'gbp']],
         ];
 
         $result = StripeProvider::handleWebhookEvent($event);
@@ -546,7 +546,7 @@ class WebhookSubscriptionLifecycleTest extends DatabaseTestCase
         $event = [
             'id'   => 'evt_invpaid_replay_1',
             'type' => 'invoice.paid',
-            'data' => ['object' => ['id' => 'in_replay_1', 'subscription' => 'sub_stripe_007', 'amount_paid' => 1000, 'currency' => 'gbp']],
+            'data' => ['object' => ['id' => 'in_replay_1', 'billing_reason' => 'subscription_cycle', 'subscription' => 'sub_stripe_007', 'amount_paid' => 1000, 'currency' => 'gbp']],
         ];
 
         StripeProvider::handleWebhookEvent($event);
