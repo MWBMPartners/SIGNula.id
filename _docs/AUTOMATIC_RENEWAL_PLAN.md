@@ -68,7 +68,8 @@ Step 4 (the checkout choice):
   up after `APPROVAL_OPEN_SECONDS` (3 hours, an assumption). A tab that has already loaded PayPal's approval page
   could still approve it after that; the activation code then cancels it and flags the money.
 - Card checkout still charges the plan price with no VAT and ignores the site's success and cancel addresses
-  (#223); the page and record say what is really charged. Step 7 gives cards the choice.
+  (#223); the words, the Order
+  Summary and the record show what is really charged. Step 7 gives cards the choice.
 
 For steps 5, 6 and 8:
 - Nothing cancels at PayPal when a plan ends here or an account is deleted.

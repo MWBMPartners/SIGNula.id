@@ -77,6 +77,14 @@ $tierSlug = trim($_POST['tier'] ?? '');
 $billingCycle = trim($_POST['cycle'] ?? 'monthly');
 $discountCode = trim($_POST['discount_code'] ?? '');
 
+// Enter in the form presses a button that chooses no way of paying
+if ($provider === '' && isset($_POST['pay'])) {
+    $_SESSION['checkout_error'] = 'Press one of the pay buttons to choose how to pay. No new payment has been taken.';
+    header('Location: /checkout?' . http_build_query(['tier' => $tierSlug, 'cycle' => $billingCycle,
+        'discount' => $discountCode, 'renew' => $autoRenew ? '1' : '0']));
+    exit;
+}
+
 // 🔍 Validate provider
 $validProviders = ['stripe', 'paypal', 'coinbase'];
 if (!in_array($provider, $validProviders, true)) {

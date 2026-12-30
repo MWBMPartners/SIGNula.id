@@ -130,6 +130,17 @@ PHP);
         $quick = str_replace("'SELECT GET_LOCK(?, 30) AS got'", "'SELECT GET_LOCK(?, 2) AS got'", $changed);
         self::assertNotSame($changed, $quick);
         file_put_contents($file, $quick);
+        // A card payment that wrongly gets through goes to the stand-in, never to Stripe
+        $file = self::$web . '/private_html/payments/StripeProvider.php';
+        $source = (string) file_get_contents($file);
+        $changed = str_replace("'https://api.stripe.com/v1/'", "'http://127.0.0.1:{$port}/v1/'", $source);
+        self::assertNotSame($source, $changed);
+        file_put_contents($file, $changed);
+        $file = self::$web . '/private_html/payments/CoinbaseProvider.php';
+        $source = (string) file_get_contents($file);
+        $changed = str_replace('https://api.commerce.coinbase.com', "http://127.0.0.1:{$port}", $source);
+        self::assertNotSame($source, $changed);
+        file_put_contents($file, $changed);
     }
 
     public static function tearDownAfterClass(): void
@@ -762,6 +773,67 @@ PHP);
         $id = $this->started($user);
         $off = $this->button($this->checkout($user), 'off')->getAttribute('value');
         return [$user, $id, $off];
+    }
+
+    public function testAnUnfinishedSubscriptionIsSeenToBeforeACardOrCryptocurrency(): void
+    {
+        $this->leftUnfinished();
+        file_put_contents(self::$web . '/fake/mode', 'refuse');
+        foreach (['stripe.enabled' => '1', 'stripe.secret_key' => 'sk_test_only', 'crypto.enabled' => '1',
+            'crypto.api_key' => 'only-a-test'] as $key => $value) {
+            $this->setting("payment.{$key}", $value);
+        }
+        try {
+            $card = $this->payValue('sub-test', 'stripe', true);
+            $this->refused($this->press($card, true), 'did not finish');
+            $this->refused($this->press('coinbase', false), 'did not finish');
+            $this->assertSame(0, (int) $this->value("SELECT COUNT(*) FROM tblRenewalChoices WHERE provider = 'stripe'"));
+        } finally {
+            $this->setting('payment.stripe.enabled', '0');
+            $this->setting('payment.crypto.enabled', '0');
+        }
+    }
+
+    public function testWithPayPalOffOnlyARecentUnfinishedSubscriptionStillBlocks(): void
+    {
+        $user = $this->user()['userID'];
+        $this->started($user);
+        $this->setting('payment.paypal.enabled', '0');
+        file_put_contents(self::$web . '/fake/mode', 'down');
+        // The answer is a sentence or nothing, so call() (arrays only) will not do
+        $settle = fn (): ?string => json_decode($this->http('POST', '/paypal_driver',
+            (string) json_encode(['method' => 'settleEarlierSubscriptions', 'args' => [$user]]))['body'], true);
+        $this->assertStringContainsString('could not be asked', (string) $settle());
+        $this->sql('UPDATE tblRenewalChoices SET agreedAt = agreedAt - INTERVAL 4 HOUR');
+        $this->assertNull($settle());
+        // Still on, it goes on blocking: PayPal could be asked later
+        $this->setting('payment.paypal.enabled', '1');
+        $this->assertNotNull($settle());
+    }
+
+    public function testEnterOnTheBoxBuysNothing(): void
+    {
+        $user = $this->user()['userID'];
+        $body = $this->checkout($user);
+        $buttons = $this->xpath($body)->query("//form[@id='checkoutForm']//button[@type='submit']");
+        $first = $buttons->item(0);
+        // The button Enter presses: the first one, and it must not be disabled
+        $this->assertSame(['pay', '', false], [$first->getAttribute('name'), $first->getAttribute('value'), $first->hasAttribute('disabled')]);
+        $this->refused($this->press('', true), 'Press one of the pay buttons');
+        $this->assertSame(0, $this->sentToPay());
+        $this->assertSame(0, (int) $this->value('SELECT COUNT(*) FROM tblRenewalChoices'));
+    }
+
+    public function testACodeThatPayPalCannotTakeCanBeRemoved(): void
+    {
+        $body = $this->checkout($this->user()['userID'], '&discount=NOSUCH&renew=0');
+        $links = $this->xpath($body)->query("//div[@id='paypal-pane']/div[contains(@class, 'when-off')]//a[text()='Remove the code']");
+        $this->assertSame(1, $links->length);
+        $this->assertStringNotContainsString('discount=', $links->item(0)->getAttribute('href'));
+        // And beside the code box, whichever way of paying is in view
+        $beside = $this->xpath($body)->query("//div[@id='discountMessage']/following-sibling::div/a[text()='Remove the code']");
+        $this->assertSame(1, $beside->length);
+        $this->assertStringContainsString('renew=0', $beside->item(0)->getAttribute('href'));
     }
 
     public function testAnUnfinishedSubscriptionIsCancelledBeforeAOnePayment(): void

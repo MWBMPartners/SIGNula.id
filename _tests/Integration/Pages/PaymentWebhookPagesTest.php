@@ -151,7 +151,7 @@ class PaymentWebhookPagesTest extends PageTestCase
     {
         $this->truncateTables = array_merge($this->truncateTables,
             ['tblInboundWebhooks', 'tblPayments', 'tblSubscriptions', 'tblBillingAttempts', 'tblInvoices', 'tblBillingSchedule',
-                'tblEmailQueue', 'tblDiscountCodes']);
+                'tblEmailQueue', 'tblDiscountCodes', 'tblRenewalChoices', 'tblProviderPlans']);
         parent::setUp();
         $this->mendWrites();
         $this->paypalDoes('');
@@ -1744,7 +1744,7 @@ class PaymentWebhookPagesTest extends PageTestCase
         $user = $this->unknownPayment('dropped', ['discount_code' => 'ONCE']);
         $this->paypalDoes('');
         $this->anHourLater($user);
-        $this->assertStringContainsString('Discount (ONCE)', $this->checkoutPage('&discount=ONCE'));
+        $this->assertStringContainsString('off with ONCE', $this->checkoutPage('&discount=ONCE'));
     }
 
     public function testTheCaptureIsOnRecordBeforePayPalIsAsked(): void
@@ -1952,6 +1952,46 @@ class PaymentWebhookPagesTest extends PageTestCase
         $this->assertStringStartsWith('/checkout?', (string) $this->post('/checkout/process',
             ['tier' => $slug, 'cycle' => 'monthly', 'auto_renew' => '1', 'pay' => 'stripe:wrong'])['location']);
         $this->assertFileDoesNotExist(self::$web . '/stripe_sent');
+    }
+
+    public function testTheOrderSummaryShowsOnlyWhatEachWayOfPayingCharges(): void
+    {
+        $this->setting('payment.tax_enabled', '1');
+        $this->setting('payment.tax_rate', '20.00');
+        $this->setting('payment.stripe.enabled', '1');
+        $this->setting('payment.paypal.enabled', '0');
+        $this->insertRecord('tblDiscountCodes', ['code' => 'PPONLY', 'discountType' => 'percentage', 'discountValue' => '50',
+            'applicablePaymentMethods' => '["paypal"]', 'isActive' => 1, 'validFrom' => '2020-01-01 00:00:00']);
+        $slug = $this->value('SELECT tierSlug FROM tblSubscriptionTiers WHERE tierID = ?', [$this->otherTier()]);
+        $this->login($this->user()['userID']);
+        $content = function (string $query) use ($slug): string {
+            $body = $this->http('GET', "/checkout?tier={$slug}{$query}")['body'];
+            $from = strpos($body, '<section class="checkout-content');
+            return html_entity_decode(substr($body, $from, strpos($body, '</section>', $from) - $from), ENT_QUOTES);
+        };
+        $amounts = static function (string $html): array {
+            preg_match_all('/£[\d,]+\.\d\d/u', $html, $found);
+            $found = array_values(array_unique($found[0]));
+            sort($found);
+            return $found;
+        };
+        try {
+            foreach (['', '&discount=PPONLY'] as $query) {
+                $page = $content($query);
+                $this->assertSame(['£10.00'], $amounts($page), $query);
+                $this->assertStringNotContainsString('VAT (', $page, $query);
+                $this->assertSame($query !== '', str_contains($page, 'Remove the code'), $query);
+            }
+
+            $this->setting('payment.paypal.enabled', '1');
+            $page = $content('&discount=PPONLY');
+            $summary = preg_replace('/\s+/', ' ', strip_tags(substr($page, strpos($page, 'id="orderTotals"'))));
+            $this->assertMatchesRegularExpression('/By card no VAT added £10\.00/u', $summary);
+            $this->assertMatchesRegularExpression('/With PayPal, renewing includes £2\.00 VAT \(20%\) £12\.00/u', $summary);
+            $this->assertMatchesRegularExpression('/With PayPal, once includes £1\.00 VAT \(20%\), after £5\.00 off with PPONLY £6\.00/u', $summary);
+        } finally {
+            $this->setting('payment.stripe.enabled', '0');
+        }
     }
 
     public function testNoCardPaymentIsTakenWhileAPayPalOneIsUnknown(): void

@@ -109,25 +109,6 @@ if (PaymentManager::unsettledPayPal($userID) !== null) {
     }
 }
 
-// 🎁 Apply discount if provided
-$discountInfo = null;
-$discountAmount = 0;
-
-if (!empty($discountCode)) {
-    $discountResult = PaymentManager::validateDiscountCode($discountCode, $tierSlug, '', $price);
-    if ($discountResult['valid'] ?? false) {
-        $discountInfo = $discountResult;
-        $discountAmount = floatval($discountResult['discountAmount'] ?? 0);
-    }
-}
-
-// 💵 Tax calculation
-$taxEnabled = getSetting('payment.tax_enabled', '1') === '1';
-$taxRate = floatval(getSetting('payment.tax_rate', '20.00'));
-$subtotal = $price - $discountAmount;
-$taxAmount = $taxEnabled ? round($subtotal * ($taxRate / 100), 2) : 0;
-$total = round($subtotal + $taxAmount, 2);
-
 // 🔧 Payment provider availability
 $stripeEnabled = getSetting('payment.stripe.enabled', '0') === '1';
 $paypalEnabled = getSetting('payment.paypal.enabled', '0') === '1';
@@ -168,6 +149,49 @@ $payBlock = static function (string $provider, bool $renews, string $class, stri
 };
 $withoutCode = static fn (bool $renews): string => '/checkout?' . http_build_query(
     ['tier' => $tierSlug, 'cycle' => $billingCycle, 'renew' => $renews ? '1' : '0']);
+
+// 📋 Order Summary: what each way of paying offered here would charge, and no
+// other figure. There is no single total, because the ways do not all charge the
+// same: a card adds no VAT (#223) and takes no code
+$rows = [];
+$vatNote = static fn (string $tax, string $rate): string => (float) $tax > 0
+    ? 'includes ' . CheckoutTerms::money($tax, $currency) . ' VAT (' . rtrim(rtrim($rate, '0'), '.') . '%)'
+    : 'no VAT added';
+$offNote = static fn (float $off): string => $off > 0
+    ? ', after ' . CheckoutTerms::money($off, $currency) . ' off with ' . $discountCode : '';
+if ($stripeEnabled) {
+    $card = CheckoutTerms::build($tier, $billingCycle, true, 'stripe', $discountCode);
+    $rows[] = ['By card', $card['price'], 'no VAT added'];
+}
+$codeNotTaken = false;
+if ($paypalEnabled) {
+    $renewing = CheckoutTerms::build($tier, $billingCycle, true, 'paypal', $discountCode);
+    $once = CheckoutTerms::build($tier, $billingCycle, false, 'paypal', $discountCode);
+    $codeNotTaken = $codeGiven && $once['discountAmount'] <= 0;
+    if ($once['price'] === $renewing['price']) {
+        $rows[] = ['With PayPal', $once['price'], $vatNote($once['taxAmount'], $once['taxRate'])];
+    } else {
+        $rows[] = ['With PayPal, renewing', $renewing['price'], $vatNote($renewing['taxAmount'], $renewing['taxRate'])];
+        $rows[] = ['With PayPal, once', $once['price'],
+            $vatNote($once['taxAmount'], $once['taxRate']) . $offNote($once['discountAmount'])];
+    }
+}
+if ($cryptoEnabled) {
+    // Worked out as checkout/process works it out
+    $net = (float) ($tier[$billingCycle === 'yearly' ? 'yearlyPrice' : 'monthlyPrice'] ?? 0);
+    $off = 0.0;
+    if ($codeGiven) {
+        $found = PaymentManager::validateDiscountCode($discountCode, $tierSlug, 'coinbase', $net);
+        $off = ($found['valid'] ?? false) ? (float) ($found['discountAmount'] ?? 0) : 0.0;
+    }
+    $rate = PaymentManager::quote($tier, $billingCycle)['taxRate'];
+    $tax = round(($net - $off) * ((float) $rate / 100), 2);
+    $total = round($net - $off + $tax, 2);
+    $cryptoTotal = $cryptoDiscount > 0 ? round($total * (1 - $cryptoDiscount / 100), 2) : $total;
+    $rows[] = ['With cryptocurrency, once', number_format($cryptoTotal, 2, '.', ''),
+        $vatNote(number_format($tax, 2, '.', ''), $rate) . $offNote($off)
+        . ($cryptoDiscount > 0 ? ', less the cryptocurrency discount' : '')];
+}
 
 // 🎨 Page metadata
 $pageTitle = 'Checkout - ' . htmlspecialchars($tier['tierName']) . ' Plan - SIGNula';
@@ -234,8 +258,9 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                                 <input type="hidden" name="tier" value="<?php echo htmlspecialchars($tierSlug); ?>">
                                 <input type="hidden" name="cycle" value="<?php echo htmlspecialchars($billingCycle); ?>">
                                 <input type="hidden" name="discount_code" value="<?php echo htmlspecialchars($discountCode); ?>">
-                                <!-- Pressing Enter must not choose a way of paying -->
-                                <button type="submit" disabled hidden aria-hidden="true"></button>
+                                <!-- Enter presses the first button of a form. This one chooses
+                                     no way of paying, so Enter buys nothing -->
+                                <button type="submit" name="pay" value="" hidden aria-hidden="true" tabindex="-1"></button>
 
                                 <input type="checkbox" class="form-check-input renew-box me-2" id="autoRenew" name="auto_renew"
                                        value="1" autocomplete="off"<?php echo $renewTicked ? ' checked' : ''; ?>>
@@ -337,6 +362,13 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                                             <?php endif; ?>
                                         </div>
                                         <div class="when-off">
+                                            <?php if ($codeNotTaken): ?>
+                                                <p class="text-danger">
+                                                    The code <?php echo htmlspecialchars($discountCode); ?> cannot be used
+                                                    with this payment.
+                                                    <a href="<?php echo htmlspecialchars($withoutCode(false)); ?>">Remove the code</a>.
+                                                </p>
+                                            <?php endif; ?>
                                             <?php $payBlock('paypal', false, 'btn-warning', 'fab fa-paypal'); ?>
                                         </div>
 
@@ -351,11 +383,6 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
 
                                 <?php if ($cryptoEnabled): ?>
                                     <!-- 🟠 Cryptocurrency -->
-                                    <?php
-                                    $cryptoTotal = $cryptoDiscount > 0
-                                        ? round($total * (1 - $cryptoDiscount / 100), 2)
-                                        : $total;
-                                    ?>
                                     <div class="tab-pane fade <?php echo (!$stripeEnabled && !$paypalEnabled) ? 'show active' : ''; ?>"
                                          id="crypto-pane" role="tabpanel" aria-labelledby="crypto-tab">
                                         <p class="text-muted mb-3">
@@ -417,6 +444,11 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                             </button>
                         </div>
                         <div id="discountMessage" class="mt-2 small" style="display: none;"></div>
+                        <?php if ($codeGiven): ?>
+                            <div class="mt-2 small">
+                                <a href="<?php echo htmlspecialchars($withoutCode($renewTicked)); ?>">Remove the code</a>
+                            </div>
+                        <?php endif; ?>
                     </div>
                 </div>
             </div>
@@ -441,46 +473,23 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                                     One <?php echo $billingCycle === 'yearly' ? 'year' : 'month'; ?> of the plan
                                 </small>
                             </div>
-                            <span class="fw-bold">
-                                <?php echo $currencySymbol . number_format($price, 2); ?>
-                            </span>
                         </div>
-
-                        <?php if ($discountAmount > 0 && $discountInfo): ?>
-                            <!-- 🎁 Discount -->
-                            <div class="d-flex justify-content-between text-success mb-2">
-                                <span>
-                                    <i class="fas fa-tag me-1"></i>
-                                    Discount (<?php echo htmlspecialchars($discountCode); ?>)
-                                </span>
-                                <span>-<?php echo $currencySymbol . number_format($discountAmount, 2); ?></span>
-                            </div>
-                        <?php endif; ?>
 
                         <hr>
 
-                        <!-- 💵 Subtotal -->
-                        <div class="d-flex justify-content-between mb-2">
-                            <span>Subtotal</span>
-                            <span><?php echo $currencySymbol . number_format($subtotal, 2); ?></span>
-                        </div>
-
-                        <?php if ($taxEnabled && $taxAmount > 0): ?>
-                            <!-- 🏛️ Tax -->
-                            <div class="d-flex justify-content-between mb-2">
-                                <span>VAT (<?php echo number_format($taxRate, 0); ?>%)</span>
-                                <span><?php echo $currencySymbol . number_format($taxAmount, 2); ?></span>
-                            </div>
-                        <?php endif; ?>
-
-                        <hr>
-
-                        <!-- 💰 Total -->
-                        <div class="d-flex justify-content-between mb-3">
-                            <span class="fw-bold fs-5">Total</span>
-                            <span class="fw-bold fs-5 text-primary" id="orderTotal">
-                                <?php echo $currencySymbol . number_format($total, 2); ?>
-                            </span>
+                        <!-- 💰 What each way of paying charges -->
+                        <div id="orderTotals" class="mb-3">
+                            <?php foreach ($rows as [$way, $amount, $note]): ?>
+                                <div class="d-flex justify-content-between mb-2">
+                                    <span>
+                                        <span class="fw-bold"><?php echo htmlspecialchars(count($rows) > 1 ? $way : 'Total'); ?></span><br>
+                                        <small class="text-muted"><?php echo htmlspecialchars($note); ?></small>
+                                    </span>
+                                    <span class="fw-bold fs-5 text-primary">
+                                        <?php echo htmlspecialchars(CheckoutTerms::money($amount, $currency)); ?>
+                                    </span>
+                                </div>
+                            <?php endforeach; ?>
                         </div>
 
                         <?php /* No trial is promised to someone this page has just refused to sell to. */ ?>
@@ -585,13 +594,18 @@ document.addEventListener('DOMContentLoaded', function() {
     if (applyBtn && discountInput) {
         applyBtn.addEventListener('click', function() {
             var code = discountInput.value.trim();
-            if (code.length === 0) {
+            var url = new URL(window.location.href);
+            if (code.length === 0 && !url.searchParams.has('discount')) {
                 return;
             }
 
             // 🔄 Reload page with discount code
-            var url = new URL(window.location.href);
-            url.searchParams.set('discount', code);
+            if (code.length === 0) {
+                // An emptied box takes the code off again
+                url.searchParams.delete('discount');
+            } else {
+                url.searchParams.set('discount', code);
+            }
             var box = document.getElementById('autoRenew');
             if (box) {
                 url.searchParams.set('renew', box.checked ? '1' : '0');
