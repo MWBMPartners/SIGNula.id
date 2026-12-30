@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A "cancelled" or "expired" message from PayPal or Stripe no longer ends access at once: the paid time is kept.
 - Asking for your account to be deleted stops automatic renewal at once, not 30 days later. Paid features stay
   until the date paid to. Cancelling the request does not turn renewal back on. The deletion page and e-mail say so.
+- While an account deletion is pending, automatic renewal cannot be turned on and nothing can be bought; cancel
+  the request first. This includes accounts closed under the age rule, whose renewal the billing job stops.
+- The privacy settings page now shows a pending deletion and its "Cancel Deletion" button.
 - Stopping a plan whose payment is overdue ends it then and there, and the page says so beforehand. A payment
   already taken is still recorded and still gives its time.
 - A paused plan can be cancelled from the Billing page, and must be before buying again.

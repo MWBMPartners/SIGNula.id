@@ -7,8 +7,10 @@ finished, and nothing here has been tried against PayPal or Stripe.
 Run the migrations in order, up to `080_deletion_stops_renewal_email.sql`, before the new code is used.
 
 ## 2. The billing job
-It ends plans whose paid time is over, and asks PayPal and Stripe again to stop anything they have not yet
-confirmed. **Without it, a failed cancellation is never retried.**
+It ends plans whose paid time is over, asks PayPal and Stripe again to stop anything they have not yet
+confirmed, and stops the renewal of any account that is waiting to be deleted. **Without it, a failed
+cancellation is never retried.** (An account the age rule is still holding for a parent's approval is not
+waiting to be deleted in this sense.)
 
 1. Set the setting `payment.cron.secret_token` (payment settings) to a long random value.
 2. In the hosting control panel, add a cron job that runs at least once an hour:
@@ -19,7 +21,8 @@ confirmed. **Without it, a failed cancellation is never retried.**
 4. Each such plan also gets a `critical` line, `subscription_stop_failed`, in the activity log, at most once a day.
    Check the subscription in the PayPal or Stripe dashboard and cancel it there.
 5. A `critical` line `stripe_payment_without_period` means money was taken that no plan could be given for:
-   check it and refund it if it is owed.
+   check it and refund it if it is owed. `paypal_payment_without_renewal` is the same for PayPal: the money is
+   recorded against the plan, but the plan could not renew.
 
 **The first run acts on the past too.** It asks PayPal or Stripe to cancel every old cancelled or expired plan
 that still has a provider subscription id. One the provider does not know (made in test mode, say) stays in

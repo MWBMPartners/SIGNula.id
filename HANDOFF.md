@@ -26,8 +26,9 @@ None.
 `/settings/billing`: renewal off and on, cancel. `payments/SubscriptionBilling.php` is the one place that stops
 payments; deletion, admin cancel, ended plans and provider messages go through it, and `cron/billing.php` retries
 what a provider has not confirmed. Asking for account deletion now stops renewal at once; overdue and paused
-plans and lost replies were fixed after an independent check. **Migrations 079 and 080; the billing job must run**
-(`_docs/setup/BILLING_SETUP.md`). The fixes themselves have not had a second check.
+plans and lost replies were fixed after an independent check, and a second check's findings have been fixed too
+(nothing is bought or turned on while a deletion is pending). **Migrations 079 and 080; the billing job must run**
+(`_docs/setup/BILLING_SETUP.md`). The second round of fixes has not been checked.
 Tests: `Integration/Pages/BillingPagesTest.php`. Stand-in providers only, never PayPal or Stripe; PHP 8.3 and
 MariaDB only; no second review yet. What is left is in the plan under "Step 6". PayPal stays off.
 **Next: step 5** (renewals and the daily check).

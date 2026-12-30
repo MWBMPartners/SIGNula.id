@@ -60,13 +60,19 @@ After these: enforce plan limits. Follow-ups: #225.
   tries again, an hour later the first time and up to a day apart, until confirmed. **That job must be set up.**
 - A provider "cancelled" or "expired" message keeps the paid time and turns renewal off.
 - Asking to delete an account stops renewal at once (the owner's decision), paused at the provider where possible
-  so the customer can turn it on again. Cancelling the request does not turn it back on. A plan first paid for
-  after the request is stopped by the billing job.
+  so the customer can turn it on again. Cancelling the request does not turn it back on.
+- While a deletion is pending, renewal cannot be turned on and nothing can be bought (cancel the request first).
+  The billing job also stops any plan still renewing on such an account: one first paid for after the request, or
+  an account closed by the age rule. An account waiting for a parent's approval is left alone.
+- Changes to one person's plan (customer, deletion request, job, administrator) take the same lock.
 - A plan whose paid time is over, or for which Stripe is still collecting a payment, is cancelled rather than
   paused, because pausing would not stop that payment. The page says so. A payment taken before the stop still
   gives its period, without renewal; one that cannot be given a plan is recorded and logged for refunding.
 - A lost reply when turning on is read again; if the provider cannot say, renewal is turned off again.
 - A paused plan can be cancelled on the billing page, and no other plan can be bought until it is.
+- Not done: a payment already under way when deletion is asked for (a card checkout left open, say) can still
+  complete; the billing job then stops its renewal. Someone with a running plan and an older paused one sees only
+  the running one on the billing page.
 - Not done: an administrator setting a plan to "paused" tells the provider nothing; a cancel-at-period-end flag set in
   the Stripe dashboard is shown on the billing page (it asks Stripe) but not copied to our records.
 - Assumed and to confirm in step 12: PayPal lets a suspended subscription be activated and takes no missed
