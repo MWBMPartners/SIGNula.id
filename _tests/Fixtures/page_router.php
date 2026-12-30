@@ -32,6 +32,16 @@ if (str_starts_with($path, '/__')) {
     return true;
 }
 
+// The redirects .htaccess makes (only the simple `RewriteRule "^…$" /to [R=302,L]` form)
+preg_match_all('/^RewriteRule "\^([^"]+)\$" (\/\S*) \[R=302,L\]$/m', (string) file_get_contents($root . '/.htaccess'),
+    $redirects, PREG_SET_ORDER);
+foreach ($redirects as [, $pattern, $to]) {
+    if (preg_match('#^' . $pattern . '$#', ltrim($path, '/'))) {
+        header('Location: ' . $to, true, 302);
+        return true;
+    }
+}
+
 if (str_starts_with($path, '/api/') && !is_file($root . $path) && !is_file($root . $path . '.php')
     && !is_file($root . rtrim($path, '/') . '/index.php')) {
     $_SERVER['SCRIPT_NAME'] = '/api/v1/index.php';

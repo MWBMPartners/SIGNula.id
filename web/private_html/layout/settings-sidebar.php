@@ -77,6 +77,14 @@ $currentPage = basename($_SERVER['PHP_SELF'], '.php');
                 <span class="me-2">🔌</span> Connected Apps
             </a>
 
+            <!-- Billing (#220): plan, automatic renewal and payments -->
+            <a
+                href="/settings/billing"
+                class="nav-link <?php echo $currentPage === 'billing' ? 'active' : ''; ?>"
+            >
+                <span class="me-2">💳</span> Billing
+            </a>
+
             <!-- Activity Log -->
             <a
                 href="/settings/activity"

@@ -1,0 +1,246 @@
+<?php
+/**
+ * ============================================================================
+ * 💳 SIGNula - Billing (#220 step 6)
+ * ============================================================================
+ *
+ * The customer's plan: price, whether it renews, the next payment or end date,
+ * payments made, and turning automatic renewal off and on or cancelling.
+ * Every change is a form posted back here; nothing needs JavaScript. A person
+ * only ever reaches their own plan.
+ *
+ * Turning renewal off or cancelling needs only a signed-in session, so that
+ * stopping payments is never hard. Turning it on is a new agreement to pay, so
+ * it also needs a sign-in within the last few minutes.
+ *
+ * Copyright © 2025-2026 MWBM Partners Ltd (t/a MWservices). All rights reserved.
+ *
+ * @package SIGNula
+ * ============================================================================
+ */
+
+require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_SEPARATOR . 'config.php';
+
+requireLogin();
+
+require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments'
+    . DIRECTORY_SEPARATOR . 'SubscriptionBilling.php';
+
+$pageTitle = 'Billing';
+$userID = (int) $_SESSION['userID'];
+$self = '/settings/billing';
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $action = (string) ($_POST['action'] ?? '');
+    $subscriptionID = (int) ($_POST['subscriptionID'] ?? 0);
+
+    if (!SecurityUtils::verifyCSRFToken((string) ($_POST['csrf_token'] ?? ''))) {
+        $result = ['success' => false, 'message' => 'This page had expired, so nothing was changed. Please try again.'];
+    } elseif ($action === 'off' || $action === 'cancel') {
+        $result = SubscriptionBilling::stopRenewal($userID, $subscriptionID, $action);
+    } elseif ($action === 'on') {
+        if (!Auth::signedInRecently($userID)) {
+            redirect(Auth::reauthUrl($self));
+        }
+        $result = SubscriptionBilling::resumeRenewal($userID, $subscriptionID, (string) ($_POST['agreed'] ?? ''));
+    } else {
+        $result = ['success' => false, 'message' => 'Nothing was changed.'];
+    }
+
+    $_SESSION['billing_result'] = $result;
+    redirect($self);
+}
+
+$result = $_SESSION['billing_result'] ?? null;
+unset($_SESSION['billing_result']);
+
+$plan = SubscriptionBilling::current($userID);
+$running = $plan !== null && SubscriptionBilling::isRunning($plan);
+$provider = $plan === null ? null : SubscriptionBilling::providerOf($plan);
+$stopped = $provider !== null && $plan['providerStoppedAt'] !== null;
+$view = null;
+if ($running && $provider !== null && !$stopped) {
+    $view = SubscriptionBilling::providerView($plan);
+    if ($view !== null && $view['ended']) {
+        // Cancelled at the provider and we had not been told
+        SubscriptionBilling::providerStopped((int) $plan['subscriptionID']);
+        $plan = SubscriptionBilling::plan($userID, (int) $plan['subscriptionID']);
+        $running = SubscriptionBilling::isRunning($plan);
+        $stopped = $plan['providerStoppedAt'] !== null;
+        $view = null;
+    }
+}
+
+$e = static fn (?string $text): string => htmlspecialchars((string) $text, ENT_QUOTES, 'UTF-8');
+$csrfToken = SecurityUtils::generateCSRFToken();
+
+if ($plan !== null) {
+    $name = $provider === null ? '' : SubscriptionBilling::providerName($provider);
+    $free = (bool) Database::fetchOne(
+        'SELECT 1 AS x FROM tblSubscriptionTiers WHERE tierID = ? AND tierID IN (' . SubscriptionRenewals::FREE_TIERS_SQL . ')',
+        [(int) $plan['tierID']],
+        'i'
+    );
+    $every = $plan['billingCycle'] === 'yearly' ? 'year' : 'month';
+    $price = CheckoutTerms::money($view['price'] ?? $plan['amount'], (string) ($view['currency'] ?? $plan['currency']));
+    $until = SubscriptionBilling::paidUntil($plan);
+    $untilWords = $until === '9999-12-31' ? '' : SubscriptionBilling::day($until);
+    // What the provider says, when it can be asked; else what we hold
+    $renews = $view !== null ? $view['renews']
+        : ($provider !== null && !$stopped && (int) $plan['autoRenew'] === 1);
+    $asked = $provider !== null && !$stopped ? $plan['providerStopAsked'] : null;
+    $status = match (true) {
+        !$running => 'Ended',
+        $plan['subscriptionStatus'] === 'trial' => 'Free trial',
+        in_array($plan['subscriptionStatus'], ['past_due', 'grace'], true) => 'Payment overdue',
+        default => 'Active',
+    };
+    $confirming = ($_GET['confirm'] ?? '') === 'cancel' && $running && $provider !== null && !$stopped;
+    $terms = $running && $view !== null && $view['paused'] ? SubscriptionBilling::resumeTerms($plan, $view) : null;
+}
+
+$history = PaymentManager::getPaymentHistory($userID, 25);
+
+include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'layout' . DIRECTORY_SEPARATOR . 'header.php';
+
+// One small form per button, so each works without JavaScript
+$button = static function (string $action, string $label, string $class, array $extra = []) use (&$plan, $csrfToken, $self, $e): void {
+    ?>
+    <form method="post" action="<?php echo $self; ?>" class="d-inline-block me-2 mb-2">
+        <input type="hidden" name="csrf_token" value="<?php echo $e($csrfToken); ?>">
+        <input type="hidden" name="action" value="<?php echo $e($action); ?>">
+        <input type="hidden" name="subscriptionID" value="<?php echo (int) $plan['subscriptionID']; ?>">
+        <?php foreach ($extra as $field => $value): ?>
+            <input type="hidden" name="<?php echo $e($field); ?>" value="<?php echo $e($value); ?>">
+        <?php endforeach; ?>
+        <button type="submit" class="btn <?php echo $e($class); ?>"><?php echo $e($label); ?></button>
+    </form>
+    <?php
+};
+?>
+
+<div class="container mt-5">
+    <div class="row">
+        <div class="col-md-3 mb-4">
+            <?php include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'layout' . DIRECTORY_SEPARATOR . 'settings-sidebar.php'; ?>
+        </div>
+
+        <div class="col-md-9">
+            <div class="card shadow mb-4">
+                <div class="card-body p-4">
+                    <h1 class="h3 mb-4">Billing</h1>
+
+                    <?php if ($result !== null): ?>
+                        <div class="alert alert-<?php echo $result['success'] ? 'success' : 'warning'; ?>" role="alert">
+                            <?php echo $e($result['message']); ?>
+                        </div>
+                    <?php endif; ?>
+
+                    <?php if ($plan === null): ?>
+                        <p>You do not have a paid plan. <a href="/pricing">See the plans</a>.</p>
+                    <?php else: ?>
+                        <dl class="row">
+                            <dt class="col-sm-4">Plan</dt>
+                            <dd class="col-sm-8"><?php echo $e($plan['tierName']); ?></dd>
+                            <dt class="col-sm-4">Price</dt>
+                            <dd class="col-sm-8"><?php echo $free ? 'Free' : $e($price . ' every ' . $every); ?></dd>
+                            <dt class="col-sm-4">Status</dt>
+                            <dd class="col-sm-8"><?php echo $e($status); ?></dd>
+                        </dl>
+
+                        <?php if ($free && $running): ?>
+                            <p>A free plan: nothing is charged.</p>
+                        <?php elseif (!$running): ?>
+                            <p>This plan has ended. <a href="/pricing">You can buy again</a>.</p>
+                        <?php elseif ($renews): ?>
+                            <p><strong>Renews automatically.</strong>
+                                The next payment<?php echo $provider === null ? '' : ' with ' . $e($name); ?> is about
+                                <?php echo $e(SubscriptionBilling::day(max($view['next'] ?? '', $until))); ?>.</p>
+                        <?php elseif ($stopped): ?>
+                            <p><strong>Cancelled.</strong> <?php echo $e($name); ?> will take nothing more. Your plan stays on until
+                                <?php echo $e($untilWords); ?>. You can buy again after that.</p>
+                        <?php elseif ($provider !== null): ?>
+                            <p><strong>Does not renew at present.</strong> Your plan stays on until <?php echo $e($untilWords); ?>.</p>
+                        <?php elseif ((int) $plan['autoRenew'] === 1): ?>
+                            <p>No automatic payment is set up for this plan. Please <a href="/support">contact support</a>.</p>
+                        <?php else: ?>
+                            <p><strong>Does not renew.</strong> This plan was paid for once and stays on until
+                                <?php echo $e($untilWords); ?>. It cannot be switched to renew without a new agreement: you can
+                                buy again when it ends.</p>
+                        <?php endif; ?>
+
+                        <?php if ($running && $provider !== null && !$stopped && $view === null): ?>
+                            <div class="alert alert-info">We could not ask <?php echo $e($name); ?> just now, so this shows what
+                                we last recorded.</div>
+                        <?php endif; ?>
+
+                        <?php if ($asked !== null): ?>
+                            <div class="alert alert-danger" role="alert">You asked to stop renewal, but <?php echo $e($name); ?>
+                                has not confirmed it, so a payment may still be taken. We keep trying. Please
+                                <a href="/support">contact support</a>.</div>
+                        <?php endif; ?>
+
+                        <?php if (!$running && $provider !== null && !$stopped): ?>
+                            <div class="alert alert-warning">We have not yet had confirmation from <?php echo $e($name); ?> that
+                                it will take no more payments. We keep asking. If you are charged, please
+                                <a href="/support">contact support</a>.</div>
+                        <?php endif; ?>
+
+                        <?php if ($confirming): ?>
+                            <div class="alert alert-warning">
+                                <p class="mb-2">Cancel your <?php echo $e($plan['tierName']); ?> subscription? Nothing more will be
+                                    taken, and your plan stays on until <?php echo $e($untilWords); ?>. A cancelled subscription
+                                    cannot be started again: you would have to buy again.</p>
+                                <?php $button('cancel', 'Yes, cancel my subscription', 'btn-danger'); ?>
+                                <a href="<?php echo $self; ?>" class="btn btn-outline-secondary mb-2">Keep it</a>
+                            </div>
+                        <?php elseif ($running && $provider !== null && !$stopped): ?>
+                            <?php if ($terms !== null): ?>
+                                <div class="border rounded p-3 mb-3">
+                                    <?php foreach ($terms['lines'] as $line): ?>
+                                        <p class="small mb-1"><?php echo $e($line); ?></p>
+                                    <?php endforeach; ?>
+                                    <?php $button('on', $terms['button'], 'btn-primary', ['agreed' => $terms['token']]); ?>
+                                </div>
+                            <?php endif; ?>
+                            <?php if ($renews || $asked !== null): ?>
+                                <?php $button('off', 'Turn automatic renewal off', 'btn-outline-primary'); ?>
+                            <?php endif; ?>
+                            <a href="<?php echo $self; ?>?confirm=cancel" class="btn btn-outline-danger mb-2">Cancel subscription</a>
+                        <?php endif; ?>
+                    <?php endif; ?>
+                </div>
+            </div>
+
+            <?php if ($history !== []): ?>
+                <div class="card shadow">
+                    <div class="card-body p-4">
+                        <h2 class="h5">Payments</h2>
+                        <div class="table-responsive">
+                            <table class="table table-sm">
+                                <thead>
+                                    <tr><th>Date</th><th>For</th><th>Amount</th><th>Status</th><th>Invoice</th></tr>
+                                </thead>
+                                <tbody>
+                                    <?php foreach ($history as $payment): ?>
+                                        <tr>
+                                            <td><?php echo $e(SubscriptionBilling::day(substr((string) ($payment['paidAt'] ?? $payment['createdAt']), 0, 10))); ?></td>
+                                            <td><?php echo $e($payment['description']); ?></td>
+                                            <td><?php echo $e(CheckoutTerms::money($payment['amount'], (string) $payment['currency'])); ?></td>
+                                            <td><?php echo $e(ucfirst(str_replace('_', ' ', (string) $payment['status']))); ?></td>
+                                            <td><?php echo $e($payment['invoiceNumber']); ?></td>
+                                        </tr>
+                                    <?php endforeach; ?>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            <?php endif; ?>
+        </div>
+    </div>
+</div>
+
+<?php
+include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'layout' . DIRECTORY_SEPARATOR . 'footer.php';
+?>

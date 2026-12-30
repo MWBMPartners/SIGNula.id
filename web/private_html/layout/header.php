@@ -235,6 +235,11 @@ if (class_exists('Auth')) {
                                     <i class="fas fa-cog me-2"></i>Settings
                                 </a>
                             </li>
+                            <li>
+                                <a class="dropdown-item" href="/settings/billing">
+                                    <i class="fas fa-credit-card me-2"></i>Billing
+                                </a>
+                            </li>
                             <li><hr class="dropdown-divider"></li>
                             <li>
                                 <a class="dropdown-item text-danger" href="<?php echo htmlspecialchars(class_exists('SecurityUtils') ? SecurityUtils::logoutUrl() : '/logout', ENT_QUOTES, 'UTF-8'); ?>">
