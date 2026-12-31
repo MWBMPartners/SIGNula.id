@@ -307,6 +307,8 @@ class Refunds
         if ((int) $row['endPlan'] === 1) {
             self::endPlan($row);
         }
+        require_once __DIR__ . DIRECTORY_SEPARATOR . 'InvoiceManager.php';
+        InvoiceManager::createCreditNote($refundID);
         // Claimed before anything is sent, so messages go once
         Database::query('UPDATE tblPaymentRefunds SET finishedAt = NOW() WHERE refundID = ? AND finishedAt IS NULL', [$refundID], 'i');
         if (Database::getAffectedRows() !== 1) {
@@ -410,6 +412,7 @@ class Refunds
     /** The provider took back a refund we had recorded as done */
     private static function undo(array $row): void
     {
+        Database::query("UPDATE tblInvoices SET status = 'void', voidedAt = NOW() WHERE refundID = ?", [(int) $row['refundID']], 'i');
         ActivityLogger::log((int) $row['userID'], 'payment_refund_failed', 'payment', 'critical',
             'A refund of ' . $row['currency'] . ' ' . $row['amount'] . ' did not reach the customer',
             ['paymentID' => (int) $row['paymentID'], 'refundID' => (int) $row['refundID']]);

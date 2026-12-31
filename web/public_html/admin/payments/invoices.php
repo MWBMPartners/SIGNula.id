@@ -109,10 +109,10 @@ $invoiceStatsStmt = $db->prepare(
     "SELECT
         COUNT(*) AS totalInvoices,
         COALESCE(SUM(CASE WHEN status = 'paid' THEN total ELSE 0 END), 0) AS totalPaid,
-        COALESCE(SUM(CASE WHEN status IN ('issued', 'overdue') THEN total ELSE 0 END), 0) AS totalOutstanding,
+        COALESCE(SUM(CASE WHEN status IN ('issued', 'overdue') AND invoiceType <> 'credit_note' THEN total ELSE 0 END), 0) AS totalOutstanding,
         SUM(CASE WHEN status = 'overdue' THEN 1 ELSE 0 END) AS overdueCount,
         SUM(CASE WHEN status = 'draft' THEN 1 ELSE 0 END) AS draftCount,
-        SUM(CASE WHEN status = 'issued' THEN 1 ELSE 0 END) AS issuedCount,
+        SUM(CASE WHEN status = 'issued' AND invoiceType <> 'credit_note' THEN 1 ELSE 0 END) AS issuedCount,
         SUM(CASE WHEN status = 'paid' THEN 1 ELSE 0 END) AS paidCount,
         SUM(CASE WHEN status = 'void' THEN 1 ELSE 0 END) AS voidCount,
         SUM(CASE WHEN status = 'cancelled' THEN 1 ELSE 0 END) AS cancelledCount
@@ -969,29 +969,32 @@ $symbol = $currencySymbols[$currency] ?? $currency . ' ';
                        'onclick="downloadPdf(' + inv.invoiceID + ')" ' +
                        'title="Download PDF"><i class="fas fa-file-pdf"></i></button>';
 
+            // A credit note records money sent back: nothing below applies to it
+            const isCredit = inv.invoiceType === 'credit_note';
+
             // 💰 Mark Paid — only for issued/overdue invoices
-            if (status === 'issued' || status === 'overdue') {
+            if (!isCredit && (status === 'issued' || status === 'overdue')) {
                 actions += '<button class="btn btn-sm btn-outline-primary me-1" ' +
                            'onclick="showMarkPaidModal(' + inv.invoiceID + ', \'' + escapeHtml(inv.invoiceNumber) + '\', ' + (inv.totalAmount || 0) + ')" ' +
                            'title="Mark as Paid"><i class="fas fa-check"></i></button>';
             }
 
             // ❌ Mark Void — for draft/issued/overdue invoices
-            if (status === 'draft' || status === 'issued' || status === 'overdue') {
+            if (!isCredit && (status === 'draft' || status === 'issued' || status === 'overdue')) {
                 actions += '<button class="btn btn-sm btn-outline-dark me-1" ' +
                            'onclick="showMarkVoidModal(' + inv.invoiceID + ', \'' + escapeHtml(inv.invoiceNumber) + '\', ' + (inv.totalAmount || 0) + ')" ' +
                            'title="Void Invoice"><i class="fas fa-ban"></i></button>';
             }
 
             // 🔄 Reissue — only for void/cancelled invoices
-            if (status === 'void' || status === 'cancelled') {
+            if (!isCredit && (status === 'void' || status === 'cancelled')) {
                 actions += '<button class="btn btn-sm btn-outline-warning me-1" ' +
                            'onclick="reissueInvoice(' + inv.invoiceID + ', \'' + escapeHtml(inv.invoiceNumber) + '\')" ' +
                            'title="Reissue Invoice"><i class="fas fa-redo"></i></button>';
             }
 
             // 📧 Send/Resend Email — for issued/overdue/paid invoices
-            if (status === 'issued' || status === 'overdue' || status === 'paid') {
+            if (!isCredit && (status === 'issued' || status === 'overdue' || status === 'paid')) {
                 actions += '<button class="btn btn-sm btn-outline-info" ' +
                            'onclick="sendInvoiceEmail(' + inv.invoiceID + ', \'' + escapeHtml(inv.invoiceNumber) + '\')" ' +
                            'title="Send/Resend Email"><i class="fas fa-envelope"></i></button>';
@@ -1004,7 +1007,7 @@ $symbol = $currencySymbols[$currency] ?? $currency . ' ';
                     '<strong>' + escapeHtml(inv.displayName || inv.username || 'Unknown') + '</strong>' +
                     '<br><small class="text-muted">' + escapeHtml(inv.email || '') + '</small>' +
                 '</td>' +
-                '<td class="fw-bold">' + formatCurrency(inv.totalAmount) + '</td>' +
+                '<td class="fw-bold">' + (isCredit ? 'Credit ' : '') + formatCurrency(inv.totalAmount) + '</td>' +
                 '<td>' + statusBadge(inv.status) + '</td>' +
                 '<td>' + formatDate(inv.issuedAt || inv.createdAt) + '</td>' +
                 '<td>' + formatDate(inv.dueDate) + '</td>' +
