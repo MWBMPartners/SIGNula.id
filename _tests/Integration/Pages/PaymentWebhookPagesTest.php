@@ -338,6 +338,10 @@ class PaymentWebhookPagesTest extends PageTestCase
 
     public function testPatreon(): void
     {
+        // VAT is on, and none is recorded: this money is not a sale of ours with VAT in it
+        foreach (['payment.tax_enabled' => '1', 'payment.tax_rate' => '20.00', 'payment.invoice.vat_number' => 'GB123456789'] as $key => $value) {
+            $this->setting($key, $value);
+        }
         $user = $this->user()['userID'];
         $email = $this->value('SELECT email FROM tblUsers WHERE userID = ?', [$user]);
         $send = function (int $pence, string $secret = self::SECRET) use ($email): array {
@@ -357,10 +361,15 @@ class PaymentWebhookPagesTest extends PageTestCase
         // A later, different pledge by the same member is a new payment
         $this->assertSame(200, $send(900)['status']);
         $this->assertSame(2, $this->count_("tblPayments WHERE status = 'completed'"));
+        $this->assertSame(0, $this->count_('tblPayments WHERE taxAmount <> 0 OR netAmount <> amount'));
     }
 
     public function testKofi(): void
     {
+        // VAT is on, and none is recorded: this money is not a sale of ours with VAT in it
+        foreach (['payment.tax_enabled' => '1', 'payment.tax_rate' => '20.00', 'payment.invoice.vat_number' => 'GB123456789'] as $key => $value) {
+            $this->setting($key, $value);
+        }
         $user = $this->user()['userID'];
         $email = $this->value('SELECT email FROM tblUsers WHERE userID = ?', [$user]);
         $send = function (string $txn, string $from, string $token = self::SECRET): array {
@@ -386,6 +395,7 @@ class PaymentWebhookPagesTest extends PageTestCase
         // The shared token is a secret and is not copied into the log
         $this->assertSame(0, $this->count_("tblInboundWebhooks WHERE payload LIKE '%" . self::SECRET
             . "%' OR signature LIKE '%" . self::SECRET . "%'"));
+        $this->assertSame(0, $this->count_('tblPayments WHERE taxAmount <> 0 OR netAmount <> amount'));
     }
 
     /** Make the named change fail, as a database fault would */

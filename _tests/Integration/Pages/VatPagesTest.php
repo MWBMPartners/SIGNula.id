@@ -52,6 +52,17 @@ class VatPagesTest extends PageTestCase
         }
     }
 
+    public function testTheTermsSayWhatTheSettingsSay(): void
+    {
+        foreach ([[false, 'inclusive', 'We do not currently add VAT'], [true, 'inclusive', 'Our prices include VAT'],
+            [true, 'exclusive', 'Our prices are shown before VAT']] as [$on, $listing, $words]) {
+            $this->vat($on, $listing);
+            $page = $this->read('/SIGNula.com/legal/terms');
+            $this->assertStringContainsString($words, $page);
+            $this->assertStringContainsString('pounds sterling (GBP)', $page);
+        }
+    }
+
     /** The website's price page takes its prices from the plans */
     public function testAChangedPlanPriceShowsOnBothPriceLists(): void
     {
