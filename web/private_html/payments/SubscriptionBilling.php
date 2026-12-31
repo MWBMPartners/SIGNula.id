@@ -93,6 +93,17 @@ class SubscriptionBilling
         return SubscriptionRenewals::state((int) $plan['subscriptionID']) !== 'over';
     }
 
+    /**
+     * Whether it is certain that the provider will take nothing more. A plan
+     * that has ended here is certain only once the provider has said so.
+     */
+    public static function stopConfirmed(array $plan): bool
+    {
+        return $plan['providerStoppedAt'] !== null || ((int) $plan['autoRenew'] === 0 && $plan['providerStopAsked'] === null
+            && (int) $plan['providerStopAttempts'] === 0 && in_array($plan['subscriptionStatus'], self::LIVE, true)
+            && self::isRunning($plan));
+    }
+
     /** The day (Y-m-d) the paid period, or the trial, ends */
     public static function paidUntil(array $plan): string
     {
@@ -374,7 +385,9 @@ class SubscriptionBilling
                         // Written first: if the provider cannot be asked now, the billing job asks
                         self::ask($id, $plan['subscriptionStatus'] === 'pending' ? 'cancel' : 'off');
                     }
-                    if ((!$send || !self::stopLocked($id)) && $live) {
+                    // An ended plan not confirmed could still be charged too
+                    if (!$send || !self::stopLocked($id)) {
+                        $result['had'] = true;
                         $result['confirmed'] = false;
                     }
                     if ($live && in_array($plan['subscriptionStatus'], self::LIVE, true) && !self::isRunning($plan)) {

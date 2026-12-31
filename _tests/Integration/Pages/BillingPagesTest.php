@@ -1179,4 +1179,38 @@ PHP);
         $this->assertSame('expired', $this->row($c['plan'])['subscriptionStatus']);
         $this->assertSame('completed', $this->payments()['in_other'] ?? null);
     }
+
+    public function testAnEndedPlanNotYetConfirmedIsNeverCalledStopped(): void
+    {
+        $c = $this->customer('stripe', ['subscriptionStatus' => 'expired', 'autoRenew' => 0]);
+        $this->mode('down');
+        $this->assertStringContainsString('so a payment could still be taken', $this->askForDeletion());
+        $page = $this->privacy();
+        $this->assertStringContainsString('not yet confirmed as stopped', $page);
+        $this->assertStringNotContainsString('Automatic renewal is stopped', $page);
+        $this->assertStringNotContainsString('buy again</a>', $this->billing());
+    }
+
+    public function testCancellingTheRequestWhileUnconfirmedPromisesNothing(): void
+    {
+        $overdue = ['subscriptionStatus' => 'past_due', 'currentPeriodEnd' => self::day('-2 days')];
+        foreach ([[], $overdue, ['subscriptionStatus' => 'paused']] as $plan) {
+            $this->customer('paypal', $plan);
+            $this->mode('down');
+            $this->askForDeletion();
+            $page = $this->post('/settings/privacy', ['action' => 'cancel_deletion'])['body'];
+            $this->assertStringContainsString('a payment may still be taken', $page);
+            $this->assertStringNotContainsString('turn it on yourself', $page);
+            $this->mode('');
+        }
+    }
+
+    public function testCancellingTheRequestAfterAConfirmedStopOffersToTurnItOn(): void
+    {
+        $this->customer('paypal');
+        $this->askForDeletion();
+        $page = $this->post('/settings/privacy', ['action' => 'cancel_deletion'])['body'];
+        $this->assertStringContainsString('you can turn it on yourself', $page);
+        $this->assertStringNotContainsString('a payment may still be taken', $page);
+    }
 }

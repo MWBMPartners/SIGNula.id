@@ -158,12 +158,12 @@ $button = static function (string $action, string $label, string $class, array $
                             <p>A free plan: nothing is charged.</p>
                         <?php elseif ($paused && !$stopped): ?>
                             <p><strong>This plan is paused.</strong> <?php echo $e($name); ?> has not been told to stop, so it
-                                may still take payments. Cancel the subscription to stop them; you can then buy again.</p>
+                                may still take payments. Cancel the subscription to stop them<?php echo $deleting ? '' : '; you can then buy again'; ?>.</p>
                         <?php elseif ($paused): ?>
                             <p><strong>Cancelled.</strong> <?php echo $e($name); ?> will take nothing more.
-                                <a href="/pricing">You can buy again</a>.</p>
+                                <?php if (!$deleting): ?><a href="/pricing">You can buy again</a>.<?php endif; ?></p>
                         <?php elseif (!$running): ?>
-                            <p>This plan has ended. <a href="/pricing">You can buy again</a>.</p>
+                            <p>This plan has ended.<?php if (!$deleting): ?> <a href="/pricing">You can buy again</a>.<?php endif; ?></p>
                         <?php elseif ($renews): ?>
                             <p><strong>Renews automatically.</strong>
                                 <?php if ($next >= gmdate('Y-m-d')): ?>
@@ -174,7 +174,7 @@ $button = static function (string $action, string $label, string $class, array $
                                 <?php endif; ?></p>
                         <?php elseif ($stopped): ?>
                             <p><strong>Cancelled.</strong> <?php echo $e($name); ?> will take nothing more. Your plan stays on until
-                                <?php echo $e($untilWords); ?>. You can buy again after that.</p>
+                                <?php echo $e($untilWords); ?>.<?php echo $deleting ? '' : ' You can buy again after that.'; ?></p>
                         <?php elseif ($provider !== null && $overdue): ?>
                             <p><strong>Does not renew at present.</strong> Your paid time ended on <?php echo $e($untilWords); ?>.</p>
                         <?php elseif ($provider !== null): ?>
@@ -183,8 +183,7 @@ $button = static function (string $action, string $label, string $class, array $
                             <p>No automatic payment is set up for this plan. Please <a href="/support">contact support</a>.</p>
                         <?php else: ?>
                             <p><strong>Does not renew.</strong> This plan was paid for once and stays on until
-                                <?php echo $e($untilWords); ?>. It cannot be switched to renew without a new agreement: you can
-                                buy again when it ends.</p>
+                                <?php echo $e($untilWords); ?>. It cannot be switched to renew without a new agreement<?php echo $deleting ? '' : ': you can buy again when it ends'; ?>.</p>
                         <?php endif; ?>
 
                         <?php if ($running && $provider !== null && !$stopped && $view === null): ?>

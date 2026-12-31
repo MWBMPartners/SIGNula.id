@@ -173,8 +173,8 @@ class AccountManager
                 ? ' Automatic renewal has been stopped, so nothing more will be taken. '
                     . (empty($renewal['ended']) ? 'Paid features stay on until the date you have paid to.'
                         : 'A plan whose payment was overdue has ended.')
-                : ' We could not confirm with your payment provider that automatic renewal is stopped. '
-                    . 'We keep trying; please contact support if you are charged.');
+                : ' We could not confirm with your payment provider that automatic renewal is stopped, '
+                    . 'so a payment could still be taken. We keep trying; please contact support if you are charged.');
             if (!empty($renewal['unfinished'])) {
                 $renewalNote .= ' A PayPal subscription you started and did not finish could not be cancelled. '
                     . 'If it takes a payment, we stop its renewal.';
@@ -205,7 +205,7 @@ class AccountManager
     {
         try {
             require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'SubscriptionBilling.php';
-            $off = $gone = false;
+            $off = $gone = $unsure = false;
             foreach (Database::fetchAll(
                 "SELECT * FROM tblSubscriptions WHERE userID = ? AND paymentProviderSubscriptionID IS NOT NULL
                     AND paymentMethod IN ('paypal', 'stripe')",
@@ -214,7 +214,9 @@ class AccountManager
             ) as $plan) {
                 $running = $plan['subscriptionStatus'] === 'paused' || SubscriptionBilling::isRunning($plan);
                 if ($plan['providerStoppedAt'] === null) {
-                    $off = $off || ($running && ((int) $plan['autoRenew'] === 0 || $plan['providerStopAsked'] !== null));
+                    // Not confirmed: it may yet be cancelled for good, so nothing is offered
+                    $unsure = $unsure || !SubscriptionBilling::stopConfirmed($plan);
+                    $off = $off || (SubscriptionBilling::stopConfirmed($plan) && !SubscriptionBilling::overdue($plan));
                 } else {
                     // Running, or ended only just now by the stop
                     $gone = $gone || $running || ($plan['cancellationReason'] === SubscriptionRenewals::STOPPED_REASON
@@ -222,7 +224,10 @@ class AccountManager
                 }
             }
 
-            return ($off ? ' Automatic renewal has not been turned back on: you can turn it on yourself on the Billing page.' : '')
+            return ($unsure ? ' Automatic renewal has not been turned back on. We have not had confirmation from your '
+                    . 'payment provider that it is stopped, so a payment may still be taken. We keep trying; the Billing page '
+                    . 'shows where your plan stands.'
+                    : ($off ? ' Automatic renewal has not been turned back on: you can turn it on yourself on the Billing page.' : ''))
                 . ($gone ? ' A subscription that was cancelled for good cannot be turned on again: you can buy again once '
                     . 'that plan has ended.' : '');
         } catch (\Throwable $e) {

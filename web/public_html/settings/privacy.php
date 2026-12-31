@@ -970,16 +970,16 @@ include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATO
                             <p class="mb-0 small">You can cancel this request before the scheduled date. Until then you
                                 cannot buy a plan or turn automatic renewal on.</p>
                             <?php
+                            require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR
+                                . 'payments' . DIRECTORY_SEPARATOR . 'SubscriptionBilling.php';
                             $paidPlans = Database::fetchAll(
-                                "SELECT autoRenew, subscriptionStatus, providerStopAsked, providerStoppedAt FROM tblSubscriptions
+                                "SELECT * FROM tblSubscriptions
                                   WHERE userID = ? AND paymentProviderSubscriptionID IS NOT NULL
                                     AND paymentMethod IN ('paypal', 'stripe')",
                                 [$userID],
                                 'i'
                             );
-                            $stillOn = array_filter($paidPlans, static fn (array $p): bool => $p['providerStoppedAt'] === null
-                                && ($p['providerStopAsked'] !== null || ((int) $p['autoRenew'] === 1
-                                    && in_array($p['subscriptionStatus'], ['active', 'trial', 'past_due', 'grace', 'paused'], true))));
+                            $stillOn = array_filter($paidPlans, static fn (array $p): bool => !SubscriptionBilling::stopConfirmed($p));
                             ?>
                             <?php if ($stillOn !== []): ?>
                                 <p class="mb-0 mt-2 small"><strong>Automatic renewal is not yet confirmed as stopped</strong>, so
