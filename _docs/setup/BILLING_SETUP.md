@@ -63,7 +63,7 @@ refuses these keys). Ask an accountant first (#233). While it is off, nothing me
 - After deploying, run `SELECT COUNT(*) FROM tblInvoices WHERE taxAmount > 0`. Any found state VAT that may not
   have been due; look at them before going further.
 - Switch VAT on **before adding a plan in another currency is possible**: the page checks plan currencies only
-  when VAT is switched on. Do not switch on usage billing while VAT is on (see the issues on #234).
+  when VAT is switched on. Do not switch on usage billing while VAT is on (#238, #239).
 
 ## 5. Customers
 They manage renewal at `/settings/billing`. Turning it off or cancelling works even when a way of paying is
