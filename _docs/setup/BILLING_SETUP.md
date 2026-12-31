@@ -4,10 +4,11 @@ For whoever runs the site. PayPal stays switched off until the steps in `_docs/A
 finished, and nothing here has been tried against PayPal or Stripe.
 
 ## 1. Database
-Run the migrations in order, up to `080_deletion_stops_renewal_email.sql`, before the new code is used.
+Run the migrations in order, up to `081_daily_provider_check.sql`, before the new code is used.
 
 ## 2. The billing job
-It ends plans whose paid time is over, asks PayPal and Stripe again to stop anything they have not yet
+It first asks PayPal and Stripe what may have been missed (payments, cancellations, failed renewals,
+unfinished sign-ups), then ends plans whose paid time is over, asks PayPal and Stripe again to stop anything they have not yet
 confirmed, and stops the renewal of any account that is waiting to be deleted. **Without it, a failed
 cancellation is never retried.** (An account the age rule is still holding for a parent's approval is not
 waiting to be deleted in this sense.)
@@ -15,14 +16,17 @@ waiting to be deleted in this sense.)
 1. Set the setting `payment.cron.secret_token` (payment settings) to a long random value.
 2. In the hosting control panel, add a cron job that runs at least once an hour:
    `curl -s -H "Authorization: Bearer <that value>" https://<your-account-site>/cron/billing`
-3. The answer includes `providerStops`. **Watch `waiting`**: the number of plans where a stop has failed and is
+3. The answer includes `dailyCheck`: `payments` is money found that no message had told us of (if it keeps
+   happening, the webhooks are not arriving); `unread` is what could not be asked about, tried again in an hour.
+   It also includes `providerStops`. **Watch `waiting`**: the number of plans where a stop has failed and is
    not yet confirmed. Above 0 means a provider may still take money. (`stopped` and `failed` count only that run:
    a failed stop waits longer between tries, up to a day, so most runs show `failed: 0` while one is still waiting.)
 4. Each such plan also gets a `critical` line, `subscription_stop_failed`, in the activity log, at most once a day.
    Check the subscription in the PayPal or Stripe dashboard and cancel it there.
 5. A `critical` line `stripe_payment_without_period` means money was taken that no plan could be given for:
    check it and refund it if it is owed. `paypal_payment_without_renewal` is the same for PayPal: the money is
-   recorded against the plan, but the plan could not renew.
+   recorded against the plan, but the plan could not renew. `subscription_renewing_after_stop` means a provider
+   would still have charged a plan whose renewal is off here; it was asked to stop again. Check that it did.
 
 **The first run acts on the past too.** It asks PayPal or Stripe to cancel every old cancelled or expired plan
 that still has a provider subscription id. One the provider does not know (made in test mode, say) stays in

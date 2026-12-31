@@ -23,7 +23,7 @@ PayPal stays switched off until this is finished.
 | 2 | Database: provider plan ids, the buyer's renewal choice, an `auto_renew` default setting, unique provider subscription id | Done (migration 078) |
 | 3 | PayPal Subscriptions calls and a test stand-in; check webhook signatures against the raw request body | Done; not tried against PayPal |
 | 4 | Checkout: auto-renew box ticked by default, the agreement stated on the button, price including VAT, dates, how to cancel, the 14-day right; box off means a one-off purchase | Done for PayPal; cards always renew until step 7. Not tried against a provider |
-| 5 | Renewals, failed payments, a daily check against the provider | To do |
+| 5 | Renewals, failed payments, a daily check against the provider | Done (migration 081). Not tried against a provider |
 | 6 | Billing page with auto-renew on/off and cancel; deleting an account cancels at the provider | Done (migration 079). Not tried against a provider |
 | 7 | Stripe: the same choice (#222, #223, #224 first) | To do |
 | 8 | Real refunds | To do |
@@ -79,6 +79,32 @@ After these: enforce plan limits. Follow-ups: #225.
   payment on activation; the next payment date after activating. SDK types confirm the paths, statuses and
   `cancel_at_period_end` (stripe 23.4.0, paypal-server-sdk 2.5.0).
 
+## Step 5: how it works, and what it leaves
+
+Already in place from steps 1, 4 and 6: ending plans after the 7 days, recording renewals and failed payments
+from provider messages, retrying unconfirmed stops, and recording money that cannot renew a plan.
+
+Step 5 added:
+- `SubscriptionBilling::dailyCheck()`, run by `cron/billing.php` before anything is expired. Once a day for each
+  plan PayPal or Stripe bills (hourly once past its paid-to date): records a payment we never heard of, shows a
+  cancellation or a failed renewal, and stops again a renewal that is off here but still on there. Nothing is
+  written when the provider cannot be asked.
+- PayPal sign-ups with no plan a day after they were started are switched on if paid, otherwise cancelled and
+  closed. One the buyer approved is left while it may still be paid, unless account deletion has been asked for.
+- Card checkouts we never heard the end of are asked about after a day: paid ones are dealt with as their
+  message would be, expired ones are marked cancelled.
+- A cancelled plan is no longer switched back on by a late payment or status message. The exception is one the
+  failed-payment steps cancelled, when the money is for later time.
+- The site's own scheduler no longer tries to charge a plan PayPal or Stripe bills, or sends a payment reminder
+  for a plan that will not renew.
+
+Left:
+- Step 12 must confirm: the id in PayPal's subscription transaction list is the sale id its messages carry (if
+  not, a payment could be recorded twice); the shape of Stripe's invoice list.
+- Not checked daily: refunds (step 8), one-off PayPal orders, card checkouts over 30 days old, and more than the
+  last 12 paid Stripe invoices of a plan.
+- An admin pause still tells the provider nothing (#230).
+
 ## What steps 2 and 3 leave for later steps
 
 How it works: `PayPalProvider::createSubscription()` writes only the buyer's choice (`tblRenewalChoices`).
@@ -102,8 +128,7 @@ Step 4 (the checkout choice):
 For steps 5 and 8:
 - Money recorded with no plan (description "Payment with no plan") and `critical` activity log lines need a
   person; no refund is made. `PAYMENT.SALE.REFUNDED` is not handled.
-- A subscription the buyer never approves, or whose first payment never succeeds, stays open until they choose
-  again. No job checks it.
+- Unfinished subscriptions are now tidied by the daily check (step 5).
 - `tblRenewalChoices` is not in the personal data download.
 
 To confirm with a PayPal sandbox (step 12). The SDK's types confirm the plan and subscription endpoints, their
