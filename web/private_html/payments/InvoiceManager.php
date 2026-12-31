@@ -56,6 +56,8 @@ if (!defined('SIGNULA_INIT')) {
     die('Direct access not permitted');
 }
 
+require_once __DIR__ . DIRECTORY_SEPARATOR . 'Vat.php';
+
 /**
  * 🧾 Invoice Manager Class
  *
@@ -127,6 +129,57 @@ class InvoiceManager
     // ========================================================================
     // 🆕 INVOICE CREATION
     // ========================================================================
+
+    /** Where a customer reads an invoice */
+    public static function url(int $invoiceID): string
+    {
+        return rtrim((string) getSetting('app.url', 'https://signula.id'), '/') . '/invoices/view/?id=' . $invoiceID;
+    }
+
+    /**
+     * The next number in the one series: PREFIX-YYYYMMDD-00001. Call inside the
+     * transaction that stores the invoice; the counter row is held until commit.
+     */
+    private static function nextNumber(): string
+    {
+        $prefix = getSetting('payment.invoice_prefix', self::DEFAULT_INVOICE_PREFIX);
+        // A number already used (by an invoice numbered some other way) is passed over
+        for ($try = 0; $try < 1000; $try++) {
+            Database::query("UPDATE tblSettings SET settingValue = LAST_INSERT_ID(settingValue + 1)
+                              WHERE settingKey = 'payment.invoice.last_number'");
+            if (Database::getAffectedRows() !== 1) {
+                throw new \RuntimeException('The invoice number counter is missing: run the database migrations');
+            }
+            $number = sprintf('%s-%s-%05d', $prefix, date('Ymd'),
+                (int) Database::fetchOne('SELECT LAST_INSERT_ID() AS n')['n']);
+            if (Database::fetchOne('SELECT 1 AS taken FROM tblInvoices WHERE invoiceNumber = ?', [$number], 's') === null) {
+                return $number;
+            }
+        }
+        throw new \RuntimeException('No free invoice number was found');
+    }
+
+    /** The supplier address setting as JSON for the invoice, null when none is set */
+    private static function supplierAddress(): ?string
+    {
+        $value = getSetting('payment.invoice.company_address', '');
+        $parts = is_array($value) ? $value : (json_decode((string) $value, true) ?? ['line1' => trim((string) $value)]);
+        $parts = array_filter((array) $parts);
+
+        return $parts === [] ? null : json_encode($parts, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    }
+
+    /** The supplier address kept on an invoice, one line each */
+    private static function supplierLines(array $invoice): array
+    {
+        $a = (array) json_decode((string) ($invoice['billedByAddress'] ?? ''), true);
+
+        return array_values(array_filter([
+            $a['line1'] ?? '', $a['line2'] ?? '',
+            trim(($a['city'] ?? '') . ' ' . ($a['state'] ?? '')),
+            $a['postcode'] ?? '', $a['country'] ?? '',
+        ]));
+    }
 
     /**
      * 🆕 Create a New Invoice
@@ -206,59 +259,6 @@ class InvoiceManager
             }
 
             // ─────────────────────────────────────────────────────────────────
-            // 🔢 Generate a unique invoice number
-            // Pattern: {PREFIX}-{YYYYMMDD}-{RANDOM5}
-            // Uses getSetting() global function for the configurable prefix
-            // @see https://www.php.net/manual/en/function.random-int.php
-            // ─────────────────────────────────────────────────────────────────
-            $invoicePrefix = getSetting('payment.invoice_prefix', self::DEFAULT_INVOICE_PREFIX);
-            $invoiceNumber = '';
-            $isUnique = false;
-            $retries = 0;
-
-            while (!$isUnique && $retries < self::MAX_INVOICE_NUMBER_RETRIES) {
-                // Build candidate number: PREFIX-YYYYMMDD-XXXXX
-                $candidateNumber = $invoicePrefix
-                    . '-'
-                    . date('Ymd')
-                    . '-'
-                    . str_pad((string)random_int(1, 99999), 5, '0', STR_PAD_LEFT);
-
-                // Check uniqueness against tblInvoices
-                $existing = Database::fetchOne(
-                    "SELECT invoiceID FROM tblInvoices WHERE invoiceNumber = ?",
-                    [$candidateNumber],
-                    's'
-                );
-
-                if (!$existing) {
-                    $invoiceNumber = $candidateNumber;
-                    $isUnique = true;
-                }
-
-                $retries++;
-            }
-
-            // 🚨 If we exhausted retries without finding a unique number, abort
-            if (!$isUnique) {
-                ActivityLogger::log(
-                    $userID,
-                    'invoice_error',
-                    'payment',
-                    'error',
-                    'Failed to generate unique invoice number after ' . self::MAX_INVOICE_NUMBER_RETRIES . ' attempts',
-                    ['invoiceType' => $invoiceType]
-                );
-
-                return [
-                    'success' => false,
-                    'invoiceID' => 0,
-                    'invoiceNumber' => '',
-                    'message' => 'Unable to generate a unique invoice number. Please try again.',
-                ];
-            }
-
-            // ─────────────────────────────────────────────────────────────────
             // 🧮 Calculate financial totals from line items
             // Subtotal = sum of each line item's 'total' field
             // ─────────────────────────────────────────────────────────────────
@@ -304,9 +304,11 @@ class InvoiceManager
                 : 0.00;
 
             $taxableAmount = $subtotal - $discountAmount;
-            $taxAmount = ($taxRate > 0)
-                ? round($taxableAmount * ($taxRate / 100), 2)
-                : 0.00;
+            // A sum already taken says what VAT was in it: working it out again
+            // from the net can be a penny out
+            $taxAmount = isset($options['taxAmount'])
+                ? round((float)$options['taxAmount'], 2)
+                : ($taxRate > 0 ? round($taxableAmount * ($taxRate / 100), 2) : 0.00);
 
             // ─────────────────────────────────────────────────────────────────
             // 🧾 Calculate grand total
@@ -390,6 +392,14 @@ class InvoiceManager
             $status   = $autoIssue ? 'issued' : 'draft';
             $issuedAt = $autoIssue ? date('Y-m-d H:i:s') : null;
 
+            // Who the invoice is from, kept on it so a later change of settings
+            // never alters it. No VAT number on an invoice without VAT
+            $supplier = $options['supplier'] ?? [
+                'name'    => trim((string) getSetting('payment.invoice.company_name', '')) ?: 'MWBM Partners Ltd (t/a MWservices)',
+                'address' => self::supplierAddress(),
+                'vat'     => $taxAmount > 0 ? Vat::number() : null,
+            ];
+
             // ─────────────────────────────────────────────────────────────────
             // 💾 INSERT into tblInvoices
             // Uses Database::query() with prepared statement parameters
@@ -406,18 +416,20 @@ class InvoiceManager
                         subtotal, discountAmount, taxRate, taxAmount, total,
                         lineItems, billedToName, billedToEmail, billedToAddress,
                         billedToVATNumber, notes,
-                        issuedAt, dueDate
+                        issuedAt, dueDate,
+                        billedByName, billedByAddress, billedByVATNumber
                     ) VALUES (
                         ?, ?, ?, ?, ?,
                         ?, ?, ?,
                         ?, ?, ?, ?, ?,
                         ?, ?, ?, ?,
                         ?, ?,
-                        ?, ?
+                        ?, ?,
+                        ?, ?, ?
                     )";
 
             $params = [
-                $invoiceNumber,        // s — invoiceNumber
+                '',                    // s — invoiceNumber, given below
                 $userID,               // i — userID
                 $partnerID,            // i — partnerID (nullable)
                 $paymentID,            // i — paymentID (nullable)
@@ -438,15 +450,35 @@ class InvoiceManager
                 $notes,                // s — notes
                 $issuedAt,             // s — issuedAt (nullable datetime string)
                 $dueDate,              // s — dueDate (nullable date string)
+                $supplier['name'],
+                $supplier['address'],
+                $supplier['vat'],
             ];
 
-            $types = 'siiiisssdddddssssssss';
+            $types = 'siiiisssdddddsssssssssss';
 
-            Database::query($sql, $params, $types);
-
-            // Retrieve the auto-incremented invoiceID
-            // @see https://www.php.net/manual/en/mysqli.insert-id.php
-            $invoiceID = Database::getLastInsertId();
+            // The number and the invoice are one step, so no number is skipped
+            // or given twice. A caller's own transaction is left to the caller
+            $ownTransaction = !Database::inTransaction() && Database::beginTransaction();
+            try {
+                $invoiceNumber = self::nextNumber();
+                $params[0] = $invoiceNumber;
+                Database::query($sql, $params, $types);
+                $invoiceID = Database::getLastInsertId();
+                // The payment shows the same number as its invoice
+                if ($paymentID !== null) {
+                    Database::query('UPDATE tblPayments SET invoiceNumber = ? WHERE paymentID = ?',
+                        [$invoiceNumber, $paymentID], 'si');
+                }
+                if ($ownTransaction) {
+                    Database::commit();
+                }
+            } catch (\Throwable $e) {
+                if ($ownTransaction) {
+                    Database::rollback();
+                }
+                throw $e;
+            }
 
             // ─────────────────────────────────────────────────────────────────
             // 📝 Log invoice creation activity
@@ -633,11 +665,11 @@ class InvoiceManager
             // ⚙️ Retrieve company details from tblSettings
             // These are used in the PDF header
             // ─────────────────────────────────────────────────────────────────
-            $companyName    = getSetting('company.name', 'MWBM Partners Ltd');
-            $companyAddress = getSetting('company.address', '');
+            $companyName    = (string) $invoice['billedByName'];
+            $companyAddress = implode("\n", self::supplierLines($invoice));
             $companyEmail   = getSetting('company.email', '');
             $companyPhone   = getSetting('company.phone', '');
-            $companyVAT     = getSetting('company.vat_number', '');
+            $companyVAT     = (string) ($invoice['billedByVATNumber'] ?? '');
             $companyWebsite = getSetting('company.website', 'https://SIGNula.id');
             $companyLogo    = getSetting('company.logo_path', '');
 
@@ -877,10 +909,10 @@ class InvoiceManager
                 $pdf->Cell(15, 6, '-' . number_format((float)$invoice['discountAmount'], 2), 0, 1, 'R');
             }
 
-            // Tax (only show if rate > 0)
-            if ((float)$invoice['taxRate'] > 0) {
+            // VAT (only shown when there is some)
+            if ((float)$invoice['taxAmount'] > 0) {
                 $pdf->Cell(145, 6, '', 0, 0);
-                $pdf->Cell(20, 6, 'Tax (' . number_format((float)$invoice['taxRate'], 2) . '%):', 0, 0, 'R');
+                $pdf->Cell(20, 6, 'VAT (' . number_format((float)$invoice['taxRate'], 2) . '%):', 0, 0, 'R');
                 $pdf->Cell(15, 6, number_format((float)$invoice['taxAmount'], 2), 0, 1, 'R');
             }
 
@@ -1063,7 +1095,15 @@ class InvoiceManager
             // 📦 Build template variables for the 'invoice_issued' template
             // These variables are replaced in the email template body/subject
             // ─────────────────────────────────────────────────────────────────
+            $recipient = Database::fetchOne('SELECT displayName FROM tblUsers WHERE userID = ?', [(int)$invoice['userID']], 'i');
             $templateVariables = [
+                // The names the invoice_issued template uses
+                'displayName'     => $recipient['displayName'] ?? 'Customer',
+                'invoiceNumber'   => $invoice['invoiceNumber'],
+                'total'           => number_format((float)$invoice['total'], 2),
+                'dueDate'         => !empty($invoice['dueDate']) ? date('d M Y', strtotime($invoice['dueDate'])) : 'N/A',
+                'invoiceURL'      => self::url($invoiceID),
+                'paymentTermsDays' => (string) getSetting('payment.invoice.payment_terms_days', '30'),
                 'invoice_number'  => $invoice['invoiceNumber'],
                 'invoice_date'    => $invoice['issuedAt']
                     ? date('d M Y', strtotime($invoice['issuedAt']))
@@ -1196,12 +1236,6 @@ class InvoiceManager
             // 💾 Update sentAt timestamp on success
             // ─────────────────────────────────────────────────────────────────
             if ($emailSent) {
-                Database::query(
-                    "UPDATE tblInvoices SET sentAt = NOW() WHERE invoiceID = ?",
-                    [$invoiceID],
-                    'i'
-                );
-
                 // 📝 Log success
                 ActivityLogger::log(
                     (int)$invoice['userID'],
@@ -1305,11 +1339,11 @@ class InvoiceManager
         // ─────────────────────────────────────────────────────────────────
         // ⚙️ Company details from settings
         // ─────────────────────────────────────────────────────────────────
-        $companyName    = htmlspecialchars(getSetting('company.name', 'MWBM Partners Ltd'), ENT_QUOTES, 'UTF-8');
-        $companyAddress = nl2br(htmlspecialchars(getSetting('company.address', ''), ENT_QUOTES, 'UTF-8'));
+        $companyName    = htmlspecialchars((string) $invoice['billedByName'], ENT_QUOTES, 'UTF-8');
+        $companyAddress = nl2br(htmlspecialchars(implode("\n", self::supplierLines($invoice)), ENT_QUOTES, 'UTF-8'));
         $companyEmail   = htmlspecialchars(getSetting('company.email', ''), ENT_QUOTES, 'UTF-8');
         $companyPhone   = htmlspecialchars(getSetting('company.phone', ''), ENT_QUOTES, 'UTF-8');
-        $companyVAT     = htmlspecialchars(getSetting('company.vat_number', ''), ENT_QUOTES, 'UTF-8');
+        $companyVAT     = htmlspecialchars((string) ($invoice['billedByVATNumber'] ?? ''), ENT_QUOTES, 'UTF-8');
         $companyWebsite = htmlspecialchars(getSetting('company.website', 'https://SIGNula.id'), ENT_QUOTES, 'UTF-8');
 
         // ─────────────────────────────────────────────────────────────────
@@ -1413,9 +1447,9 @@ class InvoiceManager
         }
 
         $taxRow = '';
-        if ((float)$invoice['taxRate'] > 0) {
+        if ((float)$invoice['taxAmount'] > 0) {
             $taxRow = '<tr>'
-                . '<td class="text-end border-0"><strong>Tax (' . number_format((float)$invoice['taxRate'], 2) . '%):</strong></td>'
+                . '<td class="text-end border-0"><strong>VAT (' . number_format((float)$invoice['taxRate'], 2) . '%):</strong></td>'
                 . '<td class="text-end border-0">' . number_format((float)$invoice['taxAmount'], 2) . '</td>'
                 . '</tr>';
         }
@@ -2026,6 +2060,9 @@ class InvoiceManager
                 'currency'       => $original['currency'],
                 'discountAmount' => (float)$original['discountAmount'],
                 'taxRate'        => (float)$original['taxRate'],
+                'taxAmount'      => (float)$original['taxAmount'],
+                'supplier'       => ['name' => $original['billedByName'], 'address' => $original['billedByAddress'],
+                    'vat' => $original['billedByVATNumber']],
                 'billingName'    => $original['billedToName'],
                 'billingEmail'   => $original['billedToEmail'],
                 'vatNumber'      => $original['billedToVATNumber'],

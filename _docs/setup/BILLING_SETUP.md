@@ -4,7 +4,7 @@ For whoever runs the site. PayPal stays switched off until the steps in `_docs/A
 finished, and nothing here has been tried against PayPal or Stripe.
 
 ## 1. Database
-Run the migrations in order, up to `081_daily_provider_check.sql`, before the new code is used.
+Run the migrations in order, up to `082_vat_settings.sql`, before the new code is used.
 
 ## 2. The billing job
 It first asks PayPal and Stripe what may have been missed (payments, cancellations, failed renewals,
@@ -49,6 +49,22 @@ once you have checked in the dashboard that nothing can be charged.
   Charges, Invoices and Payment Intents (read).
 - PayPal: subscribe to the `BILLING.SUBSCRIPTION.*` and `PAYMENT.SALE.*` events.
 
-## 4. Customers
+## 4. VAT
+VAT is **off** until switched on at `/admin/payments/vat` (global administrators only; the general settings page
+refuses these keys). Ask an accountant first (#233). While it is off, nothing mentions VAT.
+
+- The page needs a UK VAT number, the business name and address, a rate, plans priced in pounds and a tick that
+  the business is registered.
+- "Listed prices include VAT" keeps every price as it is. "Before VAT" adds it on top, and suits business buyers
+  only: prices shown to consumers must include VAT.
+- Existing subscribers keep the price they agreed; VAT is counted within it from then on.
+- Our own invoice is the VAT document. **Turn off Stripe's own invoice and receipt e-mails** (Dashboard,
+  Settings, Customer emails): they do not mention VAT.
+- After deploying, run `SELECT COUNT(*) FROM tblInvoices WHERE taxAmount > 0`. Any found state VAT that may not
+  have been due; look at them before going further.
+- The page checks plan currencies only when VAT is switched on, so do not add a plan in another currency while
+  VAT is on (#239). Do not switch on usage billing while VAT is on (#238).
+
+## 5. Customers
 They manage renewal at `/settings/billing`. Turning it off or cancelling works even when a way of paying is
 switched off; turning it back on does not.

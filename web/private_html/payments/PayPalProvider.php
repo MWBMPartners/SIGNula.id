@@ -801,8 +801,6 @@ class PayPalProvider
                     'subscriptionID' => $options['subscriptionID'] ?? null,
                     'discountCode'   => $options['discountCode'] ?? null,
                     'discountAmount' => $options['discountAmount'] ?? 0,
-                    'taxAmount'      => $options['taxAmount'] ?? null,
-                    'taxRate'        => $options['taxRate'] ?? null,
                     'metadata'       => array_merge(
                         $options['metadata'] ?? [],
                         [
@@ -2003,9 +2001,8 @@ class PayPalProvider
                     'payment_failure_threshold' => 2,
                 ],
             ];
-            if ((float) $terms['taxRate'] > 0) {
-                $data['taxes'] = ['percentage' => $terms['taxRate'], 'inclusive' => true];
-            }
+            // No 'taxes': a PayPal plan's rate could never change, and our
+            // invoice is the VAT document
             $answer = self::apiRequest('POST', '/v1/billing/plans', $data,
                 self::requestID('plan', $productID, ...array_map('strval', $key)));
             $planID = (string) ($answer['id'] ?? '');
@@ -2632,11 +2629,6 @@ class PayPalProvider
         $localSub = $find();
         $choice = self::choiceFor((string) $paypalSubID);
         $paidAt = strtotime((string) $time) ?: null;
-        $tax = null;
-        if ($choice !== null) {
-            $rate = (float) $choice['taxRate'];
-            $tax = ['amount' => round($amount - $amount / (1 + $rate / 100), 2), 'rate' => $rate];
-        }
 
         // Money for one we started and have not switched on yet
         $unplaced = false;
@@ -2654,7 +2646,7 @@ class PayPalProvider
         if ($unplaced) {
             // No plan for this money, but it is still on record
             $recorded = PaymentManager::recordUnplacedPayment(
-                (int) $choice['userID'], 'paypal', $amount, $currency, (string) $saleID, $tax
+                (int) $choice['userID'], 'paypal', $amount, $currency, (string) $saleID
             );
             return [
                 'handled' => true,
@@ -2707,15 +2699,14 @@ class PayPalProvider
             $saleID,
             'paypal:sale:' . ($saleID ?? $eventID), // one key per sale, however often it is announced
             'PayPal PAYMENT.SALE.COMPLETED (recurring)',
-            $period,
-            $tax
+            $period
         );
 
         // A plan that cannot renew (cancelled, say) still had money
         // taken: record it, and leave the plan as it is
         if (!($renewalResult['success'] ?? false) && !($renewalResult['retry'] ?? false) && $saleID !== null) {
             $extra = PaymentManager::recordSubscriptionExtra(
-                (int) $localSub['subscriptionID'], 'paypal', $amount, $currency, (string) $saleID, $tax
+                (int) $localSub['subscriptionID'], 'paypal', $amount, $currency, (string) $saleID
             );
             $renewalResult['retry'] = !$extra['success'];
             $renewalResult['success'] = $extra['success'];

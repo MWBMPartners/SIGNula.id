@@ -1306,7 +1306,7 @@ $symbol = $currencySymbols[$currency] ?? $currency . ' ';
                         html += '<div class="mb-2"><span class="detail-label">Discount:</span> <span class="detail-value text-danger">-' + formatCurrency(inv.discountAmount) + '</span></div>';
                     }
                     if (parseFloat(inv.taxAmount) > 0) {
-                        html += '<div class="mb-2"><span class="detail-label">Tax:</span> <span class="detail-value">' + formatCurrency(inv.taxAmount) + '</span></div>';
+                        html += '<div class="mb-2"><span class="detail-label">VAT:</span> <span class="detail-value">' + formatCurrency(inv.taxAmount) + '</span></div>';
                     }
                     html += '<div class="mb-2"><span class="detail-label fw-bold">Total:</span> <span class="detail-value fw-bold fs-5">' + formatCurrency(inv.totalAmount) + '</span></div>';
                     html += '</div>'; // detail-section

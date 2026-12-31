@@ -499,6 +499,18 @@ class AccountManager
                 'i'
             );
 
+            // The billing name and address on a payment go with the account,
+            // except where they are the only copy behind a payment that took
+            // money. Invoices keep theirs: tax records must be retained
+            Database::query(
+                "UPDATE tblPayments p SET p.metadata = JSON_REMOVE(p.metadata, '$.buyer')
+                  WHERE p.userID = ? AND p.metadata IS NOT NULL
+                    AND (p.status NOT IN ('completed', 'refunded', 'partially_refunded')
+                         OR EXISTS (SELECT 1 FROM tblInvoices i WHERE i.paymentID = p.paymentID))",
+                [$userID],
+                'i'
+            );
+
             // 💀 Soft-delete the user (keep record for FK integrity)
             Database::query(
                 "UPDATE tblUsers
@@ -812,12 +824,32 @@ class AccountManager
 
         // 💳 Payments
         $payments = Database::fetchAll(
-            "SELECT paymentMethod, amount, currency, status, description, paidAt, createdAt
+            "SELECT paymentMethod, amount, currency, taxAmount, status, description, invoiceNumber, paidAt, createdAt,
+                    JSON_EXTRACT(metadata, '$.buyer') AS billingDetails
              FROM tblPayments WHERE userID = ? ORDER BY createdAt DESC",
             [$userID],
             'i'
         );
+        // The name and billing address taken at checkout, where there is one
+        foreach ($payments as &$payment) {
+            $payment['billingDetails'] = json_decode((string) ($payment['billingDetails'] ?? ''), true);
+        }
+        unset($payment);
         $data['payments'] = $payments ?: [];
+
+        // 🧾 Invoices, with who each was billed to
+        $invoices = Database::fetchAll(
+            "SELECT invoiceNumber, status, currency, subtotal, discountAmount, taxAmount, total, issuedAt, paidAt,
+                    billedToName, billedToEmail, billedToAddress, billedToVATNumber
+             FROM tblInvoices WHERE userID = ? ORDER BY invoiceID DESC",
+            [$userID],
+            'i'
+        );
+        foreach ($invoices as &$invoice) {
+            $invoice['billedToAddress'] = json_decode((string) ($invoice['billedToAddress'] ?? ''), true);
+        }
+        unset($invoice);
+        $data['invoices'] = $invoices;
 
         // ⚙️ Preferences
         $preferences = Database::fetchAll(

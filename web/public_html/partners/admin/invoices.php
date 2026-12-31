@@ -1377,7 +1377,7 @@ function getStatusBadgeClass(string $status): string
                         ` : ''}
                         ${parseFloat(invoice.taxAmount || 0) > 0 ? `
                         <tr>
-                            <td colspan="3" class="text-end">Tax (${parseFloat(invoice.taxRate || 0).toFixed(1)}%)</td>
+                            <td colspan="3" class="text-end">VAT (${parseFloat(invoice.taxRate || 0).toFixed(1)}%)</td>
                             <td class="text-end">${escapeHtml(invoice.currency || 'GBP')} ${parseFloat(invoice.taxAmount).toFixed(2)}</td>
                         </tr>
                         ` : ''}

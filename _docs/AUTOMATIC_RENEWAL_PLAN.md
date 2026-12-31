@@ -52,8 +52,8 @@ After these: enforce plan limits. Follow-ups: #225.
 - Box ticked: a Stripe subscription. Unticked: one payment (`mode: payment`); no subscription is made at Stripe
   and the plan is recorded as not renewing, so nothing can charge again.
 - `CheckoutTerms::build()` sets every figure; `StripeProvider::createCheckoutSession()` is sent those and works
-  nothing out again. A card adds no VAT. **To add tax, change `CheckoutTerms::cardQuote()`**, and check the
-  wording and the tax on records follow.
+  nothing out again. VAT is a setting (#234): `Vat.php` works the price out and takes the VAT out of every sum
+  recorded; no other code multiplies by a rate.
 - A code comes off one payment only. Renewing: a Stripe coupon used once. It is refused together with a free
   trial. On one payment it is refused when it would leave nothing to pay. On a renewing plan a code for the whole
   first payment is accepted (the first period is free, then the full price); one that leaves less than Stripe takes

@@ -37,6 +37,7 @@ if (!$sessionManager->isLoggedIn()) {
 $accessControl->requireSuperAdmin();
 
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'SubscriptionRenewals.php';
+require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'Vat.php';
 SubscriptionRenewals::expireOverdue();
 
 // 📊 Quick stats for initial page render (server-side)
@@ -347,6 +348,11 @@ $symbol = $currencySymbols[$currency] ?? $currency . ' ';
             </li>
             <!-- 🔌 Provider config — links to dedicated page -->
             <li class="nav-item ms-auto">
+                <a href="vat" class="nav-link text-decoration-none">
+                    <i class="fas fa-percent me-1"></i>VAT
+                </a>
+            </li>
+            <li class="nav-item" role="presentation">
                 <a href="providers" class="nav-link text-decoration-none">
                     <i class="fas fa-plug me-1"></i>Providers <i class="fas fa-external-link-alt ms-1 small"></i>
                 </a>
@@ -625,14 +631,14 @@ $symbol = $currencySymbols[$currency] ?? $currency . ' ';
                             <textarea id="editTierDescription" class="form-control" rows="2"></textarea>
                         </div>
                         <div class="col-md-4">
-                            <label class="form-label fw-semibold">Monthly Price (<?php echo htmlspecialchars($currency); ?>)</label>
+                            <label class="form-label fw-semibold">Monthly Price (<?php echo htmlspecialchars($currency . ', ' . Vat::label()); ?>)</label>
                             <div class="input-group">
                                 <span class="input-group-text"><?php echo htmlspecialchars($symbol); ?></span>
                                 <input type="number" id="editMonthlyPrice" class="form-control" step="0.01" min="0">
                             </div>
                         </div>
                         <div class="col-md-4">
-                            <label class="form-label fw-semibold">Yearly Price (<?php echo htmlspecialchars($currency); ?>)</label>
+                            <label class="form-label fw-semibold">Yearly Price (<?php echo htmlspecialchars($currency . ', ' . Vat::label()); ?>)</label>
                             <div class="input-group">
                                 <span class="input-group-text"><?php echo htmlspecialchars($symbol); ?></span>
                                 <input type="number" id="editYearlyPrice" class="form-control" step="0.01" min="0">

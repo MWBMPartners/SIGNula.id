@@ -106,6 +106,11 @@ if ($plan !== null) {
 }
 
 $history = PaymentManager::getPaymentHistory($userID, 25);
+// The invoice each payment has, to link to
+$invoices = array_column(Database::fetchAll(
+    "SELECT paymentID, MAX(invoiceID) AS invoiceID FROM tblInvoices
+      WHERE userID = ? AND status NOT IN ('void', 'cancelled') GROUP BY paymentID",
+    [$userID], 'i'), 'invoiceID', 'paymentID');
 
 include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'layout' . DIRECTORY_SEPARATOR . 'header.php';
 
@@ -263,9 +268,20 @@ $button = static function (string $action, string $label, string $class, array $
                                         <tr>
                                             <td><?php echo $e(SubscriptionBilling::day(substr((string) ($payment['paidAt'] ?? $payment['createdAt']), 0, 10))); ?></td>
                                             <td><?php echo $e($payment['description']); ?></td>
-                                            <td><?php echo $e(CheckoutTerms::money($payment['amount'], (string) $payment['currency'])); ?></td>
+                                            <td>
+                                                <?php echo $e(CheckoutTerms::money($payment['amount'], (string) $payment['currency'])); ?>
+                                                <?php if ((float) $payment['taxAmount'] > 0): ?>
+                                                    <div class="small text-muted">includes <?php echo $e(CheckoutTerms::money($payment['taxAmount'], (string) $payment['currency'])); ?> VAT</div>
+                                                <?php endif; ?>
+                                            </td>
                                             <td><?php echo $e(ucfirst(str_replace('_', ' ', (string) $payment['status']))); ?></td>
-                                            <td><?php echo $e($payment['invoiceNumber']); ?></td>
+                                            <td>
+                                                <?php if (isset($invoices[$payment['paymentID']])): ?>
+                                                    <a href="/invoices/view/?id=<?php echo (int) $invoices[$payment['paymentID']]; ?>"><?php echo $e($payment['invoiceNumber']); ?></a>
+                                                <?php else: ?>
+                                                    <?php echo $e($payment['invoiceNumber']); ?>
+                                                <?php endif; ?>
+                                            </td>
                                         </tr>
                                     <?php endforeach; ?>
                                 </tbody>

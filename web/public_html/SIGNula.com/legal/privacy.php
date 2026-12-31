@@ -23,7 +23,7 @@ $ogImage = '/assets/images/og-legal.png';
 // Include header component
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'layout' . DIRECTORY_SEPARATOR . 'public-header.php';
 
-$lastUpdated = '2026-12-28';
+$lastUpdated = '2026-12-31';
 ?>
 
 <!-- ========================================================================
@@ -105,6 +105,7 @@ $lastUpdated = '2026-12-28';
                         <p>We collect information that you voluntarily provide when you:</p>
                         <ul>
                             <li><strong>Create an Account:</strong> Email address, display name, username, password</li>
+                            <li><strong>Buy a Paid Plan:</strong> Your payments and invoices, which carry your name and e-mail address. When we charge VAT and you pay by card, also the name and billing address you give on the card payment page. We need these to take the payment, issue invoices and keep the tax records the law requires</li>
                             <li><strong>Complete Your Profile:</strong> Profile picture, timezone, language preferences</li>
                             <li><strong>Link OAuth Accounts:</strong> Information from third-party providers (Google, Microsoft, Apple, etc.)</li>
                             <li><strong>Contact Us:</strong> Name, email, message content when you use our contact form</li>
@@ -403,7 +404,12 @@ $lastUpdated = '2026-12-28';
                                 </tr>
                                 <tr>
                                     <td>Payment Records</td>
-                                    <td>7 years (tax and accounting requirements)</td>
+                                    <td>At least 7 years (tax and accounting requirements). Payment records and
+                                        invoices, with the name, e-mail address and any billing address on them, are
+                                        not deleted automatically, and deleting your account does not remove them
+                                        from invoices. A payment provider's message about a payment, which can hold
+                                        the same details, is deleted 90 days after we have processed it; one we could
+                                        not process is not deleted automatically</td>
                                 </tr>
                             </tbody>
                         </table>

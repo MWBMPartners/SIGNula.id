@@ -1037,6 +1037,7 @@ class PartnerPaymentService
                 $provider,
                 [
                     'currency'       => $currency,
+                    'noVat'          => true, // the partner is the seller
                     'description'    => $description . ' (Partner: ' . $partnerID . ')',
                     'discountAmount' => $totalDiscount,
                     'discountCode'   => $options['discountCode'] ?? null,

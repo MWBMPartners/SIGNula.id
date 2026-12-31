@@ -64,6 +64,7 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_
 // 🔐 Access control (role-based permissions)
 // @see web/_backend/AccessControl.php
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'AccessControl.php';
+require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'Vat.php';
 
 // ============================================================================
 // 🔐 AUTHENTICATION & AUTHORIZATION
@@ -1175,7 +1176,7 @@ $badgeColors = [
                                 <div class="row mb-3">
                                     <div class="col-md-4">
                                         <label for="formMonthlyPrice" class="form-label fw-bold">
-                                            <i class="fas fa-calendar-day me-1"></i>Monthly Price
+                                            <i class="fas fa-calendar-day me-1"></i>Monthly Price (<?php echo Vat::label(); ?>)
                                         </label>
                                         <div class="input-group">
                                             <span class="input-group-text" id="currencySymbolDisplay">£</span>
@@ -1185,7 +1186,7 @@ $badgeColors = [
                                     </div>
                                     <div class="col-md-4">
                                         <label for="formYearlyPrice" class="form-label fw-bold">
-                                            <i class="fas fa-calendar me-1"></i>Yearly Price
+                                            <i class="fas fa-calendar me-1"></i>Yearly Price (<?php echo Vat::label(); ?>)
                                         </label>
                                         <div class="input-group">
                                             <span class="input-group-text" id="currencySymbolDisplay2">£</span>

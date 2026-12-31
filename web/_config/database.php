@@ -582,6 +582,14 @@ class Database
         return self::$lastAffectedRows;
     }
 
+    /** Is a transaction begun with beginTransaction() still open? */
+    public static function inTransaction(): bool
+    {
+        return self::$inTransaction;
+    }
+
+    private static bool $inTransaction = false;
+
     /**
      * 🔄 Begin Transaction
      *
@@ -591,7 +599,8 @@ class Database
      */
     public static function beginTransaction(): bool
     {
-        return self::getConnection()->begin_transaction();
+        self::$inTransaction = self::getConnection()->begin_transaction();
+        return self::$inTransaction;
     }
 
     /**
@@ -603,6 +612,7 @@ class Database
      */
     public static function commit(): bool
     {
+        self::$inTransaction = false;
         return self::getConnection()->commit();
     }
 
@@ -615,6 +625,7 @@ class Database
      */
     public static function rollback(): bool
     {
+        self::$inTransaction = false;
         return self::getConnection()->rollback();
     }
 

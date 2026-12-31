@@ -29,6 +29,7 @@ require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_S
 
 // 📚 Load payment manager for tier data
 require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'PaymentManager.php';
+require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'CheckoutTerms.php';
 
 // 💰 Fetch active subscription tiers from database
 $tiers = PaymentManager::getTiers(false);
@@ -107,6 +108,8 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                     $yearlyMonthly = $yearlyPrice > 0 ? round($yearlyPrice / 12, 2) : 0;
                     $savings = $monthlyPrice > 0 ? round((1 - ($yearlyMonthly / $monthlyPrice)) * 100) : 0;
                     $features = json_decode($tier['features'] ?? '[]', true) ?: [];
+                    // Each plan's own currency, and what to say about VAT
+                    $currency = strtoupper((string) ($tier['currency'] ?? $defaultCurrency));
                     $isFree = ($monthlyPrice <= 0 && $yearlyPrice <= 0);
                     $hasBadge = !empty($tier['badge']);
                     $badgeColor = $tier['badgeColor'] ?? 'primary';
@@ -146,20 +149,22 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                                     <!-- Monthly price (shown by default) -->
                                     <div class="pricing-amount monthly-price mb-3">
                                         <span class="display-5 fw-bold">
-                                            <?php echo $currencySymbol . number_format($monthlyPrice, 2); ?>
+                                            <?php echo htmlspecialchars(CheckoutTerms::money($monthlyPrice, $currency)); ?>
                                         </span>
                                         <span class="text-muted">/month</span>
+                                        <p class="small text-muted mb-0"><?php echo htmlspecialchars(Vat::note($monthlyPrice, $currency)); ?></p>
                                     </div>
 
                                     <!-- Yearly price (hidden by default, toggled via JS) -->
                                     <div class="pricing-amount yearly-price mb-3" style="display: none;">
                                         <span class="display-5 fw-bold">
-                                            <?php echo $currencySymbol . number_format($yearlyMonthly, 2); ?>
+                                            <?php echo htmlspecialchars(CheckoutTerms::money($yearlyMonthly, $currency)); ?>
                                         </span>
                                         <span class="text-muted">/month</span>
                                         <p class="text-success small mt-1 mb-0">
                                             <i class="fas fa-tag me-1"></i>
-                                            <?php echo $currencySymbol . number_format($yearlyPrice, 2); ?>/year
+                                            <?php echo htmlspecialchars(CheckoutTerms::money($yearlyPrice, $currency)); ?>/year
+                                            <?php echo htmlspecialchars(Vat::note($yearlyPrice, $currency)); ?>
                                             <?php if ($savings > 0): ?>
                                                 <span class="badge bg-success-subtle text-success ms-1">Save <?php echo $savings; ?>%</span>
                                             <?php endif; ?>

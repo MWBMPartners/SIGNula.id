@@ -64,23 +64,24 @@ class CheckoutTerms
     }
 
     /**
-     * The price and words for paying by $provider ('paypal' or 'stripe').
+     * The price and words for paying by $provider ('paypal', 'stripe' or
+     * 'coinbase'). Every one is charged PaymentManager::quote()'s price.
      *
-     * PayPal: renewing is a subscription at PaymentManager::quote()'s price, to
-     * which no discount code applies; not renewing is one order, less a valid
-     * code, plus tax.
-     * Stripe: a card is charged the plan price as cardQuote() has it. A valid
-     * code comes off one payment only: the single one, or the first of a
-     * renewing plan. A renewing plan with a free trial takes no code (callers
-     * refuse it), as which payment it would come off is not settled.
+     * A valid code comes off the listed price, before any VAT is added, and off
+     * one payment only: the single one, or the first of a renewing card plan.
+     * No code applies to a PayPal subscription, or to a renewing card plan with
+     * a free trial (callers refuse it), as which payment it would come off is
+     * not settled. Cryptocurrency then takes its own discount off that sum.
      *
      * price is each payment when renewing, or the one payment; firstPrice is
      * what is charged for the first period (nothing during a trial aside).
-     * What Stripe is sent comes from these values and nowhere else (#223).
+     * discountAmount is what the code takes off the sum paid; discountTotal is
+     * that and any cryptocurrency discount. The providers are sent these values
+     * and nothing else (#223, #234).
      *
      * @return array{button: string, lines: list<string>, wording: string, token: string, price: string,
      *               firstPrice: string, trialDays: int, taxAmount: string, taxRate: string, currency: string,
-     *               discountAmount: float}
+     *               discountAmount: float, discountTotal: float}
      */
     public static function build(array $tier, string $billingCycle, bool $renews, string $provider, string $discountCode = ''): array
     {
@@ -88,33 +89,30 @@ class CheckoutTerms
         $every = $yearly ? 'year' : 'month';
         $quote = PaymentManager::quote($tier, $billingCycle);
         $currency = $quote['currency'];
+        $trial = $renews && $provider === 'stripe' ? max(0, (int) ($tier['trialDays'] ?? 0)) : 0;
+        $full = (float) $quote['price'];
+        $charged = $quote['price'];
         $discountAmount = 0.0;
 
+        if ($discountCode !== '' && $trial === 0 && !($renews && $provider === 'paypal')) {
+            $listed = (float) ($tier[$yearly ? 'yearlyPrice' : 'monthlyPrice'] ?? 0);
+            $off = self::codeValue($tier, $discountCode, $provider, $listed);
+            if ($off > 0) {
+                $charged = Vat::price(max(0, round($listed - $off, 2)));
+                $discountAmount = round($full - (float) $charged, 2);
+            }
+        }
+        $cryptoOff = $provider === 'coinbase' ? (float) getSetting('payment.crypto.discount_percent', '0') : 0.0;
+        if ($cryptoOff > 0) {
+            $charged = number_format(round((float) $charged * (1 - $cryptoOff / 100), 2), 2, '.', '');
+        }
+
         $firstPrice = null;
-        if ($provider === 'stripe') {
-            $quote = self::cardQuote($tier, $billingCycle);
-            $trialDays = $renews ? max(0, (int) ($tier['trialDays'] ?? 0)) : 0;
-            $off = $discountCode !== '' && $trialDays === 0
-                ? self::codeValue($tier, $discountCode, 'stripe', (float) $quote['price']) : 0.0;
-            if ($off > 0) {
-                $discountAmount = $off;
-                $less = number_format(max(0, round((float) $quote['price'] - $off, 2)), 2, '.', '');
-                if ($renews) {
-                    $firstPrice = $less;
-                } else {
-                    $quote['price'] = $less;
-                }
-            }
-        } elseif (!$renews && $discountCode !== '') {
-            $net = (float) ($tier[$yearly ? 'yearlyPrice' : 'monthlyPrice'] ?? 0);
-            $off = self::codeValue($tier, $discountCode, 'paypal', $net);
-            if ($off > 0) {
-                $discountAmount = $off;
-                $subtotal = $net - $discountAmount;
-                $tax = round($subtotal * ((float) $quote['taxRate'] / 100), 2);
-                $quote['price'] = number_format(round($subtotal + $tax, 2), 2, '.', '');
-                $quote['taxAmount'] = number_format($tax, 2, '.', '');
-            }
+        if ($renews && $discountAmount > 0) {
+            $firstPrice = $charged;
+        } elseif ($charged !== $quote['price']) {
+            $vat = Vat::split((float) $charged);
+            $quote = ['price' => $charged, 'taxAmount' => $vat['taxAmount'], 'taxRate' => $vat['taxRate']] + $quote;
         }
 
         $amount = self::money($quote['price'], $currency);
@@ -122,16 +120,18 @@ class CheckoutTerms
             ? ', including ' . self::money($quote['taxAmount'], $currency) . ' VAT ('
                 . rtrim(rtrim($quote['taxRate'], '0'), '.') . '%)'
             : '';
-        $noVAT = $provider === 'stripe' ? '. VAT is not added to card payments at present' : '. No VAT is added';
+        $noVAT = '. No VAT is added';
         $until = gmdate('j F Y', strtotime('+1 ' . $every) ?: time());
         $stop = 'You can turn renewal off, or cancel, on the Billing page of your account before the next payment date. '
             . 'Your plan then stays on until the end of the time paid for.';
         $grace = 'If a renewal payment fails, your plan stays on for ' . SubscriptionRenewals::GRACE_DAYS . ' days and then ends.';
 
-        $trial = $renews && $provider === 'stripe' ? max(0, (int) ($tier['trialDays'] ?? 0)) : 0;
         $now = self::money($firstPrice ?? $quote['price'], $currency);
-        $withCode = $discountAmount > 0 && $provider === 'stripe'
+        $withCode = $discountAmount > 0 && $provider !== 'paypal'
             ? ' with the code ' . $discountCode . ' (' . self::money($discountAmount, $currency) . ' off)' : '';
+        if ($cryptoOff > 0) {
+            $withCode .= ', after the ' . $cryptoOff . '% cryptocurrency discount';
+        }
 
         if ($renews) {
             $button = $trial > 0
@@ -166,25 +166,9 @@ class CheckoutTerms
             'wording'        => $wording,
             'token'          => substr(hash('sha256', $wording), 0, 32),
             'discountAmount' => $discountAmount,
+            'discountTotal'  => round($full - (float) ($firstPrice ?? $quote['price']), 2),
             'firstPrice'     => $firstPrice ?? $quote['price'],
             'trialDays'      => $trial,
-        ];
-    }
-
-    /**
-     * What a card is charged for one period, and the tax within it. No VAT is
-     * added to card payments at present. To add tax later, do it here: the
-     * page, the amount sent to Stripe and the records all follow this.
-     *
-     * @return array{price: string, taxAmount: string, taxRate: string, currency: string}
-     */
-    private static function cardQuote(array $tier, string $billingCycle): array
-    {
-        return [
-            'price'     => number_format((float) ($tier[$billingCycle === 'yearly' ? 'yearlyPrice' : 'monthlyPrice'] ?? 0), 2, '.', ''),
-            'taxAmount' => '0.00',
-            'taxRate'   => '0.00',
-            'currency'  => PaymentManager::quote($tier, $billingCycle)['currency'],
         ];
     }
 

@@ -88,10 +88,6 @@ if (floatval($tier['monthlyPrice']) <= 0 && floatval($tier['yearlyPrice']) <= 0)
 // 💰 CALCULATE PRICING
 // ========================================================================
 
-$price = ($billingCycle === 'yearly')
-    ? floatval($tier['yearlyPrice'])
-    : floatval($tier['monthlyPrice']);
-
 $currency = $tier['currency'] ?? 'GBP';
 $currencySymbols = ['GBP' => '£', 'USD' => '$', 'EUR' => '€'];
 $currencySymbol = $currencySymbols[$currency] ?? $currency . ' ';
@@ -162,12 +158,14 @@ $withoutCode = static fn (bool $renews): string => '/checkout?' . http_build_que
     ['tier' => $tierSlug, 'cycle' => $billingCycle, 'renew' => $renews ? '1' : '0']);
 
 // 📋 Order Summary: what each way of paying offered here would charge, and no
-// other figure. There is no single total, because the ways do not all charge the
-// same: a card adds no VAT
+// other figure. There is no single total: a code or a discount can make them differ
 $rows = [];
-$vatNote = static fn (string $tax, string $rate): string => (float) $tax > 0
-    ? 'includes ' . CheckoutTerms::money($tax, $currency) . ' VAT (' . rtrim(rtrim($rate, '0'), '.') . '%)'
-    : 'no VAT added';
+$vatNote = static function (string $charged) use ($currency): string {
+    $vat = Vat::split((float) $charged);
+    return (float) $vat['taxAmount'] > 0
+        ? 'includes ' . CheckoutTerms::money($vat['taxAmount'], $currency) . ' VAT (' . rtrim(rtrim($vat['taxRate'], '0'), '.') . '%)'
+        : 'no VAT added';
+};
 $offNote = static fn (float $off): string => $off > 0
     ? ', after ' . CheckoutTerms::money($off, $currency) . ' off with ' . $discountCode : '';
 $trialDays = max(0, (int) ($tier['trialDays'] ?? 0));
@@ -177,11 +175,11 @@ if ($stripeEnabled) {
     $cardOnce = CheckoutTerms::build($tier, $billingCycle, false, 'stripe', $discountCode);
     $cardCodeNotTaken = $codeGiven && $cardOnce['discountAmount'] <= 0;
     if ($card['firstPrice'] === $cardOnce['price']) {
-        $rows[] = ['By card', $cardOnce['price'], 'no VAT added' . $offNote($cardOnce['discountAmount'])];
+        $rows[] = ['By card', $cardOnce['price'], $vatNote($cardOnce['price']) . $offNote($cardOnce['discountAmount'])];
     } else {
-        $rows[] = ['By card, renewing', $card['firstPrice'], 'no VAT added' . $offNote($card['discountAmount'])
+        $rows[] = ['By card, renewing', $card['firstPrice'], $vatNote($card['firstPrice']) . $offNote($card['discountAmount'])
             . ($card['firstPrice'] !== $card['price'] ? ', then ' . CheckoutTerms::money($card['price'], $currency) : '')];
-        $rows[] = ['By card, once', $cardOnce['price'], 'no VAT added' . $offNote($cardOnce['discountAmount'])];
+        $rows[] = ['By card, once', $cardOnce['price'], $vatNote($cardOnce['price']) . $offNote($cardOnce['discountAmount'])];
     }
 }
 $codeNotTaken = false;
@@ -190,27 +188,17 @@ if ($paypalEnabled) {
     $once = CheckoutTerms::build($tier, $billingCycle, false, 'paypal', $discountCode);
     $codeNotTaken = $codeGiven && $once['discountAmount'] <= 0;
     if ($once['price'] === $renewing['price']) {
-        $rows[] = ['With PayPal', $once['price'], $vatNote($once['taxAmount'], $once['taxRate'])];
+        $rows[] = ['With PayPal', $once['price'], $vatNote($once['price'])];
     } else {
-        $rows[] = ['With PayPal, renewing', $renewing['price'], $vatNote($renewing['taxAmount'], $renewing['taxRate'])];
-        $rows[] = ['With PayPal, once', $once['price'],
-            $vatNote($once['taxAmount'], $once['taxRate']) . $offNote($once['discountAmount'])];
+        $rows[] = ['With PayPal, renewing', $renewing['price'], $vatNote($renewing['price'])];
+        $rows[] = ['With PayPal, once', $once['price'], $vatNote($once['price']) . $offNote($once['discountAmount'])];
     }
 }
 if ($cryptoEnabled) {
-    // Worked out as checkout/process works it out
-    $net = (float) ($tier[$billingCycle === 'yearly' ? 'yearlyPrice' : 'monthlyPrice'] ?? 0);
-    $off = 0.0;
-    if ($codeGiven) {
-        $found = PaymentManager::validateDiscountCode($discountCode, $tierSlug, 'coinbase', $net);
-        $off = ($found['valid'] ?? false) ? (float) ($found['discountAmount'] ?? 0) : 0.0;
-    }
-    $rate = PaymentManager::quote($tier, $billingCycle)['taxRate'];
-    $tax = round(($net - $off) * ((float) $rate / 100), 2);
-    $total = round($net - $off + $tax, 2);
-    $cryptoTotal = $cryptoDiscount > 0 ? round($total * (1 - $cryptoDiscount / 100), 2) : $total;
-    $rows[] = ['With cryptocurrency, once', number_format($cryptoTotal, 2, '.', ''),
-        $vatNote(number_format($tax, 2, '.', ''), $rate) . $offNote($off)
+    $crypto = CheckoutTerms::build($tier, $billingCycle, false, 'coinbase', $discountCode);
+    $cryptoTotal = (float) $crypto['price'];
+    $rows[] = ['With cryptocurrency, once', $crypto['price'],
+        $vatNote($crypto['price']) . $offNote($crypto['discountAmount'])
         . ($cryptoDiscount > 0 ? ', less the cryptocurrency discount' : '')];
 }
 
@@ -433,7 +421,7 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                                                     <i class="fas fa-tag me-2"></i>
                                                     <strong><?php echo number_format($cryptoDiscount, 0); ?>% crypto discount applied!</strong>
                                                     <span class="text-decoration-line-through ms-2">
-                                                        <?php echo $currencySymbol . number_format($total, 2); ?>
+                                                        <?php echo $currencySymbol . number_format((float) PaymentManager::quote($tier, $billingCycle)['price'], 2); ?>
                                                     </span>
                                                     <strong class="ms-1">
                                                         <?php echo $currencySymbol . number_format($cryptoTotal, 2); ?>
@@ -441,7 +429,12 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                                                 </div>
                                             <?php endif; ?>
 
-                                            <button type="submit" class="btn btn-dark btn-lg w-100 rounded-pill" name="pay" value="coinbase">
+                                            <ul class="small text-muted ps-3">
+                                                <?php foreach ($crypto['lines'] as $line): ?>
+                                                    <li class="mb-1"><?php echo htmlspecialchars($line); ?></li>
+                                                <?php endforeach; ?>
+                                            </ul>
+                                            <button type="submit" class="btn btn-dark btn-lg w-100 rounded-pill" name="pay" value="<?php echo htmlspecialchars('coinbase:' . $crypto['token']); ?>">
                                                 <i class="fab fa-bitcoin me-2"></i>
                                                 Pay with Crypto — <?php echo $currencySymbol . number_format($cryptoTotal, 2); ?>
                                             </button>

@@ -80,5 +80,11 @@ class FreshInstallTest extends DatabaseTestCase
         $this->assertSame('0', $this->db->query(
             "SELECT settingValue FROM tblSettings WHERE settingKey = 'compliance.age_gate.enabled'"
         )->fetch_row()[0]);
+
+        // #234: VAT is off until the operator switches it on
+        $this->assertSame(['0', 'inclusive'], array_column($this->db->query(
+            "SELECT settingValue FROM tblSettings WHERE settingKey IN ('payment.tax_enabled', 'payment.price_listing')
+              ORDER BY settingKey DESC"
+        )->fetch_all(), 0));
     }
 }

@@ -28,7 +28,11 @@ class PaymentWebhookPagesTest extends PageTestCase
             header("Content-Type: application/json");
             $uri = $_SERVER["REQUEST_URI"];
             $db = static fn () => new mysqli(getenv("DB_HOST"), getenv("DB_USER"), getenv("DB_PASS"), getenv("DB_NAME"), (int) getenv("DB_PORT"));
-            if (preg_match("#/v1/billing/subscriptions/[^/?]+$#", $uri)) {
+            if ($uri === "/charges") { // Coinbase Commerce
+                file_put_contents(__DIR__ . "/crypto_sent", file_get_contents("php://input"));
+                echo json_encode(["data" => ["id" => "charge_" . bin2hex(random_bytes(4)), "code" => "C1",
+                    "hosted_url" => "https://example.com/coin", "expires_at" => "2099-01-01T00:00:00Z"]]);
+            } elseif (preg_match("#/v1/billing/subscriptions/[^/?]+$#", $uri)) {
                 $next = @file_get_contents(__DIR__ . "/paypal_next");
                 echo json_encode($next ? ["billing_info" => ["next_billing_time" => $next]] : new stdClass());
             } elseif (preg_match("#/v1/subscriptions/([^/?]+)#", $uri, $m)) { // Stripe: cancel
@@ -137,6 +141,11 @@ class PaymentWebhookPagesTest extends PageTestCase
         $file = self::$web . '/private_html/payments/StripeProvider.php';
         $source = (string) file_get_contents($file);
         $changed = str_replace("'https://api.stripe.com/v1/'", "'" . self::$paypalBase . "/v1/'", $source);
+        self::assertNotSame($source, $changed);
+        file_put_contents($file, $changed);
+        $file = self::$web . '/private_html/payments/CoinbaseProvider.php';
+        $source = (string) file_get_contents($file);
+        $changed = str_replace("'https://api.commerce.coinbase.com'", "'" . self::$paypalBase . "'", $source);
         self::assertNotSame($source, $changed);
         file_put_contents($file, $changed);
     }
@@ -329,6 +338,10 @@ class PaymentWebhookPagesTest extends PageTestCase
 
     public function testPatreon(): void
     {
+        // VAT is on, and none is recorded: this money is not a sale of ours with VAT in it
+        foreach (['payment.tax_enabled' => '1', 'payment.tax_rate' => '20.00', 'payment.invoice.vat_number' => 'GB123456789'] as $key => $value) {
+            $this->setting($key, $value);
+        }
         $user = $this->user()['userID'];
         $email = $this->value('SELECT email FROM tblUsers WHERE userID = ?', [$user]);
         $send = function (int $pence, string $secret = self::SECRET) use ($email): array {
@@ -348,10 +361,15 @@ class PaymentWebhookPagesTest extends PageTestCase
         // A later, different pledge by the same member is a new payment
         $this->assertSame(200, $send(900)['status']);
         $this->assertSame(2, $this->count_("tblPayments WHERE status = 'completed'"));
+        $this->assertSame(0, $this->count_('tblPayments WHERE taxAmount <> 0 OR netAmount <> amount'));
     }
 
     public function testKofi(): void
     {
+        // VAT is on, and none is recorded: this money is not a sale of ours with VAT in it
+        foreach (['payment.tax_enabled' => '1', 'payment.tax_rate' => '20.00', 'payment.invoice.vat_number' => 'GB123456789'] as $key => $value) {
+            $this->setting($key, $value);
+        }
         $user = $this->user()['userID'];
         $email = $this->value('SELECT email FROM tblUsers WHERE userID = ?', [$user]);
         $send = function (string $txn, string $from, string $token = self::SECRET): array {
@@ -377,6 +395,7 @@ class PaymentWebhookPagesTest extends PageTestCase
         // The shared token is a secret and is not copied into the log
         $this->assertSame(0, $this->count_("tblInboundWebhooks WHERE payload LIKE '%" . self::SECRET
             . "%' OR signature LIKE '%" . self::SECRET . "%'"));
+        $this->assertSame(0, $this->count_('tblPayments WHERE taxAmount <> 0 OR netAmount <> amount'));
     }
 
     /** Make the named change fail, as a database fault would */
@@ -1274,6 +1293,8 @@ class PaymentWebhookPagesTest extends PageTestCase
     {
         $this->setting('payment.tax_enabled', '1');
         $this->setting('payment.tax_rate', '20.00');
+        $this->setting('payment.invoice.vat_number', 'GB123456789');
+        $this->setting('payment.price_listing', 'exclusive');
         $this->code(5);
         foreach ([[], ['discount_code' => 'ONCE']] as $more) {
             $user = $this->user()['userID'];
@@ -1284,7 +1305,8 @@ class PaymentWebhookPagesTest extends PageTestCase
             $this->assertSame($payment['amount'], $invoice['total']);
             $this->assertSame($payment['taxAmount'], $invoice['taxAmount']);
             $this->assertEqualsWithDelta($payment['amount'] / 1.2, $payment['netAmount'], 0.011);
-            $this->assertEqualsWithDelta($payment['netAmount'] + $payment['discountAmount'], $invoice['subtotal'], 0.001);
+            // The invoice's line and discount are both before VAT
+            $this->assertEqualsWithDelta($payment['netAmount'], $invoice['subtotal'] - $invoice['discountAmount'], 0.001);
             $this->assertSame('paid', $invoice['status']);
         }
     }
@@ -1922,6 +1944,58 @@ class PaymentWebhookPagesTest extends PageTestCase
         $this->assertFalse($this->sentToPayPal($this->choosePayPal($user)));
     }
 
+    public static function vatChoices(): array
+    {
+        // settings; then the price and VAT for one payment of a 9.99 plan: plain, half price, and by cryptocurrency (5% off)
+        return [
+            'no VAT' => [['payment.tax_enabled' => '0'], ['9.99', '0.00'], ['4.99', '0.00'], ['9.49', '0.00']],
+            'VAT included' => [['payment.tax_enabled' => '1'], ['9.99', '1.67'], ['4.99', '0.83'], ['9.49', '1.58']],
+            'VAT added' => [['payment.tax_enabled' => '1', 'payment.price_listing' => 'exclusive'],
+                ['11.99', '2.00'], ['5.99', '1.00'], ['11.39', '1.90']],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('vatChoices')]
+    public function testPayPalAndCryptocurrencyAreSentThePriceTheCheckoutShows(array $settings, array $plain, array $half, array $crypto): void
+    {
+        foreach ($settings + ['payment.tax_rate' => '20.00', 'payment.price_listing' => 'inclusive',
+            'payment.invoice.vat_number' => 'GB123456789', 'payment.paypal.enabled' => '1', 'payment.crypto.enabled' => '1',
+            'payment.crypto.discount_percent' => '5'] as $key => $value) {
+            $this->setting($key, $value);
+        }
+        $this->secret('payment.crypto.api_key', 'key_test_only');
+        $this->code(100);
+        $tier = $this->otherTier();
+        $this->sql('UPDATE tblSubscriptionTiers SET monthlyPrice = 9.99, trialDays = 0 WHERE tierID = ?', [$tier]);
+        $slug = $this->value('SELECT tierSlug FROM tblSubscriptionTiers WHERE tierID = ?', [$tier]);
+
+        foreach (['' => $plain, 'ONCE' => $half] as $code => [$price, $vat]) {
+            $user = $this->user()['userID'];
+            $this->login($user);
+            $page = html_entity_decode($this->http('GET', "/checkout?tier={$slug}&discount={$code}")['body'], ENT_QUOTES);
+            $this->assertStringContainsString("Pay £{$price} once</button>", $page, 'the PayPal button');
+            $this->post('/checkout/process', ['tier' => $slug, 'cycle' => 'monthly', 'discount_code' => $code,
+                'pay' => $this->payValue($slug, 'paypal', false, $code)]);
+            $this->assertSame($price, json_decode(file_get_contents(self::$web . '/' . $this->order($user)), true)['amount']['value']);
+            $payment = $this->sql('SELECT amount, taxAmount FROM tblPayments WHERE userID = ?', [$user])[0];
+            $this->assertSame([$price, $vat], [$payment['amount'], $payment['taxAmount']]);
+            $this->assertSame([$price, $vat], array_values($this->sql(
+                'SELECT price, taxAmount FROM tblRenewalChoices WHERE userID = ?', [$user])[0]));
+        }
+
+        $user = $this->user()['userID'];
+        $this->login($user);
+        @unlink(self::$web . '/crypto_sent');
+        $page = html_entity_decode($this->http('GET', "/checkout?tier={$slug}")['body'], ENT_QUOTES);
+        $this->assertStringContainsString("Pay with Crypto — £{$crypto[0]}", $page);
+        preg_match('/name="pay" value="(coinbase:[0-9a-f]+)"/', $page, $button);
+        $this->post('/checkout/process', ['tier' => $slug, 'cycle' => 'monthly', 'pay' => $button[1] ?? '']);
+        $sent = json_decode((string) @file_get_contents(self::$web . '/crypto_sent'), true);
+        $this->assertSame($crypto[0], $sent['local_price']['amount'] ?? null, 'the discount is taken off once');
+        $payment = $this->sql('SELECT amount, taxAmount FROM tblPayments WHERE userID = ?', [$user])[0];
+        $this->assertSame($crypto, [$payment['amount'], $payment['taxAmount']]);
+    }
+
     private function chooseCard(int $user): array
     {
         $this->setting('payment.stripe.enabled', '1');
@@ -1942,7 +2016,7 @@ class PaymentWebhookPagesTest extends PageTestCase
         $this->assertSame([1, '10.00', '0.00', 'stripe'],
             [(int) $choice['autoRenew'], $choice['price'], $choice['taxAmount'], $choice['provider']]);
         $this->assertStringStartsWith('Start your 14-day free trial, then pay £10.00 every month', $choice['wording']);
-        $this->assertStringContainsString('VAT is not added to card payments', $choice['wording']);
+        $this->assertStringContainsString('No VAT is added', $choice['wording']);
 
         $slug = $this->value('SELECT tierSlug FROM tblSubscriptionTiers WHERE tierID = ?', [$this->otherTier()]);
         $body = $this->http('GET', "/checkout?tier={$slug}")['body'];
@@ -1965,6 +2039,8 @@ class PaymentWebhookPagesTest extends PageTestCase
     {
         $this->setting('payment.tax_enabled', '1');
         $this->setting('payment.tax_rate', '20.00');
+        $this->setting('payment.invoice.vat_number', 'GB123456789');
+        $this->setting('payment.price_listing', 'exclusive');
         $this->setting('payment.stripe.enabled', '1');
         $this->setting('payment.paypal.enabled', '0');
         $this->insertRecord('tblDiscountCodes', ['code' => 'PPONLY', 'discountType' => 'percentage', 'discountValue' => '50',
@@ -1985,17 +2061,17 @@ class PaymentWebhookPagesTest extends PageTestCase
         try {
             foreach (['', '&discount=PPONLY'] as $query) {
                 $page = $content($query);
-                $this->assertSame(['£10.00'], $amounts($page), $query);
-                $this->assertStringNotContainsString('VAT (', $page, $query);
+                // By card: the whole price, with the VAT in it, and nothing else
+                $this->assertSame(['£12.00', '£2.00'], $amounts($page), $query);
                 $this->assertSame($query !== '', str_contains($page, 'Remove the code'), $query);
             }
 
             $this->setting('payment.paypal.enabled', '1');
             $page = $content('&discount=PPONLY');
             $summary = preg_replace('/\s+/', ' ', strip_tags(substr($page, strpos($page, 'id="orderTotals"'))));
-            $this->assertMatchesRegularExpression('/By card no VAT added £10\.00/u', $summary);
+            $this->assertMatchesRegularExpression('/By card includes £2\.00 VAT \(20%\) £12\.00/u', $summary);
             $this->assertMatchesRegularExpression('/With PayPal, renewing includes £2\.00 VAT \(20%\) £12\.00/u', $summary);
-            $this->assertMatchesRegularExpression('/With PayPal, once includes £1\.00 VAT \(20%\), after £5\.00 off with PPONLY £6\.00/u', $summary);
+            $this->assertMatchesRegularExpression('/With PayPal, once includes £1\.00 VAT \(20%\), after £6\.00 off with PPONLY £6\.00/u', $summary);
         } finally {
             $this->setting('payment.stripe.enabled', '0');
         }
