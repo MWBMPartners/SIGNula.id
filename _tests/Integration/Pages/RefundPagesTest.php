@@ -120,13 +120,14 @@ PHP);
         exec('rm -rf ' . escapeshellarg(self::$web . '/provider'));
         mkdir(self::$web . '/provider');
         $secrets = ['payment.stripe.secret_key' => 'sk_test_only', 'payment.stripe.webhook_secret' => self::SECRET,
-            'payment.paypal.client_secret' => 'pp_secret', 'payment.cron.secret_token' => 'cron-token'];
+            'payment.paypal.client_secret' => 'pp_secret', 'payment.cron.secret_token' => 'cron-token',
+            'payment.paypal.client_id' => 'pp_id', 'payment.paypal.webhook_id' => 'wh'];
         foreach ($secrets as $key => $value) {
             $this->setting($key, \SecurityUtils::encrypt($value));
             $this->sql('UPDATE tblSettings SET isSensitive = 1 WHERE settingKey = ?', [$key]);
         }
         $plain = ['payment.stripe.mode' => 'test', 'payment.stripe.enabled' => '1', 'payment.paypal.enabled' => '0',
-            'payment.paypal.mode' => 'sandbox', 'payment.paypal.client_id' => 'pp_id', 'payment.paypal.webhook_id' => 'wh'];
+            'payment.paypal.mode' => 'sandbox'];
         foreach ($plain as $key => $value) {
             $this->setting($key, $value);
             $this->sql('UPDATE tblSettings SET isSensitive = 0 WHERE settingKey = ?', [$key]);
@@ -246,6 +247,9 @@ PHP);
         $payment = $this->paid('in_first');
         $plan = $this->plan($payment);
 
+        $numbered = fn () => $this->value("SELECT settingValue FROM tblSettings WHERE settingKey = 'payment.invoice.last_number'");
+        $before = $numbered();
+
         $answer = $this->refund($payment, 10.00);
         $this->assertSame('done', $answer['status'], json_encode($answer));
         $sent = $this->sent('/v1/refunds');
@@ -260,8 +264,7 @@ PHP);
         $this->assertSame(1, (int) $this->value("SELECT COUNT(*) FROM tblEmailQueue WHERE subject LIKE 'Your refund%'"));
 
         // Invoice numbers are untouched, and the customer can open the note
-        $this->assertSame(0, (int) $this->value("SELECT settingValue FROM tblSettings WHERE settingKey = 'payment.invoice.last_number'")
-            - (int) $this->value("SELECT COUNT(*) FROM tblInvoices WHERE invoiceType <> 'credit_note' AND invoiceNumber NOT LIKE 'SIG-TEST-%'"));
+        $this->assertSame($before, $numbered());
         $note = $this->sql("SELECT invoiceID, invoiceNumber, userID FROM tblInvoices WHERE invoiceType = 'credit_note'")[0];
         $this->assertStringContainsString('-CN-', $note['invoiceNumber']);
         $this->login((int) $note['userID'], 'owner');

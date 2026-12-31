@@ -26,7 +26,7 @@ PayPal stays switched off until this is finished.
 | 5 | Renewals, failed payments, a daily check against the provider | Done (migration 081). Not tried against a provider |
 | 6 | Billing page with auto-renew on/off and cancel; deleting an account cancels at the provider | Done (migration 079). Not tried against a provider |
 | 7 | Stripe: the same choice (#222, #223, #224 first) | Done; not tried against Stripe |
-| 8 | Real refunds | To do |
+| 8 | Real refunds and credit notes | Done (migration 083). Not tried against a provider |
 | 9 | Reminder 7 days before renewal, legal wording, EU withdrawal button (UK and EU buyers), VAT advice | To do |
 | 10 | Admin set-up check | To do |
 | 11 | Plan changes at the next renewal | To do |
@@ -132,7 +132,7 @@ Step 5 added:
 Left:
 - Step 12 must confirm: the id in PayPal's subscription transaction list is the sale id its messages carry (if
   not, a payment could be recorded twice); the shape of Stripe's invoice list.
-- Not checked daily: refunds (step 8), one-off PayPal orders, card checkouts over 30 days old, and more than the
+- Not checked daily: refunds made on a provider's site whose message never arrives, one-off PayPal orders, card checkouts over 30 days old, and more than the
   last 12 paid Stripe invoices of a plan.
 - An admin pause still tells the provider nothing (#230).
 
@@ -155,7 +155,7 @@ Step 4 (the checkout choice):
 
 For steps 5 and 8:
 - Money recorded with no plan (description "Payment with no plan") and `critical` activity log lines need a
-  person; no refund is made. `PAYMENT.SALE.REFUNDED` is not handled.
+  person; no refund is made automatically.
 - Unfinished subscriptions are now tidied by the daily check (step 5).
 - `tblRenewalChoices` is not in the personal data download.
 
@@ -171,4 +171,20 @@ fields and statuses, and the money and date fields used. They do not cover, and 
   too, and when `next_billing_time` moves and failed payments are retried (the plan stops after 2 failures in a row).
 
 Stripe: the version is now set (step 7).
+
+## Refunds (step 8)
+
+`payments/Refunds.php` is the one place a refund is asked for or recorded; `tblPaymentRefunds` holds one row
+each. The row is saved before the provider is contacted, and a payment says money went back only once the
+provider does. No clear answer stays `asked` ("do not refund again") until `Refunds::settle()` (billing job,
+and before the payment is touched again) finds out. A full refund of the current period ends the plan and
+renewal, whether made from the admin page (the box can be unticked) or at the provider. Credit notes are
+`tblInvoices` rows of type `credit_note`, with their own numbers (`PREFIX-CN-…`), everything copied from the
+invoice, made even while VAT is off.
+
+To confirm in the sandbox (step 12): the event names below are sent; a Stripe invoice gives `payment_intent`;
+`PAYMENT.SALE.REFUNDED` carries `sale_id` and `total_refunded_amount`; a 404 from PayPal's capture refund means
+the payment is a sale; a repeated `PayPal-Request-Id` answers with the first refund (kept 45 days by the SDK's
+notes; we repeat for one day only). A PayPal refund still unconfirmed after a day stays "not confirmed": check
+it at PayPal and set the row's `status` by hand.
 

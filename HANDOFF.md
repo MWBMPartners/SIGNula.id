@@ -9,7 +9,7 @@ _Last updated: 2026-12-31 · working branch `claude/alpha-wip` (from `alpha`)_
 - `alpha` has the first roll-out fixes (PR #169) on the old-branch work (#160), and the automatic renewal work
   up to 63ccfd2. `beta`, `release-candidate` and `main` do not.
 - Tested on PHP 8.3 with MariaDB (older work also MySQL 8). **Not** tested on PHP 8.4, DreamHost/Apache, or real
-  email, payment or sign-in providers. Deploying needs migrations 051 to 081.
+  email, payment or sign-in providers. Deploying needs migrations 051 to 083.
 - PayPal, crypto, app password sign-in and API registration are off.
 - Standing test failures: #173. The CORS tests in `Unit/API/ResponseTest` also fail now and then. Some unit
   tests leave `php -S` servers running.
@@ -24,15 +24,16 @@ None.
 
 ## Automatic renewal (#220): where it stands
 Plan: **`_docs/AUTOMATIC_RENEWAL_PLAN.md`** (read it before touching billing). Setup:
-`_docs/setup/BILLING_SETUP.md`. Steps 1 to 7 are built, on `claude/alpha-wip`. Steps 5 (its last fix) and 7 have
-had **no independent check** and no second review. Stand-in providers only. **Next: step 8** (real refunds, with
-credit notes). Follow-ups: #225, #230.
+`_docs/setup/BILLING_SETUP.md`. Steps 1 to 8 are built, on `claude/alpha-wip`. Step 8 (real refunds and credit
+notes, `payments/Refunds.php`, tests `Integration/Pages/RefundPagesTest.php`), step 5's last fix and step 7 have
+had **no independent check** and no second review. Stand-in providers only. **Next: step 9** (reminders, legal
+wording, withdrawal button). Follow-ups: #225, #230.
 
 ## VAT (#234): built, VAT off
 VAT and whether prices include it are settings, changed at `/admin/payments/vat` (`web/private_html/payments/Vat.php`
 is the one place VAT is worked out). Needs migration 082. Independently checked (Claude); not tried
 against any provider or on MySQL. The owner does not yet know whether the business is VAT registered (#233), so it
-stays off. Gaps: #237 (credit notes), #238 (usage and plan-change invoices), #239 (PayPal/crypto
+stays off. Gaps: #238 (usage and plan-change invoices), #239 (PayPal/crypto
 buyer address), #236 (EU VAT).
 
 ## Next steps (tracked in #162)

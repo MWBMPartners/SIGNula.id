@@ -303,12 +303,18 @@ class Refunds
         if ($row === null) {
             return;
         }
-        // First, so that it is tried again if it fails
-        if ((int) $row['endPlan'] === 1) {
-            self::endPlan($row);
+        // These first, so that they are tried again if they fail. The money has
+        // gone either way, so a fault here is not the caller's to report
+        try {
+            if ((int) $row['endPlan'] === 1) {
+                self::endPlan($row);
+            }
+            require_once __DIR__ . DIRECTORY_SEPARATOR . 'InvoiceManager.php';
+            InvoiceManager::createCreditNote($refundID);
+        } catch (\Throwable $e) {
+            app_log('🚨 [Refunds] refund ' . $refundID . ' is done but not finished: ' . $e->getMessage());
+            return;
         }
-        require_once __DIR__ . DIRECTORY_SEPARATOR . 'InvoiceManager.php';
-        InvoiceManager::createCreditNote($refundID);
         // Claimed before anything is sent, so messages go once
         Database::query('UPDATE tblPaymentRefunds SET finishedAt = NOW() WHERE refundID = ? AND finishedAt IS NULL', [$refundID], 'i');
         if (Database::getAffectedRows() !== 1) {
