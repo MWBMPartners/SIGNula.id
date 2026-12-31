@@ -263,16 +263,20 @@ sk_live_51ABC...your_live_secret_key</div>
 https://yourdomain.com/webhooks/stripe</div>
 
                     <h3>Events to Select</h3>
-                    <p>Subscribe to the following events that SIGNula processes:</p>
+                    <p>Create the endpoint with API version <code class="code-inline">2025-02-24.acacia</code> (the version chooser when
+                    it is added), then subscribe to the following events that SIGNula processes:</p>
                     <ul class="checklist">
-                        <li><code class="code-inline">checkout.session.completed</code> &mdash; Checkout payment completed</li>
+                        <li><code class="code-inline">checkout.session.completed</code> &mdash; Checkout completed</li>
+                        <li><code class="code-inline">checkout.session.async_payment_succeeded</code> &mdash; Delayed payment arrived</li>
+                        <li><code class="code-inline">checkout.session.async_payment_failed</code> &mdash; Delayed payment failed</li>
+                        <li><code class="code-inline">checkout.session.expired</code> &mdash; Checkout expired unpaid</li>
                         <li><code class="code-inline">payment_intent.succeeded</code> &mdash; Payment successfully captured</li>
                         <li><code class="code-inline">payment_intent.payment_failed</code> &mdash; Payment attempt failed</li>
-                        <li><code class="code-inline">customer.subscription.created</code> &mdash; New subscription created</li>
-                        <li><code class="code-inline">customer.subscription.updated</code> &mdash; Subscription plan changed</li>
-                        <li><code class="code-inline">customer.subscription.deleted</code> &mdash; Subscription cancelled</li>
                         <li><code class="code-inline">invoice.paid</code> &mdash; Recurring invoice paid</li>
                         <li><code class="code-inline">invoice.payment_failed</code> &mdash; Recurring invoice payment failed</li>
+                        <li><code class="code-inline">customer.subscription.updated</code> &mdash; Subscription changed</li>
+                        <li><code class="code-inline">customer.subscription.deleted</code> &mdash; Subscription cancelled</li>
+                        <li><code class="code-inline">charge.refunded</code> &mdash; Payment refunded</li>
                     </ul>
 
                     <h3>Copy the Webhook Signing Secret</h3>
@@ -473,6 +477,26 @@ $event = json_decode($payload, true);</div>
                         <td>Activates subscription or processes one-time payment</td>
                     </tr>
                     <tr>
+                        <td><code class="code-inline">checkout.session.async_payment_succeeded</code></td>
+                        <td>A delayed payment arrived</td>
+                        <td>Records the payment and starts the plan</td>
+                    </tr>
+                    <tr>
+                        <td><code class="code-inline">checkout.session.async_payment_failed</code></td>
+                        <td>A delayed payment failed</td>
+                        <td>Closes the payment and frees any discount code</td>
+                    </tr>
+                    <tr>
+                        <td><code class="code-inline">checkout.session.expired</code></td>
+                        <td>Checkout expired unpaid</td>
+                        <td>Closes the payment and frees any discount code</td>
+                    </tr>
+                    <tr>
+                        <td><code class="code-inline">charge.refunded</code></td>
+                        <td>A payment was refunded</td>
+                        <td>Records the refund</td>
+                    </tr>
+                    <tr>
                         <td><code class="code-inline">payment_intent.succeeded</code></td>
                         <td>Payment successfully captured</td>
                         <td>Credits user account; sends confirmation email</td>
@@ -481,11 +505,6 @@ $event = json_decode($payload, true);</div>
                         <td><code class="code-inline">payment_intent.payment_failed</code></td>
                         <td>Payment attempt was declined</td>
                         <td>Logs failure; notifies user to update payment method</td>
-                    </tr>
-                    <tr>
-                        <td><code class="code-inline">customer.subscription.created</code></td>
-                        <td>New subscription started</td>
-                        <td>Assigns tier and unlocks features for user</td>
                     </tr>
                     <tr>
                         <td><code class="code-inline">customer.subscription.updated</code></td>
@@ -523,7 +542,7 @@ $event = json_decode($payload, true);</div>
                     <li>Verify you are using the correct key pair: test keys for Test mode, live keys for Live mode</li>
                     <li>Ensure you copied the full key without leading or trailing whitespace</li>
                     <li>Check the key has not been rolled or revoked in the Stripe Dashboard</li>
-                    <li>Confirm you are using a standard Secret Key (<code class="code-inline">sk_</code>), not a Restricted Key (<code class="code-inline">rk_</code>)</li>
+                    <li>If you use a Restricted Key (<code class="code-inline">rk_</code>), give it write access to Checkout Sessions, Coupons and Subscriptions, and read access to Charges, Invoices and Payment Intents</li>
                 </ul>
             </div>
 

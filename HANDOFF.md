@@ -24,11 +24,9 @@ None.
 
 ## Automatic renewal (#220): where it stands
 Plan: **`_docs/AUTOMATIC_RENEWAL_PLAN.md`** (read it before touching billing). Setup:
-`_docs/setup/BILLING_SETUP.md`. Steps 1 to 6 are built. Step 5 (the daily check, unfinished sign-ups, cancelled
-plans staying cancelled) is on `claude/alpha-wip`. An independent check found payments could go unrecorded
-once a plan was stopped; that is fixed, **the fix has not been checked**, and there is no second review.
-Stand-in providers only. **Next: step 7** (the card choice at checkout; #222, #223, #224 first).
-Follow-ups: #225, #230.
+`_docs/setup/BILLING_SETUP.md`. Steps 1 to 7 are built, on `claude/alpha-wip`. Steps 5 (its last fix) and 7 have
+had **no independent check** and no second review. Stand-in providers only. VAT on card payments: not added; the
+owner is being asked. **Next: step 8** (real refunds). Follow-ups: #225, #230.
 
 ## Next steps (tracked in #162)
 | # | Task |

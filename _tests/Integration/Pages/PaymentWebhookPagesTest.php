@@ -31,6 +31,10 @@ class PaymentWebhookPagesTest extends PageTestCase
             if (preg_match("#/v1/billing/subscriptions/[^/?]+$#", $uri)) {
                 $next = @file_get_contents(__DIR__ . "/paypal_next");
                 echo json_encode($next ? ["billing_info" => ["next_billing_time" => $next]] : new stdClass());
+            } elseif (preg_match("#/v1/subscriptions/([^/?]+)#", $uri, $m)) { // Stripe: cancel
+                echo json_encode(["id" => $m[1], "status" => "canceled"]);
+            } elseif (preg_match("#/checkout/sessions/(cs_[^/?]+)#", $uri, $m)) { // Stripe: an earlier one
+                echo json_encode(["id" => $m[1], "status" => "expired"]);
             } elseif (str_contains($uri, "checkout/sessions")) { // Stripe
                 file_put_contents(__DIR__ . "/stripe_sent", file_get_contents("php://input"));
                 echo json_encode(["id" => "cs_" . bin2hex(random_bytes(4)), "url" => "https://example.com/card"]);
@@ -605,7 +609,9 @@ class PaymentWebhookPagesTest extends PageTestCase
         $this->assertSame(1, $this->count_("tblSubscriptions WHERE subscriptionStatus = 'active'"));
         $this->assertSame(1, $this->count_('tblPayments'));
 
-        // One that can never succeed is kept for a person to look at
+        // One that can never succeed is kept for a person to look at; its
+        // subscription is cancelled first, which needs the key
+        $this->secret('payment.stripe.secret_key', 'sk_test_only');
         $this->payment($user, 'cs_g', 'stripe');
         $this->assertSame(200, $this->stripe($this->event('evt_g', 'checkout.session.completed',
             $this->checkoutSession($user, 'cs_g', 999999)))['status']);
@@ -1257,7 +1263,7 @@ class PaymentWebhookPagesTest extends PageTestCase
 
             $this->setting('payment.stripe.enabled', '1');
             $body = $this->http('GET', "/checkout?tier={$slug}")['body'];
-            $this->assertStringContainsString('Paying by Card / Link: your', $body);
+            $this->assertStringContainsString('Paying by Card / Link with automatic renewal on: your', $body);
         } finally {
             $this->setting('payment.stripe.enabled', '0');
             $this->sql('UPDATE tblSubscriptionTiers SET trialDays = 0 WHERE tierID = ?', [$tier]);
@@ -1926,7 +1932,7 @@ class PaymentWebhookPagesTest extends PageTestCase
             'pay' => $this->payValue($slug, 'stripe', true)]);
     }
 
-    public function testACardAlwaysRenewsAndSaysSoAndIsNeverTakenOtherwise(): void
+    public function testACardAgreementIsRecordedAndOnlyAsShown(): void
     {
         $this->setting('payment.tax_enabled', '1');
         $this->setting('payment.tax_rate', '20.00');
@@ -1941,11 +1947,12 @@ class PaymentWebhookPagesTest extends PageTestCase
         $slug = $this->value('SELECT tierSlug FROM tblSubscriptionTiers WHERE tierID = ?', [$this->otherTier()]);
         $body = $this->http('GET', "/checkout?tier={$slug}")['body'];
         $this->assertStringContainsString('value="' . $this->payValue($slug, 'stripe', true) . '"', $body);
-        $this->assertStringContainsString('A card cannot be used with "Renew automatically" unticked', $body);
+        $this->assertStringContainsString('value="' . $this->payValue($slug, 'stripe', false) . '"', $body);
         $pay = $this->payValue($slug, 'stripe', true);
         $send = fn (array $more): array => $this->post('/checkout/process',
             $more + ['tier' => $slug, 'cycle' => 'monthly', 'pay' => $pay]);
         @unlink(self::$web . '/stripe_sent');
+        // The button for renewing does not agree to one payment
         $this->assertStringContainsString('renew=0', (string) $send([])['location'], 'box unticked');
         $this->code();
         $this->assertStringStartsWith('/checkout?', (string) $send(['auto_renew' => '1', 'discount_code' => 'ONCE'])['location']);

@@ -818,10 +818,6 @@ class SubscriptionBilling
                 $outcome = 'unreadable';
                 self::logCheckFailure('a card checkout', $e);
             }
-            if ($outcome === 'expired') {
-                Database::query("UPDATE tblPayments SET status = 'cancelled' WHERE paymentID = ? AND status = 'pending'",
-                    [(int) $payment['paymentID']], 'i');
-            }
             if ($outcome === 'paid' || $outcome === 'expired') {
                 $done['checkouts']++;
             } elseif ($outcome === 'unreadable') {
