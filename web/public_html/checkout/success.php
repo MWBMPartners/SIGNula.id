@@ -111,7 +111,7 @@ try {
                     'active' => ['success', 'fas fa-check-circle', 'success', match ($result['renews']) {
                         true => 'Your PayPal subscription is on. It renews automatically until it is cancelled; '
                             . 'the next payment is about ' . date('j F Y', (int) strtotime($result['until'])) . '. '
-                            . 'To stop renewal, contact support.',
+                            . 'You can turn renewal off, or cancel, on the Billing page of your account.',
                         false => 'Your plan is on until ' . date('j F Y', (int) strtotime($result['until'])) . '. '
                             . 'The PayPal subscription has been cancelled or paused, so as things stand it will not renew.',
                         null => 'Your PayPal subscription is on. We could not ask PayPal just now whether it will renew.',

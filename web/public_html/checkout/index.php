@@ -127,7 +127,8 @@ if ($taken !== null) {
 }
 
 // Nothing is offered to somebody who already has a paid plan running
-$planRunning = PaymentManager::runningPlanBlocker($userID, 'this checkout');
+$planRunning = PaymentManager::deletionBlocker($userID)
+    ?? PaymentManager::runningPlanBlocker($userID, 'this checkout');
 if ($checkoutError === '') {
     $checkoutError = (string) $planRunning;
 }

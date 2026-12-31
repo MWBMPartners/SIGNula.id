@@ -1,0 +1,39 @@
+# Billing setup
+
+For whoever runs the site. PayPal stays switched off until the steps in `_docs/AUTOMATIC_RENEWAL_PLAN.md` are
+finished, and nothing here has been tried against PayPal or Stripe.
+
+## 1. Database
+Run the migrations in order, up to `080_deletion_stops_renewal_email.sql`, before the new code is used.
+
+## 2. The billing job
+It ends plans whose paid time is over, asks PayPal and Stripe again to stop anything they have not yet
+confirmed, and stops the renewal of any account that is waiting to be deleted. **Without it, a failed
+cancellation is never retried.** (An account the age rule is still holding for a parent's approval is not
+waiting to be deleted in this sense.)
+
+1. Set the setting `payment.cron.secret_token` (payment settings) to a long random value.
+2. In the hosting control panel, add a cron job that runs at least once an hour:
+   `curl -s -H "Authorization: Bearer <that value>" https://<your-account-site>/cron/billing`
+3. The answer includes `providerStops`. **Watch `waiting`**: the number of plans where a stop has failed and is
+   not yet confirmed. Above 0 means a provider may still take money. (`stopped` and `failed` count only that run:
+   a failed stop waits longer between tries, up to a day, so most runs show `failed: 0` while one is still waiting.)
+4. Each such plan also gets a `critical` line, `subscription_stop_failed`, in the activity log, at most once a day.
+   Check the subscription in the PayPal or Stripe dashboard and cancel it there.
+5. A `critical` line `stripe_payment_without_period` means money was taken that no plan could be given for:
+   check it and refund it if it is owed. `paypal_payment_without_renewal` is the same for PayPal: the money is
+   recorded against the plan, but the plan could not renew.
+
+**The first run acts on the past too.** It asks PayPal or Stripe to cancel every old cancelled or expired plan
+that still has a provider subscription id. One the provider does not know (made in test mode, say) stays in
+`waiting` and is asked about for ever; empty its `paymentProviderSubscriptionID`, or set `providerStoppedAt`,
+once you have checked in the dashboard that nothing can be charged.
+
+## 3. Provider messages
+- Stripe: send `customer.subscription.updated` and `customer.subscription.deleted` to the webhook, with the
+  invoice and checkout events already used.
+- PayPal: subscribe to the `BILLING.SUBSCRIPTION.*` and `PAYMENT.SALE.*` events.
+
+## 4. Customers
+They manage renewal at `/settings/billing`. Turning it off or cancelling works even when a way of paying is
+switched off; turning it back on does not.

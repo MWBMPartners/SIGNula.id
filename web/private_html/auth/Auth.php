@@ -1105,7 +1105,8 @@ class Auth
     {
         return str_starts_with($returnTo, '/oauth/authorize-idp?')
             || str_starts_with($returnTo, '/oauth/authorize?')
-            || $returnTo === '/auth/passkey-register';
+            || $returnTo === '/auth/passkey-register'
+            || $returnTo === '/settings/billing';
     }
 
     /** The sign-in page, asking somebody already signed in to prove it is them */

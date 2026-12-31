@@ -497,7 +497,7 @@ require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                         </h2>
                         <div id="faq2" class="accordion-collapse collapse" data-bs-parent="#pricingFAQ">
                             <div class="accordion-body">
-                                Some paid plans include a free trial when you pay by card. The checkout page shows it before you pay. To cancel during a trial, contact support.
+                                Some paid plans include a free trial when you pay by card. The checkout page shows it before you pay. To cancel during a trial, use the Billing page of your account before the trial ends.
                             </div>
                         </div>
                     </div>

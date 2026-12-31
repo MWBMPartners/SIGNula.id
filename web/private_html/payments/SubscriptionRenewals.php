@@ -43,6 +43,12 @@ class SubscriptionRenewals
     /** Left on a renewing plan ended here, so a late payment can bring it back */
     public const ENDED_REASON = 'Paid time ended with no renewal payment';
 
+    /**
+     * Left on a plan whose renewal was stopped: a payment taken before the stop
+     * still gives its period, without turning renewal back on
+     */
+    public const STOPPED_REASON = 'Automatic renewal stopped';
+
     /** The statuses a plan can be running under */
     private const LIVE = "('active', 'trial', 'past_due', 'grace')";
 

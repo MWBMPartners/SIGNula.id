@@ -444,6 +444,8 @@ class PaymentManager
                 return ['success' => false, 'message' => 'Active subscription not found'];
             }
 
+            require_once __DIR__ . DIRECTORY_SEPARATOR . 'SubscriptionBilling.php';
+            $written = SubscriptionBilling::locked($userID, static function () use ($immediate, $reason, $subscriptionID): bool {
             if ($immediate) {
                 Database::query(
                     "UPDATE tblSubscriptions SET subscriptionStatus = 'cancelled', cancelledAt = NOW(), cancellationReason = ?, autoRenew = 0, endDate = CURDATE() WHERE subscriptionID = ?",
@@ -453,10 +455,17 @@ class PaymentManager
             } else {
                 // 📅 Cancel at end of current billing period
                 Database::query(
-                    "UPDATE tblSubscriptions SET autoRenew = 0, cancelledAt = NOW(), cancellationReason = ?, endDate = currentPeriodEnd WHERE subscriptionID = ?",
+                    // Also has the provider told: the billing job does it (SubscriptionBilling)
+                    "UPDATE tblSubscriptions SET autoRenew = 0, cancelledAt = NOW(), cancellationReason = ?, endDate = currentPeriodEnd,
+                        providerStopAsked = IF(paymentProviderSubscriptionID IS NULL, NULL, 'cancel') WHERE subscriptionID = ?",
                     [$reason, $subscriptionID],
                     'si'
                 );
+            }
+            return true;
+            });
+            if ($written === null) {
+                return ['success' => false, 'message' => 'Another change to this plan is being made. Please try again.'];
             }
 
             ActivityLogger::log($userID, 'subscription_cancelled', 'payment', 'info', 'Subscription cancelled' . ($immediate ? ' (immediate)' : ' (end of period)'), ['subscriptionID' => $subscriptionID, 'reason' => $reason]);
@@ -1280,6 +1289,15 @@ class PaymentManager
                 return ['success' => false, 'message' => 'Reactivatable subscription not found'];
             }
 
+            // Never marked as renewing here when the provider is what takes the
+            // money: only the Billing page turns that on, and it asks the provider
+            if (!empty($sub['paymentProviderSubscriptionID']) && in_array($sub['paymentMethod'], ['paypal', 'stripe'], true)) {
+                return ['success' => false, 'message' => 'Turn renewal on from the Billing page'];
+            }
+            if (($blocker = self::deletionBlocker($userID)) !== null) {
+                return ['success' => false, 'message' => $blocker];
+            }
+
             // 🚫 A 'cancelled' (end-of-period cancel) subscription may only
             // be reactivated BEFORE its period has actually lapsed (§5.4) —
             // once currentPeriodEnd has passed, the scheduler is responsible
@@ -1476,9 +1494,14 @@ class PaymentManager
             // A renewing plan that was ended because no payment had arrived in
             // time comes back when the provider does take the money, unless the
             // person has another paid plan by now
-            $comingBack = $fromStatus === 'expired' && (int)$sub['autoRenew'] === 1
-                && !empty($sub['paymentProviderSubscriptionID'])
-                && ($sub['cancellationReason'] ?? '') === SubscriptionRenewals::ENDED_REASON
+            // So does one whose renewal was stopped, when the money had already
+            // been taken for later time; it comes back without renewing
+            $stopped = ($sub['cancellationReason'] ?? '') === SubscriptionRenewals::STOPPED_REASON;
+            $comingBack = $fromStatus === 'expired' && !empty($sub['paymentProviderSubscriptionID'])
+                && (((int)$sub['autoRenew'] === 1
+                        && ($sub['cancellationReason'] ?? '') === SubscriptionRenewals::ENDED_REASON)
+                    || ($stopped && ($period === null || (string)($period['end'] ?? '') > (string)$sub['currentPeriodEnd'])
+                        && !Database::fetchOne("SELECT userID FROM tblUsers WHERE userID = ? AND accountStatus = 'deleted'", [$userID], 'i')))
                 && self::runningPlanBlocker($userID, $providerKey) === null;
 
             if ($fromStatus !== 'active' && !$comingBack && !SubscriptionStateMachine::canTransition($fromStatus, 'active')) {
@@ -1540,14 +1563,27 @@ class PaymentManager
             // if one is waiting in metadata.pendingTierChange.
             $tierChangeResult = self::applyPendingTierChange($subscriptionID, true);
 
+            // Renewal is off: the plan now ends with what has just been paid for
+            if ($stopped) {
+                Database::query(
+                    'UPDATE tblSubscriptions SET autoRenew = 0, nextBillingDate = NULL, endDate = currentPeriodEnd WHERE subscriptionID = ?',
+                    [$subscriptionID],
+                    'i'
+                );
+            }
+
             // 6️⃣ Ensure the final status is 'active' — idempotent no-op if
             // already active; correctly resolves 'grace'/'past_due' -> 'active'.
             if ($comingBack) {
                 // 'expired' has no transition out, so this one is written here
                 Database::query(
-                    "UPDATE tblSubscriptions SET subscriptionStatus = 'active', endDate = NULL, cancellationReason = NULL WHERE subscriptionID = ?",
-                    [$subscriptionID],
-                    'i'
+                    // One already cancelled at the provider comes back without renewing
+                    "UPDATE tblSubscriptions SET subscriptionStatus = 'active',
+                        endDate = IF(cancellationReason = ?, currentPeriodEnd, NULL),
+                        cancellationReason = IF(cancellationReason = ?, cancellationReason, NULL),
+                        autoRenew = IF(providerStoppedAt IS NULL, autoRenew, 0) WHERE subscriptionID = ?",
+                    [SubscriptionRenewals::STOPPED_REASON, SubscriptionRenewals::STOPPED_REASON, $subscriptionID],
+                    'ssi'
                 );
             } else {
                 SubscriptionStateMachine::transition($subscriptionID, 'active', $reason, $idempotencyKey);
@@ -2675,7 +2711,47 @@ class PaymentManager
             [$userID],
             'i'
         );
-        return $running ? "You already have a plan, so {$way} cannot be used for this purchase." : null;
+        if ($running) {
+            return "You already have a plan, so {$way} cannot be used for this purchase.";
+        }
+        // A paused plan is not running, but its provider may still be charging
+        $paused = Database::fetchOne(
+            "SELECT subscriptionID FROM tblSubscriptions WHERE userID = ? AND subscriptionStatus = 'paused'
+                AND providerStoppedAt IS NULL AND paymentProviderSubscriptionID IS NOT NULL
+                AND paymentMethod IN ('paypal', 'stripe') LIMIT 1",
+            [$userID],
+            'i'
+        );
+        return $paused ? "You have a paused plan whose payments have not been stopped, so {$way} cannot be used yet. "
+            . 'Cancel it on the Billing page first.' : null;
+    }
+
+    /**
+     * SQL: the account is waiting to be deleted. The date the age rule puts on
+     * an account still waiting for a parent is not that: it may yet be approved.
+     */
+    public static function deletionPendingSql(string $u): string
+    {
+        return "({$u}.deletionRequestedAt IS NOT NULL AND NOT (COALESCE({$u}.ageStatus, '') = 'waiting_parent'
+            AND BINARY COALESCE({$u}.deletionReason, '') = 'age_rule'))";
+    }
+
+    public static function deletionPending(int $userID): bool
+    {
+        return (bool) Database::fetchOne(
+            'SELECT u.userID FROM tblUsers u WHERE u.userID = ? AND ' . self::deletionPendingSql('u'),
+            [$userID],
+            'i'
+        );
+    }
+
+    /** Why nothing may be bought while the account waits to be deleted, or null */
+    public static function deletionBlocker(int $userID): ?string
+    {
+        return self::deletionPending($userID)
+            ? 'Your account is due to be deleted, so you cannot buy a plan. Cancel the deletion request in your '
+                . 'privacy settings first.'
+            : null;
     }
 
     /**
@@ -2762,7 +2838,8 @@ class PaymentManager
         if (self::getTier($tierID) === null) {
             return 'That plan is no longer offered.';
         }
-        return self::runningPlanBlocker($userID, 'PayPal')
+        return self::deletionBlocker($userID)
+            ?? self::runningPlanBlocker($userID, 'PayPal')
             ?? self::unsettledPayPal($userID, $exceptPaymentID);
     }
 

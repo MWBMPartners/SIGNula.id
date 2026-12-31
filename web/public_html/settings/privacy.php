@@ -960,13 +960,35 @@ include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATO
                             deleted on <?php echo htmlspecialchars(date('j F Y', strtotime($age['deletionScheduledFor']))); ?>.
                             You can ask for it to be deleted below.</div>
                     <?php endif; ?>
-                    <?php if (!empty($user['deletionRequestedAt']) && !$waitingOnly): ?>
+                    <?php // From the row read above: the signed-in user's details do not include these ?>
+                    <?php if (!empty($age['deletionRequestedAt']) && !$waitingOnly): ?>
                         <!-- ⏰ Deletion Already Scheduled -->
                         <h5 class="mb-3 text-danger"><i class="fas fa-exclamation-triangle"></i> Account Deletion Pending</h5>
                         <div class="alert alert-warning">
                             <p class="mb-1"><strong>Your account is scheduled for deletion on:</strong></p>
-                            <p class="mb-2 fs-5"><?php echo date('j F Y', strtotime($user['deletionScheduledFor'])); ?></p>
-                            <p class="mb-0 small">You can cancel this request before the scheduled date.</p>
+                            <p class="mb-2 fs-5"><?php echo date('j F Y', strtotime($age['deletionScheduledFor'])); ?></p>
+                            <p class="mb-0 small">You can cancel this request before the scheduled date. Until then you
+                                cannot buy a plan or turn automatic renewal on.</p>
+                            <?php
+                            require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR
+                                . 'payments' . DIRECTORY_SEPARATOR . 'SubscriptionBilling.php';
+                            $paidPlans = Database::fetchAll(
+                                "SELECT * FROM tblSubscriptions
+                                  WHERE userID = ? AND paymentProviderSubscriptionID IS NOT NULL
+                                    AND paymentMethod IN ('paypal', 'stripe')",
+                                [$userID],
+                                'i'
+                            );
+                            $stillOn = array_filter($paidPlans, static fn (array $p): bool => !SubscriptionBilling::stopConfirmed($p));
+                            ?>
+                            <?php if ($stillOn !== []): ?>
+                                <p class="mb-0 mt-2 small"><strong>Automatic renewal is not yet confirmed as stopped</strong>, so
+                                    a payment may still be taken. We keep trying. The <a href="/settings/billing">Billing page</a>
+                                    shows where your plan stands.</p>
+                            <?php elseif ($paidPlans !== []): ?>
+                                <p class="mb-0 mt-2 small">Automatic renewal is stopped. Cancelling this request does not turn it
+                                    back on. The <a href="/settings/billing">Billing page</a> shows where your plan stands.</p>
+                            <?php endif; ?>
                         </div>
 
                         <form method="POST" action="">
@@ -984,6 +1006,13 @@ include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATO
                             <strong>Warning:</strong> This action will permanently delete your account and all associated data
                             after a <?php echo htmlspecialchars(getSetting('gdpr.deletion.grace_period_days', '30')); ?>-day grace period.
                             This cannot be undone.
+                            <p class="mb-0 mt-2">If a plan of yours renews automatically through PayPal or card, renewal is stopped
+                                as soon as you ask. Paid features stay on until the date you have paid to, but a plan whose
+                                payment is overdue ends at once. While the deletion is pending you cannot buy a plan or turn
+                                renewal on. Cancelling the request does not turn renewal back on. If it was only turned off, you
+                                can then turn it on on the <a href="/settings/billing">Billing page</a>. A subscription that had
+                                to be cancelled (an overdue or paused plan, or one with a payment still being collected) cannot
+                                be turned on again: you would buy again.</p>
                         </div>
                         <?php echo $noPasswordNote; ?>
 

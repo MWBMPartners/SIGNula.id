@@ -362,8 +362,8 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                         </h2>
                         <div id="faq4" class="accordion-collapse collapse" data-bs-parent="#pricingFAQ">
                             <div class="accordion-body">
-                                Yes. You cannot cancel online yet, so contact support and we will cancel it for you. There are no
-                                cancellation fees or long-term contracts.
+                                Yes. Turn automatic renewal off, or cancel, on the Billing page of your account. Your plan stays
+                                on until the end of the time you have paid for. There are no cancellation fees or long-term contracts.
                             </div>
                         </div>
                     </div>

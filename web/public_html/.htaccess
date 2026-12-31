@@ -89,6 +89,10 @@ RewriteRule "\.md$" - [NC,F,L]
 # 🔧 CLEAN URLs: Remove .php extension
 # ----------------------------------------------------------------------------
 
+# The billing page's address in e-mails (there is no account/ folder: one would
+# take over /account)
+RewriteRule "^account/billing/?$" /settings/billing [R=302,L]
+
 # Skip if file is a real directory
 RewriteCond %{REQUEST_FILENAME} -d
 RewriteRule ^ - [L]

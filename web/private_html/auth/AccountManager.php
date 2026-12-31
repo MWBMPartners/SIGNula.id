@@ -157,11 +157,34 @@ class AccountManager
                 }
             }
 
+            // ✋ Renewal stops now, not in 30 days (#220): a failure is kept on the
+            // plan and the billing job asks again. The request itself stands.
+            // After the e-mails, so a slow provider does not hold them back
+            $renewal = ['had' => false, 'confirmed' => true];
+            try {
+                require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'PaymentManager.php';
+                require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'SubscriptionBilling.php';
+                $renewal = SubscriptionBilling::stopForDeletionRequest($userID);
+            } catch (\Throwable $e) {
+                app_log('🚨 Renewal not stopped at deletion request for account ' . $userID . ': ' . $e->getMessage());
+                $renewal = ['had' => true, 'confirmed' => false];
+            }
+            $renewalNote = !$renewal['had'] ? '' : ($renewal['confirmed']
+                ? ' Automatic renewal has been stopped, so nothing more will be taken. '
+                    . (empty($renewal['ended']) ? 'Paid features stay on until the date you have paid to.'
+                        : 'A plan whose payment was overdue has ended.')
+                : ' We could not confirm with your payment provider that automatic renewal is stopped, '
+                    . 'so a payment could still be taken. We keep trying; please contact support if you are charged.');
+            if (!empty($renewal['unfinished'])) {
+                $renewalNote .= ' A PayPal subscription you started and did not finish could not be cancelled. '
+                    . 'If it takes a payment, we stop its renewal.';
+            }
+
             return [
                 'success'       => true,
-                'message'       => $waiting
+                'message'       => ($waiting
                     ? 'Account deletion scheduled for ' . $deletionDate->format('j F Y') . '. You can cancel before then.'
-                    : "Account deletion scheduled. You have {$graceDays} days to cancel.",
+                    : "Account deletion scheduled. You have {$graceDays} days to cancel.") . $renewalNote,
                 'scheduled_for' => $deletionDateStr,
             ];
 
@@ -170,6 +193,46 @@ class AccountManager
                 ErrorLogger::logError('Exception', $e->getMessage(), $e->getFile(), $e->getLine());
             }
             return ['success' => false, 'message' => 'An error occurred. Please try again.', 'scheduled_for' => null];
+        }
+    }
+
+    /**
+     * What is true about renewal once a deletion request is cancelled. It is
+     * never turned back on for them; only a plan that was turned off, not
+     * cancelled for good, can be turned on again.
+     */
+    private static function renewalAfterCancelledDeletion(int $userID): string
+    {
+        try {
+            require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'SubscriptionBilling.php';
+            $off = $gone = $unsure = false;
+            foreach (Database::fetchAll(
+                "SELECT * FROM tblSubscriptions WHERE userID = ? AND paymentProviderSubscriptionID IS NOT NULL
+                    AND paymentMethod IN ('paypal', 'stripe')",
+                [$userID],
+                'i'
+            ) as $plan) {
+                $running = $plan['subscriptionStatus'] === 'paused' || SubscriptionBilling::isRunning($plan);
+                if ($plan['providerStoppedAt'] === null) {
+                    // Not confirmed: it may yet be cancelled for good, so nothing is offered
+                    $unsure = $unsure || !SubscriptionBilling::stopConfirmed($plan);
+                    $off = $off || (SubscriptionBilling::stopConfirmed($plan) && !SubscriptionBilling::overdue($plan));
+                } else {
+                    // Running, or ended only just now by the stop
+                    $gone = $gone || $running || ($plan['cancellationReason'] === SubscriptionRenewals::STOPPED_REASON
+                        && (string) $plan['endDate'] >= gmdate('Y-m-d', strtotime('-31 days')));
+                }
+            }
+
+            return ($unsure ? ' Automatic renewal has not been turned back on. We have not had confirmation from your '
+                    . 'payment provider that it is stopped, so a payment may still be taken. We keep trying; the Billing page '
+                    . 'shows where your plan stands.'
+                    : ($off ? ' Automatic renewal has not been turned back on: you can turn it on yourself on the Billing page.' : ''))
+                . ($gone ? ' A subscription that was cancelled for good cannot be turned on again: you can buy again once '
+                    . 'that plan has ended.' : '');
+        } catch (\Throwable $e) {
+            app_log('🚨 Renewal not described after a cancelled deletion for account ' . $userID . ': ' . $e->getMessage());
+            return ' Automatic renewal has not been turned back on. Please check the Billing page.';
         }
     }
 
@@ -216,6 +279,8 @@ class AccountManager
                         . 'will still be deleted on ' . date('j F Y', strtotime($still)) . '.';
                 }
             }
+
+            $message .= self::renewalAfterCancelledDeletion($userID);
 
             // 🐛 B-066: mapped to $description — see requestAccountDeletion()'s
             // password-verify failure branch above for the full explanation.
@@ -457,6 +522,15 @@ class AccountManager
             );
 
             Database::commit();
+
+            // 💳 Nobody keeps being charged for a deleted account. What PayPal or
+            //    Stripe does not confirm now, the billing job tries again (#220)
+            try {
+                require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'SubscriptionBilling.php';
+                SubscriptionBilling::stopForUser($userID);
+            } catch (\Throwable $e) {
+                error_log('Account deletion: payments not stopped yet for user ' . $userID . ': ' . $e->getMessage());
+            }
 
             // 📝 Log (system-level, no userID since user is deleted)
             // 🐛 B-066: mapped to $description — see requestAccountDeletion()'s

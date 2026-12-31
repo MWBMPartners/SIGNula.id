@@ -1852,7 +1852,23 @@ class PayPalProvider
         return ['success' => false, 'message' => 'PayPal did not ' . $action . ' the subscription'];
     }
 
-    private static function readSubscription(string $id): array
+    /**
+     * Turn payments back on for a suspended subscription. It takes money later,
+     * so unlike stopping it is refused when PayPal is off or the mode guard says.
+     *
+     * @return array{success: bool, message: string}
+     */
+    public static function resumeSubscription(string $paypalSubID, string $reason): array
+    {
+        BillingMode::assertTestMode('paypal');
+        if (!self::isEnabled()) {
+            return ['success' => false, 'message' => 'PayPal is not enabled'];
+        }
+        return self::changeSubscription($paypalSubID, 'activate', $reason, ['ACTIVE']);
+    }
+
+    /** What PayPal holds about one subscription; has 'error' when it could not be read */
+    public static function readSubscription(string $id): array
     {
         return self::apiRequest('GET', '/v1/billing/subscriptions/' . rawurlencode($id));
     }
@@ -2753,6 +2769,14 @@ class PayPalProvider
                 'success' => true,
                 'message' => 'No matching local subscription — ignored',
             ];
+        }
+
+        // Cancelled or finished at PayPal: the time paid for is kept
+        if (in_array($targetStatus, ['cancelled', 'expired'], true)) {
+            require_once __DIR__ . DIRECTORY_SEPARATOR . 'SubscriptionBilling.php';
+            if (SubscriptionBilling::providerStopped((int) $localSub['subscriptionID'])) {
+                return ['handled' => true, 'success' => true, 'message' => $reason . ' processed: paid time is kept'];
+            }
         }
 
         // PayPal never restarts a cancelled subscription, so a late or repeated

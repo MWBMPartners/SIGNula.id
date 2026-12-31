@@ -506,6 +506,23 @@ class PaymentManagerTierChangeTest extends DatabaseTestCase
         $this->assertSame('cancelled', $row['subscriptionStatus']);
     }
 
+    public function testReactivateSubscriptionNeverMarksAProviderPlanAsRenewing(): void
+    {
+        $sub = $this->createTestSubscription($this->createTestTier(), ['subscriptionStatus' => 'grace',
+            'autoRenew' => 0, 'paymentMethod' => 'paypal', 'paymentProviderSubscriptionID' => 'I-' . bin2hex(random_bytes(4))]);
+
+        $this->assertFalse(PaymentManager::reactivateSubscription($sub['subscriptionID'], $sub['userID'])['success']);
+        $this->assertSame('0', (string) $this->getRecord('tblSubscriptions', ['subscriptionID' => $sub['subscriptionID']])['autoRenew']);
+    }
+
+    public function testReactivateSubscriptionRefusesWhileTheAccountWaitsToBeDeleted(): void
+    {
+        $sub = $this->createTestSubscription($this->createTestTier(), ['subscriptionStatus' => 'grace']);
+        $this->db->query('UPDATE tblUsers SET deletionRequestedAt = NOW() WHERE userID = ' . (int) $sub['userID']);
+
+        $this->assertFalse(PaymentManager::reactivateSubscription($sub['subscriptionID'], $sub['userID'])['success']);
+    }
+
     public function testCancellingAtThePeriodEndStoresWhenThePlanEnds(): void
     {
         $sub = $this->createTestSubscription($this->createTestTier());

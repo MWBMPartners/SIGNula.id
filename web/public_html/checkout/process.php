@@ -194,6 +194,12 @@ $earlierSubscription = static function () use ($userID): ?string {
 // ========================================================================
 
 try {
+    // Nothing is bought by an account waiting to be deleted
+    $deleting = PaymentManager::deletionBlocker($userID);
+    if ($deleting !== null) {
+        $turnBack($deleting);
+    }
+
     switch ($provider) {
 
         // ==============================================================
@@ -226,9 +232,10 @@ try {
                 (int) $tier['tierID'],
                 $billingCycle,
                 [
-                    'customer_email' => $userEmail,
-                    'success_url' => $successURL . '?session_id={CHECKOUT_SESSION_ID}&provider=stripe',
-                    'cancel_url' => $cancelURL . '?provider=stripe',
+                    // createCheckoutSession() adds the session id to successURL
+                    'customerEmail' => $userEmail,
+                    'successURL' => $successURL . '?provider=stripe',
+                    'cancelURL' => $cancelURL . '?provider=stripe',
                     'discount_code' => $discountCode,
                     'discount_amount' => $discountAmount,
                     'tax_amount' => $taxAmount,
