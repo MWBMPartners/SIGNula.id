@@ -49,10 +49,10 @@ file_put_contents("$dir/log", json_encode([$method, $uri, $body]) . "\n", FILE_A
 if ($uri === "/v1/checkout/sessions") {
     echo json_encode(["id" => "cs_1", "url" => "https://example.com/stripe-pay"]);
 } elseif (preg_match("#^/v1/billing/subscriptions/([^/]+)/transactions$#", $uri, $m)) {
-    if ($mode === "down") { http_response_code(500); echo "{}"; exit; }
+    if ($mode === "down" || is_file("$dir/no_lists")) { http_response_code(500); echo "{}"; exit; }
     echo @file_get_contents("$dir/{$m[1]}.tx") ?: json_encode(["transactions" => []]);
 } elseif ($uri === "/v1/invoices") {
-    if ($mode === "down") { http_response_code(500); echo json_encode(["error" => ["message" => "down"]]); exit; }
+    if ($mode === "down" || is_file("$dir/no_lists")) { http_response_code(500); echo json_encode(["error" => ["message" => "down"]]); exit; }
     echo json_encode(["data" => json_decode(@file_get_contents("$dir/{$_GET['subscription']}.invoices") ?: "[]", true)]);
 } elseif (preg_match("#^/v1/checkout/sessions/(cs_[^/]+)$#", $uri, $m)) {
     if (!is_file("$dir/{$m[1]}")) { http_response_code(404); echo json_encode(["error" => ["message" => "none"]]); exit; }
@@ -1398,5 +1398,125 @@ PHP);
         $this->assertSame([2, 0], [$answer['processed'], $answer['failed']]);
         $this->assertSame(0, (int) $this->value('SELECT COUNT(*) FROM tblEmailQueue'));
         $this->assertSame(0, (int) $this->value('SELECT COUNT(*) FROM tblPayments'));
+    }
+
+    /** Only the payment lists fail; everything else at the provider answers */
+    private function noLists(bool $down): void
+    {
+        $down ? touch(self::$web . '/fake/no_lists') : unlink(self::$web . '/fake/no_lists');
+    }
+
+    private function assertRecorded(array $c, string $provider, string $why): void
+    {
+        $id = ($provider === 'stripe' ? 'in_' : 'S-') . $c['id'];
+        $this->assertSame('completed', $this->payments()[$id] ?? null, $why);
+        $row = $this->row($c['plan']);
+        $this->assertGreaterThan(self::day('+15 days'), $row['currentPeriodEnd'], $why);
+        $this->assertSame(['active', 0], [$row['subscriptionStatus'], (int) $row['autoRenew']], $why);
+    }
+
+    public function testAPaymentIsStillFoundWhenThePlanIsCancelledBeforeWeHeardOfIt(): void
+    {
+        // On the renewal day, and just after the paid-to date
+        foreach (['today', '-1 day'] as $paidTo) {
+            foreach (['stripe', 'paypal'] as $provider) {
+                $c = $this->missed($provider);
+                $this->sql('UPDATE tblSubscriptions SET currentPeriodEnd = ? WHERE subscriptionID = ?',
+                    [self::day($paidTo), $c['plan']]);
+                $this->press('cancel', $c['plan'], ['confirmed' => '1']);
+                $this->job();
+                $this->assertRecorded($c, $provider, "{$provider}, paid to {$paidTo}");
+            }
+        }
+    }
+
+    public function testAStoppedPlanIsLookedAtUntilItsPaymentsHaveBeenReadADayAfter(): void
+    {
+        $c = $this->customer('stripe');
+        $this->press('cancel', $c['plan'], ['confirmed' => '1']);
+        $read = fn (): bool => $this->row($c['plan'])['providerFinalReadAt'] !== null;
+        $this->job();
+        $this->assertFalse($read(), 'too soon after the stop');
+        $this->noLists(true);
+        $this->sql('UPDATE tblSubscriptions SET providerStoppedAt = providerStoppedAt - INTERVAL 9 DAY');
+        $this->dueAgain();
+        $this->job();
+        $this->assertFalse($read(), 'not read');
+        $this->noLists(false);
+        $this->dueAgain();
+        $this->job();
+        $this->assertTrue($read());
+        $this->dueAgain();
+        $this->assertSame(0, $this->job()['dailyCheck']['checked']);
+    }
+
+    public function testWhileThePaymentListCannotBeReadNothingIsChangedOrCancelled(): void
+    {
+        foreach (['stripe' => 'canceled', 'paypal' => 'CANCELLED'] as $provider => $cancelled) {
+            // Cancelled there, with the list down: not shown as stopped yet
+            $c = $this->customer($provider, [], ['status' => $cancelled]);
+            $this->noLists(true);
+            $this->job();
+            $this->assertSame([1, 'active', null, false], $this->state($c['plan']), $provider);
+            $this->noLists(false);
+
+            // Ended after its 7 days with the list down: the subscription is left alone
+            $c = $this->missed($provider);
+            $this->noLists(true);
+            $this->job();
+            $this->assertSame('expired', $this->row($c['plan'])['subscriptionStatus'], $provider);
+            $this->assertSame($provider === 'stripe' ? 'active' : 'ACTIVE', $this->there($c['id'])['status'], $provider);
+            $this->noLists(false);
+            $this->sql('UPDATE tblSubscriptions SET providerCheckedAt = providerCheckedAt - INTERVAL 2 HOUR');
+            $this->job();
+            $this->assertSame('active', $this->row($c['plan'])['subscriptionStatus'], $provider);
+            $this->assertSame($provider === 'stripe' ? 'active' : 'ACTIVE', $this->there($c['id'])['status'], $provider);
+        }
+    }
+
+    public function testAnEndedPlanUnreadableForThreeDaysIsCancelledAnyway(): void
+    {
+        $c = $this->missed('stripe');
+        $this->noLists(true);
+        $this->job();
+        $this->sql('UPDATE tblSubscriptions SET providerUnreadSince = providerUnreadSince - INTERVAL 4 DAY');
+        $this->job();
+        $this->assertSame('canceled', $this->there($c['id'])['status']);
+        // The money is still found afterwards, and the plan it paid for does not renew
+        $this->noLists(false);
+        $this->dueAgain();
+        $this->job();
+        $this->assertRecorded($c, 'stripe', 'found after the cancel');
+    }
+
+    public function testAPlanBroughtBackAfterItWasStoppedAtTheProviderDoesNotRenew(): void
+    {
+        $c = $this->customer('stripe', ['subscriptionStatus' => 'cancelled', 'cancellationReason' => 'grace_expired',
+            'currentPeriodEnd' => self::day('-12 days'), 'providerStoppedAt' => gmdate('Y-m-d H:i:s')]);
+        $this->paid($c, 'in_after_stop');
+        $this->assertSame([0, 'active', null, true], $this->state($c['plan']));
+    }
+
+    public function testOnlyMoneyReallyTakenForARenewalIsRecorded(): void
+    {
+        $paypal = $this->missed('paypal');
+        $file = self::$web . "/fake/{$paypal['id']}.tx";
+        $sale = json_decode(file_get_contents($file), true)['transactions'][0];
+        file_put_contents($file, json_encode(['transactions' => array_map(
+            static fn (string $s): array => ['id' => "S-{$s}", 'status' => $s] + $sale, ['DECLINED', 'PENDING'])]));
+        $stripe = $this->missed('stripe');
+        $file = self::$web . "/fake/{$stripe['id']}.invoices";
+        file_put_contents($file, str_replace('subscription_cycle', 'subscription_create', file_get_contents($file)));
+        $this->assertSame(0, $this->job()['dailyCheck']['payments']);
+        $this->assertSame([], $this->payments());
+    }
+
+    public function testAnAccountWaitingForAParentKeepsItsApprovedSignUp(): void
+    {
+        $id = $this->unfinished('I-CHILD', 'APPROVED', '-2 days');
+        $this->sql("UPDATE tblUsers SET deletionRequestedAt = NOW(), deletionReason = 'age_rule', ageStatus = 'waiting_parent'
+            WHERE userID = (SELECT userID FROM tblRenewalChoices WHERE choiceID = ?)", [$id]);
+        $this->job();
+        $this->assertSame('APPROVED', $this->there('I-CHILD')['status']);
     }
 }

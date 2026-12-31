@@ -17,7 +17,8 @@ waiting to be deleted in this sense.)
 2. In the hosting control panel, add a cron job that runs at least once an hour:
    `curl -s -H "Authorization: Bearer <that value>" https://<your-account-site>/cron/billing`
 3. The answer includes `dailyCheck`: `payments` is money found that no message had told us of (if it keeps
-   happening, the webhooks are not arriving); `unread` is what could not be asked about, tried again in an hour.
+   happening, the webhooks are not arriving); `unread` is what could not be asked about. Plans and sign-ups are tried again in an hour, card checkouts
+   on every run for up to 30 days; a plan stopped over 30 days ago and still unreadable, once a day.
    It also includes `providerStops`. **Watch `waiting`**: the number of plans where a stop has failed and is
    not yet confirmed. Above 0 means a provider may still take money. (`stopped` and `failed` count only that run:
    a failed stop waits longer between tries, up to a day, so most runs show `failed: 0` while one is still waiting.)

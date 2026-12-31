@@ -87,10 +87,14 @@ from provider messages, retrying unconfirmed stops, and recording money that can
 Step 5 added:
 - `SubscriptionBilling::dailyCheck()`, run by `cron/billing.php` before anything is expired. Once a day for each
   plan PayPal or Stripe bills (hourly once past its paid-to date): records a payment we never heard of, shows a
-  cancellation or a failed renewal, and stops again a renewal that is off here but still on there. Nothing is
-  written when the provider cannot be asked.
+  cancellation or a failed renewal, and stops again a renewal that is off here but still on there.
+- A stopped plan is still looked at until its payments have been read once, a day or more after the stop.
+- While a plan's payments cannot be read, nothing about it is changed. A plan ended for non-payment is then not
+  cancelled at the provider for up to 3 days; after that it is, and the payments are still looked for.
 - PayPal sign-ups with no plan a day after they were started are switched on if paid, otherwise cancelled and
-  closed. One the buyer approved is left while it may still be paid, unless account deletion has been asked for.
+  closed. One that was paid while the person has another plan is cancelled and logged as `critical` for a person
+  to check; no payment row is written by this. One the buyer approved is left while it may still be paid, unless
+  account deletion has been asked for (an account waiting for a parent's approval does not count).
 - Card checkouts we never heard the end of are asked about after a day: paid ones are dealt with as their
   message would be, expired ones are marked cancelled.
 - A cancelled plan is no longer switched back on by a late payment or status message. The exception is one the

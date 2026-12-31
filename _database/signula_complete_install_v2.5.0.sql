@@ -5288,6 +5288,18 @@ SET @sql = IF((SELECT COUNT(*) FROM information_schema.COLUMNS
     'SELECT 1');
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
+SET @sql = IF((SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'tblSubscriptions' AND COLUMN_NAME = 'providerFinalReadAt') = 0,
+    'ALTER TABLE `tblSubscriptions` ADD COLUMN `providerFinalReadAt` DATETIME DEFAULT NULL COMMENT ''UTC, payments read after the provider stop, nothing more to look for''',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @sql = IF((SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'tblSubscriptions' AND COLUMN_NAME = 'providerUnreadSince') = 0,
+    'ALTER TABLE `tblSubscriptions` ADD COLUMN `providerUnreadSince` DATETIME DEFAULT NULL COMMENT ''UTC, since when the payments could not be read''',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
 -- ============================================================================
 -- ✅ INSTALLATION COMPLETE (v2.5.0-beta)
 -- ============================================================================

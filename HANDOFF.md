@@ -11,9 +11,8 @@ _Last updated: 2026-12-31 · working branch `claude/alpha-wip` (from `alpha`)_
 - Tested on PHP 8.3 with MariaDB (older work also MySQL 8). **Not** tested on PHP 8.4, DreamHost/Apache, or real
   email, payment or sign-in providers. Deploying needs migrations 051 to 081.
 - PayPal, crypto, app password sign-in and API registration are off.
-- Standing test failures: #173. Also seen on unchanged code: `testNothingMoreIsSoldWhileAPaidPlanRuns`
-  (`PaymentWebhookPagesTest`, a missing tier in a database loaded this way) and the CORS tests in
-  `Unit/API/ResponseTest` fail now and then. Some unit tests leave `php -S` servers running.
+- Standing test failures: #173. The CORS tests in `Unit/API/ResponseTest` also fail now and then. Some unit
+  tests leave `php -S` servers running.
 
 ## Decisions (#162)
 Domain signula.id · social linking: admin setting, default sign in first · first-party **websites** skip
@@ -26,7 +25,8 @@ None.
 ## Automatic renewal (#220): where it stands
 Plan: **`_docs/AUTOMATIC_RENEWAL_PLAN.md`** (read it before touching billing). Setup:
 `_docs/setup/BILLING_SETUP.md`. Steps 1 to 6 are built. Step 5 (the daily check, unfinished sign-ups, cancelled
-plans staying cancelled) is on `claude/alpha-wip` and **has had no independent check or second review**.
+plans staying cancelled) is on `claude/alpha-wip`. An independent check found payments could go unrecorded
+once a plan was stopped; that is fixed, **the fix has not been checked**, and there is no second review.
 Stand-in providers only. **Next: step 7** (the card choice at checkout; #222, #223, #224 first).
 Follow-ups: #225, #230.
 

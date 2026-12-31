@@ -738,37 +738,52 @@ class SubscriptionBilling
                 [$read ? 0 : 22, $id], 'ii');
         };
 
-        // Money first: it can move a paid-to date before anything expires
+        // Money first: it can move a paid-to date before anything expires. A
+        // stopped plan is looked at until its payments have been read once, a
+        // day or more after the stop, so none taken just before it is missed
         $plans = Database::fetchAll(
             "SELECT * FROM tblSubscriptions
               WHERE paymentMethod IN ('paypal', 'stripe') AND COALESCE(paymentProviderSubscriptionID, '') <> ''
-                AND providerStoppedAt IS NULL
-                AND (subscriptionStatus IN ('active', 'trial', 'past_due', 'grace')
-                    OR (subscriptionStatus IN ('expired', 'cancelled') AND cancellationReason IN (?, ?)))
+                AND ((providerStoppedAt IS NOT NULL AND providerFinalReadAt IS NULL)
+                    OR (providerStoppedAt IS NULL AND (subscriptionStatus IN ('active', 'trial', 'past_due', 'grace')
+                        OR (subscriptionStatus IN ('expired', 'cancelled') AND cancellationReason IN (?, ?, ?)))))
                 AND (" . $due('') . "
-                    OR (currentPeriodEnd < CURDATE() AND providerCheckedAt < UTC_TIMESTAMP() - INTERVAL 50 MINUTE))
-              ORDER BY providerCheckedAt IS NOT NULL, currentPeriodEnd LIMIT {$limit}",
-            [SubscriptionRenewals::ENDED_REASON, SubscriptionRenewals::UNPAID_REASON],
-            'ss'
+                    OR providerStoppedAt > providerCheckedAt
+                    OR (providerStoppedAt IS NULL AND currentPeriodEnd < CURDATE()
+                        AND providerCheckedAt < UTC_TIMESTAMP() - INTERVAL 50 MINUTE))
+              ORDER BY providerCheckedAt, currentPeriodEnd LIMIT {$limit}",
+            [SubscriptionRenewals::ENDED_REASON, SubscriptionRenewals::UNPAID_REASON, SubscriptionRenewals::STOPPED_REASON],
+            'sss'
         );
         foreach ($plans as $plan) {
             $id = (int) $plan['subscriptionID'];
+            $money = $seen = null;
             try {
                 $money = self::recordMissedPayments($plan);
-                $seen = self::reconcile($id);
-                $read = $money !== null && $seen !== null;
+                // Nothing is changed or cancelled on a plan whose money is unknown
+                $seen = $money === null ? null : self::reconcile($id);
                 $done['payments'] += (int) $money;
             } catch (\Throwable $e) {
-                $read = false;
                 self::logCheckFailure('subscription #' . $id, $e);
             }
+            $read = $money !== null && $seen !== null;
             $done[$read ? 'checked' : 'unread']++;
-            $stamp('tblSubscriptions', 'subscriptionID', $id, $read);
+            Database::query(
+                'UPDATE tblSubscriptions SET providerUnreadSince = IF(?, NULL, COALESCE(providerUnreadSince, UTC_TIMESTAMP())),
+                    providerFinalReadAt = IF(? AND providerStoppedAt <= UTC_TIMESTAMP() - INTERVAL 1 DAY,
+                        UTC_TIMESTAMP(), providerFinalReadAt) WHERE subscriptionID = ?',
+                [(int) ($money !== null), (int) ($money !== null), $id],
+                'iii'
+            );
+            // One long stopped and still unreadable (unknown there) is asked daily
+            $old = $plan['providerStoppedAt'] !== null && $plan['providerStoppedAt'] < gmdate('Y-m-d H:i:s', time() - 30 * 86400);
+            $stamp('tblSubscriptions', 'subscriptionID', $id, $read || $old);
         }
 
         // PayPal sign-ups a day old with no plan: switched on if paid for, else closed
         $choices = Database::fetchAll(
-            "SELECT c.choiceID, c.userID, u.accountStatus, u.deletionRequestedAt FROM tblRenewalChoices c
+            "SELECT c.choiceID, c.userID, (u.accountStatus = 'deleted' OR " . PaymentManager::deletionPendingSql('u')
+                . ") AS leaving FROM tblRenewalChoices c
                JOIN tblUsers u ON u.userID = c.userID
               WHERE c.provider = 'paypal' AND c.providerSubscriptionID IS NOT NULL
                 AND c.subscriptionID IS NULL AND c.closedAt IS NULL
@@ -779,8 +794,7 @@ class SubscriptionBilling
             $id = (int) $choice['choiceID'];
             try {
                 self::load('PayPal');
-                $leaving = $choice['accountStatus'] === 'deleted' || $choice['deletionRequestedAt'] !== null;
-                $settled = PayPalProvider::tidyUnfinished((int) $choice['userID'], $id, $leaving);
+                $settled = PayPalProvider::tidyUnfinished((int) $choice['userID'], $id, (bool) $choice['leaving']);
             } catch (\Throwable $e) {
                 $settled = false;
                 self::logCheckFailure('an unfinished PayPal subscription', $e);
@@ -907,9 +921,16 @@ class SubscriptionBilling
                 AND s.paymentMethod IN ('paypal', 'stripe')
                 AND (s.providerStopAsked IS NOT NULL OR s.subscriptionStatus IN ('cancelled', 'expired')
                      OR u.accountStatus = 'deleted')
+                -- A plan ended for non-payment is not cancelled for up to 3 days while
+                -- its payments cannot be read: one of them may have paid for it
+                AND NOT (s.providerStopAsked IS NULL AND u.accountStatus <> 'deleted'
+                     AND COALESCE(s.cancellationReason, '') IN (?, ?)
+                     AND COALESCE(s.providerUnreadSince > UTC_TIMESTAMP() - INTERVAL 3 DAY, 0))
                 AND (s.providerStopTriedAt IS NULL
                      OR s.providerStopTriedAt <= UTC_TIMESTAMP() - INTERVAL LEAST(s.providerStopAttempts, 24) HOUR)
-              ORDER BY s.providerStopTriedAt, s.subscriptionID LIMIT " . max(1, $limit)
+              ORDER BY s.providerStopTriedAt, s.subscriptionID LIMIT " . max(1, $limit),
+            [SubscriptionRenewals::ENDED_REASON, SubscriptionRenewals::UNPAID_REASON],
+            'ss'
         );
         foreach ($rows as $row) {
             $done[self::stopAtProvider((int) $row['subscriptionID']) ? 'stopped' : 'failed']++;
