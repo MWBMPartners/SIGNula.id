@@ -1197,6 +1197,12 @@ class StripeProvider
                 case 'charge.refunded':
                     return self::handleChargeRefunded($data, $eventID);
 
+                // What became of one refund, including one that fails later
+                case 'refund.updated':
+                case 'refund.failed':
+                case 'charge.refund.updated':
+                    return self::handleRefundUpdated($data);
+
                 // ============================================================
                 // ❓ Unhandled event type
                 // ============================================================
@@ -1267,8 +1273,10 @@ class StripeProvider
     public static function refund(
         string $paymentIntentID,
         ?int $amountInCents = null,
-        ?string $reason = null
+        ?string $reason = null,
+        ?string $requestKey = null
     ): array {
+        $sent = false;
         try {
             // 🛡️ TEST-MODE GUARD (G-002 §0/§9.1) — see createCheckoutSession()
             // above for the full rationale. Checked first, before any Stripe API call.
@@ -1293,14 +1301,16 @@ class StripeProvider
                 }
             }
 
-            // 🚀 Send refund request
-            $response = self::apiRequest('POST', 'refunds', $params);
-
-            // ❌ Check for errors
-            if (!empty($response['success']) && $response['success'] === false) {
-                return $response;
+            // Our own key on the refund, and a repeat of the request counts once
+            if ($requestKey !== null) {
+                $params['metadata'] = ['signula_refund' => $requestKey];
             }
 
+            // 🚀 Send refund request
+            $sent = true;
+            $response = self::apiRequest('POST', 'refunds', $params, $requestKey === null ? null : 'signula-refund-' . $requestKey);
+
+            // ❌ Check for errors
             if (!empty($response['error'])) {
                 $errorMessage = is_array($response['error'])
                     ? ($response['error']['message'] ?? 'Unknown error')
@@ -1315,9 +1325,13 @@ class StripeProvider
                     ['paymentIntentID' => $paymentIntentID, 'amountInCents' => $amountInCents]
                 );
 
+                $http = (int) ($response['httpCode'] ?? 0);
+
                 return [
                     'success' => false,
                     'error'   => 'Refund failed: ' . $errorMessage,
+                    // Only these mean for certain that no money moved
+                    'refused' => !empty($response['unsent']) || ($http >= 400 && $http < 500 && $http !== 409 && $http !== 429),
                 ];
             }
 
@@ -1356,8 +1370,86 @@ class StripeProvider
             return [
                 'success' => false,
                 'error'   => 'An unexpected error occurred while processing the refund',
+                'refused' => !$sent,
             ];
         }
+    }
+
+    /**
+     * The payment intent behind what we store for a payment: itself, or a
+     * subscription invoice's. '' when there is none, null when Stripe cannot say.
+     */
+    private static function intentFor(string $reference): ?string
+    {
+        if (str_starts_with($reference, 'pi_')) {
+            return $reference;
+        }
+        if (!str_starts_with($reference, 'in_')) {
+            return '';
+        }
+        $invoice = self::apiRequest('GET', 'invoices/' . rawurlencode($reference));
+        if (($invoice['id'] ?? '') !== $reference) {
+            return null;
+        }
+
+        return (string) ($invoice['payment_intent'] ?? '');
+    }
+
+    private static function refundStatus(?string $status): string
+    {
+        return ['succeeded' => 'done', 'failed' => 'failed', 'canceled' => 'failed'][$status] ?? 'pending';
+    }
+
+    /**
+     * Send one refund for Refunds. 'unknown' means it may or may not have happened.
+     *
+     * @return array{status: string, id: ?string, error: ?string}
+     */
+    public static function sendRefund(string $reference, float $amount, string $currency, string $requestKey): array
+    {
+        $intent = self::intentFor($reference);
+        if ($intent === null || $intent === '') {
+            return ['status' => 'failed', 'id' => null, 'error' => $intent === null
+                ? 'Stripe could not be read, so nothing was sent' : 'No Stripe payment is on record for this'];
+        }
+        $answer = self::refund($intent, self::toSmallestUnit($amount, $currency), null, $requestKey);
+        if (!($answer['success'] ?? false) || empty($answer['refundID'])) {
+            return ['status' => ($answer['refused'] ?? false) ? 'failed' : 'unknown', 'id' => null,
+                'error' => (string) ($answer['error'] ?? 'No clear answer')];
+        }
+
+        return ['status' => self::refundStatus($answer['status'] ?? null), 'id' => (string) $answer['refundID'], 'error' => null];
+    }
+
+    /**
+     * What Stripe holds for a refund of ours with no final answer. Null when it
+     * cannot say yet.
+     *
+     * @return array{status: string, id: ?string, error?: string}|null
+     */
+    public static function findRefund(string $reference, array $row): ?array
+    {
+        $intent = self::intentFor($reference);
+        if ($intent === null || $intent === '') {
+            return null;
+        }
+        $list = self::apiRequest('GET', 'refunds', ['payment_intent' => $intent, 'limit' => 100]);
+        if (!is_array($list['data'] ?? null)) {
+            return null;
+        }
+        foreach ($list['data'] as $refund) {
+            $same = $row['providerRefundID'] !== null ? ($refund['id'] ?? '') === $row['providerRefundID']
+                : ($refund['metadata']['signula_refund'] ?? '') === $row['requestKey'];
+            if ($same) {
+                return ['status' => self::refundStatus($refund['status'] ?? null), 'id' => (string) $refund['id']];
+            }
+        }
+        // Not there well after any request could still be on its way
+        if ($row['providerRefundID'] === null && (int) $row['age'] > 600 && empty($list['has_more'])) {
+            return ['status' => 'failed', 'id' => null, 'error' => 'The request never reached Stripe'];
+        }
+
+        return null;
     }
 
     // ========================================================================
@@ -1789,6 +1881,7 @@ class StripeProvider
 
                 return [
                     'success' => false,
+                    'unsent'  => true,
                     'error'   => 'Stripe API key is not configured',
                 ];
             }
@@ -1800,6 +1893,7 @@ class StripeProvider
         if (empty(trim($secretKey))) {
             return [
                 'success' => false,
+                'unsent'  => true,
                 'error'   => 'Stripe API key is empty',
             ];
         }
@@ -1994,6 +2088,7 @@ class StripeProvider
 
             return [
                 'success' => false,
+                'httpCode' => (int) $httpCode,
                 'error'   => $decoded['error'] ?? ['message' => $errorMessage],
             ];
         }
@@ -2981,6 +3076,17 @@ class StripeProvider
                 'ss'
             );
 
+            // After a failed refund an older message could still carry the old total
+            if ($payment !== null && $chargeID !== '' && Database::fetchOne(
+                "SELECT refundID FROM tblPaymentRefunds WHERE paymentID = ? AND status = 'failed' LIMIT 1", [(int) $payment['paymentID']], 'i')) {
+                $now = self::apiRequest('GET', 'charges/' . rawurlencode($chargeID));
+                if (($now['id'] ?? '') !== $chargeID) {
+                    return ['success' => false, 'retry' => true, 'error' => 'The charge could not be read from Stripe'];
+                }
+                $amountRefunded = (int) ($now['amount_refunded'] ?? 0);
+                $isFullRefund = $amountRefunded >= $amountTotal;
+            }
+
             // 📌 amount_refunded is Stripe's running total for the charge
             if ($payment === null || !PaymentManager::recordProviderRefund(
                 (int)$payment['paymentID'],
@@ -3016,4 +3122,33 @@ class StripeProvider
             'message' => ($isFullRefund ? 'Full' : 'Partial') . ' refund processed for charge: ' . $chargeID,
         ];
     }
+
+    /** A refund changed: move our record on, whoever made it */
+    private static function handleRefundUpdated(array $refund): array
+    {
+        $id = (string) ($refund['id'] ?? '');
+        $intent = (string) ($refund['payment_intent'] ?? '');
+        $payment = $intent === '' ? null : Database::fetchOne('SELECT paymentID FROM tblPayments WHERE transactionID = ?', [$intent], 's');
+        if ($payment === null) {
+            // A subscription payment is on record under its invoice
+            $payment = Database::fetchOne('SELECT paymentID FROM tblPaymentRefunds WHERE providerRefundID = ?', [$id], 's');
+        }
+        if ($payment === null && $intent !== '') {
+            $pi = self::apiRequest('GET', 'payment_intents/' . rawurlencode($intent));
+            if (($pi['id'] ?? '') !== $intent) {
+                return ['success' => false, 'retry' => true, 'error' => 'The payment could not be read from Stripe'];
+            }
+            $payment = empty($pi['invoice']) ? null
+                : Database::fetchOne('SELECT paymentID FROM tblPayments WHERE transactionID = ?', [(string) $pi['invoice']], 's');
+        }
+        if ($id !== '' && $payment !== null) {
+            require_once __DIR__ . DIRECTORY_SEPARATOR . 'Refunds.php';
+            Refunds::report((int) $payment['paymentID'], $id, self::refundStatus($refund['status'] ?? null),
+                self::fromSmallestUnit((int) ($refund['amount'] ?? 0), strtoupper((string) ($refund['currency'] ?? 'GBP'))),
+                (string) ($refund['metadata']['signula_refund'] ?? ''));
+        }
+
+        return ['success' => true, 'action' => 'refund_noted'];
+    }
+
 }

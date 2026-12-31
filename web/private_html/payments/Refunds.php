@@ -1,0 +1,366 @@
+<?php
+/**
+ * ============================================================================
+ * 💸 Refunds: the one place a refund is asked for or recorded (#220 step 8)
+ * ============================================================================
+ *
+ * One row in tblPaymentRefunds per refund. The rules:
+ *   - The row is saved (and committed) before the provider is contacted.
+ *   - A payment only says money went back once the provider says so ('done').
+ *   - No clear answer is left as 'asked' and is never sent again blindly:
+ *     settle() asks the provider what happened.
+ *
+ * @package    SIGNula
+ * @subpackage Payments
+ */
+
+if (!defined('SIGNULA_INIT')) {
+    die('Direct access not permitted');
+}
+
+require_once __DIR__ . DIRECTORY_SEPARATOR . 'PaymentManager.php';
+require_once __DIR__ . DIRECTORY_SEPARATOR . 'SubscriptionBilling.php';
+
+class Refunds
+{
+    private const PROVIDERS = ['stripe' => 'Stripe'];
+
+    /** What a row may move to. A failure the provider itself reported is final. */
+    private const MOVES = [
+        'asked'   => ['pending', 'done', 'failed'],
+        'pending' => ['done', 'failed'],
+        'done'    => ['failed'],
+        'failed'  => ['pending', 'done'],
+    ];
+
+    /** Money on its way back that the payment does not show yet */
+    public static function waiting(int $paymentID): float
+    {
+        return (float) (Database::fetchOne(
+            "SELECT COALESCE(SUM(amount), 0) AS sum FROM tblPaymentRefunds WHERE paymentID = ? AND status IN ('asked', 'pending')",
+            [$paymentID],
+            'i'
+        )['sum'] ?? 0);
+    }
+
+    /** Why this payment cannot be refunded from here, or null when it can */
+    public static function refusal(array $payment): ?string
+    {
+        if (!isset(self::PROVIDERS[strtolower((string) $payment['paymentProvider'])])
+            || ($payment['paymentContext'] ?? 'signula_direct') !== 'signula_direct') {
+            return 'This payment cannot be refunded from here. Refund it where it was paid.';
+        }
+        if (!in_array($payment['status'], ['completed', 'partially_refunded'], true)) {
+            return 'There is nothing left to refund on this payment.';
+        }
+
+        return null;
+    }
+
+    /**
+     * An administrator asks for money to go back.
+     *
+     * @param string $requestKey   One random key per refund window: a repeat gets the first answer
+     * @param float  $seenRefunded What the window showed as already refunded
+     * @return array{success: bool, status: string, message: string}
+     */
+    public static function ask(int $paymentID, float $amount, string $reason, bool $endPlan, string $requestKey, float $seenRefunded, int $adminID): array
+    {
+        $no = static fn (string $message): array => ['success' => false, 'status' => 'refused', 'message' => $message];
+        $amount = round($amount, 2);
+        if (!preg_match('/^[A-Za-z0-9-]{16,64}$/', $requestKey)) {
+            return $no('Please close the refund window and open it again.');
+        }
+        $payment = Database::fetchOne('SELECT userID FROM tblPayments WHERE paymentID = ?', [$paymentID], 'i');
+        if (!$payment) {
+            return $no('Payment not found.');
+        }
+
+        $answer = SubscriptionBilling::locked((int) $payment['userID'], static function () use ($no, $paymentID, $amount, $reason, $endPlan, $requestKey, $seenRefunded, $adminID): array {
+            $byKey = 'SELECT * FROM tblPaymentRefunds WHERE requestKey = ?';
+            $before = Database::fetchOne($byKey, [$requestKey], 's');
+            if ($before !== null) {
+                return (int) $before['paymentID'] === $paymentID ? self::answer($before)
+                    : $no('Please close the refund window and open it again.');
+            }
+            self::settle($paymentID);
+
+            Database::beginTransaction();
+            try {
+                $payment = Database::fetchOne('SELECT * FROM tblPayments WHERE paymentID = ? FOR UPDATE', [$paymentID], 'i');
+                $refunded = (float) ($payment['refundAmount'] ?? 0);
+                $why = self::refusal($payment);
+                if ($why === null && Database::fetchOne(
+                    "SELECT refundID FROM tblPaymentRefunds WHERE paymentID = ? AND status IN ('asked', 'pending') LIMIT 1", [$paymentID], 'i')) {
+                    $why = 'An earlier refund of this payment is not confirmed yet. Do not refund it again.';
+                }
+                if ($why === null && abs($refunded - $seenRefunded) > 0.004) {
+                    $why = 'This payment has changed since you opened it. Reload the page and look again.';
+                }
+                if ($why === null && ($amount <= 0 || $amount > round((float) $payment['amount'] - $refunded, 2))) {
+                    $why = 'Enter an amount above zero and no more than ' . number_format((float) $payment['amount'] - $refunded, 2) . '.';
+                }
+                if ($why !== null) {
+                    Database::rollback();
+                    return $no($why);
+                }
+                Database::query(
+                    "INSERT INTO tblPaymentRefunds (paymentID, userID, amount, currency, endPlan, reason, requestedBy, requestKey, triedAt)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())",
+                    [$paymentID, (int) $payment['userID'], $amount, $payment['currency'], (int) $endPlan, mb_substr($reason, 0, 500), $adminID, $requestKey],
+                    'iidsisis'
+                );
+                $id = (int) Database::getLastInsertId();
+                Database::commit();
+            } catch (\Throwable $e) {
+                Database::rollback();
+                throw $e;
+            }
+
+            $class = self::provider((string) $payment['paymentProvider']);
+            $sent = $class::sendRefund((string) $payment['transactionID'], $amount, (string) $payment['currency'], $requestKey);
+            if ($sent['status'] !== 'unknown') {
+                self::apply($id, $sent['status'], $sent['id'], $sent['error']);
+            } else {
+                Database::query('UPDATE tblPaymentRefunds SET error = ? WHERE refundID = ?', [mb_substr((string) $sent['error'], 0, 255), $id], 'si');
+            }
+
+            return self::answer(Database::fetchOne($byKey, [$requestKey], 's'));
+        });
+
+        return $answer ?? $no('Another change to this account is being made. Please try again.');
+    }
+
+    /** @return array{success: bool, status: string, message: string} */
+    private static function answer(array $row): array
+    {
+        $message = [
+            'done'    => 'Refunded.',
+            'pending' => 'The provider has accepted the refund but has not finished it. Do not refund it again.',
+            'asked'   => 'Not confirmed. Do not refund again: we will find out what happened.',
+            'failed'  => 'Not refunded: ' . ($row['error'] ?: 'the provider refused it') . '.',
+        ][$row['status']];
+
+        return ['success' => $row['status'] === 'done' || $row['status'] === 'pending', 'status' => $row['status'], 'message' => $message];
+    }
+
+    private static function provider(string $name): string
+    {
+        $class = self::PROVIDERS[strtolower($name)] . 'Provider';
+        require_once __DIR__ . DIRECTORY_SEPARATOR . $class . '.php';
+
+        return $class;
+    }
+
+    /**
+     * A provider says money went back: a refund made on its own site, or news
+     * of one of ours.
+     *
+     * @param float|null $total Everything refunded so far, when the provider says
+     * @param float      $part  Otherwise, the amount of this one refund
+     * @return bool False when it cannot be recorded yet, so it should be sent again
+     * @throws \RuntimeException On a database fault (nothing is changed)
+     */
+    public static function announced(int $paymentID, ?float $total, float $part, ?string $providerRefundID, string $reason): bool
+    {
+        $payment = Database::fetchOne('SELECT userID FROM tblPayments WHERE paymentID = ?', [$paymentID], 'i');
+        if (!$payment) {
+            return false;
+        }
+
+        return SubscriptionBilling::locked((int) $payment['userID'], static function () use ($paymentID, $total, $part, $providerRefundID, $reason): bool {
+            // Ours are settled first, so one refund is never counted twice
+            self::settle($paymentID);
+
+            $finish = null;
+            Database::beginTransaction();
+            try {
+                $payment = Database::fetchOne('SELECT * FROM tblPayments WHERE paymentID = ? FOR UPDATE', [$paymentID], 'i');
+                if (!$payment || !in_array($payment['status'], ['completed', 'partially_refunded', 'refunded'], true)) {
+                    Database::rollback();
+                    return false;
+                }
+                $known = $providerRefundID === null ? null
+                    : Database::fetchOne('SELECT * FROM tblPaymentRefunds WHERE providerRefundID = ? FOR UPDATE', [$providerRefundID], 's');
+                $old = (array) (json_decode((string) ($payment['metadata'] ?? ''), true)['providerRefunds'] ?? []);
+                if ($known !== null) {
+                    if ($known['status'] === 'pending') {
+                        self::move($payment, $known, 'done');
+                        $finish = (int) $known['refundID'];
+                    }
+                } elseif ($providerRefundID === null || !in_array($providerRefundID, $old, true)) {
+                    // One of ours still unconfirmed could be part of this figure
+                    if (Database::fetchOne("SELECT refundID FROM tblPaymentRefunds WHERE paymentID = ? AND status = 'asked' LIMIT 1", [$paymentID], 'i')) {
+                        Database::rollback();
+                        return false;
+                    }
+                    $held = (float) ($payment['refundAmount'] ?? 0) + self::waiting($paymentID);
+                    $new = round(min((float) $payment['amount'], $total ?? $held + $part) - $held, 2);
+                    if ($new > 0) {
+                        // A provider refund is the current period's if the whole payment is now back
+                        $whole = round($held + $new, 2) >= round((float) $payment['amount'], 2);
+                        Database::query(
+                            "INSERT INTO tblPaymentRefunds (paymentID, userID, amount, currency, origin, endPlan, reason, requestKey, providerRefundID)
+                             VALUES (?, ?, ?, ?, 'provider', ?, ?, ?, ?)",
+                            [$paymentID, (int) $payment['userID'], $new, $payment['currency'], (int) $whole, mb_substr($reason, 0, 500), bin2hex(random_bytes(16)), $providerRefundID],
+                            'iidsisss'
+                        );
+                        $row = Database::fetchOne('SELECT * FROM tblPaymentRefunds WHERE refundID = ?', [(int) Database::getLastInsertId()], 'i');
+                        self::move($payment, $row, 'done');
+                        $finish = (int) $row['refundID'];
+                    }
+                }
+                Database::commit();
+            } catch (\Throwable $e) {
+                Database::rollback();
+                throw $e;
+            }
+            if ($finish !== null) {
+                self::finish($finish);
+            }
+
+            return true;
+        }) ?? false;
+    }
+
+    /**
+     * The provider says what became of one refund.
+     *
+     * @return bool False when we hold no refund of that description
+     */
+    public static function report(int $paymentID, string $providerRefundID, string $status, float $amount, string $requestKey = ''): bool
+    {
+        $row = Database::fetchOne('SELECT refundID FROM tblPaymentRefunds WHERE providerRefundID = ?', [$providerRefundID], 's')
+            ?? ($requestKey === '' ? null : Database::fetchOne(
+                'SELECT refundID FROM tblPaymentRefunds WHERE paymentID = ? AND requestKey = ? AND providerRefundID IS NULL',
+                [$paymentID, $requestKey], 'is'));
+        // One made on the provider's site and known only from a running total
+        if ($row === null && $status === 'failed') {
+            $row = Database::fetchOne(
+                "SELECT refundID FROM tblPaymentRefunds WHERE paymentID = ? AND origin = 'provider' AND providerRefundID IS NULL
+                    AND status = 'done' AND amount = ? ORDER BY refundID DESC LIMIT 1", [$paymentID, $amount], 'id');
+        }
+        if ($row === null) {
+            return false;
+        }
+        self::apply((int) $row['refundID'], $status, $providerRefundID, null);
+
+        return true;
+    }
+
+    /** Move one row on, with the payment it belongs to, and do what follows */
+    private static function apply(int $refundID, string $to, ?string $providerRefundID, ?string $error): void
+    {
+        $row = Database::fetchOne('SELECT paymentID FROM tblPaymentRefunds WHERE refundID = ?', [$refundID], 'i');
+        Database::beginTransaction();
+        try {
+            $payment = Database::fetchOne('SELECT * FROM tblPayments WHERE paymentID = ? FOR UPDATE', [(int) $row['paymentID']], 'i');
+            $row = Database::fetchOne('SELECT * FROM tblPaymentRefunds WHERE refundID = ? FOR UPDATE', [$refundID], 'i');
+            $from = $row['status'];
+            if ($providerRefundID !== null && $row['providerRefundID'] === null) {
+                Database::query('UPDATE tblPaymentRefunds SET providerRefundID = ? WHERE refundID = ?', [$providerRefundID, $refundID], 'si');
+            }
+            // 'failed' with a provider's reference came from the provider
+            $moved = in_array($to, self::MOVES[$from], true) && !($from === 'failed' && $row['providerRefundID'] !== null);
+            if ($moved) {
+                self::move($payment, $row, $to, $error);
+            }
+            Database::commit();
+        } catch (\Throwable $e) {
+            Database::rollback();
+            throw $e;
+        }
+        if ($moved && $to === 'done') {
+            self::finish($refundID);
+        } elseif ($moved && $to === 'failed' && $from === 'done') {
+            self::undo($row);
+        }
+    }
+
+    /** Inside a transaction that holds the payment row */
+    private static function move(array $payment, array $row, string $to, ?string $error = null): void
+    {
+        Database::query('UPDATE tblPaymentRefunds SET status = ?, error = ? WHERE refundID = ?',
+            [$to, $error === null ? null : mb_substr($error, 0, 255), (int) $row['refundID']], 'ssi');
+        $change = $to === 'done' ? (float) $row['amount'] : ($row['status'] === 'done' ? -(float) $row['amount'] : 0.0);
+        if ($change === 0.0) {
+            return;
+        }
+        $paid = (float) $payment['amount'];
+        $after = round(max(0.0, min($paid, (float) ($payment['refundAmount'] ?? 0) + $change)), 2);
+        Database::query(
+            'UPDATE tblPayments SET status = ?, refundAmount = ?, refundedAt = IF(? > 0, NOW(), NULL), refundReason = ? WHERE paymentID = ?',
+            [$after <= 0 ? 'completed' : ($after < $paid ? 'partially_refunded' : 'refunded'), $after, $after,
+                $row['reason'] ?? $payment['refundReason'], (int) $payment['paymentID']],
+            'sddsi'
+        );
+    }
+
+    /** What follows a refund that is done. Safe to run again: the billing job does. */
+    public static function finish(int $refundID): void
+    {
+        $row = Database::fetchOne("SELECT * FROM tblPaymentRefunds WHERE refundID = ? AND status = 'done' AND finishedAt IS NULL", [$refundID], 'i');
+        if ($row === null) {
+            return;
+        }
+        // Claimed before anything is sent, so messages go once
+        Database::query('UPDATE tblPaymentRefunds SET finishedAt = NOW() WHERE refundID = ? AND finishedAt IS NULL', [$refundID], 'i');
+        if (Database::getAffectedRows() !== 1) {
+            return;
+        }
+        self::announce($row);
+    }
+
+    private static function announce(array $row): void
+    {
+        $payment = Database::fetchOne('SELECT status, refundAmount, currency FROM tblPayments WHERE paymentID = ?', [(int) $row['paymentID']], 'i');
+        ActivityLogger::log((int) $row['userID'], 'payment_refunded', 'payment', 'warning',
+            'Refunded: ' . $row['currency'] . ' ' . $row['amount'],
+            ['paymentID' => (int) $row['paymentID'], 'refundAmount' => (float) $payment['refundAmount'], 'reason' => $row['reason']]);
+        if (class_exists('WebhookManager')) {
+            WebhookManager::dispatch('payment.refunded', [
+                'paymentID' => (int) $row['paymentID'],
+                'userID' => (int) $row['userID'],
+                'refundAmount' => (float) $payment['refundAmount'],
+                'isPartial' => $payment['status'] === 'partially_refunded',
+                'reason' => $row['reason'],
+            ]);
+        }
+    }
+
+    /** The provider took back a refund we had recorded as done */
+    private static function undo(array $row): void
+    {
+        ActivityLogger::log((int) $row['userID'], 'payment_refund_failed', 'payment', 'critical',
+            'A refund of ' . $row['currency'] . ' ' . $row['amount'] . ' did not reach the customer',
+            ['paymentID' => (int) $row['paymentID'], 'refundID' => (int) $row['refundID']]);
+    }
+
+    /**
+     * Ask the providers about refunds with no final answer, and finish any that
+     * are done. Run by the billing job, and before a payment is touched again.
+     *
+     * @return int How many rows were looked at
+     */
+    public static function settle(?int $paymentID = null): int
+    {
+        $of = $paymentID === null ? '' : ' AND r.paymentID = ' . $paymentID;
+        $open = Database::fetchAll(
+            "SELECT r.*, p.paymentProvider, p.transactionID, TIMESTAMPDIFF(SECOND, COALESCE(r.triedAt, r.createdAt), NOW()) AS age
+               FROM tblPaymentRefunds r JOIN tblPayments p ON p.paymentID = r.paymentID
+              WHERE r.status IN ('asked', 'pending'){$of} ORDER BY r.refundID LIMIT 50"
+        );
+        foreach ($open as $row) {
+            $class = self::provider((string) $row['paymentProvider']);
+            $found = $class::findRefund((string) $row['transactionID'], $row);
+            if ($found !== null) {
+                self::apply((int) $row['refundID'], $found['status'], $found['id'], $found['error'] ?? null);
+            }
+        }
+        foreach (Database::fetchAll("SELECT r.refundID FROM tblPaymentRefunds r WHERE r.status = 'done' AND r.finishedAt IS NULL{$of} LIMIT 50") as $row) {
+            self::finish((int) $row['refundID']);
+        }
+
+        return count($open);
+    }
+}

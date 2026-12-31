@@ -579,11 +579,12 @@ $symbol = $currencySymbols[$currency] ?? $currency . ' ';
                         <div id="refundPaymentInfo" class="text-muted"></div>
                     </div>
                     <div class="mb-3">
-                        <label class="form-label fw-semibold">Refund Amount (leave blank for full refund)</label>
+                        <label class="form-label fw-semibold" for="refundAmount">Refund amount</label>
                         <div class="input-group">
-                            <span class="input-group-text"><?php echo htmlspecialchars($symbol); ?></span>
-                            <input type="number" id="refundAmount" class="form-control" step="0.01" min="0" placeholder="Full amount">
+                            <span class="input-group-text" id="refundCurrency"></span>
+                            <input type="number" id="refundAmount" class="form-control" step="0.01" min="0.01">
                         </div>
+                        <div class="form-text">The money goes back to the card or account it was paid from.</div>
                     </div>
                     <div class="mb-3">
                         <label class="form-label fw-semibold">Reason</label>
@@ -920,6 +921,7 @@ $symbol = $currencySymbols[$currency] ?? $currency . ' ';
             return;
         }
 
+        refundable = Object.fromEntries(payments.map(p => [p.paymentID, p]));
         tbody.innerHTML = payments.map(p => `
             <tr>
                 <td><code class="text-primary">${escapeHtml(p.invoiceNumber || '—')}</code></td>
@@ -932,8 +934,8 @@ $symbol = $currencySymbols[$currency] ?? $currency . ' ';
                 <td>${statusBadge(p.status)}</td>
                 <td>${formatDate(p.createdAt)}</td>
                 <td class="text-center">
-                    ${p.status === 'completed' ? `
-                        <button class="btn btn-sm btn-outline-danger" onclick="showRefundModal(${p.paymentID}, '${escapeHtml(p.invoiceNumber)}', ${p.amount})" title="Refund">
+                    ${p.canRefund ? `
+                        <button class="btn btn-sm btn-outline-danger" onclick="showRefundModal(${Number(p.paymentID)})" title="Refund">
                             <i class="fas fa-undo"></i>
                         </button>
                     ` : ''}
@@ -1242,14 +1244,29 @@ $symbol = $currencySymbols[$currency] ?? $currency . ' ';
     // 📱 MODAL ACTIONS
     // ═══════════════════════════════════════════════════════════════
 
+    /** The rows on show, and what the open refund window was made from */
+    let refundable = {};
+    let refundOpen = null;
+
     /**
      * 💸 Show refund modal
      */
-    function showRefundModal(paymentID, invoiceNumber, amount) {
+    function showRefundModal(paymentID) {
+        const p = refundable[paymentID];
+        const paid = parseFloat(p.amount);
+        const refunded = parseFloat(p.refundAmount) || 0;
+        const left = Math.max(0, paid - refunded - p.waiting).toFixed(2);
+        // One random key for this window, so pressing twice refunds once
+        const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+        refundOpen = { paymentID: paymentID, seenRefunded: refunded, requestKey: key };
+
         document.getElementById('refundPaymentID').value = paymentID;
-        document.getElementById('refundPaymentInfo').textContent = `Invoice: ${invoiceNumber} — Amount: ${formatCurrency(amount)}`;
-        document.getElementById('refundAmount').value = '';
-        document.getElementById('refundAmount').placeholder = amount;
+        document.getElementById('refundPaymentInfo').textContent =
+            `Invoice: ${p.invoiceNumber || '—'} — paid ${paid.toFixed(2)}, refunded ${refunded.toFixed(2)}, ` +
+            `waiting ${Number(p.waiting).toFixed(2)}, left ${left} ${p.currency}`;
+        document.getElementById('refundCurrency').textContent = p.currency;
+        document.getElementById('refundAmount').value = left;
+        document.getElementById('refundAmount').max = left;
         document.getElementById('refundReason').value = '';
         new bootstrap.Modal(document.getElementById('refundModal')).show();
     }
@@ -1258,7 +1275,6 @@ $symbol = $currencySymbols[$currency] ?? $currency . ' ';
      * 💸 Process a refund
      */
     async function processRefund() {
-        const paymentID = document.getElementById('refundPaymentID').value;
         const amount = document.getElementById('refundAmount').value;
         const reason = document.getElementById('refundReason').value.trim();
 
@@ -1268,24 +1284,20 @@ $symbol = $currencySymbols[$currency] ?? $currency . ' ';
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     action: 'refund',
-                    paymentID: parseInt(paymentID),
-                    amount: amount ? parseFloat(amount) : null,
+                    ...refundOpen,
+                    amount: parseFloat(amount) || 0,
                     reason: reason,
                     csrf_token: csrfToken
                 })
             });
 
             const result = await response.json();
-
-            if (result.success) {
-                showAlert('<i class="fas fa-check-circle me-1"></i> Refund processed successfully', 'success');
-                bootstrap.Modal.getInstance(document.getElementById('refundModal')).hide();
-                loadPayments(currentPaymentPage);
-            } else {
-                showAlert(result.message || 'Refund failed', 'danger');
-            }
+            const kind = result.status === 'done' ? 'success' : (result.success || result.status === 'asked' ? 'warning' : 'danger');
+            showAlert(escapeHtml(result.message || 'Refund failed'), kind);
+            bootstrap.Modal.getInstance(document.getElementById('refundModal')).hide();
+            loadPayments(currentPaymentPage);
         } catch (error) {
-            showAlert('Error processing refund: ' + error.message, 'danger');
+            showAlert('No answer. Reload the page and check before trying again: ' + escapeHtml(error.message), 'danger');
         }
     }
 
