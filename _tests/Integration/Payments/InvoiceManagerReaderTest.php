@@ -89,6 +89,18 @@ class InvoiceManagerReaderTest extends DatabaseTestCase
         return ['user' => $user, 'result' => $result];
     }
 
+    public function testANumberAlreadyUsedIsPassedOver(): void
+    {
+        $first = $this->createInvoiceFixture()['result']['invoiceNumber'];
+        $stem = substr($first, 0, -5);
+        $next = (int) substr($first, -5) + 1;
+        $taken = $this->createInvoiceFixture()['result']['invoiceID'];
+        $this->db->query("UPDATE tblInvoices SET invoiceNumber = '" . $stem . sprintf('%05d', $next + 1) . "'
+                           WHERE invoiceID = " . (int) $taken);
+
+        $this->assertSame($stem . sprintf('%05d', $next + 2), $this->createInvoiceFixture()['result']['invoiceNumber']);
+    }
+
     // ========================================================================
     // 🌐 renderHTML() — the primary B-070 proof
     // ========================================================================

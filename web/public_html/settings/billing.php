@@ -108,7 +108,8 @@ if ($plan !== null) {
 $history = PaymentManager::getPaymentHistory($userID, 25);
 // The invoice each payment has, to link to
 $invoices = array_column(Database::fetchAll(
-    'SELECT paymentID, MIN(invoiceID) AS invoiceID FROM tblInvoices WHERE userID = ? GROUP BY paymentID',
+    "SELECT paymentID, MAX(invoiceID) AS invoiceID FROM tblInvoices
+      WHERE userID = ? AND status NOT IN ('void', 'cancelled') GROUP BY paymentID",
     [$userID], 'i'), 'invoiceID', 'paymentID');
 
 include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'layout' . DIRECTORY_SEPARATOR . 'header.php';

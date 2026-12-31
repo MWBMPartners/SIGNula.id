@@ -24,6 +24,10 @@ Not tried against Stripe, PayPal or Coinbase.
 - The website price page reads prices from the plans. Billing shows the VAT in each payment and links to its
   invoice. The terms give the billing currency as pounds.
 - Fixed: the cryptocurrency discount was taken off twice.
+- The data export now includes invoices and the name and billing address given at checkout. Deleting an account
+  removes them from payment records unless those are the only copy behind money taken; invoices keep them. The
+  privacy policy says so.
+- After an invoice is reissued, Billing links to the replacement. An invoice number already in use is passed over.
 
 ### Card payments: renewing or once (#220, step 7; #222, #223, #224)
 

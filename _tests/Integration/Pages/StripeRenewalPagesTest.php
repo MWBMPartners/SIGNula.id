@@ -457,6 +457,26 @@ PHP);
         $new = $this->invoices($first)[1];
         $this->assertSame(['9.99', '1.67', 'Seller Ltd', 'GB123456789', $replaced['invoiceNumber']], [$new['total'],
             $new['taxAmount'], $new['billedByName'], $new['billedByVATNumber'], $new['invoiceNumber']]);
+
+        // Billing opens the replacement, not the invoice it replaced
+        $this->login($first, 'reader');
+        $billing = $this->http('GET', '/settings/billing', browser: 'reader')['body'];
+        $this->assertStringContainsString("/invoices/view/?id={$new['invoiceID']}\"", $billing);
+        $this->assertStringNotContainsString("/invoices/view/?id={$one['invoiceID']}\"", $billing);
+
+        // The data export has who was billed, on the payment and on each invoice
+        requireSource('private_html/auth/AccountManager.php');
+        $export = (new \ReflectionMethod(\AccountManager::class, 'collectUserData'))->invoke(null, $first,
+            \Database::fetchOne('SELECT * FROM tblUsers WHERE userID = ?', [$first], 'i'));
+        $this->assertSame(['Pat Buyer', 'YO1 1AA'], [$export['payments'][0]['billingDetails']['name'],
+            $export['payments'][0]['billingDetails']['address']['postcode']]);
+        $this->assertSame(['Pat Buyer', 'YO1 1AA'], [$export['invoices'][1]['billedToName'],
+            $export['invoices'][1]['billedToAddress']['postcode']]);
+
+        // Deleting the account keeps them on the invoices only
+        $this->assertTrue(\AccountManager::permanentlyDeleteAccount($first));
+        $this->assertNull($this->value("SELECT JSON_EXTRACT(metadata, '$.buyer') FROM tblPayments WHERE userID = ?", [$first]));
+        $this->assertSame('Pat Buyer', $this->invoices($first)[0]['billedToName']);
     }
 
     // ------------------------------------------------------------------ once

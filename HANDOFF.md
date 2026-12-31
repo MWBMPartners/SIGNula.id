@@ -30,7 +30,7 @@ credit notes). Follow-ups: #225, #230.
 
 ## VAT (#234): built, VAT off
 VAT and whether prices include it are settings, changed at `/admin/payments/vat` (`web/private_html/payments/Vat.php`
-is the one place VAT is worked out). Needs migration 082. **Not independently checked or reviewed yet**; not tried
+is the one place VAT is worked out). Needs migration 082. Independently checked (Claude); not tried
 against any provider or on MySQL. The owner does not yet know whether the business is VAT registered (#233), so it
 stays off. Gaps: #237 (credit notes), #238 (usage and plan-change invoices), #239 (PayPal/crypto
 buyer address), #236 (EU VAT).

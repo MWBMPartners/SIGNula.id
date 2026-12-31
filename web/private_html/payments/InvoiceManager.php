@@ -142,14 +142,21 @@ class InvoiceManager
      */
     private static function nextNumber(): string
     {
-        Database::query("UPDATE tblSettings SET settingValue = LAST_INSERT_ID(settingValue + 1)
-                          WHERE settingKey = 'payment.invoice.last_number'");
-        if (Database::getAffectedRows() !== 1) {
-            throw new \RuntimeException('The invoice number counter is missing: run the database migrations');
+        $prefix = getSetting('payment.invoice_prefix', self::DEFAULT_INVOICE_PREFIX);
+        // A number already used (by an invoice numbered some other way) is passed over
+        for ($try = 0; $try < 1000; $try++) {
+            Database::query("UPDATE tblSettings SET settingValue = LAST_INSERT_ID(settingValue + 1)
+                              WHERE settingKey = 'payment.invoice.last_number'");
+            if (Database::getAffectedRows() !== 1) {
+                throw new \RuntimeException('The invoice number counter is missing: run the database migrations');
+            }
+            $number = sprintf('%s-%s-%05d', $prefix, date('Ymd'),
+                (int) Database::fetchOne('SELECT LAST_INSERT_ID() AS n')['n']);
+            if (Database::fetchOne('SELECT 1 AS taken FROM tblInvoices WHERE invoiceNumber = ?', [$number], 's') === null) {
+                return $number;
+            }
         }
-        $number = (int) Database::fetchOne('SELECT LAST_INSERT_ID() AS n')['n'];
-
-        return sprintf('%s-%s-%05d', getSetting('payment.invoice_prefix', self::DEFAULT_INVOICE_PREFIX), date('Ymd'), $number);
+        throw new \RuntimeException('No free invoice number was found');
     }
 
     /** The supplier address setting as JSON for the invoice, null when none is set */
