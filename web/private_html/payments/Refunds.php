@@ -303,12 +303,91 @@ class Refunds
         if ($row === null) {
             return;
         }
+        // First, so that it is tried again if it fails
+        if ((int) $row['endPlan'] === 1) {
+            self::endPlan($row);
+        }
         // Claimed before anything is sent, so messages go once
         Database::query('UPDATE tblPaymentRefunds SET finishedAt = NOW() WHERE refundID = ? AND finishedAt IS NULL', [$refundID], 'i');
         if (Database::getAffectedRows() !== 1) {
             return;
         }
         self::announce($row);
+    }
+
+    /**
+     * Whether a payment paid for the period its plan is in now, and is the only
+     * money that did (a double charge refunded leaves the plan on).
+     */
+    public static function coversCurrentPeriod(array $payment): bool
+    {
+        $plan = empty($payment['subscriptionID']) ? null : Database::fetchOne(
+            'SELECT currentPeriodEnd FROM tblSubscriptions WHERE subscriptionID = ? AND userID = ?',
+            [(int) $payment['subscriptionID'], (int) $payment['userID']], 'ii');
+        if ($plan === null || str_starts_with((string) ($payment['description'] ?? ''), 'Subscription adjustment')) {
+            return false;
+        }
+
+        // The period each payment of this plan renewed it to; none for the first
+        $rows = Database::fetchAll(
+            "SELECT p.paymentID, p.status, p.description, JSON_UNQUOTE(JSON_EXTRACT(b.detail, '$.newPeriodEnd')) AS renewedTo
+               FROM tblPayments p
+               LEFT JOIN tblBillingAttempts b ON b.subscriptionID = p.subscriptionID AND b.action = 'webhook_renewal'
+                    AND b.status = 'succeeded' AND JSON_UNQUOTE(JSON_EXTRACT(b.detail, '$.paymentID')) = p.paymentID
+              WHERE p.subscriptionID = ?",
+            [(int) $payment['subscriptionID']], 'i');
+        $renewedTo = array_column($rows, 'renewedTo', 'paymentID')[(int) $payment['paymentID']] ?? null;
+        $anyRenewal = Database::fetchOne(
+            "SELECT attemptID FROM tblBillingAttempts WHERE subscriptionID = ? AND action = 'webhook_renewal' AND status = 'succeeded' LIMIT 1",
+            [(int) $payment['subscriptionID']], 'i') !== null;
+        if ($renewedTo === null ? $anyRenewal
+            : substr((string) $renewedTo, 0, 10) !== substr((string) $plan['currentPeriodEnd'], 0, 10)) {
+            return false;
+        }
+        foreach ($rows as $other) {
+            if ((int) $other['paymentID'] !== (int) $payment['paymentID']
+                && in_array($other['status'], ['completed', 'partially_refunded'], true)
+                && !str_starts_with((string) $other['description'], 'Subscription adjustment')
+                && $other['renewedTo'] === $renewedTo) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * A full refund of the current period ends the plan and its renewal. Safe to
+     * run again; an unconfirmed stop at the provider is retried by the billing job.
+     */
+    private static function endPlan(array $row): void
+    {
+        $payment = Database::fetchOne('SELECT * FROM tblPayments WHERE paymentID = ?', [(int) $row['paymentID']], 'i');
+        if ($payment['status'] !== 'refunded' || !self::coversCurrentPeriod($payment)) {
+            return;
+        }
+        $id = (int) $payment['subscriptionID'];
+        $ended = SubscriptionBilling::locked((int) $row['userID'], static function () use ($id): bool {
+            Database::query(
+                "UPDATE tblSubscriptions SET subscriptionStatus = 'cancelled', cancelledAt = COALESCE(cancelledAt, NOW()),
+                    cancellationReason = ?, autoRenew = 0, endDate = CURDATE(), nextBillingDate = NULL
+                  WHERE subscriptionID = ? AND subscriptionStatus NOT IN ('cancelled', 'expired')",
+                [SubscriptionRenewals::REFUNDED_REASON, $id], 'si');
+
+            return Database::getAffectedRows() === 1;
+        });
+        if ($ended === null) {
+            throw new \RuntimeException('The plan could not be ended yet');
+        }
+        SubscriptionBilling::stopAtProvider($id);
+        if ($ended) {
+            ActivityLogger::log((int) $row['userID'], 'subscription_cancelled', 'payment', 'info',
+                'Plan ended: its current period was refunded', ['subscriptionID' => $id]);
+            if (class_exists('WebhookManager')) {
+                WebhookManager::dispatch('subscription.cancelled', ['subscriptionID' => $id, 'userID' => (int) $row['userID'],
+                    'immediate' => true, 'reason' => SubscriptionRenewals::REFUNDED_REASON]);
+            }
+        }
     }
 
     private static function announce(array $row): void

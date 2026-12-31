@@ -586,6 +586,10 @@ $symbol = $currencySymbols[$currency] ?? $currency . ' ';
                         </div>
                         <div class="form-text">The money goes back to the card or account it was paid from.</div>
                     </div>
+                    <div class="form-check mb-3" id="refundEndPlanGroup">
+                        <input class="form-check-input" type="checkbox" id="refundEndPlan">
+                        <label class="form-check-label" for="refundEndPlan">End the plan now and stop renewal (full refund only)</label>
+                    </div>
                     <div class="mb-3">
                         <label class="form-label fw-semibold">Reason</label>
                         <textarea id="refundReason" class="form-control" rows="3" placeholder="Reason for refund..."></textarea>
@@ -1268,6 +1272,8 @@ $symbol = $currencySymbols[$currency] ?? $currency . ' ';
         document.getElementById('refundAmount').value = left;
         document.getElementById('refundAmount').max = left;
         document.getElementById('refundReason').value = '';
+        document.getElementById('refundEndPlan').checked = !!p.endsPlan;
+        document.getElementById('refundEndPlanGroup').hidden = !p.endsPlan;
         new bootstrap.Modal(document.getElementById('refundModal')).show();
     }
 
@@ -1287,6 +1293,7 @@ $symbol = $currencySymbols[$currency] ?? $currency . ' ';
                     ...refundOpen,
                     amount: parseFloat(amount) || 0,
                     reason: reason,
+                    endPlan: document.getElementById('refundEndPlan').checked,
                     csrf_token: csrfToken
                 })
             });

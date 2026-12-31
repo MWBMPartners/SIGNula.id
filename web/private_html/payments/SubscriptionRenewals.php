@@ -52,6 +52,9 @@ class SubscriptionRenewals
     /** Left on a plan the failed-payment steps cancelled: a late payment can bring it back */
     public const UNPAID_REASON = 'grace_expired';
 
+    /** Ended because the period was refunded: a late payment does not revive it */
+    public const REFUNDED_REASON = 'The payment for this period was refunded';
+
     /** The statuses a plan can be running under */
     private const LIVE = "('active', 'trial', 'past_due', 'grace')";
 

@@ -194,6 +194,7 @@ function handleListPayments() {
     foreach ($payments as &$payment) {
         $payment['waiting'] = Refunds::waiting((int) $payment['paymentID']);
         $payment['canRefund'] = Refunds::refusal($payment) === null;
+        $payment['endsPlan'] = $payment['canRefund'] && Refunds::coversCurrentPeriod($payment);
     }
     unset($payment);
 
