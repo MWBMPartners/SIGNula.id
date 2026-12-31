@@ -26,14 +26,16 @@ class AutomaticRenewalMigrationTest extends DatabaseTestCase
 
     private function migrate(): void
     {
-        $file = dirname(__DIR__, 3) . '/_database/migrations/078_automatic_renewal.sql';
-        $this->db->multi_query(file_get_contents($file));
-        do {
-            if ($result = $this->db->store_result()) {
-                $result->free();
-            }
-        } while ($this->db->more_results() && $this->db->next_result());
-        $this->assertSame('', $this->db->error);
+        // 081 adds to the tables 078 makes, so it belongs with it
+        foreach (['078_automatic_renewal', '081_daily_provider_check'] as $name) {
+            $this->db->multi_query(file_get_contents(dirname(__DIR__, 3) . "/_database/migrations/{$name}.sql"));
+            do {
+                if ($result = $this->db->store_result()) {
+                    $result->free();
+                }
+            } while ($this->db->more_results() && $this->db->next_result());
+            $this->assertSame('', $this->db->error, $name);
+        }
     }
 
     /** The table as MySQL describes it, without the next id to be used */

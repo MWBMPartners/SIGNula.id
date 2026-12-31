@@ -103,3 +103,9 @@ See `.claude/STANDING_RULES.md` rules 14 and 15 (consent on phone apps; local ac
 ## Checkout renewal choice (#220 step 4, 2026-12-30)
 - Price and words at checkout come from `web/private_html/payments/CheckoutTerms.php` only; they are recorded in
   `tblRenewalChoices`. Change the wording there when a cancel button (step 6) or withdrawal button (step 9) exists.
+
+## Daily provider check (#220 step 5, 2026-12-31)
+- `SubscriptionBilling::dailyCheck()` (run by `cron/billing.php` before expiry) is the one reconciliation with
+  PayPal and Stripe. It writes only what the provider confirms.
+- A cancelled plan stays cancelled, except one cancelled for non-payment (`SubscriptionRenewals::UNPAID_REASON`).
+- `BillingScheduler` must never charge a plan that PayPal or Stripe bills.

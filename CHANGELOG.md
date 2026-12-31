@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Renewals: a daily check with PayPal and Stripe (#220, step 5)
+
+**Run migration 081 before this code is used.** Not tried against PayPal or Stripe.
+
+- The billing job now finds what a missed message would have told us: a renewal payment taken, a subscription
+  cancelled, a renewal that failed. It records only what the provider confirms.
+- Sign-ups started and never finished are tidied after a day; card payments whose outcome never arrived are
+  settled.
+- A late payment or message no longer switches a cancelled plan back on (one cancelled for non-payment still
+  comes back when the provider takes the money for later time).
+- The site's own scheduler no longer tries to charge plans that PayPal or Stripe bill, or reminds people about a
+  payment that will not be taken.
+- Asking for account deletion now also cancels a PayPal subscription approved but not yet paid.
+
 ### Billing page: turn automatic renewal off and on, or cancel (#220, step 6)
 
 **Run migrations 079 and 080 before this code is used, and set up the billing job** (`_docs/setup/BILLING_SETUP.md`).

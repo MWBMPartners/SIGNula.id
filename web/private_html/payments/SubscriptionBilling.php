@@ -125,8 +125,9 @@ class SubscriptionBilling
      * next      next payment date (Y-m-d), if it says
      * price     each payment, with currency (Stripe only)
      * collecting Stripe is still trying to take a payment
+     * behind     a renewal payment has failed and not yet succeeded
      *
-     * @return array{renews: bool, collecting: bool, ended: bool, paused: bool, next: ?string, price: ?string, currency: ?string}|null
+     * @return array{renews: bool, behind: bool, collecting: bool, ended: bool, paused: bool, next: ?string, price: ?string, currency: ?string}|null
      */
     public static function providerView(array $plan): ?array
     {
@@ -148,6 +149,7 @@ class SubscriptionBilling
 
                 return [
                     'renews' => in_array($status, ['ACTIVE', 'APPROVED'], true),
+                    'behind' => (int) ($there['billing_info']['failed_payments_count'] ?? 0) > 0,
                     'collecting' => false,
                     'ended'  => in_array($status, ['CANCELLED', 'EXPIRED'], true),
                     'paused' => $status === 'SUSPENDED',
@@ -170,6 +172,7 @@ class SubscriptionBilling
 
             return [
                 'renews' => !$ended && !$stopping,
+                'behind' => in_array($there['status'] ?? '', ['past_due', 'unpaid'], true),
                 'collecting' => $collecting,
                 'ended'  => $ended,
                 'paused' => !$ended && $stopping,
@@ -361,7 +364,8 @@ class SubscriptionBilling
         // First, so that one found to have been paid is a plan by the time of the loop
         try {
             self::load('PayPal');
-            PayPalProvider::settleEarlierSubscriptions($userID);
+            // Asking for deletion stops renewal, one approved and not yet paid included
+            PayPalProvider::settleEarlierSubscriptions($userID, true);
         } catch (\Throwable $e) {
             app_log('🚨 [SubscriptionBilling] unfinished PayPal subscriptions not settled: ' . $e->getMessage());
         }
@@ -647,6 +651,246 @@ class SubscriptionBilling
         return true;
     }
 
+    /**
+     * The daily check: bring one plan into line with what the provider says now.
+     * Only what the provider confirms is written.
+     *
+     * @return string|null 'ended', 'behind', 'stopped', 'stopping again', 'same',
+     *                     or null when the provider could not be asked
+     */
+    public static function reconcile(int $subscriptionID): ?string
+    {
+        $owner = Database::fetchOne('SELECT userID FROM tblSubscriptions WHERE subscriptionID = ?', [$subscriptionID], 'i');
+        if ($owner === null) {
+            return 'same';
+        }
+
+        return self::locked((int) $owner['userID'], static function () use ($subscriptionID): ?string {
+            $plan = Database::fetchOne('SELECT * FROM tblSubscriptions WHERE subscriptionID = ?', [$subscriptionID], 'i');
+            $view = self::providerView($plan);
+            if ($view === null) {
+                return null;
+            }
+            $key = (string) self::providerOf($plan);
+            $status = (string) $plan['subscriptionStatus'];
+            $live = in_array($status, self::LIVE, true);
+            $seen = 'daily check:' . $subscriptionID . ':' . $plan['currentPeriodEnd'];
+
+            if ($view['ended']) {
+                if ($plan['providerStoppedAt'] !== null) {
+                    return 'same';
+                }
+                self::providerStopped($subscriptionID);
+                return 'ended';
+            }
+            if (!$live) {
+                return 'same';
+            }
+            if ((int) $plan['autoRenew'] === 0) {
+                // Shown as off, yet the provider would take money: stop it again
+                if (!$view['renews'] || $plan['providerStopAsked'] !== null || $plan['providerStoppedAt'] !== null) {
+                    return 'same';
+                }
+                ActivityLogger::log((int) $plan['userID'], 'subscription_renewing_after_stop', 'payment', 'critical',
+                    self::providerName($key) . ' would still charge subscription #' . $subscriptionID
+                        . ', which does not renew here. It is being stopped again.', ['subscriptionID' => $subscriptionID]);
+                self::ask($subscriptionID, 'off');
+                self::stopLocked($subscriptionID);
+                return 'stopping again';
+            }
+            if ($view['behind']) {
+                if ($status !== 'active') {
+                    return 'same';
+                }
+                PaymentManager::applyWebhookTransition($subscriptionID, 'past_due', $key, 'webhook_past_due',
+                    'The daily check found a failed payment', $seen);
+                return 'behind';
+            }
+            // Stopped at the provider (its own website, say), with paid time left
+            if ($view['paused'] && $plan['providerStopAsked'] === null && !self::overdue($plan)) {
+                self::markStopped($plan, 'off');
+                ActivityLogger::log((int) $plan['userID'], 'subscription_stopped_at_provider', 'payment', 'info',
+                    'Automatic renewal of subscription #' . $subscriptionID . ' is off at the payment provider',
+                    ['subscriptionID' => $subscriptionID]);
+                return 'stopped';
+            }
+
+            return 'same';
+        });
+    }
+
+    /**
+     * The daily check, run by the billing job: what a provider has done that no
+     * message told us of, and sign-ups started and never finished. Each is
+     * looked at once a day; one past its paid-to date, hourly until it ends.
+     *
+     * @return array{checked: int, unread: int, payments: int, unfinished: int, checkouts: int}
+     */
+    public static function dailyCheck(int $limit = 50): array
+    {
+        $done = ['checked' => 0, 'unread' => 0, 'payments' => 0, 'unfinished' => 0, 'checkouts' => 0];
+        $limit = max(1, $limit);
+        // A day since the last look; a failed look is tried again in an hour
+        $due = static fn (string $t): string => "({$t}providerCheckedAt IS NULL
+            OR {$t}providerCheckedAt < UTC_TIMESTAMP() - INTERVAL 23 HOUR)";
+        $stamp = static function (string $table, string $key, int $id, bool $read): void {
+            Database::query("UPDATE {$table} SET providerCheckedAt = UTC_TIMESTAMP() - INTERVAL ? HOUR WHERE {$key} = ?",
+                [$read ? 0 : 22, $id], 'ii');
+        };
+
+        // Money first: it can move a paid-to date before anything expires. A
+        // stopped plan is looked at until its payments have been read once, a
+        // day or more after the stop, so none taken just before it is missed
+        $plans = Database::fetchAll(
+            "SELECT * FROM tblSubscriptions
+              WHERE paymentMethod IN ('paypal', 'stripe') AND COALESCE(paymentProviderSubscriptionID, '') <> ''
+                AND ((providerStoppedAt IS NOT NULL AND providerFinalReadAt IS NULL)
+                    OR (providerStoppedAt IS NULL AND (subscriptionStatus IN ('active', 'trial', 'past_due', 'grace')
+                        OR (subscriptionStatus IN ('expired', 'cancelled') AND cancellationReason IN (?, ?, ?)))))
+                AND (" . $due('') . "
+                    OR providerStoppedAt > providerCheckedAt
+                    OR (providerStoppedAt IS NULL AND currentPeriodEnd < CURDATE()
+                        AND providerCheckedAt < UTC_TIMESTAMP() - INTERVAL 50 MINUTE))
+              ORDER BY providerCheckedAt, currentPeriodEnd LIMIT {$limit}",
+            [SubscriptionRenewals::ENDED_REASON, SubscriptionRenewals::UNPAID_REASON, SubscriptionRenewals::STOPPED_REASON],
+            'sss'
+        );
+        foreach ($plans as $plan) {
+            $id = (int) $plan['subscriptionID'];
+            $money = $seen = null;
+            try {
+                $money = self::recordMissedPayments($plan);
+                // Nothing is changed or cancelled on a plan whose money is unknown
+                $seen = $money === null ? null : self::reconcile($id);
+                $done['payments'] += (int) $money;
+            } catch (\Throwable $e) {
+                self::logCheckFailure('subscription #' . $id, $e);
+            }
+            $read = $money !== null && $seen !== null;
+            $done[$read ? 'checked' : 'unread']++;
+            Database::query(
+                'UPDATE tblSubscriptions SET providerUnreadSince = IF(?, NULL, COALESCE(providerUnreadSince, UTC_TIMESTAMP())),
+                    providerFinalReadAt = IF(? AND providerStoppedAt <= UTC_TIMESTAMP() - INTERVAL 1 DAY,
+                        UTC_TIMESTAMP(), providerFinalReadAt) WHERE subscriptionID = ?',
+                [(int) ($money !== null), (int) ($money !== null), $id],
+                'iii'
+            );
+            // One long stopped and still unreadable (unknown there) is asked daily
+            $old = $plan['providerStoppedAt'] !== null && $plan['providerStoppedAt'] < gmdate('Y-m-d H:i:s', time() - 30 * 86400);
+            $stamp('tblSubscriptions', 'subscriptionID', $id, $read || $old);
+        }
+
+        // PayPal sign-ups a day old with no plan: switched on if paid for, else closed
+        $choices = Database::fetchAll(
+            "SELECT c.choiceID, c.userID, (u.accountStatus = 'deleted' OR " . PaymentManager::deletionPendingSql('u')
+                . ") AS leaving FROM tblRenewalChoices c
+               JOIN tblUsers u ON u.userID = c.userID
+              WHERE c.provider = 'paypal' AND c.providerSubscriptionID IS NOT NULL
+                AND c.subscriptionID IS NULL AND c.closedAt IS NULL
+                AND c.agreedAt < UTC_TIMESTAMP() - INTERVAL 1 DAY AND " . $due('c.') . "
+              ORDER BY c.providerCheckedAt IS NOT NULL, c.providerCheckedAt, c.choiceID LIMIT {$limit}"
+        );
+        foreach ($choices as $choice) {
+            $id = (int) $choice['choiceID'];
+            try {
+                self::load('PayPal');
+                $settled = PayPalProvider::tidyUnfinished((int) $choice['userID'], $id, (bool) $choice['leaving']);
+            } catch (\Throwable $e) {
+                $settled = false;
+                self::logCheckFailure('an unfinished PayPal subscription', $e);
+            }
+            $done[$settled ? 'unfinished' : 'unread']++;
+            $stamp('tblRenewalChoices', 'choiceID', $id, $settled);
+        }
+
+        // Card checkouts we never heard the end of. Stripe closes them within a day
+        $pending = Database::fetchAll(
+            "SELECT paymentID, transactionID FROM tblPayments
+              WHERE paymentProvider = 'stripe' AND status = 'pending' AND transactionID LIKE 'cs\\_%'
+                AND createdAt < NOW() - INTERVAL 25 HOUR AND createdAt > NOW() - INTERVAL 30 DAY
+              ORDER BY createdAt DESC LIMIT {$limit}"
+        );
+        foreach ($pending as $payment) {
+            try {
+                self::load('Stripe');
+                $outcome = StripeProvider::settleCheckout((string) $payment['transactionID']);
+            } catch (\Throwable $e) {
+                $outcome = 'unreadable';
+                self::logCheckFailure('a card checkout', $e);
+            }
+            if ($outcome === 'expired') {
+                Database::query("UPDATE tblPayments SET status = 'cancelled' WHERE paymentID = ? AND status = 'pending'",
+                    [(int) $payment['paymentID']], 'i');
+            }
+            if ($outcome === 'paid' || $outcome === 'expired') {
+                $done['checkouts']++;
+            } elseif ($outcome === 'unreadable') {
+                $done['unread']++;
+            }
+        }
+
+        return $done;
+    }
+
+    /**
+     * Payments the provider took that are not on record here.
+     *
+     * @return int|null How many were recorded; null when the provider could not be asked
+     */
+    private static function recordMissedPayments(array $plan): ?int
+    {
+        $known = static fn (string $id): bool => $id === ''
+            || Database::fetchOne('SELECT paymentID FROM tblPayments WHERE transactionID = ?', [$id], 's') !== null;
+        $there = (string) $plan['paymentProviderSubscriptionID'];
+        $found = 0;
+        if (self::providerOf($plan) === 'stripe') {
+            self::load('Stripe');
+            $invoices = StripeProvider::paidInvoices($there);
+            if ($invoices === null) {
+                return null;
+            }
+            foreach ($invoices as $invoice) {
+                // The first invoice is the checkout's payment, not a renewal
+                if ((int) ($invoice['amount_paid'] ?? 0) <= 0 || ($invoice['billing_reason'] ?? '') === 'subscription_create'
+                    || $known((string) ($invoice['id'] ?? ''))) {
+                    continue;
+                }
+                if (!(StripeProvider::recordPaidInvoice($invoice)['success'] ?? false)) {
+                    return null;
+                }
+                $found++;
+            }
+            return $found;
+        }
+
+        self::load('PayPal');
+        $sales = PayPalProvider::listPayments($there, (string) ($plan['currentPeriodStart'] ?? $plan['startDate']));
+        if ($sales === null) {
+            return null;
+        }
+        foreach ($sales as $sale) {
+            $id = (string) ($sale['id'] ?? '');
+            $gross = $sale['amount_with_breakdown']['gross_amount'] ?? [];
+            if (($sale['status'] ?? '') !== 'COMPLETED' || (float) ($gross['value'] ?? 0) <= 0 || $known($id)) {
+                continue;
+            }
+            $result = PayPalProvider::recordSale($there, $id, (float) $gross['value'],
+                strtoupper((string) ($gross['currency_code'] ?? '')), $sale['time'] ?? null, 'check:' . $id);
+            if (!($result['success'] ?? false)) {
+                return null;
+            }
+            $found++;
+        }
+
+        return $found;
+    }
+
+    private static function logCheckFailure(string $what, \Throwable $e): void
+    {
+        ActivityLogger::log(null, 'billing_daily_check_error', 'payment', 'error',
+            'The daily check failed on ' . $what . ': ' . $e->getMessage());
+    }
+
     /** At once, for every plan of a person that needs it (account deletion) */
     public static function stopForUser(int $userID): void
     {
@@ -677,9 +921,16 @@ class SubscriptionBilling
                 AND s.paymentMethod IN ('paypal', 'stripe')
                 AND (s.providerStopAsked IS NOT NULL OR s.subscriptionStatus IN ('cancelled', 'expired')
                      OR u.accountStatus = 'deleted')
+                -- A plan ended for non-payment is not cancelled for up to 3 days while
+                -- its payments cannot be read: one of them may have paid for it
+                AND NOT (s.providerStopAsked IS NULL AND u.accountStatus <> 'deleted'
+                     AND COALESCE(s.cancellationReason, '') IN (?, ?)
+                     AND COALESCE(s.providerUnreadSince > UTC_TIMESTAMP() - INTERVAL 3 DAY, 0))
                 AND (s.providerStopTriedAt IS NULL
                      OR s.providerStopTriedAt <= UTC_TIMESTAMP() - INTERVAL LEAST(s.providerStopAttempts, 24) HOUR)
-              ORDER BY s.providerStopTriedAt, s.subscriptionID LIMIT " . max(1, $limit)
+              ORDER BY s.providerStopTriedAt, s.subscriptionID LIMIT " . max(1, $limit),
+            [SubscriptionRenewals::ENDED_REASON, SubscriptionRenewals::UNPAID_REASON],
+            'ss'
         );
         foreach ($rows as $row) {
             $done[self::stopAtProvider((int) $row['subscriptionID']) ? 'stopped' : 'failed']++;
@@ -692,7 +943,7 @@ class SubscriptionBilling
                 AND c.closedAt IS NULL AND c.providerSubscriptionID IS NOT NULL LIMIT " . max(1, $limit)
         ) as $row) {
             self::load('PayPal');
-            if (PayPalProvider::settleEarlierSubscriptions((int) $row['userID']) !== null) {
+            if (PayPalProvider::settleEarlierSubscriptions((int) $row['userID'], true) !== null) {
                 $done['failed']++;
             }
         }

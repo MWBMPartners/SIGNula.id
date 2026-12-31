@@ -450,9 +450,10 @@ function handleUpdateSubscriptionStatus($input) {
         // Only now that the change stands: an administrator's choice is not undone
         // by a late payment
         Database::query(
-            'UPDATE tblSubscriptions SET cancellationReason = NULL WHERE subscriptionID = ? AND cancellationReason IN (?, ?)',
-            [$subscriptionID, SubscriptionRenewals::ENDED_REASON, SubscriptionRenewals::STOPPED_REASON],
-            'iss'
+            'UPDATE tblSubscriptions SET cancellationReason = NULL WHERE subscriptionID = ? AND cancellationReason IN (?, ?, ?)',
+            [$subscriptionID, SubscriptionRenewals::ENDED_REASON, SubscriptionRenewals::STOPPED_REASON,
+                SubscriptionRenewals::UNPAID_REASON],
+            'isss'
         );
 
         // The end date is when the plan ended; the history kept for it counts from there

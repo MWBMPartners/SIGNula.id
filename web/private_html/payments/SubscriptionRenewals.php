@@ -49,6 +49,9 @@ class SubscriptionRenewals
      */
     public const STOPPED_REASON = 'Automatic renewal stopped';
 
+    /** Left on a plan the failed-payment steps cancelled: a late payment can bring it back */
+    public const UNPAID_REASON = 'grace_expired';
+
     /** The statuses a plan can be running under */
     private const LIVE = "('active', 'trial', 'past_due', 'grace')";
 

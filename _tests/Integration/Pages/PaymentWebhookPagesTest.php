@@ -2177,7 +2177,10 @@ class PaymentWebhookPagesTest extends PageTestCase
             return $user;
         };
         $paid = $this->otherTier();
-        $free = (int) $this->value('SELECT tierID FROM tblSubscriptionTiers WHERE monthlyPrice <= 0 AND yearlyPrice <= 0 LIMIT 1');
+        // Its own: other test classes empty the tier table
+        $this->sql("INSERT IGNORE INTO tblSubscriptionTiers (tierName, tierSlug, monthlyPrice, yearlyPrice, currency, features, isActive)
+            VALUES ('Free for this test', 'free-for-this-test', 0, 0, 'GBP', '[]', 1)");
+        $free = (int) $this->value("SELECT tierID FROM tblSubscriptionTiers WHERE tierSlug = 'free-for-this-test'");
 
         // renewing, ending with days left, on trial, or behind with a renewal
         foreach ([['active', 1, -3], ['active', 0, 20], ['trial', 1, 10], ['past_due', 1, -3]] as [$status, $renews, $days]) {
