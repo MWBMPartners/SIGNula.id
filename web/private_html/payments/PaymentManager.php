@@ -1289,6 +1289,15 @@ class PaymentManager
                 return ['success' => false, 'message' => 'Reactivatable subscription not found'];
             }
 
+            // Never marked as renewing here when the provider is what takes the
+            // money: only the Billing page turns that on, and it asks the provider
+            if (!empty($sub['paymentProviderSubscriptionID']) && in_array($sub['paymentMethod'], ['paypal', 'stripe'], true)) {
+                return ['success' => false, 'message' => 'Turn renewal on from the Billing page'];
+            }
+            if (($blocker = self::deletionBlocker($userID)) !== null) {
+                return ['success' => false, 'message' => $blocker];
+            }
+
             // 🚫 A 'cancelled' (end-of-period cancel) subscription may only
             // be reactivated BEFORE its period has actually lapsed (§5.4) —
             // once currentPeriodEnd has passed, the scheduler is responsible
