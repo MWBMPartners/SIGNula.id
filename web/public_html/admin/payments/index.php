@@ -43,8 +43,8 @@ SubscriptionRenewals::expireOverdue();
 // 📊 Quick stats for initial page render (server-side)
 $revenueStmt = $db->prepare(
     "SELECT
-        COALESCE(SUM(CASE WHEN status = 'completed' AND createdAt >= DATE_SUB(NOW(), INTERVAL 30 DAY) THEN amount ELSE 0 END), 0) AS revenue30d,
-        COALESCE(SUM(CASE WHEN status = 'completed' THEN amount ELSE 0 END), 0) AS revenueTotal,
+        COALESCE(SUM(CASE WHEN status IN ('completed', 'partially_refunded') AND createdAt >= DATE_SUB(NOW(), INTERVAL 30 DAY) THEN amount - COALESCE(refundAmount, 0) ELSE 0 END), 0) AS revenue30d,
+        COALESCE(SUM(CASE WHEN status IN ('completed', 'partially_refunded') THEN amount - COALESCE(refundAmount, 0) ELSE 0 END), 0) AS revenueTotal,
         COUNT(*) AS totalPayments,
         SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completedCount,
         SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pendingCount,

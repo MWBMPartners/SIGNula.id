@@ -394,7 +394,8 @@ class Refunds
 
     private static function announce(array $row): void
     {
-        $payment = Database::fetchOne('SELECT status, refundAmount, currency FROM tblPayments WHERE paymentID = ?', [(int) $row['paymentID']], 'i');
+        $payment = Database::fetchOne('SELECT * FROM tblPayments WHERE paymentID = ?', [(int) $row['paymentID']], 'i');
+        self::email($row, $payment);
         ActivityLogger::log((int) $row['userID'], 'payment_refunded', 'payment', 'warning',
             'Refunded: ' . $row['currency'] . ' ' . $row['amount'],
             ['paymentID' => (int) $row['paymentID'], 'refundAmount' => (float) $payment['refundAmount'], 'reason' => $row['reason']]);
@@ -406,6 +407,34 @@ class Refunds
                 'isPartial' => $payment['status'] === 'partially_refunded',
                 'reason' => $row['reason'],
             ]);
+        }
+    }
+
+    /** Tell the customer. Nothing is sent for a deleted account. */
+    private static function email(array $row, array $payment): void
+    {
+        $user = Database::fetchOne("SELECT email, displayName FROM tblUsers WHERE userID = ? AND accountStatus <> 'deleted'", [(int) $row['userID']], 'i');
+        if ($user === null) {
+            return;
+        }
+        $note = Database::fetchOne('SELECT invoiceID, invoiceNumber FROM tblInvoices WHERE refundID = ?', [(int) $row['refundID']], 'i');
+        $ended = (int) $row['endPlan'] === 1 && Database::fetchOne(
+            'SELECT subscriptionID FROM tblSubscriptions WHERE subscriptionID = ? AND cancellationReason = ?',
+            [(int) $payment['subscriptionID'], SubscriptionRenewals::REFUNDED_REASON], 'is') !== null;
+        try {
+            require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'email' . DIRECTORY_SEPARATOR . 'EmailService.php';
+            EmailService::sendTemplateEmail($user['email'], 'refund_issued', [
+                'displayName'  => $user['displayName'],
+                'currency'     => $row['currency'],
+                'amount'       => number_format((float) $row['amount'], 2),
+                'description'  => $payment['description'] ?? 'your payment',
+                'planNote'     => $ended ? 'Your plan has ended and will not renew.' : 'Your plan is not changed.',
+                'documentName' => $note === null ? 'Your billing page' : 'Credit note ' . $note['invoiceNumber'],
+                'documentURL'  => $note === null ? rtrim((string) getSetting('app.url', 'https://signula.id'), '/') . '/settings/billing'
+                    : InvoiceManager::url((int) $note['invoiceID']),
+            ], (int) $row['userID'], 5);
+        } catch (\Throwable $e) {
+            app_log('🚨 [Refunds] no e-mail for refund ' . $row['refundID'] . ': ' . $e->getMessage());
         }
     }
 

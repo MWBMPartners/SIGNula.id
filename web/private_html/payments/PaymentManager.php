@@ -3378,9 +3378,10 @@ class PaymentManager
             "SELECT
                 COUNT(*) as totalTransactions,
                 SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) as completedCount,
-                SUM(CASE WHEN status = 'completed' THEN amount ELSE 0 END) as totalRevenue,
-                SUM(CASE WHEN status = 'completed' THEN netAmount ELSE 0 END) as netRevenue,
-                SUM(CASE WHEN status = 'completed' THEN taxAmount ELSE 0 END) as totalTax,
+                -- What was kept: a part refund takes off its share only
+                SUM(CASE WHEN status IN ('completed', 'partially_refunded') THEN amount - COALESCE(refundAmount, 0) ELSE 0 END) as totalRevenue,
+                SUM(CASE WHEN status IN ('completed', 'partially_refunded') AND amount > 0 THEN ROUND(netAmount * (amount - COALESCE(refundAmount, 0)) / amount, 2) ELSE 0 END) as netRevenue,
+                SUM(CASE WHEN status IN ('completed', 'partially_refunded') AND amount > 0 THEN ROUND(taxAmount * (amount - COALESCE(refundAmount, 0)) / amount, 2) ELSE 0 END) as totalTax,
                 SUM(CASE WHEN status = 'refunded' OR status = 'partially_refunded' THEN refundAmount ELSE 0 END) as totalRefunds,
                 SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) as failedCount,
                 COUNT(DISTINCT userID) as uniqueCustomers,
