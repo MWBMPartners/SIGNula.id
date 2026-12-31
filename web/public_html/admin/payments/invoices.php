@@ -108,8 +108,8 @@ $accessControl->requireSuperAdmin();
 $invoiceStatsStmt = $db->prepare(
     "SELECT
         COUNT(*) AS totalInvoices,
-        COALESCE(SUM(CASE WHEN status = 'paid' THEN totalAmount ELSE 0 END), 0) AS totalPaid,
-        COALESCE(SUM(CASE WHEN status IN ('issued', 'overdue') THEN totalAmount ELSE 0 END), 0) AS totalOutstanding,
+        COALESCE(SUM(CASE WHEN status = 'paid' THEN total ELSE 0 END), 0) AS totalPaid,
+        COALESCE(SUM(CASE WHEN status IN ('issued', 'overdue') THEN total ELSE 0 END), 0) AS totalOutstanding,
         SUM(CASE WHEN status = 'overdue' THEN 1 ELSE 0 END) AS overdueCount,
         SUM(CASE WHEN status = 'draft' THEN 1 ELSE 0 END) AS draftCount,
         SUM(CASE WHEN status = 'issued' THEN 1 ELSE 0 END) AS issuedCount,

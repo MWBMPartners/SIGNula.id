@@ -106,6 +106,23 @@ class Vat
             'taxRate' => number_format($rate, 2, '.', '')];
     }
 
+    /**
+     * The VAT to show on a credit note for $now of a payment. It is what all
+     * the money credited so far carries, less what was credited before, so part
+     * refunds always add up to exactly the invoice's VAT. Today's rate and
+     * switch play no part.
+     */
+    public static function part(float $invoiceVat, float $paid, float $creditedBefore, float $vatCreditedBefore, float $now): string
+    {
+        $pence = static fn (float $sum): int => (int) round($sum * 100);
+        if ($pence($paid) <= 0) {
+            return '0.00';
+        }
+        $soFar = self::share($pence($invoiceVat), min($pence($paid), $pence($creditedBefore) + $pence($now)), $pence($paid));
+
+        return self::money(max(0, min($pence($now), $soFar - $pence($vatCreditedBefore))));
+    }
+
     /** A rate in hundredths of a percent: 20% is 2000 */
     private static function points(float $rate): int
     {
