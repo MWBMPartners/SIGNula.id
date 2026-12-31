@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Card payments: renewing or once (#220, step 7; #222, #223, #224)
+
+Not tried against Stripe. **Set the Stripe webhook endpoint to API version `2025-02-24.acacia` and add the events
+in `_docs/setup/BILLING_SETUP.md`.**
+
+- "Renew automatically" now applies to cards: ticked is a subscription, unticked is one payment only.
+- Stripe is sent the price the checkout page showed. Discount codes work with cards, on one payment.
+- Payments are recorded at the amount Stripe took: a free trial records no money, and no VAT is recorded on card
+  payments, as none is added.
+- The return page after a card payment reports the real outcome, and only to the buyer.
+- The Stripe API version is set on every request.
+
 ### Renewals: a daily check with PayPal and Stripe (#220, step 5)
 
 **Run migration 081 before this code is used.** Not tried against PayPal or Stripe.

@@ -22,10 +22,10 @@ PayPal stays switched off until this is finished.
 | 1 | Paid periods end (`SubscriptionRenewals`, both cron jobs, migration 077) | Done |
 | 2 | Database: provider plan ids, the buyer's renewal choice, an `auto_renew` default setting, unique provider subscription id | Done (migration 078) |
 | 3 | PayPal Subscriptions calls and a test stand-in; check webhook signatures against the raw request body | Done; not tried against PayPal |
-| 4 | Checkout: auto-renew box ticked by default, the agreement stated on the button, price including VAT, dates, how to cancel, the 14-day right; box off means a one-off purchase | Done for PayPal; cards always renew until step 7. Not tried against a provider |
+| 4 | Checkout: auto-renew box ticked by default, the agreement stated on the button, price including VAT, dates, how to cancel, the 14-day right; box off means a one-off purchase | Done for PayPal; cards since step 7. Not tried against a provider |
 | 5 | Renewals, failed payments, a daily check against the provider | Done (migration 081). Not tried against a provider |
 | 6 | Billing page with auto-renew on/off and cancel; deleting an account cancels at the provider | Done (migration 079). Not tried against a provider |
-| 7 | Stripe: the same choice (#222, #223, #224 first) | To do |
+| 7 | Stripe: the same choice (#222, #223, #224 first) | Done; not tried against Stripe |
 | 8 | Real refunds | To do |
 | 9 | Reminder 7 days before renewal, legal wording, EU withdrawal button (UK and EU buyers), VAT advice | To do |
 | 10 | Admin set-up check | To do |
@@ -37,8 +37,6 @@ After these: enforce plan limits. Follow-ups: #225.
 ## What step 1 leaves for later steps
 - Provider date handling (Stripe invoice line period and both invoice layouts, PayPal next billing time) rests
   on search summaries of their documentation, not the documentation itself or a sandbox. Confirm in step 12.
-- Stripe API version still not pinned (#224): refunds and other messages may also have moved fields.
-- A trial checkout is still recorded as a full payment (#222).
 - A plan that ends this way sends no "cancelled" e-mail and no `subscription.cancelled` partner webhook; the
   failed-payment e-mails after day 8 are never reached (steps 5 and 9).
 - A paused plan whose period has passed ends at once if made active (nothing pauses plans today).
@@ -48,6 +46,33 @@ After these: enforce plan limits. Follow-ups: #225.
 - A payment that arrives after the end switches the plan back on only if the person has no other paid plan; if
   they do, it is refused and logged, so step 5 must handle that money.
 - Nothing e-mails the person when the job ends a plan (step 9).
+
+## Step 7: how it works, and what it leaves
+
+- Box ticked: a Stripe subscription. Unticked: one payment (`mode: payment`); no subscription is made at Stripe
+  and the plan is recorded as not renewing, so nothing can charge again.
+- `CheckoutTerms::build()` sets every figure; `StripeProvider::createCheckoutSession()` is sent those and works
+  nothing out again. A card adds no VAT. **To add tax, change `CheckoutTerms::cardQuote()`**, and check the
+  wording and the tax on records follow.
+- A code comes off one payment only. Renewing: a Stripe coupon used once. It is refused together with a free
+  trial, and when it would leave nothing to pay. A use is held when the checkout is made and given back if the
+  checkout expires or fails; a checkout with a code is open for one hour.
+- Starting another card payment (or opening the checkout page with a code) closes this person's earlier open
+  card checkouts first. If one cannot be checked or closed, no payment is started.
+- Records hold what Stripe says it took. A free trial records nothing received (the pending row is closed at 0).
+- Every request names API version `2025-02-24.acacia`; the webhook endpoint must be set to it
+  (`_docs/setup/BILLING_SETUP.md`).
+
+Step 12 must confirm (field names are from the official `stripe` package 17.7.0; behaviour is assumed):
+- a once-only coupon comes off the first subscription invoice and no later one;
+- `adaptive_pricing[enabled]=false` keeps the currency shown; a checkout with a trial reports `amount_total` 0;
+- the expire call, the `checkout.session.expired` message, and the version chooser on the webhook endpoint.
+
+Left:
+- Money Stripe took that no plan could be given for is logged `critical`; the subscription is cancelled, and
+  nothing is refunded automatically (step 8).
+- Payment rows written before this step for trials still show the full price; none are corrected.
+- Partner checkouts (`PartnerPaymentService`) are unchanged; they pass no tier and fail as before.
 
 ## Step 6: how it works, and what it leaves
 
@@ -120,14 +145,11 @@ Step 4 (the checkout choice):
   of its words; `checkout/process` rebuilds them and refuses a mismatch. **Change the words there** when step 9
   adds the withdrawal button: today they say to contact support for it.
 - Ticked on PayPal is a subscription; unticked is a one-off order. Both are in `tblRenewalChoices`.
-- Discount codes are not supported on subscriptions or card payments (the owner's rule: first payment only).
+- Discount codes are not supported on PayPal subscriptions (the owner's rule: first payment only). Cards: step 7.
 - An unfinished PayPal subscription is cleared before another payment or capture
   (`PayPalProvider::clearEarlierSubscriptions()`). If PayPal refuses to cancel one nobody approved, it is given
   up after `APPROVAL_OPEN_SECONDS` (3 hours, an assumption). A tab that has already loaded PayPal's approval page
   could still approve it after that; the activation code then cancels it and flags the money.
-- Card checkout still charges the plan price with no VAT or discount (#223); the words, the Order Summary and
-  the record show what is really charged. The success and cancel addresses and the e-mail are now sent. Step 7
-  gives cards the choice.
 
 For steps 5 and 8:
 - Money recorded with no plan (description "Payment with no plan") and `critical` activity log lines need a
@@ -146,6 +168,5 @@ fields and statuses, and the money and date fields used. They do not cover, and 
   its approval page stays usable (3 hours assumed), whether `subscription_id` is added to the cancel address
   too, and when `next_billing_time` moves and failed payments are retried (the plan stops after 2 failures in a row).
 
-Stripe: the SDK types (versions 14 and 23.4.0) confirm both invoice layouts and the line period step 1 reads.
-Which version the account sends is still open (#224).
+Stripe: the version is now set (step 7).
 

@@ -35,8 +35,16 @@ that still has a provider subscription id. One the provider does not know (made 
 once you have checked in the dashboard that nothing can be charged.
 
 ## 3. Provider messages
-- Stripe: send `customer.subscription.updated` and `customer.subscription.deleted` to the webhook, with the
-  invoice and checkout events already used.
+- Stripe: **create the webhook endpoint with API version `2025-02-24.acacia`** (the version chooser when the
+  endpoint is added). The site sends that version with its own requests, but that does not change what Stripe
+  sends to the webhook. A different version logs `stripe_webhook_api_version` and some messages may not be
+  understood.
+- Stripe events to send: `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
+  `checkout.session.async_payment_failed`, `checkout.session.expired`, `payment_intent.succeeded`,
+  `payment_intent.payment_failed`, `invoice.paid`, `invoice.payment_failed`, `customer.subscription.updated`,
+  `customer.subscription.deleted`, `charge.refunded`.
+- Card key permissions, if a restricted key is used: Checkout Sessions, Coupons and Subscriptions (write),
+  Charges and Invoices (read).
 - PayPal: subscribe to the `BILLING.SUBSCRIPTION.*` and `PAYMENT.SALE.*` events.
 
 ## 4. Customers
