@@ -348,6 +348,11 @@ $symbol = $currencySymbols[$currency] ?? $currency . ' ';
             </li>
             <!-- 🔌 Provider config — links to dedicated page -->
             <li class="nav-item ms-auto">
+                <a href="vat" class="nav-link text-decoration-none">
+                    <i class="fas fa-percent me-1"></i>VAT
+                </a>
+            </li>
+            <li class="nav-item" role="presentation">
                 <a href="providers" class="nav-link text-decoration-none">
                     <i class="fas fa-plug me-1"></i>Providers <i class="fas fa-external-link-alt ms-1 small"></i>
                 </a>

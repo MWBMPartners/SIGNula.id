@@ -102,12 +102,19 @@ try {
 }
 
 /**
- * The age rule's switch has one door, /admin/age-rule, which checks the server
- * first (#170). Keys are compared without case, as the database compares them.
+ * The age rule's switch (#170) and the VAT settings (#234) are changed only on
+ * their own pages, which check things first. Keys are compared without case, as
+ * the database compares them.
  */
 function refuseAgeRuleSwitch(string $key): void {
     if (strcasecmp(rtrim($key), AgeRule::SETTING_ENABLED) === 0) {
         throw new Exception('The age rule is switched on and off on its own page: /admin/age-rule');
+    }
+    $vat = ['payment.tax_enabled', 'payment.tax_rate', 'payment.price_listing', 'payment.invoice.vat_number',
+        'payment.invoice.company_name', 'payment.invoice.company_address', 'payment.invoice.last_number',
+        'payment.vat_off_applied'];
+    if (in_array(strtolower(rtrim($key)), $vat, true)) {
+        throw new Exception('This setting is changed on the VAT page: /admin/payments/vat');
     }
 }
 
