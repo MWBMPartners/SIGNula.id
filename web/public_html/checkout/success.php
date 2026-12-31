@@ -77,9 +77,22 @@ try {
                 $outcome = $done ? StripeProvider::settleCheckout($sessionID) : 'open';
                 $renews = ($session['mode'] ?? '') === 'subscription';
                 $every = ($session['metadata']['signula_billing_cycle'] ?? '') === 'yearly' ? 'year' : 'month';
+                // One payment can be on record with no plan given for it (the
+                // person got another in the meantime)
+                $intent = $session['payment_intent'] ?? null;
+                $intent = (string) (is_array($intent) ? ($intent['id'] ?? '') : $intent);
+                $noPlan = $done && !$renews && Database::fetchOne('SELECT paymentID FROM tblPayments WHERE userID = ?
+                        AND transactionID IN (?, ?) AND subscriptionID IS NULL LIMIT 1',
+                    [$userID, $sessionID, $intent !== '' ? $intent : $sessionID], 'iss') !== null;
 
-                if ($done && $outcome === 'paid') {
-                    $paymentStatus = 'success';
+                if ($noPlan && $outcome === 'paid') {
+                    $paymentStatus = 'received';
+                    $statusIcon = 'fas fa-info-circle';
+                    $statusMessage = 'Stripe has taken your payment, but your plan is not switched on. '
+                        . 'Please do not pay again: contact support.';
+                } elseif ($done && $outcome === 'paid') {
+                    // A free trial, or a code for the whole first payment
+                    $paymentStatus = $renews && (int) ($session['amount_total'] ?? 0) === 0 ? 'started' : 'success';
                     $statusIcon = 'fas fa-check-circle';
                     $statusColor = 'success';
                     $statusMessage = match (true) {
@@ -242,7 +255,7 @@ try {
 }
 
 // 🎨 Page metadata
-$pageTitle = 'Payment ' . ucfirst($paymentStatus) . ' - SIGNula';
+$pageTitle = ($paymentStatus === 'started' ? 'Plan Started' : 'Payment ' . ucfirst($paymentStatus)) . ' - SIGNula';
 $metaDescription = 'Your SIGNula payment status.';
 $currentPage = 'pricing';
 
@@ -269,6 +282,9 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                     switch ($paymentStatus) {
                         case 'success':
                             echo 'Payment Successful!';
+                            break;
+                        case 'started':
+                            echo 'Your Plan Has Started';
                             break;
                         case 'pending':
                             echo 'Payment Processing';

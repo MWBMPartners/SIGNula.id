@@ -243,6 +243,10 @@ try {
             if ((float) $terms['price'] <= 0) {
                 $turnBack('There is nothing to pay by card for this choice.');
             }
+            if ($autoRenew && CheckoutTerms::tooSmallToTake($terms['firstPrice'], $terms['currency'])) {
+                $turnBack('With that code the first payment would be ' . CheckoutTerms::money($terms['firstPrice'], $terms['currency'])
+                    . ', which is too small for a card payment. Remove the code to go on.');
+            }
             $choiceID = CheckoutTerms::record($userID, (int) $tier['tierID'], $billingCycle, $autoRenew, 'stripe', $terms);
             $total = (float) $terms['firstPrice'];
 

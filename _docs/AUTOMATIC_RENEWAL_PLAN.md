@@ -55,7 +55,9 @@ After these: enforce plan limits. Follow-ups: #225.
   nothing out again. A card adds no VAT. **To add tax, change `CheckoutTerms::cardQuote()`**, and check the
   wording and the tax on records follow.
 - A code comes off one payment only. Renewing: a Stripe coupon used once. It is refused together with a free
-  trial, and when it would leave nothing to pay. A use is held when the checkout is made and given back if the
+  trial. On one payment it is refused when it would leave nothing to pay. On a renewing plan a code for the whole
+  first payment is accepted (the first period is free, then the full price); one that leaves less than Stripe takes
+  (30p, $0.50, €0.50: `CheckoutTerms::tooSmallToTake()`) is refused. A use is held when the checkout is made and given back if the
   checkout expires or fails; a checkout with a code is open for one hour.
 - Starting another card payment (or opening the checkout page with a code) closes this person's earlier open
   card checkouts first. If one cannot be checked or closed, no payment is started.

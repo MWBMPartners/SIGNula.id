@@ -416,11 +416,13 @@ class StripeProvider
                 };
                 $params['line_items[0][price_data][product_data][name]'] = $name . ' (' . $once . ')';
                 $params['line_items[0][price_data][product_data][description]'] = ($tier['tierDescription'] ?? $name);
-                // Stripe may otherwise show and charge the buyer's own currency
-                $params['adaptive_pricing[enabled]'] = 'false';
                 $params['line_items[0][price_data][unit_amount]'] = $amountInSmallestUnit;
                 $params['line_items[0][quantity]'] = 1;
             }
+
+            // Stripe may otherwise show and charge the buyer's own currency,
+            // and on a renewing plan work it out again at each payment
+            $params['adaptive_pricing[enabled]'] = 'false';
 
             // 🏷️ Payment method types (if configured)
             if (!empty($paymentMethodTypes)) {

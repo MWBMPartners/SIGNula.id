@@ -43,8 +43,10 @@ once you have checked in the dashboard that nothing can be charged.
   `checkout.session.async_payment_failed`, `checkout.session.expired`, `payment_intent.succeeded`,
   `payment_intent.payment_failed`, `invoice.paid`, `invoice.payment_failed`, `customer.subscription.updated`,
   `customer.subscription.deleted`, `charge.refunded`.
+- Stripe: **switch Adaptive Pricing off** (Dashboard, Settings, Adaptive Pricing). The site asks for it to be off
+  on every checkout; the setting is a second guard, so nobody is shown one currency and charged another.
 - Card key permissions, if a restricted key is used: Checkout Sessions, Coupons and Subscriptions (write),
-  Charges and Invoices (read).
+  Charges, Invoices and Payment Intents (read).
 - PayPal: subscribe to the `BILLING.SUBSCRIPTION.*` and `PAYMENT.SALE.*` events.
 
 ## 4. Customers

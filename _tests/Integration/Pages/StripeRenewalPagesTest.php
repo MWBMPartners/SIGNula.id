@@ -228,6 +228,7 @@ PHP);
         $this->assertSame(['subscription', '1000', 'gbp', 'month'], [$sent['mode'], $sent['line_items'][0]['price_data']['unit_amount'],
             $sent['line_items'][0]['price_data']['currency'], $sent['line_items'][0]['price_data']['recurring']['interval']]);
         $this->assertArrayNotHasKey('discounts', $sent);
+        $this->assertSame('false', $sent['adaptive_pricing']['enabled']);
         $this->assertSame([['pending', '10.00', '0.00']], $this->money($user));
         foreach ($this->sent() as $request) {
             $this->assertSame('2025-02-24.acacia', $request[3], $request[1]);
@@ -259,6 +260,9 @@ PHP);
         $this->assertSame([['cancelled', '0.00', '0.00']], $this->money($user));
         $this->assertSame(0, (int) $this->value('SELECT COUNT(*) FROM tblInvoices'));
         $this->assertSame('trial', $this->plans($user)[0]['subscriptionStatus']);
+        $body = $this->http('GET', "/checkout/success?provider=stripe&session_id={$this->sessionID($user)}")['body'];
+        $this->assertStringContainsString('Your Plan Has Started', $body);
+        $this->assertStringNotContainsString('Payment Successful', $body);
     }
 
     public function testADiscountOnARenewingCardComesOffTheFirstPaymentOnly(): void
@@ -354,6 +358,35 @@ PHP);
             $this->assertStringStartsWith('/checkout?', (string) $this->choose($renews, $code)['location'], $code);
         }
         $this->assertSame([], $this->sent());
+    }
+
+    public function testACodeLeavingLessThanACardPaymentCanBeIsRefusedForARenewingPlan(): void
+    {
+        $this->tier();
+        $this->code('NEARLY', ['discountValue' => '98']);
+        $user = $this->buyer();
+        $this->assertStringStartsWith('/checkout?', (string) $this->choose(true, 'NEARLY')['location']);
+        $this->assertSame([], $this->sent());
+        $this->assertSame([], $this->money($user));
+        $this->assertStringContainsString('too small for a card payment', $this->http('GET', '/checkout?tier=card-test')['body']);
+    }
+
+    public function testAPaymentThatGaveNoPlanIsNotCalledAPlanBought(): void
+    {
+        $this->tier();
+        $user = $this->buyer();
+        $this->choose(false);
+        $session = $this->paid($this->sessionID($user), 1000);
+        $this->insertRecord('tblSubscriptions', ['userID' => $user, 'tierID' => $this->tier(0, 'GBP', 'other-plan'),
+            'billingCycle' => 'monthly', 'amount' => '10.00', 'currency' => 'GBP', 'subscriptionStatus' => 'active',
+            'startDate' => date('Y-m-d H:i:s'), 'currentPeriodStart' => date('Y-m-d H:i:s'),
+            'currentPeriodEnd' => date('Y-m-d H:i:s', strtotime('+1 month')), 'paymentMethod' => 'manual']);
+        $this->send('checkout.session.completed', $session);
+        $this->assertSame([['completed', '10.00', '0.00']], $this->money($user));
+
+        $body = $this->http('GET', "/checkout/success?provider=stripe&session_id={$session['id']}")['body'];
+        $this->assertStringContainsString('Stripe has taken your payment', $body);
+        $this->assertStringNotContainsString('It pays for one', $body);
     }
 
     public function testACodeIsGivenBackWhenItsCheckoutTakesNothing(): void

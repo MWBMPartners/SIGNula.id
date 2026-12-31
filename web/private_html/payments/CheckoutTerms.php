@@ -33,6 +33,25 @@ class CheckoutTerms
     private const WITHDRAWAL = 'If you are a consumer in the UK or EU, the law may give you 14 days to change your mind. '
         . 'There is no online button for this yet: contact support.';
 
+    /**
+     * The smallest card payment Stripe takes, in the currencies the site has
+     * symbols for. The official package only states $0.50 or its equivalent;
+     * the other two are from Stripe's published table, not checked here.
+     */
+    private const SMALLEST_CARD_PAYMENT = ['GBP' => 0.30, 'USD' => 0.50, 'EUR' => 0.50];
+
+    /**
+     * Is a first payment on a renewing plan too small for Stripe to take now?
+     * Stripe would mark that invoice paid and add the sum to the next one.
+     * Nothing at all is not too small: there is nothing to carry over.
+     */
+    public static function tooSmallToTake(string|float $amount, string $currency): bool
+    {
+        $amount = (float) $amount;
+
+        return $amount > 0 && $amount < (self::SMALLEST_CARD_PAYMENT[$currency] ?? 0.0);
+    }
+
     /** Is the "Renew automatically" box ticked before the buyer touches it? */
     public static function renewsByDefault(): bool
     {
