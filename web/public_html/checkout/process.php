@@ -13,8 +13,9 @@
  * 3. Creates a checkout session/order with the selected provider
  *
  * The button pressed ('pay') and the box ('auto_renew') decide: PayPal with the
- * box ticked is a subscription, without it one order. A card always renews and
- * is refused unticked. See payments/CheckoutTerms.php.
+ * box ticked is a subscription, without it one order. A card is the same: the
+ * box decides between a Stripe subscription and one payment. See
+ * payments/CheckoutTerms.php.
  * 4. Redirects the user to the provider's hosted checkout
  *
  * Supported Providers:
@@ -130,6 +131,16 @@ if ($provider === 'paypal' || ($provider === 'stripe' && PaymentManager::unsettl
     }
 }
 
+// An earlier card checkout is closed before another payment is started, so
+// that two cannot both be paid, and a code it held is free again
+try {
+    require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'StripeProvider.php';
+    $taken ??= StripeProvider::closeOpenCheckouts($userID);
+} catch (\Throwable $e) {
+    app_log('[checkout] earlier card checkouts: ' . $e->getMessage());
+    $taken ??= 'An earlier card payment of yours could not be checked. Please try again in a few minutes.';
+}
+
 $turnBack = static function (string $why) use ($tierSlug, $billingCycle, $discountCode, $autoRenew): never {
     $_SESSION['checkout_error'] = $why . ' No new payment has been taken.';
     // The box stays as the buyer left it
@@ -212,20 +223,28 @@ try {
                 throw new \RuntimeException('Stripe payments are not currently available.');
             }
 
-            // Card payments cannot yet be made without renewing (step 7)
-            $stop = $autoRenew ? null : 'Card payments renew automatically for now. To pay by card, tick "Renew automatically".';
-            if ($stop === null && $discountCode !== '') {
-                // Stripe is not sent the discount (#223), so it is not quietly dropped
-                $stop = 'Discount codes cannot be used with card payments yet. Remove the code to pay by card.';
+            $stop = $taken;
+            if ($stop === null && $discountCode !== '' && !($discountResult['valid'] ?? false)) {
+                $stop = ($discountResult['message'] ?? 'That discount code cannot be used') . '.';
             }
-            $stop ??= $taken ?? PaymentManager::runningPlanBlocker($userID, 'a card')
+            if ($stop === null && $discountCode !== '' && $discountAmount <= 0) {
+                $stop = 'That discount code does not reduce the price of a card payment.';
+            }
+            if ($stop === null && $discountCode !== '' && $autoRenew && (int) ($tier['trialDays'] ?? 0) > 0) {
+                $stop = 'A discount code cannot be used together with the free trial. Remove the code to start the '
+                    . 'trial, or untick "Renew automatically" to use the code on one payment.';
+            }
+            $stop ??= PaymentManager::runningPlanBlocker($userID, 'a card')
                 ?? PaymentManager::unsettledPayPal($userID) ?? $earlierSubscription();
             if ($stop !== null) {
                 $turnBack($stop);
             }
             $terms = $agreedTerms();
-            CheckoutTerms::record($userID, (int) $tier['tierID'], $billingCycle, true, 'stripe', $terms);
-            $total = (float) $terms['price'];
+            if ((float) $terms['price'] <= 0) {
+                $turnBack('There is nothing to pay by card for this choice.');
+            }
+            $choiceID = CheckoutTerms::record($userID, (int) $tier['tierID'], $billingCycle, $autoRenew, 'stripe', $terms);
+            $total = (float) $terms['firstPrice'];
 
             $result = StripeProvider::createCheckoutSession(
                 $userID,
@@ -236,9 +255,11 @@ try {
                     'customerEmail' => $userEmail,
                     'successURL' => $successURL . '?provider=stripe',
                     'cancelURL' => $cancelURL . '?provider=stripe',
-                    'discount_code' => $discountCode,
-                    'discount_amount' => $discountAmount,
-                    'tax_amount' => $taxAmount,
+                    'renews' => $autoRenew,
+                    'terms' => $terms,
+                    'trialDays' => $terms['trialDays'],
+                    'discountCode' => $discountCode,
+                    'choiceID' => $choiceID,
                 ]
             );
 
@@ -388,7 +409,7 @@ try {
                 throw new \RuntimeException('Cryptocurrency payments are not currently available.');
             }
 
-            $stop = PaymentManager::runningPlanBlocker($userID, 'cryptocurrency') ?? $earlierSubscription();
+            $stop = $taken ?? PaymentManager::runningPlanBlocker($userID, 'cryptocurrency') ?? $earlierSubscription();
             if ($stop !== null) {
                 $turnBack($stop);
             }

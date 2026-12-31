@@ -109,6 +109,16 @@ if (PaymentManager::unsettledPayPal($userID) !== null) {
     }
 }
 
+// A code held by a card checkout left open is freed before prices are shown
+if ($discountCode !== '') {
+    try {
+        require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'StripeProvider.php';
+        $taken ??= StripeProvider::closeOpenCheckouts($userID);
+    } catch (\Throwable $e) {
+        app_log('[checkout] earlier card checkouts: ' . $e->getMessage());
+    }
+}
+
 // 🔧 Payment provider availability
 $stripeEnabled = getSetting('payment.stripe.enabled', '0') === '1';
 $paypalEnabled = getSetting('payment.paypal.enabled', '0') === '1';
@@ -153,16 +163,26 @@ $withoutCode = static fn (bool $renews): string => '/checkout?' . http_build_que
 
 // 📋 Order Summary: what each way of paying offered here would charge, and no
 // other figure. There is no single total, because the ways do not all charge the
-// same: a card adds no VAT (#223) and takes no code
+// same: a card adds no VAT
 $rows = [];
 $vatNote = static fn (string $tax, string $rate): string => (float) $tax > 0
     ? 'includes ' . CheckoutTerms::money($tax, $currency) . ' VAT (' . rtrim(rtrim($rate, '0'), '.') . '%)'
     : 'no VAT added';
 $offNote = static fn (float $off): string => $off > 0
     ? ', after ' . CheckoutTerms::money($off, $currency) . ' off with ' . $discountCode : '';
+$trialDays = max(0, (int) ($tier['trialDays'] ?? 0));
+$cardCodeNotTaken = false;
 if ($stripeEnabled) {
     $card = CheckoutTerms::build($tier, $billingCycle, true, 'stripe', $discountCode);
-    $rows[] = ['By card', $card['price'], 'no VAT added'];
+    $cardOnce = CheckoutTerms::build($tier, $billingCycle, false, 'stripe', $discountCode);
+    $cardCodeNotTaken = $codeGiven && $cardOnce['discountAmount'] <= 0;
+    if ($card['firstPrice'] === $cardOnce['price']) {
+        $rows[] = ['By card', $cardOnce['price'], 'no VAT added' . $offNote($cardOnce['discountAmount'])];
+    } else {
+        $rows[] = ['By card, renewing', $card['firstPrice'], 'no VAT added' . $offNote($card['discountAmount'])
+            . ($card['firstPrice'] !== $card['price'] ? ', then ' . CheckoutTerms::money($card['price'], $currency) : '')];
+        $rows[] = ['By card, once', $cardOnce['price'], 'no VAT added' . $offNote($cardOnce['discountAmount'])];
+    }
 }
 $codeNotTaken = false;
 if ($paypalEnabled) {
@@ -315,22 +335,35 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                                         <p class="text-muted mb-3">
                                             <i class="fas fa-lock me-1"></i>
                                             Pay securely with your credit/debit card, Stripe Link, Apple Pay, or Google Pay.
-                                            Card payments always renew automatically for now.
                                         </p>
 
                                         <div class="when-on">
-                                            <?php if ($codeGiven): ?>
+                                            <?php if ($codeGiven && $trialDays > 0): ?>
                                                 <p class="text-danger">
-                                                    Discount codes cannot be used with card payments yet.
-                                                    <a href="<?php echo htmlspecialchars($withoutCode(true)); ?>">Remove the code</a>.
+                                                    A discount code cannot be used together with the free trial.
+                                                    <a href="<?php echo htmlspecialchars($withoutCode(true)); ?>">Remove the code</a>,
+                                                    or untick the box to use it for one payment.
                                                 </p>
                                             <?php else: ?>
+                                                <?php if ($cardCodeNotTaken): ?>
+                                                    <p class="text-danger">
+                                                        The code <?php echo htmlspecialchars($discountCode); ?> cannot be used
+                                                        with this payment.
+                                                        <a href="<?php echo htmlspecialchars($withoutCode(true)); ?>">Remove the code</a>.
+                                                    </p>
+                                                <?php endif; ?>
                                                 <?php $payBlock('stripe', true, 'btn-primary', 'fas fa-lock'); ?>
                                             <?php endif; ?>
                                         </div>
-                                        <div class="when-off alert alert-warning">
-                                            A card cannot be used with "Renew automatically" unticked.
-                                            Tick the box to pay by card<?php echo $paypalEnabled ? ', or pay once with PayPal' : ''; ?>.
+                                        <div class="when-off">
+                                            <?php if ($cardCodeNotTaken): ?>
+                                                <p class="text-danger">
+                                                    The code <?php echo htmlspecialchars($discountCode); ?> cannot be used
+                                                    with this payment.
+                                                    <a href="<?php echo htmlspecialchars($withoutCode(false)); ?>">Remove the code</a>.
+                                                </p>
+                                            <?php endif; ?>
+                                            <?php $payBlock('stripe', false, 'btn-primary', 'fas fa-lock'); ?>
                                         </div>
 
                                         <div class="text-center mt-3">
@@ -498,7 +531,7 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                             <div class="alert alert-info border-0 py-2 mb-3" role="alert">
                                 <small>
                                     <i class="fas fa-clock me-1"></i>
-                                    <?php echo ($paypalEnabled || $cryptoEnabled) ? 'Paying by Card / Link: your' : 'Your'; ?>
+                                    <?php echo ($paypalEnabled || $cryptoEnabled) ? 'Paying by Card / Link with automatic renewal on: your' : 'With automatic renewal on: your'; ?>
                                     <?php echo intval($tier['trialDays']); ?>-day free trial starts today.
                                     You will not be charged until the trial ends.
                                 </small>

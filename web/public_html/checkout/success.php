@@ -62,30 +62,44 @@ try {
             if (!empty($sessionID)) {
                 require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'StripeProvider.php';
 
-                // 🔍 Retrieve session details from Stripe
-                $session = StripeProvider::retrieveCheckoutSession($sessionID);
+                // Stripe is asked, and only about this person's own checkout
+                $session = StripeProvider::retrieveCheckoutSession($sessionID)['session'] ?? null;
+                if (($session['id'] ?? '') !== $sessionID || (int) ($session['metadata']['signula_user_id'] ?? 0) !== $userID) {
+                    $paymentStatus = 'checking';
+                    $statusIcon = 'fas fa-hourglass-half';
+                    $statusMessage = 'We could not confirm this with Stripe just now. Please do not pay again. '
+                        . 'Reload this page in a few minutes, and contact support if it still says this.';
+                    break;
+                }
 
-                if (($session['payment_status'] ?? '') === 'paid' || ($session['status'] ?? '') === 'complete') {
+                $done = ($session['status'] ?? '') === 'complete' && ($session['payment_status'] ?? '') !== 'unpaid';
+                // Dealt with now if Stripe's message has not arrived yet
+                $outcome = $done ? StripeProvider::settleCheckout($sessionID) : 'open';
+                $renews = ($session['mode'] ?? '') === 'subscription';
+                $every = ($session['metadata']['signula_billing_cycle'] ?? '') === 'yearly' ? 'year' : 'month';
+
+                if ($done && $outcome === 'paid') {
                     $paymentStatus = 'success';
-                    $statusMessage = 'Your payment has been processed successfully!';
                     $statusIcon = 'fas fa-check-circle';
                     $statusColor = 'success';
-                    $receiptURL = $session['payment_intent']['charges']['data'][0]['receipt_url'] ?? null;
-
-                    // 📊 Log success
-                    ActivityLogger::log(
-                        $userID,
-                        'checkout_stripe_completed',
-                        'payment',
-                        'info',
-                        'Stripe checkout completed successfully',
-                        ['sessionID' => $sessionID]
-                    );
+                    $statusMessage = match (true) {
+                        !$renews => "Your payment has been received. It pays for one {$every} and does not renew automatically.",
+                        (int) ($session['amount_total'] ?? 0) === 0 => 'Your plan has started and nothing has been charged yet. '
+                            . 'It renews automatically until it is cancelled. You can turn renewal off, or cancel, on the '
+                            . 'Billing page of your account.',
+                        default => 'Your payment has been received. Your plan renews automatically until it is cancelled. '
+                            . 'You can turn renewal off, or cancel, on the Billing page of your account.',
+                    };
+                } elseif ($done) {
+                    $paymentStatus = 'received';
+                    $statusIcon = 'fas fa-info-circle';
+                    $statusMessage = 'Stripe has your checkout, but your plan is not switched on yet. '
+                        . 'Please do not pay again: contact support if it is not on within an hour.';
                 } else {
                     $paymentStatus = 'pending';
-                    $statusMessage = 'Your payment is being processed. You will receive a confirmation email shortly.';
                     $statusIcon = 'fas fa-hourglass-half';
                     $statusColor = 'info';
+                    $statusMessage = 'Stripe has not confirmed this payment yet. Please do not pay again.';
                 }
             }
             break;

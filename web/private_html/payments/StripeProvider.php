@@ -136,6 +136,21 @@ class StripeProvider
     private const STRIPE_API_BASE = 'https://api.stripe.com/v1/';
 
     /**
+     * The Stripe API version these calls and message handlers were written
+     * for (#224), sent with every request. Newer versions move fields that are
+     * read here (an invoice's subscription and lines, a charge's invoice, a
+     * subscription's period end). Checked against the types in the official
+     * stripe package 17.7.0, which pins this version.
+     *
+     * A request header does NOT change what Stripe sends to the webhook: the
+     * endpoint has its own version, set when it is made (BILLING_SETUP.md).
+     */
+    public const API_VERSION = '2025-02-24.acacia';
+
+    /** How long a card checkout that holds a discount code stays open */
+    private const CODE_CHECKOUT_SECONDS = 3600;
+
+    /**
      * @var string User-Agent header sent with every API request
      * Identifies SIGNula to Stripe for support and debugging purposes
      */
@@ -236,6 +251,10 @@ class StripeProvider
      *                             - 'cancelURL' (string): Override default cancel redirect URL
      *                             - 'metadata' (array): Additional metadata for the checkout session
      *                             - 'idempotencyKey' (string): Idempotency key for safe retries
+     *                             - 'renews' (bool): false takes one payment and never another
+     *                             - 'terms' (array): CheckoutTerms::build(): what is charged
+     *                             - 'discountCode' (string): the code those terms took off
+     *                             - 'choiceID' (int): tblRenewalChoices row for this agreement
      *
      * @return array Associative array with:
      *               - 'success' (bool): Whether the session was created
@@ -282,6 +301,16 @@ class StripeProvider
                 default     => (float)($tier['monthlyPrice'] ?? 0),
             };
 
+            // The page's figures are what is charged: nothing is worked out again
+            $terms = $options['terms'] ?? null;
+            if ($terms !== null) {
+                $amount = (float)$terms['price'];
+            }
+            $discountAmount = (float)($terms['discountAmount'] ?? 0);
+            $discountCode = $discountAmount > 0 ? (string)($options['discountCode'] ?? '') : '';
+            // Charged for the first period; nothing is taken during a trial
+            $firstAmount = (float)($terms['firstPrice'] ?? $amount);
+
             // ⚠️ Validate that there's actually a price to charge
             if ($amount <= 0) {
                 return [
@@ -291,7 +320,7 @@ class StripeProvider
             }
 
             // 💱 Determine currency (from tier or default)
-            $currency = strtolower($tier['currency'] ?? PaymentManager::DEFAULT_CURRENCY);
+            $currency = strtolower($terms['currency'] ?? $tier['currency'] ?? PaymentManager::DEFAULT_CURRENCY);
 
             // 🏷️ Get enabled payment method types from settings
             // Stored as a JSON array, e.g. '["card","paypal"]'
@@ -325,11 +354,13 @@ class StripeProvider
             // 📦 Determine checkout mode based on billing cycle
             // 'subscription' for recurring, 'payment' for one-time
             // @see https://docs.stripe.com/api/checkout/sessions/create#create_checkout_session-mode
-            $isSubscription = in_array($billingCycle, ['monthly', 'quarterly', 'yearly'], true);
+            $isSubscription = ($options['renews'] ?? true) === true
+                && in_array($billingCycle, ['monthly', 'quarterly', 'yearly'], true);
             $mode = $isSubscription ? 'subscription' : 'payment';
 
             // 🔢 Convert amount to smallest currency unit (pence, cents, etc.)
             $amountInSmallestUnit = self::toSmallestUnit($amount, $currency);
+            $trialDays = 0;
 
             // 📋 Build the Stripe Checkout Session parameters
             // Stripe expects form-encoded data with bracket notation for nested arrays
@@ -376,8 +407,17 @@ class StripeProvider
             } else {
                 // 💰 One-time payment mode (e.g., lifetime purchase)
                 $params['line_items[0][price_data][currency]'] = $currency;
-                $params['line_items[0][price_data][product_data][name]'] = 'SIGNula ' . ($tier['tierName'] ?? 'Plan') . ' (Lifetime)';
-                $params['line_items[0][price_data][product_data][description]'] = ($tier['tierDescription'] ?? 'SIGNula lifetime plan');
+                $name = 'SIGNula ' . ($tier['tierName'] ?? 'Plan');
+                $once = match ($billingCycle) {
+                    'lifetime' => 'Lifetime',
+                    'yearly'   => 'one year',
+                    'quarterly' => 'three months',
+                    default    => 'one month',
+                };
+                $params['line_items[0][price_data][product_data][name]'] = $name . ' (' . $once . ')';
+                $params['line_items[0][price_data][product_data][description]'] = ($tier['tierDescription'] ?? $name);
+                // Stripe may otherwise show and charge the buyer's own currency
+                $params['adaptive_pricing[enabled]'] = 'false';
                 $params['line_items[0][price_data][unit_amount]'] = $amountInSmallestUnit;
                 $params['line_items[0][quantity]'] = 1;
             }
@@ -413,12 +453,33 @@ class StripeProvider
             $params['metadata[signula_tier_id]'] = $tierID;
             $params['metadata[signula_billing_cycle]'] = $billingCycle;
             $params['metadata[signula_tier_name]'] = $tier['tierName'] ?? '';
+            $params['metadata[signula_choice_id]'] = (int)($options['choiceID'] ?? 0);
 
             // 📎 Merge any additional custom metadata from options
             if (!empty($options['metadata']) && is_array($options['metadata'])) {
                 foreach ($options['metadata'] as $metaKey => $metaValue) {
                     $params['metadata[' . $metaKey . ']'] = (string)$metaValue;
                 }
+            }
+
+            // A code on a renewing plan comes off the first payment only
+            if ($isSubscription && $discountCode !== '') {
+                $coupon = self::apiRequest('POST', 'coupons', [
+                    'amount_off'      => self::toSmallestUnit($discountAmount, $currency),
+                    'currency'        => $currency,
+                    'duration'        => 'once',
+                    'max_redemptions' => 1,
+                    'name'            => substr('Discount ' . $discountCode, 0, 40),
+                ]);
+                if (empty($coupon['id'])) {
+                    return ['success' => false, 'error' => 'The discount could not be set up with Stripe'];
+                }
+                $params['discounts[0][coupon]'] = $coupon['id'];
+                unset($params['allow_promotion_codes']);
+            }
+            // A code is held while the checkout is open, so it is not open long
+            if ($discountCode !== '') {
+                $params['expires_at'] = time() + self::CODE_CHECKOUT_SECONDS;
             }
 
             // 🚀 Send the API request to Stripe
@@ -464,24 +525,42 @@ class StripeProvider
                 ];
             }
 
-            // 💾 Record the pending payment in our database via PaymentManager
+            // 💾 The record of what will be charged now: nothing during a trial
+            $dueNow = $isSubscription && $trialDays > 0 ? 0.0 : $firstAmount;
+            $taxRate = (float)($terms['taxRate'] ?? 0);
             $paymentRecord = PaymentManager::recordPayment(
                 $userID,
-                $amount,
+                $dueNow,
                 'stripe',
                 'stripe',
                 [
-                    'currency'      => strtoupper($currency),
-                    'transactionID' => $response['id'],
-                    'description'   => 'SIGNula ' . ($tier['tierName'] ?? 'Subscription') . ' (' . ucfirst($billingCycle) . ')',
-                    'metadata'      => [
+                    'currency'       => strtoupper($currency),
+                    'transactionID'  => $response['id'],
+                    'description'    => 'SIGNula ' . ($tier['tierName'] ?? 'Subscription') . ' (' . ucfirst($billingCycle) . ')',
+                    'taxRate'        => $taxRate,
+                    'taxAmount'      => round($dueNow * $taxRate / (100 + $taxRate), 2),
+                    'discountCode'   => $discountCode !== '' ? $discountCode : null,
+                    'discountAmount' => $discountAmount,
+                    'metadata'       => [
                         'stripe_session_id' => $response['id'],
                         'tier_id'           => $tierID,
                         'billing_cycle'     => $billingCycle,
                         'mode'              => $mode,
+                        'renewal_choice_id' => (int)($options['choiceID'] ?? 0),
                     ],
                 ]
             );
+
+            // Nobody is sent to pay what we could not record, or a price
+            // lowered by a code that has no uses left
+            $refused = !($paymentRecord['success'] ?? false) ? 'The payment could not be recorded'
+                : ($discountCode !== '' && !PaymentManager::claimPurchaseDiscount((int)$paymentRecord['paymentID'])
+                    ? 'That discount code has reached its usage limit' : null);
+            if ($refused !== null) {
+                self::expireCheckout($response['id']);
+                self::closeCheckout($response['id'], 'cancelled');
+                return ['success' => false, 'error' => $refused];
+            }
 
             // 📝 Log the successful session creation
             ActivityLogger::log(
@@ -1018,6 +1097,14 @@ class StripeProvider
             ]
         );
 
+        // The endpoint's version decides what arrives (#224)
+        $version = $event['api_version'] ?? null;
+        if (is_string($version) && $version !== self::API_VERSION) {
+            ActivityLogger::log(null, 'stripe_webhook_api_version', 'payment', 'warning',
+                'Stripe is sending messages in API version ' . $version . '; set the webhook endpoint to '
+                    . self::API_VERSION, ['eventID' => $eventID]);
+        }
+
         try {
             // 🔀 Route to appropriate handler based on event type
             // @see https://docs.stripe.com/api/events/types
@@ -1031,6 +1118,13 @@ class StripeProvider
                 case 'checkout.session.completed':
                 case 'checkout.session.async_payment_succeeded':
                     return self::handleCheckoutSessionCompleted($data, $eventID);
+
+                // Nothing was, or will be, taken by these
+                case 'checkout.session.expired':
+                case 'checkout.session.async_payment_failed':
+                    self::closeCheckout((string)($data['id'] ?? ''),
+                        $eventType === 'checkout.session.expired' ? 'cancelled' : 'failed');
+                    return ['success' => true, 'action' => 'checkout_closed'];
 
                 // ============================================================
                 // ✅ payment_intent.succeeded
@@ -1518,6 +1612,7 @@ class StripeProvider
             return 'unreadable';
         }
         if (($session['status'] ?? '') === 'expired') {
+            self::closeCheckout($sessionID, 'cancelled');
             return 'expired';
         }
         if (($session['status'] ?? '') !== 'complete' || ($session['payment_status'] ?? '') === 'unpaid') {
@@ -1530,6 +1625,76 @@ class StripeProvider
 
         return (self::handleCheckoutSessionCompleted($session, 'check:' . $sessionID)['success'] ?? false)
             ? 'paid' : 'unreadable';
+    }
+
+    /**
+     * A checkout that will take no money: its record is closed and any
+     * discount code it held is given back. Safe to run again.
+     */
+    public static function closeCheckout(string $sessionID, string $status): void
+    {
+        $payment = Database::fetchOne(
+            "SELECT paymentID FROM tblPayments WHERE transactionID = ? AND paymentProvider = 'stripe' AND status = 'pending'",
+            [$sessionID],
+            's'
+        );
+        if ($payment === null) {
+            return;
+        }
+        Database::query("UPDATE tblPayments SET status = ? WHERE paymentID = ? AND status = 'pending'",
+            [$status, (int)$payment['paymentID']], 'si');
+        if (Database::getAffectedRows() === 1) {
+            PaymentManager::releasePurchaseDiscount((int)$payment['paymentID']);
+        }
+    }
+
+    /** Ask Stripe to close an unpaid checkout. True when Stripe says it is closed */
+    private static function expireCheckout(string $sessionID): bool
+    {
+        $answer = self::apiRequest('POST', 'checkout/sessions/' . rawurlencode($sessionID) . '/expire');
+
+        return ($answer['status'] ?? '') === 'expired';
+    }
+
+    /**
+     * Close this buyer's earlier card checkouts before another payment is
+     * started, so that two can never both be paid. One found paid is dealt
+     * with. Stripe closes a checkout within a day, so older ones are left to
+     * the daily check.
+     *
+     * @return string|null Why no payment may be started now, or null
+     */
+    public static function closeOpenCheckouts(int $userID): ?string
+    {
+        $notice = null;
+        foreach (self::openCheckoutIDs($userID) as $sessionID) {
+            $outcome = self::settleCheckout($sessionID);
+            if ($outcome === 'open' && self::expireCheckout($sessionID)) {
+                self::closeCheckout($sessionID, 'cancelled');
+                continue;
+            }
+            if ($outcome === 'paid') {
+                return 'An earlier card payment of yours has gone through. Check your plan on the Billing page '
+                    . 'before paying again.';
+            }
+            if ($outcome !== 'expired') {
+                $notice = 'An earlier card payment of yours could not be checked or closed, so another cannot be '
+                    . 'started yet. Please try again in a few minutes, and contact support if it still says this.';
+            }
+        }
+
+        return $notice;
+    }
+
+    /** @return list<string> Card checkouts of the last day not yet heard the end of */
+    public static function openCheckoutIDs(int $userID): array
+    {
+        return array_column(Database::fetchAll(
+            "SELECT transactionID FROM tblPayments WHERE userID = ? AND paymentProvider = 'stripe' AND status = 'pending'
+                AND transactionID LIKE 'cs\\_%' AND createdAt > NOW() - INTERVAL 25 HOUR ORDER BY paymentID",
+            [$userID],
+            'i'
+        ), 'transactionID');
     }
 
     /**
@@ -1647,6 +1812,7 @@ class StripeProvider
             'Authorization: Bearer ' . $secretKey,
             'Content-Type: application/x-www-form-urlencoded',
             'User-Agent: ' . self::USER_AGENT,
+            'Stripe-Version: ' . self::API_VERSION,
         ];
 
         // 🔑 Add idempotency key header for POST requests (prevents duplicate charges)
@@ -1869,6 +2035,13 @@ class StripeProvider
         return (int)round($amount * 100);
     }
 
+    /** Stripe's smallest-unit figure as an amount of money */
+    private static function fromSmallestUnit(int|float|string $amount, string $currency): float
+    {
+        return in_array(strtoupper($currency), self::ZERO_DECIMAL_CURRENCIES, true)
+            ? (float)$amount : round((float)$amount / 100, 2);
+    }
+
     // ========================================================================
     // 🔧 PRIVATE HELPERS — Webhook Event Handlers
     // ========================================================================
@@ -1888,6 +2061,20 @@ class StripeProvider
      * @see https://docs.stripe.com/api/checkout/sessions/object
      */
     private static function handleCheckoutSessionCompleted(array $session, string $eventID): array
+    {
+        $buyer = (int)($session['metadata']['signula_user_id'] ?? 0);
+        if ($buyer <= 0) {
+            return self::completeCheckout($session, $eventID);
+        }
+        // The message, the return page and the daily check may all arrive at
+        // once: one buyer's checkouts are completed one at a time
+        require_once __DIR__ . DIRECTORY_SEPARATOR . 'SubscriptionBilling.php';
+
+        return SubscriptionBilling::locked($buyer, static fn (): array => self::completeCheckout($session, $eventID))
+            ?? ['success' => false, 'retry' => true, 'error' => 'Another change to this plan is being made'];
+    }
+
+    private static function completeCheckout(array $session, string $eventID): array
     {
         // 📎 Extract SIGNula metadata that was attached during session creation
         $metadata = $session['metadata'] ?? [];
@@ -1934,22 +2121,56 @@ class StripeProvider
         // 💾 Find and complete the pending payment record in our database
         // The payment was recorded with the session ID as transactionID in createCheckoutSession()
         $pendingPayment = Database::fetchOne(
-            "SELECT paymentID FROM tblPayments WHERE transactionID = ? AND status IN ('pending', 'processing', 'failed')",
+            "SELECT paymentID, amount, currency, taxRate FROM tblPayments
+              WHERE transactionID = ? AND status IN ('pending', 'processing', 'failed')",
             [$stripeSessionID],
             's'
         );
+        $mode = (string)($session['mode'] ?? '');
+        // Later events name the money by its intent or (subscriptions) its first invoice
+        $reference = is_string($paymentIntentID) ? $paymentIntentID
+            : (is_string($session['invoice'] ?? null) ? $session['invoice'] : $stripeSessionID);
+        $paid = self::fromSmallestUnit($amountTotal, $currency);
+        $switchedOn = null;
 
-        if ($pendingPayment) {
-            // ✅ Complete the payment record with the actual Payment Intent ID
-            $completed = PaymentManager::completePayment(
-                (int)$pendingPayment['paymentID'],
-                // Later events name the money by its intent or (subscriptions) its first invoice
-                is_string($paymentIntentID) ? $paymentIntentID
-                    : (is_string($session['invoice'] ?? null) ? $session['invoice'] : $stripeSessionID),
-                null // 📌 Receipt URL can be fetched later from the charge
+        if ($pendingPayment && (int)$amountTotal <= 0) {
+            // A free trial: nothing was charged, so nothing is recorded as received
+            Database::query(
+                "UPDATE tblPayments SET status = 'cancelled', amount = 0, taxAmount = 0, netAmount = 0,
+                        metadata = JSON_SET(COALESCE(metadata, '{}'), '$.nothing_charged', 1) WHERE paymentID = ?",
+                [(int)$pendingPayment['paymentID']],
+                'i'
             );
-            if (!($completed['success'] ?? false)) {
-                return ['success' => false, 'retry' => true, 'error' => 'The payment could not be completed'];
+        } elseif ($pendingPayment) {
+            // What Stripe says it took is what is recorded
+            if (abs((float)$pendingPayment['amount'] - $paid) >= 0.005 || strcasecmp((string)$pendingPayment['currency'], $currency) !== 0) {
+                $rate = (float)$pendingPayment['taxRate'];
+                $tax = round($paid * $rate / (100 + $rate), 2);
+                ActivityLogger::log($userID, 'stripe_amount_differs', 'payment', 'critical',
+                    'Stripe took ' . $currency . ' ' . number_format($paid, 2) . ' where ' . $pendingPayment['currency'] . ' '
+                        . number_format((float)$pendingPayment['amount'], 2) . ' was expected. Check it.',
+                    ['paymentID' => (int)$pendingPayment['paymentID']]);
+                Database::query('UPDATE tblPayments SET amount = ?, currency = ?, taxAmount = ?, netAmount = ? WHERE paymentID = ?',
+                    [$paid, $currency, $tax, round($paid - $tax, 2), (int)$pendingPayment['paymentID']], 'dsddi');
+            }
+            if ($mode === 'payment') {
+                // One payment: the money, and the plan it pays for, which does not renew
+                $completed = PaymentManager::completePurchase((int)$pendingPayment['paymentID'], $reference,
+                    number_format($paid, 2, '.', ''), $currency);
+                if (!($completed['success'] ?? false)) {
+                    return ['success' => false, 'retry' => (bool)($completed['retry'] ?? true),
+                        'error' => (string)($completed['message'] ?? 'The purchase could not be completed')];
+                }
+                $switchedOn = $completed['subscriptionActive'] ?? false;
+            } else {
+                $completed = PaymentManager::completePayment(
+                    (int)$pendingPayment['paymentID'],
+                    $reference,
+                    null // 📌 Receipt URL can be fetched later from the charge
+                );
+                if (!($completed['success'] ?? false)) {
+                    return ['success' => false, 'retry' => true, 'error' => 'The payment could not be completed'];
+                }
             }
         }
 
@@ -1976,8 +2197,18 @@ class StripeProvider
                 max(0, (int)($metadata['signula_trial_days'] ?? 0))
             );
             if ($failure !== null) {
+                // A plan that can never be given must not go on being charged for
+                if (empty($failure['retry']) && is_string($subscriptionID) && $subscriptionID !== '') {
+                    $stopped = self::cancelSubscription($subscriptionID)['success'];
+                    ActivityLogger::log($userID, 'stripe_checkout_without_plan', 'payment', 'critical',
+                        'A card checkout was paid but no plan could be given. The subscription '
+                            . ($stopped ? 'has been cancelled at Stripe' : 'could NOT be cancelled at Stripe: cancel it there')
+                            . '; check whether to refund.', ['subscriptionID' => $subscriptionID]);
+                    $failure['retry'] = !$stopped;
+                }
                 return $failure;
             }
+            self::linkCheckout($userID, (string)$subscriptionID, $reference, (int)($metadata['signula_choice_id'] ?? 0));
         }
 
         ActivityLogger::log(
@@ -2003,7 +2234,8 @@ class StripeProvider
         return [
             'success' => true,
             'action'  => 'checkout_completed',
-            'message' => 'Checkout session processed and subscription activated for user ' . $userID,
+            'message' => 'Checkout session processed for user ' . $userID
+                . ($switchedOn === false ? ' (no plan switched on)' : ''),
         ];
     }
 
@@ -2065,6 +2297,32 @@ class StripeProvider
         }
 
         return null;
+    }
+
+    /**
+     * Join the first payment and the agreement to the plan a renewing checkout
+     * made, and hold the price that was agreed rather than today's list price.
+     */
+    private static function linkCheckout(int $userID, string $providerID, string $reference, int $choiceID): void
+    {
+        $plan = Database::fetchOne(
+            'SELECT subscriptionID FROM tblSubscriptions WHERE paymentProviderSubscriptionID = ? AND userID = ?',
+            [$providerID, $userID],
+            'si'
+        );
+        if ($plan === null) {
+            return;
+        }
+        $id = (int)$plan['subscriptionID'];
+        Database::query('UPDATE tblPayments SET subscriptionID = ? WHERE transactionID = ? AND userID = ? AND subscriptionID IS NULL',
+            [$id, $reference, $userID], 'isi');
+        Database::query(
+            'UPDATE tblRenewalChoices c JOIN tblSubscriptions s ON s.subscriptionID = ?
+                SET c.subscriptionID = s.subscriptionID, s.amount = c.price
+              WHERE c.choiceID = ? AND c.userID = ? AND c.subscriptionID IS NULL',
+            [$id, $choiceID, $userID],
+            'iii'
+        );
     }
 
     /**
@@ -2233,6 +2491,7 @@ class StripeProvider
         $stripeSubID = self::invoiceSubscriptionID($invoice);
         $amountPaid = $invoice['amount_paid'] ?? 0;
         $currency = strtoupper($invoice['currency'] ?? 'GBP');
+        $money = self::fromSmallestUnit($amountPaid, $currency);
         $customerEmail = $invoice['customer_email'] ?? '';
 
         // 🔍 An invoice not tied to a subscription (a one-off Stripe
@@ -2244,7 +2503,7 @@ class StripeProvider
                 'stripe_invoice_paid',
                 'payment',
                 'info',
-                'Stripe invoice paid (not subscription-linked) — ' . $currency . ' ' . number_format($amountPaid / 100, 2),
+                'Stripe invoice paid (not subscription-linked) — ' . $currency . ' ' . number_format($money, 2),
                 ['eventID' => $eventID, 'invoiceID' => $invoiceID]
             );
 
@@ -2292,11 +2551,13 @@ class StripeProvider
             return ['success' => true, 'action' => 'first_invoice', 'message' => 'First invoice of a new subscription'];
         }
 
+        $tax = self::agreedTax((int)$subscription['subscriptionID'], $money);
+
         // An adjustment or a one-off item is money taken, not a period paid for
         $period = self::invoicePeriod($invoice);
         if ($period === null && ($invoice['billing_reason'] ?? '') !== 'subscription_cycle') {
             $extra = PaymentManager::recordSubscriptionExtra(
-                (int)$subscription['subscriptionID'], 'stripe', $amountPaid / 100, $currency, $invoiceID
+                (int)$subscription['subscriptionID'], 'stripe', $money, $currency, $invoiceID, $tax
             );
 
             return [
@@ -2310,20 +2571,21 @@ class StripeProvider
         $renewalResult = PaymentManager::recordSubscriptionRenewal(
             (int)$subscription['subscriptionID'],
             'stripe',
-            $amountPaid / 100, // 📌 Convert from smallest unit back to major unit
+            $money,
             $currency,
             $invoiceID,
             // invoice.paid and invoice.payment_succeeded are one renewal
             'stripe:' . ($invoiceID !== '' ? 'invoice:' . $invoiceID : $eventID),
             'Stripe invoice.paid (renewal)',
-            $period
+            $period,
+            $tax
         );
 
         // Money Stripe took is never dropped: where the plan cannot be renewed it
         // is still recorded, so that it can be checked and refunded (#220 step 6)
         if (!($renewalResult['success'] ?? false) && !($renewalResult['retry'] ?? false) && $amountPaid > 0) {
             $extra = PaymentManager::recordSubscriptionExtra(
-                (int)$subscription['subscriptionID'], 'stripe', $amountPaid / 100, $currency, $invoiceID
+                (int)$subscription['subscriptionID'], 'stripe', $money, $currency, $invoiceID, $tax
             );
             ActivityLogger::log((int)$subscription['userID'], 'stripe_payment_without_period', 'payment', 'critical',
                 'Stripe took a payment for subscription #' . $subscription['subscriptionID'] . ' which could not be renewed. Check it and refund if owed.',
@@ -2343,7 +2605,7 @@ class StripeProvider
             'stripe_invoice_paid',
             'payment',
             'info',
-            'Stripe invoice paid — ' . $currency . ' ' . number_format($amountPaid / 100, 2),
+            'Stripe invoice paid — ' . $currency . ' ' . number_format($money, 2),
             [
                 'eventID'        => $eventID,
                 'invoiceID'      => $invoiceID,
@@ -2360,6 +2622,25 @@ class StripeProvider
             'action'  => 'invoice_paid',
             'message' => $renewalResult['message'] ?? 'Invoice paid and subscription renewed',
         ];
+    }
+
+    /**
+     * The tax within a renewal payment, at the rate the customer agreed to.
+     * Card agreements carry none at present; one with no record carried none.
+     *
+     * @return array{amount: float, rate: float}
+     */
+    private static function agreedTax(int $subscriptionID, float $amount): array
+    {
+        $choice = Database::fetchOne(
+            "SELECT taxRate FROM tblRenewalChoices WHERE subscriptionID = ? AND provider = 'stripe' AND autoRenew = 1
+              ORDER BY choiceID DESC LIMIT 1",
+            [$subscriptionID],
+            'i'
+        );
+        $rate = (float)($choice['taxRate'] ?? 0);
+
+        return ['amount' => round($amount * $rate / (100 + $rate), 2), 'rate' => $rate];
     }
 
     /**
@@ -2677,6 +2958,16 @@ class StripeProvider
         $currency = strtoupper($charge['currency'] ?? 'GBP');
         $isFullRefund = ($amountRefunded >= $amountTotal);
 
+        // An endpoint on a newer version leaves the invoice off the charge: ask
+        // for the charge as the pinned version gives it (#224)
+        if (!array_key_exists('invoice', $charge) && $chargeID !== '' && isset($charge['object'])) {
+            $full = self::apiRequest('GET', 'charges/' . rawurlencode($chargeID));
+            if (($full['id'] ?? '') !== $chargeID) {
+                return ['success' => false, 'retry' => true, 'error' => 'The charge could not be read from Stripe'];
+            }
+            $charge['invoice'] = $full['invoice'] ?? null;
+        }
+
         // 🔍 Find the payment record by the Payment Intent ID
         // A subscription payment is on record under its invoice instead
         $references = array_values(array_filter(
@@ -2694,7 +2985,7 @@ class StripeProvider
             // 📌 amount_refunded is Stripe's running total for the charge
             if ($payment === null || !PaymentManager::recordProviderRefund(
                 (int)$payment['paymentID'],
-                $isFullRefund ? (float)$payment['amount'] : $amountRefunded / 100,
+                $isFullRefund ? (float)$payment['amount'] : self::fromSmallestUnit($amountRefunded, $currency),
                 0.0,
                 null,
                 'Refund processed via Stripe webhook'
