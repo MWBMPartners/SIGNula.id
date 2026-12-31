@@ -66,6 +66,30 @@ class Vat
         return self::money($pence);
     }
 
+    /** What a price box holds: "including VAT", "excluding VAT" or "no VAT" */
+    public static function label(): string
+    {
+        return !self::on() ? 'no VAT' : (self::inclusive() ? 'including VAT' : 'excluding VAT');
+    }
+
+    /**
+     * What a price page says beside a listed price: nothing with VAT off,
+     * "including VAT", or the figure with VAT when it is added on top. Plain
+     * text: escape it.
+     */
+    public static function note(float $listed, string $currency): string
+    {
+        if (!self::on() || $listed <= 0) {
+            return '';
+        }
+        if (self::inclusive()) {
+            return 'including VAT';
+        }
+        require_once __DIR__ . DIRECTORY_SEPARATOR . 'CheckoutTerms.php';
+
+        return '+ VAT (' . CheckoutTerms::money(self::price($listed), $currency) . ' including VAT)';
+    }
+
     /**
      * The VAT within a full sum that was, or will be, taken.
      *

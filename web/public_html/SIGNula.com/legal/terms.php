@@ -22,6 +22,7 @@ $ogImage = '/assets/images/og-legal.png';
 
 // Include header component
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'layout' . DIRECTORY_SEPARATOR . 'public-header.php';
+require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'Vat.php';
 
 $lastUpdated = '2026-12-25';
 $effectiveDate = '2026-12-25';
@@ -214,7 +215,9 @@ $effectiveDate = '2026-12-25';
 
                         <h4 class="h5 mt-4 mb-3">6.2 Payment Terms</h4>
                         <ul>
-                            <li>All fees are in U.S. Dollars (USD) unless otherwise stated</li>
+                            <li>All fees are in pounds sterling (GBP) unless otherwise stated</li>
+                            <li><?php echo !Vat::on() ? 'We do not currently add VAT to our fees'
+                                : (Vat::inclusive() ? 'Our prices include VAT' : 'Our prices are shown before VAT, which is added when you pay'); ?></li>
                             <li>Subscription fees are billed monthly or annually in advance</li>
                             <li>Payments are non-refundable except as required by law</li>
                             <li>We reserve the right to change pricing with 30 days' notice</li>

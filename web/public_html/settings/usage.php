@@ -29,6 +29,7 @@
 require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_SEPARATOR . 'config.php';
 
 require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'SubscriptionRenewals.php';
+require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'Vat.php';
 
 // 🔒 Require login — redirects to login page if not authenticated
 requireLogin();
@@ -395,7 +396,7 @@ include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATO
                                     <?php if ($billingMode === 'usage' || $billingMode === 'hybrid'): ?>
                                         Usage so far this period
                                     <?php else: ?>
-                                        Fixed monthly rate
+                                        Fixed monthly rate<?php echo Vat::on() ? ' (' . Vat::label() . ')' : ''; ?>
                                     <?php endif; ?>
                                 </small>
                             </div>

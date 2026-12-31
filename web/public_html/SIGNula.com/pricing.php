@@ -19,6 +19,30 @@ $ogImage = '/assets/images/og-pricing.png';
 
 // Include header component
 require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'layout' . DIRECTORY_SEPARATOR . 'public-header.php';
+require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'CheckoutTerms.php';
+
+// Prices come from the plans, so this page cannot disagree with the checkout
+$plans = array_column(PaymentManager::getTiers(false), null, 'tierSlug');
+$priceBlock = static function (string $slug) use ($plans): void {
+    $plan = $plans[$slug] ?? null;
+    if ($plan === null) {
+        echo '<div class="pricing-price"><span style="font-size: 1.5rem;">Ask us</span></div>';
+        return;
+    }
+    $currency = strtoupper((string) $plan['currency']);
+    $monthly = (float) $plan['monthlyPrice'];
+    $yearly = (float) $plan['yearlyPrice'];
+    $money = static fn (float $amount): string => htmlspecialchars(CheckoutTerms::money($amount, $currency));
+    $note = static fn (float $amount): string => htmlspecialchars(Vat::note($amount, $currency));
+    echo '<div class="pricing-price">'
+        . '<span class="monthly-price">' . $money($monthly) . '</span>'
+        . '<span class="annual-price" style="display: none;">' . $money(round($yearly / 12, 2)) . '</span>'
+        . '<span>/month</span></div>'
+        . '<p class="text-secondary mb-1 monthly-info"><small>' . $note($monthly) . '</small></p>'
+        . '<p class="text-secondary mb-1 annual-savings" style="display: none;"><small>' . $money($yearly) . '/year '
+        . $note($yearly)
+        . ($monthly * 12 > $yearly ? ' (save ' . $money($monthly * 12 - $yearly) . ')' : '') . '</small></p>';
+};
 ?>
 
 <!-- ========================================================================
@@ -95,15 +119,8 @@ require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                 <div class="pricing-card h-100 d-flex flex-column">
                     <div class="text-center">
                         <h3 class="pricing-title">Basic</h3>
-                        <div class="pricing-price">
-                            <span class="monthly-price">&pound;9.99</span>
-                            <span class="annual-price" style="display: none;">&pound;8.33</span>
-                            <span>/month</span>
-                        </div>
-                        <p class="text-secondary mb-4 annual-savings" style="display: none;">
-                            <small>&pound;99.99/year (save &pound;19.89)</small>
-                        </p>
-                        <p class="text-secondary mb-4 monthly-info">For individuals</p>
+                        <?php $priceBlock('basic'); ?>
+                        <p class="text-secondary mb-4">For individuals</p>
                     </div>
 
                     <ul class="pricing-features flex-grow-1">
@@ -130,15 +147,8 @@ require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                     <div class="text-center">
                         <span class="pricing-badge">Most Popular</span>
                         <h3 class="pricing-title">Premium</h3>
-                        <div class="pricing-price">
-                            <span class="monthly-price">&pound;29.99</span>
-                            <span class="annual-price" style="display: none;">&pound;24.99</span>
-                            <span>/month</span>
-                        </div>
-                        <p class="text-secondary mb-4 annual-savings" style="display: none;">
-                            <small>&pound;299.99/year (save &pound;59.89)</small>
-                        </p>
-                        <p class="text-secondary mb-4 monthly-info">For growing teams</p>
+                        <?php $priceBlock('premium'); ?>
+                        <p class="text-secondary mb-4">For growing teams</p>
                     </div>
 
                     <ul class="pricing-features flex-grow-1">
@@ -164,15 +174,8 @@ require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                 <div class="pricing-card h-100 d-flex flex-column">
                     <div class="text-center">
                         <h3 class="pricing-title">Pro</h3>
-                        <div class="pricing-price">
-                            <span class="monthly-price">&pound;49.99</span>
-                            <span class="annual-price" style="display: none;">&pound;41.66</span>
-                            <span>/month</span>
-                        </div>
-                        <p class="text-secondary mb-4 annual-savings" style="display: none;">
-                            <small>&pound;499.99/year (save &pound;99.89)</small>
-                        </p>
-                        <p class="text-secondary mb-4 monthly-info">For businesses</p>
+                        <?php $priceBlock('pro'); ?>
+                        <p class="text-secondary mb-4">For businesses</p>
                     </div>
 
                     <ul class="pricing-features flex-grow-1">
@@ -199,15 +202,8 @@ require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                     <div class="text-center">
                         <span class="pricing-badge bg-success">Best Value</span>
                         <h3 class="pricing-title">Platinum</h3>
-                        <div class="pricing-price">
-                            <span class="monthly-price">&pound;79.99</span>
-                            <span class="annual-price" style="display: none;">&pound;66.66</span>
-                            <span>/month</span>
-                        </div>
-                        <p class="text-secondary mb-4 annual-savings" style="display: none;">
-                            <small>&pound;799.99/year (save &pound;159.89)</small>
-                        </p>
-                        <p class="text-secondary mb-4 monthly-info">For scaling orgs</p>
+                        <?php $priceBlock('platinum'); ?>
+                        <p class="text-secondary mb-4">For scaling orgs</p>
                     </div>
 
                     <ul class="pricing-features flex-grow-1">
