@@ -1305,7 +1305,8 @@ class PaymentWebhookPagesTest extends PageTestCase
             $this->assertSame($payment['amount'], $invoice['total']);
             $this->assertSame($payment['taxAmount'], $invoice['taxAmount']);
             $this->assertEqualsWithDelta($payment['amount'] / 1.2, $payment['netAmount'], 0.011);
-            $this->assertEqualsWithDelta($payment['netAmount'] + $payment['discountAmount'], $invoice['subtotal'], 0.001);
+            // The invoice's line and discount are both before VAT
+            $this->assertEqualsWithDelta($payment['netAmount'], $invoice['subtotal'] - $invoice['discountAmount'], 0.001);
             $this->assertSame('paid', $invoice['status']);
         }
     }
