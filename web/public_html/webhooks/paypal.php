@@ -17,6 +17,7 @@
  * - PAYMENT.CAPTURE.COMPLETED → Complete payment
  * - PAYMENT.CAPTURE.DENIED → Mark payment as failed
  * - PAYMENT.CAPTURE.REFUNDED → Process refund
+ * - PAYMENT.SALE.REFUNDED    → Refund of a subscription payment
  * - BILLING.SUBSCRIPTION.ACTIVATED → Activate subscription
  * - BILLING.SUBSCRIPTION.CANCELLED → Cancel subscription
  * - BILLING.SUBSCRIPTION.SUSPENDED → Pause subscription

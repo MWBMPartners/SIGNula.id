@@ -2382,6 +2382,23 @@ class PayPalProvider
                     'message' => 'Payment capture denied processed',
                 ];
 
+            // A subscription payment given back (the older form of the message)
+            case 'PAYMENT.SALE.REFUNDED':
+                $sale = (string) ($resource['sale_id'] ?? '');
+                $payment = $sale === '' ? null : Database::fetchOne('SELECT paymentID FROM tblPayments WHERE transactionID = ? LIMIT 1', [$sale], 's');
+                $total = $resource['total_refunded_amount']['value'] ?? null;
+                if ($sale !== '' && ($payment === null || !PaymentManager::recordProviderRefund(
+                    (int) $payment['paymentID'],
+                    $total === null ? null : (float) $total,
+                    abs((float) ($resource['amount']['total'] ?? 0)),
+                    (string) ($resource['id'] ?? $eventID),
+                    'Refunded via PayPal'
+                ))) {
+                    return ['handled' => true, 'success' => false, 'retry' => true, 'message' => 'No completed payment to record this refund against yet'];
+                }
+
+                return ['handled' => true, 'success' => true, 'message' => 'Refund recorded'];
+
             // ═══════════════════════════════════════════════════════════
             // 💸 PAYMENT.CAPTURE.REFUNDED — Payment was refunded
             // ═══════════════════════════════════════════════════════════
@@ -2852,6 +2869,76 @@ class PayPalProvider
             'success' => true,
             'message' => $reason . ' processed' . (($result['skipped'] ?? false) ? ' (transition skipped — not a legal move from the current status)' : ''),
         ];
+    }
+
+    /**
+     * Send one refund for Refunds. A capture is tried first, then a sale (a
+     * subscription payment). 'unknown' means it may or may not have happened.
+     * Works while PayPal is switched off for buying, with its details saved.
+     *
+     * @return array{status: string, id: ?string, error: ?string}
+     */
+    public static function sendRefund(string $reference, float $amount, string $currency, string $requestKey): array
+    {
+        try {
+            BillingMode::assertTestMode('paypal');
+        } catch (\Exception $e) {
+            return ['status' => 'failed', 'id' => null, 'error' => 'Live payments are switched off'];
+        }
+        $value = number_format($amount, 2, '.', '');
+        $money = strtoupper($currency);
+        // The same request id on a repeat gets the first answer, not a second refund
+        $key = 'signula-refund-' . $requestKey;
+        $answer = self::apiRequest('POST', '/v2/payments/captures/' . rawurlencode($reference) . '/refund',
+            ['amount' => ['value' => $value, 'currency_code' => $money], 'custom_id' => $requestKey], $key);
+        if ((int) ($answer['httpCode'] ?? 0) === 404) {
+            $answer = self::apiRequest('POST', '/v1/payments/sale/' . rawurlencode($reference) . '/refund',
+                ['amount' => ['total' => $value, 'currency' => $money]], $key);
+        }
+
+        return self::refundResult($answer);
+    }
+
+    /**
+     * What PayPal holds for a refund of ours with no final answer. Null when it
+     * cannot say; one older than a day with no reference needs a person.
+     *
+     * @return array{status: string, id: ?string, error: ?string}|null
+     */
+    public static function findRefund(string $reference, array $row): ?array
+    {
+        if ($row['providerRefundID'] !== null) {
+            $id = rawurlencode((string) $row['providerRefundID']);
+            $answer = self::apiRequest('GET', '/v2/payments/refunds/' . $id);
+            if ((int) ($answer['httpCode'] ?? 0) === 404) {
+                $answer = self::apiRequest('GET', '/v1/payments/refund/' . $id);
+            }
+
+            return empty($answer['error']) && !empty($answer['id']) ? self::refundResult($answer) : null;
+        }
+        if ((int) $row['age'] > 86400) {
+            return null;
+        }
+        $again = self::sendRefund($reference, (float) $row['amount'], (string) $row['currency'], (string) $row['requestKey']);
+
+        return $again['status'] === 'unknown' ? null : $again;
+    }
+
+    /** @return array{status: string, id: ?string, error: ?string} */
+    private static function refundResult(array $answer): array
+    {
+        if (!empty($answer['error']) || empty($answer['id'])) {
+            $http = (int) ($answer['httpCode'] ?? 0);
+            // Refused, or never sent for want of a token; anything else is unclear
+            $refused = ($http >= 400 && $http < 500 && $http !== 409 && $http !== 429)
+                || str_starts_with((string) ($answer['message'] ?? ''), 'Authentication failed');
+
+            return ['status' => $refused ? 'failed' : 'unknown', 'id' => null, 'error' => (string) ($answer['message'] ?? 'No clear answer')];
+        }
+        $status = strtoupper((string) ($answer['status'] ?? $answer['state'] ?? ''));
+
+        return ['status' => ['COMPLETED' => 'done', 'FAILED' => 'failed', 'CANCELLED' => 'failed'][$status] ?? 'pending',
+            'id' => (string) $answer['id'], 'error' => null];
     }
 
     /**

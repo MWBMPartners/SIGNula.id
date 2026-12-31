@@ -23,7 +23,7 @@ require_once __DIR__ . DIRECTORY_SEPARATOR . 'SubscriptionBilling.php';
 
 class Refunds
 {
-    private const PROVIDERS = ['stripe' => 'Stripe'];
+    private const PROVIDERS = ['stripe' => 'Stripe', 'paypal' => 'PayPal'];
 
     /** What a row may move to. A failure the provider itself reported is final. */
     private const MOVES = [
