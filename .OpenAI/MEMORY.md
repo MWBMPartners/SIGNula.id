@@ -109,3 +109,7 @@ See `.claude/STANDING_RULES.md` rules 14 and 15 (consent on phone apps; local ac
   PayPal and Stripe. It writes only what the provider confirms.
 - A cancelled plan stays cancelled, except one cancelled for non-payment (`SubscriptionRenewals::UNPAID_REASON`).
 - `BillingScheduler` must never charge a plan that PayPal or Stripe bills.
+
+## VAT (#234, 2026-12-31)
+- VAT and price listing are settings, changed only at `/admin/payments/vat`. `price`/`amount` everywhere is the
+  full sum the buyer pays; `web/private_html/payments/Vat.php` is the only place a rate is applied.

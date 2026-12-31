@@ -25,8 +25,15 @@ None.
 ## Automatic renewal (#220): where it stands
 Plan: **`_docs/AUTOMATIC_RENEWAL_PLAN.md`** (read it before touching billing). Setup:
 `_docs/setup/BILLING_SETUP.md`. Steps 1 to 7 are built, on `claude/alpha-wip`. Steps 5 (its last fix) and 7 have
-had **no independent check** and no second review. Stand-in providers only. VAT on card payments: not added; the
-owner is being asked. **Next: step 8** (real refunds). Follow-ups: #225, #230.
+had **no independent check** and no second review. Stand-in providers only. **Next: step 8** (real refunds, with
+credit notes). Follow-ups: #225, #230.
+
+## VAT (#234): built, VAT off
+VAT and whether prices include it are settings, changed at `/admin/payments/vat` (`web/private_html/payments/Vat.php`
+is the one place VAT is worked out). Needs migration 082. **Not independently checked or reviewed yet**; not tried
+against any provider or on MySQL. The owner does not yet know whether the business is VAT registered (#233), so it
+stays off. Gaps: see the issues linked from #234 (credit notes, usage and plan-change invoices, PayPal/crypto
+buyer address, EU VAT #236).
 
 ## Next steps (tracked in #162)
 | # | Task |

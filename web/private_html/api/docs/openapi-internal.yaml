@@ -909,6 +909,7 @@ components:
           example: "Professional-grade features for growing businesses"
         monthly_price:
           type: string
+          description: "The listed price. Whether it includes VAT is a site setting; this applies to yearly_price too."
           example: "49.99"
         yearly_price:
           type: string

@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### VAT and price listing are settings (#234)
+
+**Run migration 082 before this code is used.** It switches VAT off once; switch it on at `/admin/payments/vat`.
+Not tried against Stripe, PayPal or Coinbase.
+
+- VAT is charged only when switched on **and** a VAT number and rate are set. Listed prices either include it
+  (the default) or have it added.
+- The price shown, the sum sent to each provider, the payment record and the invoice come from one place.
+  Card payments, which recorded no VAT before, now follow the settings like the rest.
+- Existing subscribers keep the price they agreed; VAT, while on, is counted within it.
+- Invoices are numbered in order, keep the seller's and (from Stripe) the buyer's name and address, and add up
+  to the penny. Invoice and receipt e-mails no longer arrive with blanks.
+- The website price page reads prices from the plans. Billing shows the VAT in each payment and links to its
+  invoice. The terms give the billing currency as pounds.
+- Fixed: the cryptocurrency discount was taken off twice.
+
 ### Card payments: renewing or once (#220, step 7; #222, #223, #224)
 
 Not tried against Stripe. **Set the Stripe webhook endpoint to API version `2025-02-24.acacia` and add the events
