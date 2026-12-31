@@ -734,6 +734,7 @@ class PatreonProvider
                             self::PROVIDER_NAME,
                             [
                                 'currency'      => 'USD',
+                                'noVat'         => true, // sold through Patreon
                                 'transactionID' => $transactionID,
                                 'description'   => 'Patreon Pledge from ' . $fullName
                                     . (!empty($currentTiers) ? ' (Tier: ' . $currentTiers[0]['title'] . ')' : ''),

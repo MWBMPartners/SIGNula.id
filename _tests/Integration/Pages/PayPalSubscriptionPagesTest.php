@@ -170,6 +170,8 @@ PHP);
         $this->setting('payment.paypal.enabled', '1');
         $this->setting('payment.tax_enabled', '1');
         $this->setting('payment.tax_rate', '20.00');
+        $this->setting('payment.invoice.vat_number', 'GB123456789');
+        $this->setting('payment.price_listing', 'exclusive');
     }
 
     // ------------------------------------------------------------------ helpers
@@ -182,7 +184,7 @@ PHP);
         return $decoded;
     }
 
-    /** A paid tier costing 10.00 a month, 100.00 a year, before 20% tax */
+    /** A paid tier costing 10.00 a month, 100.00 a year, before 20% VAT */
     private function tier(): int
     {
         $id = (int) $this->value("SELECT tierID FROM tblSubscriptionTiers WHERE tierSlug = 'sub-test'");
@@ -288,7 +290,22 @@ PHP);
 
         $plan = $this->sent('/v1/billing/plans')[0][3];
         $this->assertSame(['value' => '12.00', 'currency_code' => 'GBP'], $plan['billing_cycles'][0]['pricing_scheme']['fixed_price']);
-        $this->assertSame(['percentage' => '20.00', 'inclusive' => true], $plan['taxes']);
+        // PayPal is sent the whole price and no tax rate of its own (#234)
+        $this->assertArrayNotHasKey('taxes', $plan);
+    }
+
+    public function testARenewingPlanWithVatIncludedIsAskedForAtTheListedPrice(): void
+    {
+        $this->setting('payment.price_listing', 'inclusive');
+        $this->tier();
+        $this->sql("UPDATE tblSubscriptionTiers SET monthlyPrice = 9.99 WHERE tierSlug = 'sub-test'");
+        $answer = $this->call('createSubscription', (int) $this->value("SELECT tierID FROM tblSubscriptionTiers WHERE tierSlug = 'sub-test'"),
+            'monthly', 'https://example.com/back', 'https://example.com/no',
+            ['userID' => $this->user()['userID'], 'autoRenew' => true, 'wording' => 'w', 'price' => '9.99']);
+        $this->assertTrue($answer['success'], json_encode($answer));
+        $choice = $this->sql('SELECT price, taxAmount FROM tblRenewalChoices')[0];
+        $this->assertSame(['9.99', '1.67'], [$choice['price'], $choice['taxAmount']]);
+        $this->assertSame('9.99', $this->sent('/v1/billing/plans')[0][3]['billing_cycles'][0]['pricing_scheme']['fixed_price']['value']);
     }
 
     public function testOneProductAndOnePlanForEachPrice(): void

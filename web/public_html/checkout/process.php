@@ -115,8 +115,8 @@ $price = ($billingCycle === 'yearly')
     ? floatval($tier['yearlyPrice'])
     : floatval($tier['monthlyPrice']);
 
-$currency = $tier['currency'] ?? 'GBP';
-$discountAmount = 0;
+$discountAmount = 0; // off the listed price, only to say a code does nothing
+$total = null; // what is to be charged, once known
 
 // Earlier PayPal orders with no known outcome are looked up first: one given up
 // gives its discount code back, and one still open stops a card payment too
@@ -154,21 +154,6 @@ if (!empty($discountCode)) {
     $discountResult = PaymentManager::validateDiscountCode($discountCode, $tierSlug, $provider, $price);
     if ($discountResult['valid'] ?? false) {
         $discountAmount = floatval($discountResult['discountAmount'] ?? 0);
-    }
-}
-
-// 💵 Tax
-$taxEnabled = getSetting('payment.tax_enabled', '1') === '1';
-$taxRate = floatval(getSetting('payment.tax_rate', '20.00'));
-$subtotal = $price - $discountAmount;
-$taxAmount = $taxEnabled ? round($subtotal * ($taxRate / 100), 2) : 0;
-$total = round($subtotal + $taxAmount, 2);
-
-// 🪙 Apply crypto discount if applicable
-if ($provider === 'coinbase') {
-    $cryptoDiscount = floatval(getSetting('payment.crypto.discount_percent', '0'));
-    if ($cryptoDiscount > 0) {
-        $total = round($total * (1 - $cryptoDiscount / 100), 2);
     }
 }
 
@@ -346,17 +331,14 @@ try {
 
             $choiceID = CheckoutTerms::record($userID, (int) $tier['tierID'], $billingCycle, false, 'paypal', $terms);
             $total = (float) $terms['price'];
-            $taxAmount = (float) $terms['taxAmount'];
             $discountAmount = $terms['discountAmount'];
 
             $result = PayPalProvider::createOrder(
                 $total,
-                $currency,
+                $terms['currency'],
                 $description,
                 [
                     'userID' => $userID,
-                    'taxAmount' => $taxAmount,
-                    'taxRate' => $taxEnabled ? $taxRate : 0,
                     'discountCode' => $discountAmount > 0 ? $discountCode : null,
                     'discountAmount' => $discountAmount,
                     // What was ordered, read back when the money is captured
@@ -420,16 +402,23 @@ try {
 
             $description = 'SIGNula ' . $tier['tierName'] . ' Plan (' . ucfirst($billingCycle) . ')';
 
+            $terms = $agreedTerms();
+            $total = (float) $terms['price'];
+            if ($total <= 0) {
+                $turnBack('There is nothing to pay by cryptocurrency for this choice.');
+            }
+
             $result = CoinbaseProvider::createCharge(
                 $total,
-                $currency,
+                $terms['currency'],
                 $description,
                 $userID,
                 [
                     'tier_id' => (int) $tier['tierID'],
                     'tier_slug' => $tierSlug,
                     'billing_cycle' => $billingCycle,
-                    'discount_code' => $discountCode,
+                    'discount_code' => $terms['discountAmount'] > 0 ? $discountCode : '',
+                    'discount_amount' => $terms['discountTotal'],
                     'redirect_url' => $successURL . '?provider=coinbase',
                     'cancel_url' => $cancelURL . '?provider=coinbase',
                 ]

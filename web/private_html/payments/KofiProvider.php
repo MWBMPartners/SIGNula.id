@@ -637,6 +637,7 @@ class KofiProvider
                         self::PROVIDER_NAME,
                         [
                             'currency'      => $currency,
+                            'noVat'         => true, // a gift, or sold through Ko-fi
                             'transactionID' => $kofiTransactionId,
                             'description'   => 'Ko-fi Donation from ' . $fromName
                                 . (!empty($message) ? ': ' . mb_substr($message, 0, 200) : ''),
@@ -725,6 +726,7 @@ class KofiProvider
                         self::PROVIDER_NAME,
                         [
                             'currency'      => $currency,
+                            'noVat'         => true, // a gift, or sold through Ko-fi
                             'transactionID' => $kofiTransactionId,
                             'description'   => $subscriptionLabel
                                 . (!empty($message) ? ': ' . mb_substr($message, 0, 200) : ''),
@@ -848,6 +850,7 @@ class KofiProvider
                         self::PROVIDER_NAME,
                         [
                             'currency'      => $currency,
+                            'noVat'         => true, // a gift, or sold through Ko-fi
                             'transactionID' => $kofiTransactionId,
                             'description'   => 'Ko-fi Shop Order from ' . $fromName
                                 . (!empty($message) ? ': ' . mb_substr($message, 0, 200) : ''),

@@ -529,7 +529,6 @@ class StripeProvider
 
             // 💾 The record of what will be charged now: nothing during a trial
             $dueNow = $isSubscription && $trialDays > 0 ? 0.0 : $firstAmount;
-            $taxRate = (float)($terms['taxRate'] ?? 0);
             $paymentRecord = PaymentManager::recordPayment(
                 $userID,
                 $dueNow,
@@ -539,8 +538,6 @@ class StripeProvider
                     'currency'       => strtoupper($currency),
                     'transactionID'  => $response['id'],
                     'description'    => 'SIGNula ' . ($tier['tierName'] ?? 'Subscription') . ' (' . ucfirst($billingCycle) . ')',
-                    'taxRate'        => $taxRate,
-                    'taxAmount'      => round($dueNow * $taxRate / (100 + $taxRate), 2),
                     'discountCode'   => $discountCode !== '' ? $discountCode : null,
                     'discountAmount' => $discountAmount,
                     'metadata'       => [
@@ -2123,7 +2120,7 @@ class StripeProvider
         // 💾 Find and complete the pending payment record in our database
         // The payment was recorded with the session ID as transactionID in createCheckoutSession()
         $pendingPayment = Database::fetchOne(
-            "SELECT paymentID, amount, currency, taxRate FROM tblPayments
+            "SELECT paymentID, amount, currency FROM tblPayments
               WHERE transactionID = ? AND status IN ('pending', 'processing', 'failed')",
             [$stripeSessionID],
             's'
@@ -2146,14 +2143,13 @@ class StripeProvider
         } elseif ($pendingPayment) {
             // What Stripe says it took is what is recorded
             if (abs((float)$pendingPayment['amount'] - $paid) >= 0.005 || strcasecmp((string)$pendingPayment['currency'], $currency) !== 0) {
-                $rate = (float)$pendingPayment['taxRate'];
-                $tax = round($paid * $rate / (100 + $rate), 2);
+                $vat = Vat::split($paid);
                 ActivityLogger::log($userID, 'stripe_amount_differs', 'payment', 'critical',
                     'Stripe took ' . $currency . ' ' . number_format($paid, 2) . ' where ' . $pendingPayment['currency'] . ' '
                         . number_format((float)$pendingPayment['amount'], 2) . ' was expected. Check it.',
                     ['paymentID' => (int)$pendingPayment['paymentID']]);
-                Database::query('UPDATE tblPayments SET amount = ?, currency = ?, taxAmount = ?, netAmount = ? WHERE paymentID = ?',
-                    [$paid, $currency, $tax, round($paid - $tax, 2), (int)$pendingPayment['paymentID']], 'dsddi');
+                Database::query('UPDATE tblPayments SET amount = ?, currency = ?, taxAmount = ?, taxRate = ?, netAmount = ? WHERE paymentID = ?',
+                    [$paid, $currency, $vat['taxAmount'], $vat['taxRate'], $vat['net'], (int)$pendingPayment['paymentID']], 'dssssi');
             }
             if ($mode === 'payment') {
                 // One payment: the money, and the plan it pays for, which does not renew
@@ -2553,13 +2549,11 @@ class StripeProvider
             return ['success' => true, 'action' => 'first_invoice', 'message' => 'First invoice of a new subscription'];
         }
 
-        $tax = self::agreedTax((int)$subscription['subscriptionID'], $money);
-
         // An adjustment or a one-off item is money taken, not a period paid for
         $period = self::invoicePeriod($invoice);
         if ($period === null && ($invoice['billing_reason'] ?? '') !== 'subscription_cycle') {
             $extra = PaymentManager::recordSubscriptionExtra(
-                (int)$subscription['subscriptionID'], 'stripe', $money, $currency, $invoiceID, $tax
+                (int)$subscription['subscriptionID'], 'stripe', $money, $currency, $invoiceID
             );
 
             return [
@@ -2579,15 +2573,14 @@ class StripeProvider
             // invoice.paid and invoice.payment_succeeded are one renewal
             'stripe:' . ($invoiceID !== '' ? 'invoice:' . $invoiceID : $eventID),
             'Stripe invoice.paid (renewal)',
-            $period,
-            $tax
+            $period
         );
 
         // Money Stripe took is never dropped: where the plan cannot be renewed it
         // is still recorded, so that it can be checked and refunded (#220 step 6)
         if (!($renewalResult['success'] ?? false) && !($renewalResult['retry'] ?? false) && $amountPaid > 0) {
             $extra = PaymentManager::recordSubscriptionExtra(
-                (int)$subscription['subscriptionID'], 'stripe', $money, $currency, $invoiceID, $tax
+                (int)$subscription['subscriptionID'], 'stripe', $money, $currency, $invoiceID
             );
             ActivityLogger::log((int)$subscription['userID'], 'stripe_payment_without_period', 'payment', 'critical',
                 'Stripe took a payment for subscription #' . $subscription['subscriptionID'] . ' which could not be renewed. Check it and refund if owed.',
@@ -2624,25 +2617,6 @@ class StripeProvider
             'action'  => 'invoice_paid',
             'message' => $renewalResult['message'] ?? 'Invoice paid and subscription renewed',
         ];
-    }
-
-    /**
-     * The tax within a renewal payment, at the rate the customer agreed to.
-     * Card agreements carry none at present; one with no record carried none.
-     *
-     * @return array{amount: float, rate: float}
-     */
-    private static function agreedTax(int $subscriptionID, float $amount): array
-    {
-        $choice = Database::fetchOne(
-            "SELECT taxRate FROM tblRenewalChoices WHERE subscriptionID = ? AND provider = 'stripe' AND autoRenew = 1
-              ORDER BY choiceID DESC LIMIT 1",
-            [$subscriptionID],
-            'i'
-        );
-        $rate = (float)($choice['taxRate'] ?? 0);
-
-        return ['amount' => round($amount * $rate / (100 + $rate), 2), 'rate' => $rate];
     }
 
     /**

@@ -539,7 +539,7 @@ class CoinbaseProvider
      *
      * Flow:
      * 1. Validate that crypto payments are enabled
-     * 2. Apply the configured crypto discount to the amount
+     * 2. Charge exactly the amount given: any discount is already off it
      * 3. Send POST /charges to the Coinbase Commerce API
      * 4. Record the pending payment via PaymentManager::recordPayment()
      * 5. Return charge details including the hosted payment URL
@@ -549,15 +549,15 @@ class CoinbaseProvider
      * Coinbase Commerce hosted payment page. The actual crypto used is
      * reported back via the webhook when the payment confirms.
      *
-     * @param float  $amount      Original payment amount (before crypto discount)
+     * @param float  $amount      The sum to charge, after any discount
      * @param string $currency    ISO 4217 currency code for the price (e.g., 'GBP', 'USD')
      * @param string $description Human-readable description of what is being purchased
      * @param int    $userID      SIGNula user ID making the payment
-     * @param array  $metadata    Optional additional metadata (subscriptionID, tierSlug, etc.)
+     * @param array  $metadata    Optional additional metadata (subscriptionID, tierSlug,
+     *                            discount_code, discount_amount taken off before now)
      *
      * @return array On success: ['success' => true, 'chargeID' => string, 'chargeCode' => string,
-     *               'hostedURL' => string, 'expiresAt' => string, 'paymentID' => int,
-     *               'originalAmount' => float, 'discountedAmount' => float, 'discountPercent' => float]
+     *               'hostedURL' => string, 'expiresAt' => string, 'paymentID' => int]
      *               On failure: ['success' => false, 'message' => string]
      *
      * @see https://docs.cdp.coinbase.com/commerce-onchain/reference/creates-a-charge
@@ -602,18 +602,12 @@ class CoinbaseProvider
                 ];
             }
 
-            // :money_with_wings: Apply the crypto discount
-            // The discount incentivises crypto payments and is stored in tblSettings
-            $discountPercent = self::getDiscountPercent();
-            $discountAmount = round($amount * ($discountPercent / 100), 2);
-            $discountedAmount = round($amount - $discountAmount, 2);
+            // The discount, if any, was taken off by the caller (CheckoutTerms),
+            // so the page and the charge cannot differ
+            $discountAmount = (float)($metadata['discount_amount'] ?? 0);
 
-            // :shield: Ensure the discounted amount is positive
-            if ($discountedAmount <= 0) {
-                return [
-                    'success' => false,
-                    'message' => 'Invalid payment amount after discount applied',
-                ];
+            if ($amount <= 0) {
+                return ['success' => false, 'message' => 'Invalid payment amount'];
             }
 
             // :globe_with_meridians: Determine redirect URLs for after payment
@@ -626,17 +620,14 @@ class CoinbaseProvider
             // @see https://docs.cdp.coinbase.com/commerce-onchain/reference/creates-a-charge
             $chargeData = [
                 'name'         => $description,
-                'description'  => $description . ' (Crypto discount: ' . $discountPercent . '% applied)',
+                'description'  => $description,
                 'pricing_type' => 'fixed_price',
                 'local_price'  => [
-                    'amount'   => number_format($discountedAmount, 2, '.', ''),
+                    'amount'   => number_format($amount, 2, '.', ''),
                     'currency' => strtoupper($currency),
                 ],
                 'metadata' => array_merge([
                     'userID'           => (string)$userID,
-                    'originalAmount'   => (string)$amount,
-                    'discountPercent'  => (string)$discountPercent,
-                    'discountAmount'   => (string)$discountAmount,
                     'source'           => 'signula',
                 ], $metadata),
                 'redirect_url' => $successUrl,
@@ -656,7 +647,6 @@ class CoinbaseProvider
                     'Failed to create Coinbase Commerce charge: ' . ($response['error'] ?? 'Unknown error'),
                     [
                         'amount'          => $amount,
-                        'discountedAmount'=> $discountedAmount,
                         'currency'        => $currency,
                         'errorDetail'     => $response['error'] ?? '',
                     ]
@@ -694,7 +684,7 @@ class CoinbaseProvider
             // once the webhook confirms which cryptocurrency was actually used
             $paymentResult = PaymentManager::recordPayment(
                 $userID,
-                $discountedAmount,
+                $amount,
                 self::DEFAULT_PAYMENT_METHOD,
                 self::PROVIDER_NAME,
                 [
@@ -702,14 +692,12 @@ class CoinbaseProvider
                     'transactionID'  => $chargeID,
                     'description'    => $description,
                     'discountAmount' => $discountAmount,
-                    'discountCode'   => 'CRYPTO_' . (int)$discountPercent . 'PCT',
+                    'discountCode'   => ($metadata['discount_code'] ?? '') ?: null,
                     'metadata'       => [
                         'chargeID'        => $chargeID,
                         'chargeCode'      => $chargeCode,
                         'hostedURL'       => $hostedURL,
                         'expiresAt'       => $expiresAt,
-                        'originalAmount'  => $amount,
-                        'discountPercent' => $discountPercent,
                         'discountAmount'  => $discountAmount,
                         'subscriptionID'  => $metadata['subscriptionID'] ?? null,
                     ],
@@ -724,16 +712,13 @@ class CoinbaseProvider
                 'payment',
                 'info',
                 'Coinbase Commerce charge created: ' . $chargeCode . ' for ' . $currency . ' '
-                    . number_format($discountedAmount, 2) . ' (original: ' . number_format($amount, 2)
-                    . ', ' . $discountPercent . '% crypto discount)',
+                    . number_format($amount, 2),
                 [
                     'chargeID'        => $chargeID,
                     'chargeCode'      => $chargeCode,
                     'hostedURL'       => $hostedURL,
                     'expiresAt'       => $expiresAt,
-                    'originalAmount'  => $amount,
-                    'discountedAmount'=> $discountedAmount,
-                    'discountPercent' => $discountPercent,
+                    'amount'          => $amount,
                     'currency'        => $currency,
                     'paymentID'       => $paymentResult['paymentID'] ?? null,
                 ]
@@ -748,9 +733,6 @@ class CoinbaseProvider
                 'expiresAt'        => $expiresAt,
                 'paymentID'        => $paymentResult['paymentID'] ?? null,
                 'invoiceNumber'    => $paymentResult['invoiceNumber'] ?? null,
-                'originalAmount'   => $amount,
-                'discountedAmount' => $discountedAmount,
-                'discountPercent'  => $discountPercent,
             ];
 
         } catch (\Exception $e) {

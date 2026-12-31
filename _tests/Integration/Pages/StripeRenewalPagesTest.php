@@ -116,7 +116,7 @@ PHP);
         $id = (int) $this->value('SELECT tierID FROM tblSubscriptionTiers WHERE tierSlug = ?', [$slug]);
         $id = $id ?: $this->insertRecord('tblSubscriptionTiers', ['tierName' => $slug, 'tierSlug' => $slug,
             'monthlyPrice' => '10.00', 'yearlyPrice' => '100.00', 'currency' => 'GBP', 'features' => '[]', 'isActive' => 1]);
-        $this->sql('UPDATE tblSubscriptionTiers SET trialDays = ?, currency = ? WHERE tierID = ?', [$trialDays, $currency, $id]);
+        $this->sql('UPDATE tblSubscriptionTiers SET monthlyPrice = 10.00, trialDays = ?, currency = ? WHERE tierID = ?', [$trialDays, $currency, $id]);
         return $id;
     }
 
@@ -287,6 +287,99 @@ PHP);
         $this->assertSame([['completed', '5.00', '0.00'], ['completed', '10.00', '0.00']], $this->money($user));
         $this->assertSame('10.00', $this->plans($user)[0]['amount']);
         $this->assertSame(1, $this->uses());
+    }
+
+    // ------------------------------------------------------------------ what is shown is what is charged (#234)
+
+    public static function vatSettings(): array
+    {
+        return [
+            'no VAT' => [['payment.tax_enabled' => '0', 'payment.price_listing' => 'exclusive'], false, false],
+            'VAT included' => [['payment.tax_enabled' => '1', 'payment.price_listing' => 'inclusive'], true, false],
+            'VAT added' => [['payment.tax_enabled' => '1', 'payment.price_listing' => 'exclusive'], true, true],
+        ];
+    }
+
+    /** Every price, code and way of paying by card, with one VAT setting; all sums here are in pence */
+    #[\PHPUnit\Framework\Attributes\DataProvider('vatSettings')]
+    public function testEveryFigureShownIsTheOneChargedAndRecorded(array $settings, bool $vatOn, bool $added): void
+    {
+        foreach ($settings + ['payment.tax_rate' => '20.00', 'payment.invoice.vat_number' => 'GB123456789'] as $key => $value) {
+            $this->setting($key, $value);
+        }
+        $tier = $this->tier();
+        $this->code('HALF');
+        $this->code('FIVE', ['discountType' => 'fixed_amount', 'discountValue' => '5']);
+        $pounds = static fn (int $pence): string => number_format($pence / 100, 2, '.', '');
+        $vatOf = static fn (int $pence): int => $vatOn ? (int) round($pence / 6) : 0;
+
+        foreach ([999, 1000, 9999] as $listed) {
+            $this->sql('UPDATE tblSubscriptionTiers SET monthlyPrice = ? WHERE tierID = ?', [$pounds($listed), $tier]);
+            foreach (['' => 0, 'HALF' => (int) round($listed / 2), 'FIVE' => 500] as $code => $off) {
+                $with = static fn (int $net): int => $added ? $net + (int) round($net / 5) : $net;
+                [$full, $now] = [$with($listed), $with($listed - $off)];
+                foreach ([true, false] as $renews) {
+                    $case = "{$listed} {$code} " . ($renews ? 'renewing' : 'once');
+                    $user = $this->buyer();
+                    $html = $this->http('GET', "/checkout?tier=card-test&discount={$code}")['body'];
+                    $page = preg_replace('/\s+/', ' ', strip_tags(html_entity_decode($html, ENT_QUOTES)));
+
+                    $button = $renews ? "Subscribe and pay £{$pounds($now)} now, then £{$pounds($full)} every month"
+                        : "Pay £{$pounds($now)} once";
+                    $this->assertStringContainsString($button, $page, $case);
+                    $note = $vatOn ? "includes £{$pounds($vatOf($now))} VAT (20%)" : 'no VAT added';
+                    $offNote = $code === '' ? '' : ", after £{$pounds($full - $now)} off with {$code}";
+                    $this->assertMatchesRegularExpression('/Total ' . preg_quote($note . $offNote, '/') . ' £'
+                        . preg_quote($pounds($now), '/') . '(?![\d.])/u', $page, "{$case}: the summary");
+
+                    $this->assertSame('https://example.com/card', $this->choose($renews, $code)['location'], $case);
+                    $sent = $this->lastSession();
+                    $unit = (int) $sent['line_items'][0]['price_data']['unit_amount'];
+                    $this->assertSame($renews ? $full : $now, $unit, $case);
+                    $coupons = $this->sent('/v1/coupons');
+                    $taken = $unit - (isset($sent['discounts']) ? (int) end($coupons)[2]['amount_off'] : 0);
+                    $this->assertSame($now, $taken, $case);
+
+                    $price = $renews ? $full : $now;
+                    $this->assertSame([$pounds($price), $pounds($vatOf($price))], array_values($this->sql(
+                        'SELECT price, taxAmount FROM tblRenewalChoices WHERE userID = ?', [$user])[0]), $case);
+                    $this->complete($this->paid($this->sessionID($user), $now));
+                    $this->assertSame([['completed', $pounds($now), $pounds($vatOf($now))]], $this->money($user), $case);
+                    $this->assertSame($pounds($price), $this->plans($user)[0]['amount'], $case);
+                }
+            }
+        }
+    }
+
+    /** A price agreed stays; the VAT inside each payment follows the settings on the day */
+    public function testARenewalKeepsThePriceAgreedAndRecordsTheVatOfTheDay(): void
+    {
+        $this->tier();
+        $user = $this->buyer();
+        $this->choose(true);
+        $this->complete($this->paid($this->sessionID($user), 1000));
+        $plan = $this->plans($user)[0]['paymentProviderSubscriptionID'];
+        $this->setting('payment.invoice.vat_number', 'GB123456789');
+        $this->setting('payment.tax_enabled', '1');
+        $this->setting('payment.price_listing', 'exclusive');
+        $this->renewal($plan, 1000, 'in_vat');
+        $this->setting('payment.tax_enabled', '0');
+        $this->renewal($plan, 1000, 'in_after');
+        $this->assertSame([['completed', '10.00', '0.00'], ['completed', '10.00', '1.67'], ['completed', '10.00', '0.00']],
+            $this->money($user));
+        $this->assertSame('10.00', $this->plans($user)[0]['amount']);
+    }
+
+    public function testASettingChangedBetweenThePageAndTheButtonStartsNothing(): void
+    {
+        $this->tier();
+        $this->buyer();
+        $pay = $this->payValue('card-test', 'stripe', false);
+        $this->setting('payment.invoice.vat_number', 'GB123456789');
+        $this->setting('payment.tax_enabled', '1');
+        $answer = $this->post('/checkout/process', ['tier' => 'card-test', 'cycle' => 'monthly', 'pay' => $pay]);
+        $this->assertStringStartsWith('/checkout?', (string) $answer['location']);
+        $this->assertSame([], $this->sent());
     }
 
     // ------------------------------------------------------------------ once

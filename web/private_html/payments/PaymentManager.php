@@ -12,6 +12,7 @@
  */
 
 require_once __DIR__ . DIRECTORY_SEPARATOR . 'SubscriptionRenewals.php';
+require_once __DIR__ . DIRECTORY_SEPARATOR . 'Vat.php';
 
 /**
  * ============================================================================
@@ -27,7 +28,7 @@ require_once __DIR__ . DIRECTORY_SEPARATOR . 'SubscriptionRenewals.php';
  * - Payment method tokenisation (never stores raw credentials)
  * - Discount code validation and application
  * - Invoice generation with configurable prefix
- * - Tax/VAT calculation
+ * - VAT taken out of each sum (Vat.php)
  * - Refund processing
  * - Activity logging for all payment events
  * - Webhook event dispatching for payment state changes
@@ -237,7 +238,7 @@ class PaymentManager
                 return ['success' => false, 'message' => 'User already has an active subscription. Use upgrade/downgrade instead.'];
             }
 
-            // 💰 Calculate amount
+            // 💰 The listed price; a code comes off it, then VAT is as listed
             $amount = match ($billingCycle) {
                 'yearly' => (float)$tier['yearlyPrice'],
                 'monthly' => (float)$tier['monthlyPrice'],
@@ -284,6 +285,9 @@ class PaymentManager
                     }
                 }
             }
+
+            // From here on the amount is the full sum the buyer pays
+            $amount = (float) Vat::price($amount);
 
             // 📅 Calculate dates
             $startDate = date('Y-m-d');
@@ -822,10 +826,8 @@ class PaymentManager
             //    read here — a bogus 'amount' key in $opts has NO effect.
             // ────────────────────────────────────────────────────────────
             $oldAmount = number_format((float)$sub['amount'], 2, '.', '');
-            $newAmountFloat = ($newBillingCycle === 'yearly')
-                ? (float)$newTier['yearlyPrice']
-                : (float)$newTier['monthlyPrice'];
-            $newAmount = number_format($newAmountFloat, 2, '.', '');
+            // The full sum to pay, as tblSubscriptions.amount is
+            $newAmount = self::quote($newTier, $newBillingCycle)['price'];
 
             // 🔀 Direction is DERIVED from server-resolved prices, NEVER
             // trusted from the caller — upgradeSubscription()/
@@ -1427,8 +1429,7 @@ class PaymentManager
         ?string $providerTxnID,
         string $idempotencyKey,
         string $reason = 'Subscription renewal',
-        ?array $period = null,
-        ?array $tax = null
+        ?array $period = null
     ): array {
         $inTransaction = false;
 
@@ -1536,7 +1537,7 @@ class PaymentManager
                         'currency'       => $currency,
                         'description'    => 'Subscription renewal via ' . ucfirst($providerKey),
                         'metadata'       => ['idempotencyKey' => $idempotencyKey],
-                    ] + self::taxIncluded($tax));
+                    ]);
 
                     if (!($paymentResult['success'] ?? false)) {
                         throw new RuntimeException('The renewal payment could not be recorded');
@@ -1681,8 +1682,7 @@ class PaymentManager
         string $provider,
         float $amount,
         string $currency,
-        string $providerTxnID,
-        ?array $tax = null
+        string $providerTxnID
     ): array {
         if ($amount <= 0 || $providerTxnID === '') {
             return ['success' => true, 'message' => 'Nothing to record'];
@@ -1705,7 +1705,7 @@ class PaymentManager
                 'transactionID'  => $providerTxnID,
                 'currency'       => $currency,
                 'description'    => 'Subscription adjustment via ' . ucfirst($provider),
-            ] + self::taxIncluded($tax));
+            ]);
             if (!($result['success'] ?? false)) {
                 throw new RuntimeException('The payment could not be recorded');
             }
@@ -1734,28 +1734,21 @@ class PaymentManager
         }
     }
 
-    /** recordPayment() options for an amount that already includes its tax */
-    private static function taxIncluded(?array $tax): array
-    {
-        return $tax === null ? [] : ['taxAmount' => $tax['amount'], 'taxRate' => $tax['rate']];
-    }
-
     /**
-     * What a buyer pays each time for a plan, tax included: the price they are
-     * shown, with the same tax sum as the checkout page. Money as strings.
+     * What a buyer pays each time for a plan, VAT included when it is charged:
+     * the price they are shown. Money as strings.
      *
      * @return array{price: string, taxAmount: string, taxRate: string, currency: string}
      */
     public static function quote(array $tier, string $billingCycle): array
     {
-        $net = (float)($tier[$billingCycle === 'yearly' ? 'yearlyPrice' : 'monthlyPrice'] ?? 0);
-        $rate = self::getSetting('payment.tax_enabled', '1') === '1' ? (float)self::getSetting('payment.tax_rate', '20.00') : 0.0;
-        $tax = round($net * ($rate / 100), 2);
+        $price = Vat::price((float)($tier[$billingCycle === 'yearly' ? 'yearlyPrice' : 'monthlyPrice'] ?? 0));
+        $vat = Vat::split((float)$price);
 
         return [
-            'price'     => number_format(round($net + $tax, 2), 2, '.', ''),
-            'taxAmount' => number_format($tax, 2, '.', ''),
-            'taxRate'   => number_format($rate, 2, '.', ''),
+            'price'     => $price,
+            'taxAmount' => $vat['taxAmount'],
+            'taxRate'   => $vat['taxRate'],
             'currency'  => strtoupper((string)($tier['currency'] ?? self::DEFAULT_CURRENCY)),
         ];
     }
@@ -1771,8 +1764,7 @@ class PaymentManager
         string $provider,
         float $amount,
         string $currency,
-        string $providerTxnID,
-        ?array $tax = null
+        string $providerTxnID
     ): bool {
         if ($amount <= 0 || $providerTxnID === '') {
             return true;
@@ -1788,7 +1780,7 @@ class PaymentManager
                 'transactionID' => $providerTxnID,
                 'currency'      => $currency,
                 'description'   => 'Payment with no plan (' . ucfirst($provider) . '): to be checked and refunded',
-            ] + self::taxIncluded($tax));
+            ]);
             if (!($result['success'] ?? false)) {
                 return $onRecord();
             }
@@ -2432,6 +2424,8 @@ class PaymentManager
      *              - metadata (array): Additional metadata
      *              - partnerID (int): Partner ID for Level 2 payments (v2.4.0)
      *              - paymentContext (string): 'signula_direct'|'partner_own_keys'|'partner_signula_keys' (v2.4.0)
+     *              - noVat (bool): the money holds none of our VAT (a partner is the seller, or a
+     *                gift or a sale through Ko-fi or Patreon)
      * @return array ['success' => bool, 'paymentID' => int, 'invoiceNumber' => string]
      */
     public static function recordPayment(
@@ -2461,19 +2455,14 @@ class PaymentManager
 
             $currency = $options['currency'] ?? self::getSetting('payment.default_currency', self::DEFAULT_CURRENCY);
 
-            // 🧮 Calculate tax
-            $taxEnabled = (bool)self::getSetting('payment.tax_enabled', '1');
-            $taxRate = $taxEnabled ? (float)self::getSetting('payment.tax_rate', '20.00') : 0;
-            $taxAmount = $taxEnabled ? round($amount * ($taxRate / 100), 2) : 0;
-            $netAmount = round($amount - ($options['discountAmount'] ?? 0), 2);
-
-            // A caller that already added the tax says so: the amount includes it
-            if (isset($options['taxAmount'], $options['taxRate'])) {
-                $taxAmount = round((float)$options['taxAmount'], 2);
-                $taxRate = (float)$options['taxRate'];
-                $netAmount = round($amount - $taxAmount, 2);
-                $options['metadata']['tax_included'] = true;
-            }
+            // 🧮 The amount is the whole sum taken: any VAT is within it
+            $vat = empty($options['noVat']) ? Vat::split($amount)
+                : ['net' => number_format($amount, 2, '.', ''), 'taxAmount' => '0.00', 'taxRate' => '0.00'];
+            $taxAmount = (float)$vat['taxAmount'];
+            $taxRate = (float)$vat['taxRate'];
+            $netAmount = (float)$vat['net'];
+            // Older rows without this had the tax worked out on top
+            $options['metadata']['tax_included'] = true;
 
             // 🔢 Generate invoice number
             $invoicePrefix = self::getSetting('payment.invoice_prefix', self::DEFAULT_INVOICE_PREFIX);
@@ -2665,12 +2654,14 @@ class PaymentManager
                 );
                 if ($created['success'] ?? false) {
                     $payment['subscriptionID'] = (int)$created['subscriptionID'];
+                    // The plan's amount is what was paid for it
                     Database::query(
                         "UPDATE tblSubscriptions
-                            SET subscriptionStatus = 'active', autoRenew = 0, nextBillingDate = NULL, endDate = currentPeriodEnd
+                            SET subscriptionStatus = 'active', autoRenew = 0, nextBillingDate = NULL, endDate = currentPeriodEnd,
+                                amount = ?
                           WHERE subscriptionID = ?",
-                        [$payment['subscriptionID']],
-                        'i'
+                        [$payment['amount'], $payment['subscriptionID']],
+                        'si'
                     );
                     Database::query('UPDATE tblPayments SET subscriptionID = ? WHERE paymentID = ?',
                         [$payment['subscriptionID'], $paymentID], 'ii');

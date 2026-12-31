@@ -204,22 +204,16 @@ class SubscriptionBilling
         }
         $price = number_format((float) $plan['amount'], 2, '.', '');
         $currency = (string) $plan['currency'];
-        $tax = ['taxAmount' => '0.00', 'taxRate' => '0.00'];
         if ($provider === 'stripe') {
             // What Stripe will really charge, which is not always what we hold
             if ($view['price'] === null || $view['currency'] === null) {
                 return null;
             }
             [$price, $currency] = [$view['price'], $view['currency']];
-        } else {
-            $agreed = Database::fetchOne(
-                "SELECT taxAmount, taxRate FROM tblRenewalChoices WHERE subscriptionID = ? AND userID = ? AND autoRenew = 1
-                  ORDER BY choiceID DESC LIMIT 1",
-                [(int) $plan['subscriptionID'], (int) $plan['userID']],
-                'ii'
-            );
-            $tax = $agreed ?? $tax;
         }
+        // The VAT within each payment follows the settings now, not those at sign-up
+        $vat = Vat::split((float) $price);
+        $tax = ['taxAmount' => $vat['taxAmount'], 'taxRate' => $vat['taxRate']];
 
         $every = $plan['billingCycle'] === 'yearly' ? 'year' : 'month';
         $next = max($view['next'] ?? '', self::paidUntil($plan));
