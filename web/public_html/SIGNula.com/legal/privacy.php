@@ -404,10 +404,11 @@ $lastUpdated = '2026-12-31';
                                 </tr>
                                 <tr>
                                     <td>Payment Records</td>
-                                    <td>At least 7 years (tax and accounting requirements). Payment records and
-                                        invoices, with the name, e-mail address and any billing address on them, are
-                                        not deleted automatically, and deleting your account does not remove them
-                                        from invoices. A payment provider's message about a payment, which can hold
+                                    <td>At least 7 years (tax and accounting requirements). Payment records,
+                                        invoices, refunds and credit notes, with the name, e-mail address and any
+                                        billing address on them, are not deleted automatically, and deleting your
+                                        account does not remove them from invoices or credit notes (it does remove
+                                        any note of why a refund was made). A payment provider's message about a payment, which can hold
                                         the same details, is deleted 90 days after we have processed it; one we could
                                         not process is not deleted automatically</td>
                                 </tr>

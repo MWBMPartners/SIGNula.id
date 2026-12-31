@@ -506,10 +506,14 @@ class AccountManager
                 "UPDATE tblPayments p SET p.metadata = JSON_REMOVE(p.metadata, '$.buyer')
                   WHERE p.userID = ? AND p.metadata IS NOT NULL
                     AND (p.status NOT IN ('completed', 'refunded', 'partially_refunded')
-                         OR EXISTS (SELECT 1 FROM tblInvoices i WHERE i.paymentID = p.paymentID))",
+                         OR EXISTS (SELECT 1 FROM tblInvoices i WHERE i.paymentID = p.paymentID AND i.invoiceType <> 'credit_note'))",
                 [$userID],
                 'i'
             );
+
+            // Refunds are money records and stay. What was written about why goes
+            Database::query('UPDATE tblPaymentRefunds SET reason = NULL WHERE userID = ?', [$userID], 'i');
+            Database::query('UPDATE tblPayments SET refundReason = NULL WHERE userID = ?', [$userID], 'i');
 
             // 💀 Soft-delete the user (keep record for FK integrity)
             Database::query(
@@ -825,6 +829,7 @@ class AccountManager
         // 💳 Payments
         $payments = Database::fetchAll(
             "SELECT paymentMethod, amount, currency, taxAmount, status, description, invoiceNumber, paidAt, createdAt,
+                    refundAmount, refundedAt,
                     JSON_EXTRACT(metadata, '$.buyer') AS billingDetails
              FROM tblPayments WHERE userID = ? ORDER BY createdAt DESC",
             [$userID],
@@ -839,9 +844,11 @@ class AccountManager
 
         // 🧾 Invoices, with who each was billed to
         $invoices = Database::fetchAll(
-            "SELECT invoiceNumber, status, currency, subtotal, discountAmount, taxAmount, total, issuedAt, paidAt,
-                    billedToName, billedToEmail, billedToAddress, billedToVATNumber
-             FROM tblInvoices WHERE userID = ? ORDER BY invoiceID DESC",
+            "SELECT i.invoiceNumber, i.invoiceType, o.invoiceNumber AS creditsInvoiceNumber, i.status, i.currency,
+                    i.subtotal, i.discountAmount, i.taxAmount, i.total, i.issuedAt, i.paidAt,
+                    i.billedToName, i.billedToEmail, i.billedToAddress, i.billedToVATNumber
+             FROM tblInvoices i LEFT JOIN tblInvoices o ON o.invoiceID = i.creditsInvoiceID
+             WHERE i.userID = ? ORDER BY i.invoiceID DESC",
             [$userID],
             'i'
         );
@@ -850,6 +857,14 @@ class AccountManager
         }
         unset($invoice);
         $data['invoices'] = $invoices;
+
+        // 💸 Refunds
+        $data['refunds'] = Database::fetchAll(
+            "SELECT amount, currency, status, reason, createdAt, finishedAt
+             FROM tblPaymentRefunds WHERE userID = ? ORDER BY refundID DESC",
+            [$userID],
+            'i'
+        ) ?: [];
 
         // ⚙️ Preferences
         $preferences = Database::fetchAll(
