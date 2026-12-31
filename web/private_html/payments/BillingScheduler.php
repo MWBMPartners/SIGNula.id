@@ -394,6 +394,12 @@ class BillingScheduler
                 return ['success' => true, 'message' => 'Subscription #' . $subscriptionID . ' does not renew — nothing to do'];
             }
 
+            // PayPal and Stripe take their own renewals and tell us of them
+            if (!empty($subscription['paymentProviderSubscriptionID'])
+                && in_array($subscription['paymentMethod'], ['paypal', 'stripe'], true)) {
+                return ['success' => true, 'message' => 'Subscription #' . $subscriptionID . ' is renewed by its payment provider'];
+            }
+
             $userID = (int) $subscription['userID'];
             $amount = (float) $subscription['amount'];
             $currency = $subscription['currency'] ?? 'GBP';
@@ -840,6 +846,11 @@ class BillingScheduler
 
             if (!$subscription) {
                 return ['success' => false, 'message' => 'Active subscription not found: #' . $subscriptionID];
+            }
+
+            // Nothing is due on a plan that will not renew
+            if ((int) $subscription['autoRenew'] !== 1) {
+                return ['success' => true, 'message' => 'Subscription #' . $subscriptionID . ' does not renew — no reminder'];
             }
 
             $userID = (int) $subscription['userID'];
@@ -2216,7 +2227,7 @@ class BillingScheduler
             // 🔁 Idempotent no-op (§4.3): already resolved — a provider
             // webhook, a prior tick, or a manual cancel already moved the
             // subscription out of 'past_due'. Nothing left for this rung to do.
-            if (!$subscription || $subscription['subscriptionStatus'] !== 'past_due') {
+            if (!$subscription || $subscription['subscriptionStatus'] !== 'past_due' || (int) $subscription['autoRenew'] !== 1) {
                 return [
                     'success' => true,
                     'message' => 'Subscription #' . $subscriptionID . ' is no longer past_due — dunning retry #' . $attemptNumber . ' skipped (already resolved)',
@@ -2419,7 +2430,7 @@ class BillingScheduler
 
         return [
             'success' => false,
-            'message' => 'No local collection path for provider-managed subscriptions — awaiting provider webhook',
+            'message' => 'we have not received it',
         ];
     }
 
@@ -2571,7 +2582,7 @@ class BillingScheduler
             }
 
             if (class_exists('SubscriptionStateMachine')) {
-                SubscriptionStateMachine::transition($subscriptionID, 'cancelled', 'grace_expired');
+                SubscriptionStateMachine::transition($subscriptionID, 'cancelled', SubscriptionRenewals::UNPAID_REASON);
             }
 
             $userEmail = (string) ($subscription['userEmail'] ?? self::getUserEmail($userID));

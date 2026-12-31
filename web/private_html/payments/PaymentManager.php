@@ -1496,15 +1496,21 @@ class PaymentManager
             // person has another paid plan by now
             // So does one whose renewal was stopped, when the money had already
             // been taken for later time; it comes back without renewing
-            $stopped = ($sub['cancellationReason'] ?? '') === SubscriptionRenewals::STOPPED_REASON;
-            $comingBack = $fromStatus === 'expired' && !empty($sub['paymentProviderSubscriptionID'])
-                && (((int)$sub['autoRenew'] === 1
-                        && ($sub['cancellationReason'] ?? '') === SubscriptionRenewals::ENDED_REASON)
-                    || ($stopped && ($period === null || (string)($period['end'] ?? '') > (string)$sub['currentPeriodEnd'])
+            $why = (string)($sub['cancellationReason'] ?? '');
+            $stopped = $why === SubscriptionRenewals::STOPPED_REASON;
+            $unpaid = ($fromStatus === 'expired' && $why === SubscriptionRenewals::ENDED_REASON)
+                || ($fromStatus === 'cancelled' && $why === SubscriptionRenewals::UNPAID_REASON);
+            // Only money for later time brings a plan back, not an old payment told late
+            $later = $period === null || (string)($period['end'] ?? '') > (string)$sub['currentPeriodEnd'];
+            $comingBack = !empty($sub['paymentProviderSubscriptionID']) && $later
+                && (($unpaid && (int)$sub['autoRenew'] === 1)
+                    || ($fromStatus === 'expired' && $stopped
                         && !Database::fetchOne("SELECT userID FROM tblUsers WHERE userID = ? AND accountStatus = 'deleted'", [$userID], 'i')))
                 && self::runningPlanBlocker($userID, $providerKey) === null;
 
-            if ($fromStatus !== 'active' && !$comingBack && !SubscriptionStateMachine::canTransition($fromStatus, 'active')) {
+            // A plan someone cancelled stays cancelled, whatever money arrives late
+            if (($fromStatus === 'cancelled' && !$comingBack)
+                || ($fromStatus !== 'active' && !$comingBack && !SubscriptionStateMachine::canTransition($fromStatus, 'active'))) {
                 Database::rollback();
                 $inTransaction = false;
 
@@ -1580,6 +1586,7 @@ class PaymentManager
                     // One already cancelled at the provider comes back without renewing
                     "UPDATE tblSubscriptions SET subscriptionStatus = 'active',
                         endDate = IF(cancellationReason = ?, currentPeriodEnd, NULL),
+                        cancelledAt = IF(cancellationReason = 'grace_expired', NULL, cancelledAt),
                         cancellationReason = IF(cancellationReason = ?, cancellationReason, NULL),
                         autoRenew = IF(providerStoppedAt IS NULL, autoRenew, 0) WHERE subscriptionID = ?",
                     [SubscriptionRenewals::STOPPED_REASON, SubscriptionRenewals::STOPPED_REASON, $subscriptionID],
@@ -2029,7 +2036,9 @@ class PaymentManager
             return ['transitioned' => true, 'idempotentReplay' => true, 'from' => $fromStatus, 'to' => $targetStatus];
         }
 
-        if ($fromStatus !== $targetStatus && !SubscriptionStateMachine::canTransition($fromStatus, $targetStatus)) {
+        // Nor does a provider's late status message undo a cancellation
+        if ($fromStatus !== $targetStatus && (!SubscriptionStateMachine::canTransition($fromStatus, $targetStatus)
+            || ($fromStatus === 'cancelled' && $targetStatus === 'active'))) {
             self::recordWebhookAuditRow($subscriptionID, $userID, $providerKey, $action, $modeForLog, $idempotencyKey, 'skipped', [
                 'reason' => "Illegal transition '{$fromStatus}' -> '{$targetStatus}' ignored",
             ]);

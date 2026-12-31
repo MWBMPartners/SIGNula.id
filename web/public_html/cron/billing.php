@@ -143,6 +143,16 @@ $batchSize = max(1, min(100, (int)($_GET['batch'] ?? 25)));
 $startTime = microtime(true);
 
 try {
+    // 🔍 Ask PayPal and Stripe what we may have missed. Before anything is
+    // expired, so that money already taken moves the plan on first (#220)
+    try {
+        require_once dirname($schedulerPath) . DIRECTORY_SEPARATOR . 'SubscriptionBilling.php';
+        $checks = SubscriptionBilling::dailyCheck($batchSize);
+    } catch (\Throwable $e) {
+        error_log('Billing cron: daily check failed: ' . $e->getMessage());
+        $checks = null;
+    }
+
     // 📅 End the plans whose paid time (and any grace days) is over
     try {
         $expired = SubscriptionRenewals::expireOverdue();
@@ -175,6 +185,7 @@ try {
     // ✅ Return success with processing summary
     echo json_encode([
         'success'       => true,
+        'dailyCheck'    => $checks,
         'expired'       => $expired,
         'providerStops' => $stops,
         'processed'     => $result['processed'] ?? 0,

@@ -1540,16 +1540,33 @@ class PayPalProvider
      *
      * @return string|null Why no payment may be taken now, or null
      */
-    public static function settleEarlierSubscriptions(int $userID): ?string
+    public static function settleEarlierSubscriptions(int $userID, bool $cancelUnpaid = false): ?string
     {
         if (self::openChoices($userID) === []) {
             return null;
         }
-        $done = self::oneAtATime($userID, static fn (): array => self::clearEarlierSubscriptions($userID, null));
+        $done = self::oneAtATime($userID, static fn (): array => self::clearEarlierSubscriptions($userID, null, null, $cancelUnpaid));
 
         return $done === null
             ? 'Another payment of yours is being handled. Please try again in a moment.'
             : $done['stop'];
+    }
+
+    /**
+     * The daily check's look at one subscription left unfinished: switched on if
+     * it has been paid, cancelled and closed if it cannot succeed.
+     *
+     * @param bool $cancelUnpaid Also cancel one approved but not yet paid (the
+     *                           account is to be deleted)
+     * @return bool False when it could not be settled and is still open
+     */
+    public static function tidyUnfinished(int $userID, int $choiceID, bool $cancelUnpaid): bool
+    {
+        $done = self::oneAtATime($userID, static fn (): array => self::clearEarlierSubscriptions(
+            $userID, null, $choiceID, $cancelUnpaid
+        ));
+
+        return $done !== null && ($done['stop'] === null || $done['stop'] === PaymentManager::PAID_AND_ON);
     }
 
     /** The buyer's PayPal subscriptions that were started and not finished with */
@@ -1574,10 +1591,14 @@ class PayPalProvider
      *                                so its approval page can be used again
      * @return array{stop: ?string, reuse: ?array{0: array, 1: string}}
      */
-    private static function clearEarlierSubscriptions(int $userID, ?callable $reusable): array
+    private static function clearEarlierSubscriptions(int $userID, ?callable $reusable, ?int $onlyChoiceID = null,
+        bool $cancelUnpaid = false): array
     {
         $stop = static fn (string $why): array => ['stop' => $why, 'reuse' => null];
         foreach (self::openChoices($userID) as $choice) {
+            if ($onlyChoiceID !== null && (int) $choice['choiceID'] !== $onlyChoiceID) {
+                continue;
+            }
             $id = (string) $choice['providerSubscriptionID'];
             $old = (int) $choice['age'] > self::APPROVAL_OPEN_SECONDS;
             $there = self::readSubscription($id);
@@ -1600,7 +1621,7 @@ class PayPalProvider
                     : 'An earlier PayPal subscription of yours has taken a payment. Please contact support before paying again.');
             }
             $failed = (int) ($there['billing_info']['failed_payments_count'] ?? 0) > 0;
-            if ($status === 'APPROVED' || ($status === 'ACTIVE' && !$failed)) {
+            if (!$cancelUnpaid && ($status === 'APPROVED' || ($status === 'ACTIVE' && !$failed))) {
                 return $stop('PayPal is still processing an earlier subscription of yours. Please try again later.');
             }
             if ($status === 'APPROVAL_PENDING' && !$old && $reusable !== null && $reusable($choice)) {
@@ -1865,6 +1886,20 @@ class PayPalProvider
             return ['success' => false, 'message' => 'PayPal is not enabled'];
         }
         return self::changeSubscription($paypalSubID, 'activate', $reason, ['ACTIVE']);
+    }
+
+    /**
+     * The payments taken on a subscription since a date. Null when PayPal cannot be asked.
+     *
+     * @return array<int, array>|null
+     */
+    public static function listPayments(string $id, string $since): ?array
+    {
+        $from = (strtotime($since . ' UTC') ?: time()) - 3 * 86400;
+        $answer = self::apiRequest('GET', '/v1/billing/subscriptions/' . rawurlencode($id) . '/transactions?'
+            . http_build_query(['start_time' => gmdate('Y-m-d\TH:i:s\Z', $from), 'end_time' => gmdate('Y-m-d\TH:i:s\Z')]));
+
+        return isset($answer['error']) ? null : array_values((array) ($answer['transactions'] ?? []));
     }
 
     /** What PayPal holds about one subscription; has 'error' when it could not be read */
@@ -2538,120 +2573,17 @@ class PayPalProvider
                     ];
                 }
 
-                $saleID = $resource['id'] ?? null;
                 // 📌 The legacy Payments API v1 `sale` resource uses
                 // {amount:{total,currency}} — NOT v2 Orders/Captures'
                 // {amount:{value,currency_code}}. Accept either shape.
-                $amount = (float)($resource['amount']['total'] ?? $resource['amount']['value'] ?? 0);
-                $currency = strtoupper((string)($resource['amount']['currency'] ?? $resource['amount']['currency_code'] ?? 'GBP'));
-
-                $find = static fn (): ?array => Database::fetchOne(
-                    "SELECT subscriptionID, userID, billingCycle, subscriptionStatus, metadata FROM tblSubscriptions
-                      WHERE paymentProviderSubscriptionID = ?",
-                    [$paypalSubID],
-                    's'
+                return self::recordSale(
+                    (string) $paypalSubID,
+                    isset($resource['id']) ? (string) $resource['id'] : null,
+                    (float) ($resource['amount']['total'] ?? $resource['amount']['value'] ?? 0),
+                    strtoupper((string) ($resource['amount']['currency'] ?? $resource['amount']['currency_code'] ?? 'GBP')),
+                    isset($resource['create_time']) ? (string) $resource['create_time'] : null,
+                    (string) $eventID
                 );
-                $localSub = $find();
-                $choice = self::choiceFor((string) $paypalSubID);
-                $paidAt = strtotime((string) ($resource['create_time'] ?? '')) ?: null;
-                $tax = null;
-                if ($choice !== null) {
-                    $rate = (float) $choice['taxRate'];
-                    $tax = ['amount' => round($amount - $amount / (1 + $rate / 100), 2), 'rate' => $rate];
-                }
-
-                // Money for one we started and have not switched on yet
-                $unplaced = false;
-                if ($choice !== null && (!$localSub || $localSub['subscriptionStatus'] === 'pending')) {
-                    $outcome = self::activateSubscription((string) $paypalSubID, [
-                        'amount' => $amount, 'currency' => $currency, 'time' => $resource['create_time'] ?? null,
-                    ])['outcome'];
-                    if ($outcome === 'retry') {
-                        return ['handled' => true, 'success' => false, 'retry' => true, 'message' => 'Not switched on yet'];
-                    }
-                    $unplaced = !in_array($outcome, ['active', 'ended'], true);
-                    $localSub = $find();
-                }
-
-                if ($unplaced) {
-                    // No plan for this money, but it is still on record
-                    $recorded = PaymentManager::recordUnplacedPayment(
-                        (int) $choice['userID'], 'paypal', $amount, $currency, (string) $saleID, $tax
-                    );
-                    return [
-                        'handled' => true,
-                        'success' => $recorded,
-                        'retry'   => !$recorded,
-                        'message' => 'Payment taken with no plan to put it against',
-                    ];
-                }
-
-                if (!$localSub) {
-                    ActivityLogger::log(
-                        null,
-                        'paypal_webhook_subscription_not_found',
-                        'payment',
-                        'warning',
-                        'PayPal recurring sale for a subscription not on record | PayPal Sub ID: ' . $paypalSubID,
-                        ['eventID' => $eventID, 'paypalSubscriptionID' => $paypalSubID, 'saleID' => $saleID]
-                    );
-
-                    // Money was taken and there is nothing to put it against yet
-                    return [
-                        'handled' => true,
-                        'success' => false,
-                        'retry'   => true,
-                        'message' => 'No matching local subscription yet',
-                    ];
-                }
-
-                $there = self::readSubscription((string) $paypalSubID);
-                // Whether this message is late cannot be told while PayPal cannot be read
-                if ($localSub['subscriptionStatus'] === 'cancelled' && isset($there['error'])) {
-                    return ['handled' => true, 'success' => false, 'retry' => true, 'message' => 'PayPal could not be read'];
-                }
-                $period = self::salePeriod($there, $paidAt, (string) $localSub['billingCycle']);
-                // Cancelled on both sides: this message is late, and must not
-                // switch the plan back on
-                $over = $localSub['subscriptionStatus'] === 'cancelled'
-                    && in_array($there['status'] ?? '', ['CANCELLED', 'EXPIRED'], true);
-                if ($period === null && $choice !== null && !$over) {
-                    // Guessing could give a cycle twice
-                    return ['handled' => true, 'success' => false, 'retry' => true, 'message' => 'PayPal gave no period yet'];
-                }
-
-                $renewalResult = $over ? ['success' => false, 'message' => 'Payment recorded; the plan stays cancelled']
-                    : PaymentManager::recordSubscriptionRenewal(
-                    (int)$localSub['subscriptionID'],
-                    'paypal',
-                    $amount,
-                    $currency,
-                    $saleID,
-                    'paypal:sale:' . ($saleID ?? $eventID), // one key per sale, however often it is announced
-                    'PayPal PAYMENT.SALE.COMPLETED (recurring)',
-                    $period,
-                    $tax
-                );
-
-                // A plan that cannot renew (cancelled, say) still had money
-                // taken: record it, and leave the plan as it is
-                if (!($renewalResult['success'] ?? false) && !($renewalResult['retry'] ?? false) && $saleID !== null) {
-                    $extra = PaymentManager::recordSubscriptionExtra(
-                        (int) $localSub['subscriptionID'], 'paypal', $amount, $currency, (string) $saleID, $tax
-                    );
-                    $renewalResult['retry'] = !$extra['success'];
-                    $renewalResult['success'] = $extra['success'];
-                    ActivityLogger::log((int) $localSub['userID'], 'paypal_payment_without_renewal', 'payment', 'critical',
-                        'PayPal took a payment for subscription #' . $localSub['subscriptionID'] . ' which cannot renew',
-                        ['subscriptionID' => (int) $localSub['subscriptionID'], 'saleID' => $saleID]);
-                }
-
-                return [
-                    'handled' => true,
-                    'success' => $renewalResult['success'] ?? false,
-                    'retry'   => $renewalResult['retry'] ?? false,
-                    'message' => $renewalResult['message'] ?? 'Subscription renewal processed',
-                ];
 
             // ═══════════════════════════════════════════════════════════
             // ❓ UNKNOWN EVENT — Log but don't process
@@ -2675,6 +2607,129 @@ class PayPalProvider
                     'message' => 'Unhandled event type: ' . $eventType,
                 ];
         }
+    }
+
+    /**
+     * Money PayPal took on a subscription, told by its message or found by the
+     * daily check: recorded once, and the plan moved on if it can be.
+     *
+     * @return array{handled: bool, success: bool, retry?: bool, message: string}
+     */
+    public static function recordSale(
+        string $paypalSubID,
+        ?string $saleID,
+        float $amount,
+        string $currency,
+        ?string $time,
+        string $eventID
+    ): array {
+        $find = static fn (): ?array => Database::fetchOne(
+            "SELECT subscriptionID, userID, billingCycle, subscriptionStatus, metadata FROM tblSubscriptions
+              WHERE paymentProviderSubscriptionID = ?",
+            [$paypalSubID],
+            's'
+        );
+        $localSub = $find();
+        $choice = self::choiceFor((string) $paypalSubID);
+        $paidAt = strtotime((string) $time) ?: null;
+        $tax = null;
+        if ($choice !== null) {
+            $rate = (float) $choice['taxRate'];
+            $tax = ['amount' => round($amount - $amount / (1 + $rate / 100), 2), 'rate' => $rate];
+        }
+
+        // Money for one we started and have not switched on yet
+        $unplaced = false;
+        if ($choice !== null && (!$localSub || $localSub['subscriptionStatus'] === 'pending')) {
+            $outcome = self::activateSubscription((string) $paypalSubID, [
+                'amount' => $amount, 'currency' => $currency, 'time' => $time,
+            ])['outcome'];
+            if ($outcome === 'retry') {
+                return ['handled' => true, 'success' => false, 'retry' => true, 'message' => 'Not switched on yet'];
+            }
+            $unplaced = !in_array($outcome, ['active', 'ended'], true);
+            $localSub = $find();
+        }
+
+        if ($unplaced) {
+            // No plan for this money, but it is still on record
+            $recorded = PaymentManager::recordUnplacedPayment(
+                (int) $choice['userID'], 'paypal', $amount, $currency, (string) $saleID, $tax
+            );
+            return [
+                'handled' => true,
+                'success' => $recorded,
+                'retry'   => !$recorded,
+                'message' => 'Payment taken with no plan to put it against',
+            ];
+        }
+
+        if (!$localSub) {
+            ActivityLogger::log(
+                null,
+                'paypal_webhook_subscription_not_found',
+                'payment',
+                'warning',
+                'PayPal recurring sale for a subscription not on record | PayPal Sub ID: ' . $paypalSubID,
+                ['eventID' => $eventID, 'paypalSubscriptionID' => $paypalSubID, 'saleID' => $saleID]
+            );
+
+            // Money was taken and there is nothing to put it against yet
+            return [
+                'handled' => true,
+                'success' => false,
+                'retry'   => true,
+                'message' => 'No matching local subscription yet',
+            ];
+        }
+
+        $there = self::readSubscription((string) $paypalSubID);
+        // Whether this message is late cannot be told while PayPal cannot be read
+        if ($localSub['subscriptionStatus'] === 'cancelled' && isset($there['error'])) {
+            return ['handled' => true, 'success' => false, 'retry' => true, 'message' => 'PayPal could not be read'];
+        }
+        $period = self::salePeriod($there, $paidAt, (string) $localSub['billingCycle']);
+        // Cancelled on both sides: this message is late, and must not
+        // switch the plan back on
+        $over = $localSub['subscriptionStatus'] === 'cancelled'
+            && in_array($there['status'] ?? '', ['CANCELLED', 'EXPIRED'], true);
+        if ($period === null && $choice !== null && !$over) {
+            // Guessing could give a cycle twice
+            return ['handled' => true, 'success' => false, 'retry' => true, 'message' => 'PayPal gave no period yet'];
+        }
+
+        $renewalResult = $over ? ['success' => false, 'message' => 'Payment recorded; the plan stays cancelled']
+            : PaymentManager::recordSubscriptionRenewal(
+            (int)$localSub['subscriptionID'],
+            'paypal',
+            $amount,
+            $currency,
+            $saleID,
+            'paypal:sale:' . ($saleID ?? $eventID), // one key per sale, however often it is announced
+            'PayPal PAYMENT.SALE.COMPLETED (recurring)',
+            $period,
+            $tax
+        );
+
+        // A plan that cannot renew (cancelled, say) still had money
+        // taken: record it, and leave the plan as it is
+        if (!($renewalResult['success'] ?? false) && !($renewalResult['retry'] ?? false) && $saleID !== null) {
+            $extra = PaymentManager::recordSubscriptionExtra(
+                (int) $localSub['subscriptionID'], 'paypal', $amount, $currency, (string) $saleID, $tax
+            );
+            $renewalResult['retry'] = !$extra['success'];
+            $renewalResult['success'] = $extra['success'];
+            ActivityLogger::log((int) $localSub['userID'], 'paypal_payment_without_renewal', 'payment', 'critical',
+                'PayPal took a payment for subscription #' . $localSub['subscriptionID'] . ' which cannot renew',
+                ['subscriptionID' => (int) $localSub['subscriptionID'], 'saleID' => $saleID]);
+        }
+
+        return [
+            'handled' => true,
+            'success' => $renewalResult['success'] ?? false,
+            'retry'   => $renewalResult['retry'] ?? false,
+            'message' => $renewalResult['message'] ?? 'Subscription renewal processed',
+        ];
     }
 
     /**

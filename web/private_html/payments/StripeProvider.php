@@ -1488,6 +1488,51 @@ class StripeProvider
     }
 
     /**
+     * The subscription's paid invoices, oldest first. Null when Stripe cannot be asked.
+     *
+     * @return array<int, array>|null
+     */
+    public static function paidInvoices(string $id): ?array
+    {
+        $answer = self::apiRequest('GET', 'invoices', ['subscription' => $id, 'status' => 'paid', 'limit' => 12]);
+
+        return is_array($answer['data'] ?? null) ? array_reverse($answer['data']) : null;
+    }
+
+    /** A paid invoice found by the daily check, dealt with as its message would be */
+    public static function recordPaidInvoice(array $invoice): array
+    {
+        return self::handleInvoicePaid($invoice, 'check:' . ($invoice['id'] ?? ''));
+    }
+
+    /**
+     * What became of a checkout we have heard nothing more about.
+     *
+     * @return string 'paid' (now dealt with), 'expired' (nothing was taken),
+     *                'open' (not decided) or 'unreadable'
+     */
+    public static function settleCheckout(string $sessionID): string
+    {
+        $session = self::retrieveCheckoutSession($sessionID)['session'] ?? null;
+        if (($session['id'] ?? '') !== $sessionID) {
+            return 'unreadable';
+        }
+        if (($session['status'] ?? '') === 'expired') {
+            return 'expired';
+        }
+        if (($session['status'] ?? '') !== 'complete' || ($session['payment_status'] ?? '') === 'unpaid') {
+            return 'open';
+        }
+        // Asked for in full, it comes as an object; the message carries the id
+        if (is_array($session['payment_intent'] ?? null)) {
+            $session['payment_intent'] = $session['payment_intent']['id'] ?? null;
+        }
+
+        return (self::handleCheckoutSessionCompleted($session, 'check:' . $sessionID)['success'] ?? false)
+            ? 'paid' : 'unreadable';
+    }
+
+    /**
      * Stop at the end of the paid period (true), or carry on renewing (false).
      * No test-mode guard: the caller checks before turning renewal on, and
      * stopping must never be refused.
