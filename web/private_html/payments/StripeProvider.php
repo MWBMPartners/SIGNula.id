@@ -368,6 +368,10 @@ class StripeProvider
 
             // 🎯 Checkout mode
             $params['mode'] = $mode;
+            // A VAT invoice needs the buyer's address
+            if (Vat::on()) {
+                $params['billing_address_collection'] = 'required';
+            }
 
             // 🌐 Redirect URLs — append session ID for server-side verification
             // {CHECKOUT_SESSION_ID} is a Stripe template variable replaced at redirect time
@@ -2141,6 +2145,11 @@ class StripeProvider
                 'i'
             );
         } elseif ($pendingPayment) {
+            $buyer = self::buyer($session['customer_details']['name'] ?? null, $session['customer_details']['address'] ?? null);
+            if ($buyer !== null) {
+                Database::query("UPDATE tblPayments SET metadata = JSON_SET(COALESCE(metadata, '{}'), '$.buyer', JSON_EXTRACT(?, '$'))
+                                  WHERE paymentID = ?", [json_encode($buyer), (int)$pendingPayment['paymentID']], 'si');
+            }
             // What Stripe says it took is what is recorded
             if (abs((float)$pendingPayment['amount'] - $paid) >= 0.005 || strcasecmp((string)$pendingPayment['currency'], $currency) !== 0) {
                 $vat = Vat::split($paid);
@@ -2573,7 +2582,8 @@ class StripeProvider
             // invoice.paid and invoice.payment_succeeded are one renewal
             'stripe:' . ($invoiceID !== '' ? 'invoice:' . $invoiceID : $eventID),
             'Stripe invoice.paid (renewal)',
-            $period
+            $period,
+            self::buyer($invoice['customer_name'] ?? null, $invoice['customer_address'] ?? null)
         );
 
         // Money Stripe took is never dropped: where the plan cannot be renewed it
@@ -2617,6 +2627,19 @@ class StripeProvider
             'action'  => 'invoice_paid',
             'message' => $renewalResult['message'] ?? 'Invoice paid and subscription renewed',
         ];
+    }
+
+    /** The name and address Stripe holds for a buyer, in an invoice's own keys; null when none */
+    private static function buyer(?string $name, ?array $address): ?array
+    {
+        $address = array_filter([
+            'line1' => $address['line1'] ?? '', 'line2' => $address['line2'] ?? '', 'city' => $address['city'] ?? '',
+            'state' => $address['state'] ?? '', 'postcode' => $address['postal_code'] ?? '',
+            'country' => $address['country'] ?? '',
+        ]);
+        $buyer = array_filter(['name' => trim((string)$name), 'address' => $address]);
+
+        return $buyer === [] ? null : $buyer;
     }
 
     /**

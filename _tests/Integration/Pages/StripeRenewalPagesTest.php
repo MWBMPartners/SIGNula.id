@@ -346,6 +346,14 @@ PHP);
                     $this->complete($this->paid($this->sessionID($user), $now));
                     $this->assertSame([['completed', $pounds($now), $pounds($vatOf($now))]], $this->money($user), $case);
                     $this->assertSame($pounds($price), $this->plans($user)[0]['amount'], $case);
+
+                    // The invoice is for the penny paid, under the payment's own number
+                    $invoice = $this->invoices($user)[0];
+                    $this->assertSame([$pounds($now), $pounds($vatOf($now))], [$invoice['total'], $invoice['taxAmount']], $case);
+                    $this->assertSame($pounds($now), number_format($invoice['subtotal'] - $invoice['discountAmount']
+                        + $invoice['taxAmount'], 2, '.', ''), $case);
+                    $this->assertSame($this->value('SELECT invoiceNumber FROM tblPayments WHERE userID = ?', [$user]),
+                        $invoice['invoiceNumber'], $case);
                 }
             }
         }
@@ -380,6 +388,75 @@ PHP);
         $answer = $this->post('/checkout/process', ['tier' => 'card-test', 'cycle' => 'monthly', 'pay' => $pay]);
         $this->assertStringStartsWith('/checkout?', (string) $answer['location']);
         $this->assertSame([], $this->sent());
+    }
+
+    private function invoices(int $user): array
+    {
+        return $this->sql('SELECT * FROM tblInvoices WHERE userID = ? ORDER BY invoiceID', [$user]) ?? [];
+    }
+
+    /** One paid card purchase of the 9.99 plan; returns the buyer */
+    private function buy(array $details = []): int
+    {
+        $user = $this->buyer();
+        $this->choose(false);
+        $this->paid($this->sessionID($user), 999);
+        $this->complete($this->there($this->sessionID($user), $details));
+        return $user;
+    }
+
+    public function testInvoicesAreNumberedInOrderAndNeverChangeAfterwards(): void
+    {
+        $tier = $this->tier();
+        $this->sql('UPDATE tblSubscriptionTiers SET monthlyPrice = 9.99, trialDays = 0 WHERE tierID = ?', [$tier]);
+        foreach (['payment.tax_enabled' => '1', 'payment.tax_rate' => '20.00', 'payment.price_listing' => 'inclusive',
+            'payment.invoice.vat_number' => 'GB123456789', 'payment.invoice.company_name' => 'Seller Ltd',
+            'payment.invoice.company_address' => '{"line1":"1 High Street","city":"Leeds"}'] as $key => $value) {
+            $this->setting($key, $value);
+        }
+        $first = $this->buy(['customer_details' => ['name' => 'Pat Buyer', 'email' => 'pat@example.com',
+            'address' => ['line1' => '2 Low Road', 'city' => 'York', 'postal_code' => 'YO1 1AA', 'country' => 'GB']]]);
+        $this->assertSame('required', $this->lastSession()['billing_address_collection']);
+        $one = $this->invoices($first)[0];
+        $this->assertSame(['9.99', '1.67', '8.32', 'Seller Ltd', 'GB123456789', 'Pat Buyer'], [$one['total'], $one['taxAmount'],
+            $one['subtotal'], $one['billedByName'], $one['billedByVATNumber'], $one['billedToName']]);
+        $this->assertStringContainsString('YO1 1AA', (string) $one['billedToAddress']);
+
+        $this->login($first, 'reader');
+        $page = $this->http('GET', "/invoices/view/?id={$one['invoiceID']}", browser: 'reader')['body'];
+        foreach (['Seller Ltd', '1 High Street', 'GB123456789', 'VAT (20.00%)', '2 Low Road', $one['invoiceNumber']] as $text) {
+            $this->assertStringContainsString($text, $page);
+        }
+
+        // The e-mails carry their words, with no blank left unfilled
+        $mail = $this->sql('SELECT subject, bodyText FROM tblEmailQueue WHERE userID = ?', [$first]);
+        $this->assertNotEmpty($mail);
+        foreach ($mail as $message) {
+            $this->assertStringNotContainsString('{{', $message['subject'] . $message['bodyText']);
+            $this->assertStringContainsString($one['invoiceNumber'], $message['subject'] . $message['bodyText']);
+        }
+
+        // Later settings touch nothing already issued, and an invoice without VAT says none
+        $this->setting('payment.invoice.company_name', 'Other Ltd');
+        $this->setting('payment.tax_enabled', '0');
+        $second = $this->buy();
+        $two = $this->invoices($second)[0];
+        $this->assertSame(1, (int) substr($two['invoiceNumber'], -5) - (int) substr($one['invoiceNumber'], -5));
+        $this->assertSame(['9.99', '0.00', 'Other Ltd', null], [$two['total'], $two['taxAmount'], $two['billedByName'], $two['billedByVATNumber']]);
+        $this->login($second, 'other');
+        $this->assertStringNotContainsString('VAT', $this->http('GET', "/invoices/view/?id={$two['invoiceID']}", browser: 'other')['body']);
+        $again = $this->http('GET', "/invoices/view/?id={$one['invoiceID']}", browser: 'reader')['body'];
+        $this->assertStringContainsString('Seller Ltd', $again);
+        $this->assertStringContainsString('VAT (20.00%)', $again);
+
+        // Replacing an invoice keeps its figures and its supplier
+        requireSource('private_html/payments/InvoiceManager.php');
+        requireSource('private_html/utils/ActivityLogger.php');
+        $replaced = \InvoiceManager::reissueInvoice((int) $one['invoiceID']);
+        $this->assertTrue($replaced['success'], $replaced['message']);
+        $new = $this->invoices($first)[1];
+        $this->assertSame(['9.99', '1.67', 'Seller Ltd', 'GB123456789', $replaced['invoiceNumber']], [$new['total'],
+            $new['taxAmount'], $new['billedByName'], $new['billedByVATNumber'], $new['invoiceNumber']]);
     }
 
     // ------------------------------------------------------------------ once

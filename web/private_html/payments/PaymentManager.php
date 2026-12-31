@@ -1429,7 +1429,8 @@ class PaymentManager
         ?string $providerTxnID,
         string $idempotencyKey,
         string $reason = 'Subscription renewal',
-        ?array $period = null
+        ?array $period = null,
+        ?array $buyer = null
     ): array {
         $inTransaction = false;
 
@@ -1535,8 +1536,8 @@ class PaymentManager
                         'subscriptionID' => $subscriptionID,
                         'transactionID'  => $providerTxnID,
                         'currency'       => $currency,
-                        'description'    => 'Subscription renewal via ' . ucfirst($providerKey),
-                        'metadata'       => ['idempotencyKey' => $idempotencyKey],
+                        'description'    => self::renewalDescription($sub, $period),
+                        'metadata'       => ['idempotencyKey' => $idempotencyKey] + ($buyer === null ? [] : ['buyer' => $buyer]),
                     ]);
 
                     if (!($paymentResult['success'] ?? false)) {
@@ -1732,6 +1733,16 @@ class PaymentManager
 
             return ['success' => false, 'message' => 'Failed to record the payment'];
         }
+    }
+
+    /** "SIGNula Basic plan (monthly): 1 May 2026 to 1 June 2026", as far as it is known */
+    private static function renewalDescription(array $sub, ?array $period): string
+    {
+        $tier = Database::fetchOne('SELECT tierName FROM tblSubscriptionTiers WHERE tierID = ?', [(int)$sub['tierID']], 'i');
+        [$start, $end] = self::renewedPeriod($sub, $period);
+
+        return 'SIGNula ' . ($tier['tierName'] ?? 'Subscription') . ' plan (' . ($sub['billingCycle'] ?? 'monthly') . '): '
+            . date('j F Y', strtotime((string)$start)) . ' to ' . date('j F Y', strtotime((string)$end));
     }
 
     /**
@@ -2956,11 +2967,23 @@ class PaymentManager
 
                 if (class_exists('InvoiceManager')) {
                     try {
-                        // Where the amount already holds the tax, the invoice line
-                        // is what came before the tax and the discount
+                        // Where the amount already holds the VAT, the line and the
+                        // discount on the invoice are what they are before VAT, so
+                        // line - discount + VAT is the sum paid
+                        $meta = (array) json_decode((string)($payment['metadata'] ?? ''), true);
                         $line = (float)$payment['amount'];
-                        if (!empty(json_decode((string)($payment['metadata'] ?? ''), true)['tax_included'])) {
-                            $line = round($line - (float)$payment['taxAmount'] + (float)($payment['discountAmount'] ?? 0), 2);
+                        $discount = (float)($payment['discountAmount'] ?? 0);
+                        $vatOptions = [];
+                        if (!empty($meta['tax_included'])) {
+                            $discount = round($discount * 100 / (100 + (float)($payment['taxRate'] ?? 0)), 2);
+                            $line = round($line - (float)$payment['taxAmount'] + $discount, 2);
+                            $vatOptions = ['taxAmount' => (float)$payment['taxAmount']];
+                        }
+                        if (!empty($meta['buyer']['name'])) {
+                            $vatOptions['billingName'] = $meta['buyer']['name'];
+                        }
+                        if (!empty($meta['buyer']['address'])) {
+                            $vatOptions['billingAddress'] = $meta['buyer']['address'];
                         }
 
                         $invoiceResult = InvoiceManager::createInvoice(
@@ -2979,15 +3002,17 @@ class PaymentManager
                                 'subscriptionID' => $payment['subscriptionID'] ?? null,
                                 'partnerID'      => $payment['partnerID'] ?? null,
                                 'currency'       => $payment['currency'] ?? 'GBP',
-                                'discountAmount' => (float)($payment['discountAmount'] ?? 0),
+                                'discountAmount' => $discount,
                                 'taxRate'        => (float)($payment['taxRate'] ?? 0),
                                 'autoIssue'      => true,
-                            ]
+                            ] + $vatOptions
                         );
 
                         // 📧 Send invoice email if creation succeeded
                         if ($invoiceResult['success'] ?? false) {
                             // The money is in, so it is not an amount still owed
+                            $payment['invoiceNumber'] = $invoiceResult['invoiceNumber'];
+                            $invoiceURL = InvoiceManager::url((int)$invoiceResult['invoiceID']);
                             InvoiceManager::markPaid((int)$invoiceResult['invoiceID'], $transactionID);
                             InvoiceManager::sendInvoiceEmail((int)$invoiceResult['invoiceID']);
                         }
@@ -3031,7 +3056,10 @@ class PaymentManager
                             'payment_receipt',
                             [
                                 'displayName'   => $user['displayName'] ?? 'Customer',
-                                'amount'        => $payment['currency'] . ' ' . number_format((float)$payment['amount'], 2),
+                                'currency'      => $payment['currency'],
+                                'amount'        => number_format((float)$payment['amount'], 2),
+                                'description'   => $payment['description'] ?? '',
+                                'invoiceURL'    => $invoiceURL ?? rtrim((string) getSetting('app.url', 'https://signula.id'), '/') . '/settings/billing',
                                 'invoiceNumber' => $payment['invoiceNumber'] ?? '',
                                 'paymentMethod' => ucfirst($payment['paymentMethod'] ?? ''),
                                 'paymentDate'   => date('d M Y, H:i'),
