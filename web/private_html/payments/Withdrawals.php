@@ -50,7 +50,7 @@ class Withdrawals
     /**
      * The window this plan is in on $on, whether it still runs or not, or null.
      *
-     * @return array{kind: string, start: string, lastDay: string}|null Days are Y-m-d, UTC
+     * @return array{kind: string, start: string, changed: bool, lastDay: string}|null Days are Y-m-d, UTC
      */
     public static function window(array $plan, ?string $on = null): ?array
     {
@@ -65,19 +65,30 @@ class Withdrawals
             static fn (array $p): bool => !str_starts_with((string) $p['description'], 'Subscription adjustment')));
         $trial = $plan['trialEndsAt'] !== null;
         // A trial's first payment, and any yearly payment well after the purchase
-        // (by date: a first year free by code leaves no earlier payment)
+        // (by date: a first year free by code leaves no earlier payment). The
+        // first payment for a changed plan too, whatever its period: until then
+        // payments are judged by the period the plan had before the change
+        $changes = Database::fetchAll("SELECT paymentID, fromCycle, toCycle FROM tblPlanChanges
+              WHERE subscriptionID = ? AND status = 'applied' AND paymentID IS NOT NULL ORDER BY paymentID", [$id], 'i');
+        $changed = array_column($changes, 'paymentID');
+        $cycle = $changes[0]['fromCycle'] ?? $plan['billingCycle'];
         $after = gmdate('Y-m-d', strtotime($starts[0][1] . ' UTC') + self::PURCHASE_DAYS * 86400);
         foreach ($payments as $i => $payment) {
-            if (($trial && $i === 0) || ($plan['billingCycle'] === 'yearly' && self::dayOf($payment) > $after)) {
-                $starts[] = ['renewal', self::dayOf($payment)];
+            $isChange = in_array($payment['paymentID'], $changed, false);
+            if ($isChange) {
+                $cycle = $changes[array_search($payment['paymentID'], $changed, false)]['toCycle'];
+            }
+            if ($isChange || ($trial && $i === 0) || ($cycle === 'yearly' && self::dayOf($payment) > $after)) {
+                $starts[] = ['renewal', self::dayOf($payment), $isChange];
             }
         }
 
         $open = null;
-        foreach ($starts as [$kind, $start]) {
+        foreach ($starts as $one) {
+            [$kind, $start] = $one;
             $end = gmdate('Y-m-d', strtotime($start . ' UTC') + self::DAYS_ACCEPTED * 86400);
             if ($start <= $on && $on <= $end && ($open === null || $start > $open['start'])) {
-                $open = ['kind' => $kind, 'start' => $start,
+                $open = ['kind' => $kind, 'start' => $start, 'changed' => $one[2] ?? false,
                     'lastDay' => gmdate('Y-m-d', strtotime($start . ' UTC') + self::DAYS_PROMISED * 86400)];
             }
         }
@@ -203,6 +214,7 @@ class Withdrawals
                         cancellationReason = ?, autoRenew = 0, endDate = CURDATE(), nextBillingDate = NULL
                       WHERE subscriptionID = ?",
                     [SubscriptionRenewals::WITHDRAWN_REASON, $subscriptionID], 'si');
+                SubscriptionBilling::dropChange($subscriptionID);
                 Database::commit();
             } catch (\Throwable $e) {
                 Database::rollback();

@@ -6,8 +6,7 @@
  *
  * DB-bound proof of the engine behind PayPalProvider::handleWebhookEvent() /
  * StripeProvider::handleWebhookEvent() — PaymentManager::
- * recordSubscriptionRenewal(), ::applyPendingTierChange(), and
- * ::applyWebhookTransition() — exercised DIRECTLY (bypassing the provider
+ * recordSubscriptionRenewal() and ::applyWebhookTransition() — exercised DIRECTLY (bypassing the provider
  * classes entirely) so failures here point straight at the shared engine
  * rather than at event-payload parsing. The provider-class end-to-end proof
  * (constructing real PayPal/Stripe `$event` payloads and calling
@@ -19,7 +18,7 @@
  *
  * @package    SIGNula\Tests\Integration\Payments
  * @version    2.9.0-beta
- * @see        web/private_html/payments/PaymentManager.php (recordSubscriptionRenewal/applyPendingTierChange/applyWebhookTransition)
+ * @see        web/private_html/payments/PaymentManager.php (recordSubscriptionRenewal/applyWebhookTransition)
  * @see        .dev-team/specs/G-002.md §3.1/§4.3/§5.1/§5.3/§7
  */
 
@@ -28,8 +27,7 @@ namespace SIGNula\Tests\Integration\Payments;
 use SIGNula\Tests\DatabaseTestCase;
 use PaymentManager;
 
-// 📦 Dependency order — mirrors PaymentManagerTierChangeTest.php's established
-// order. PaymentManager.php itself only requires SubscriptionStateMachine.php/
+// 📦 Dependency order. PaymentManager.php itself only requires SubscriptionStateMachine.php/
 // BillingMode.php/InvoiceManager.php/BillingScheduler.php JUST-IN-TIME (inside
 // the relevant method, file_exists-guarded — house convention); the explicit
 // pre-loads below just make first-use resolution deterministic in this suite.
@@ -41,8 +39,8 @@ requireSource('private_html/payments/InvoiceManager.php');
 requireSource('private_html/payments/PaymentManager.php');
 
 /**
- * 🔄 PaymentManager::recordSubscriptionRenewal() / ::applyPendingTierChange()
- * / ::applyWebhookTransition() test suite.
+ * 🔄 PaymentManager::recordSubscriptionRenewal() / ::applyWebhookTransition()
+ * test suite.
  */
 class PaymentManagerWebhookLifecycleTest extends DatabaseTestCase
 {
@@ -249,80 +247,6 @@ class PaymentManagerWebhookLifecycleTest extends DatabaseTestCase
 
         $this->assertFalse($result['success']);
         $this->assertSame(0, $this->countRecords('tblBillingAttempts', ['idempotencyKey' => 'paypal:evt-unknown-1']));
-    }
-
-    public function testRenewalAppliesAPendingEndOfPeriodTierChange(): void
-    {
-        $oldTierID = $this->createTestTier(['monthlyPrice' => 10.00]);
-        $newTierID = $this->createTestTier(['monthlyPrice' => 25.00]);
-
-        $pendingMetadata = json_encode([
-            'pendingTierChange' => [
-                'newTierID'       => $newTierID,
-                'newBillingCycle' => 'monthly',
-                'newAmount'       => '25.00',
-                'effectiveAt'     => '2096-07-01',
-                'idempotencyKey'  => 'tier-change-key-1',
-                'requestedAt'     => '2096-06-15 10:00:00',
-            ],
-        ]);
-
-        $sub = $this->createTestSubscription($oldTierID, [
-            'amount'             => 10.00,
-            'currentPeriodStart' => '2096-06-01',
-            'currentPeriodEnd'   => '2096-07-01',
-            'metadata'           => $pendingMetadata,
-        ]);
-
-        $result = PaymentManager::recordSubscriptionRenewal(
-            $sub['subscriptionID'], 'paypal', 10.00, 'GBP', 'SALE-TXN-7', 'paypal:evt-tierchange-1'
-        );
-
-        $this->assertTrue($result['success']);
-        $this->assertTrue($result['tierChangeApplied']);
-
-        $row = $this->getRecord('tblSubscriptions', ['subscriptionID' => $sub['subscriptionID']]);
-        $this->assertSame((string)$newTierID, (string)$row['tierID'], 'the deferred tier swap must land at renewal');
-        $this->assertSame('25.00', $row['amount']);
-
-        $metadata = json_decode((string)$row['metadata'], true);
-        $this->assertIsArray($metadata);
-        $this->assertArrayNotHasKey('pendingTierChange', $metadata, 'the marker must be cleared once applied');
-    }
-
-    // ========================================================================
-    // 🔁 applyPendingTierChange() — direct, isolated proof
-    // ========================================================================
-
-    public function testApplyPendingTierChangeIsANoOpWhenNoneIsPending(): void
-    {
-        $tierID = $this->createTestTier();
-        $sub = $this->createTestSubscription($tierID);
-
-        $result = PaymentManager::applyPendingTierChange($sub['subscriptionID']);
-
-        $this->assertFalse($result['applied']);
-        $row = $this->getRecord('tblSubscriptions', ['subscriptionID' => $sub['subscriptionID']]);
-        $this->assertSame((string)$tierID, (string)$row['tierID']);
-    }
-
-    public function testApplyPendingTierChangeIsANoOpOnASecondCall(): void
-    {
-        $oldTierID = $this->createTestTier(['monthlyPrice' => 10.00]);
-        $newTierID = $this->createTestTier(['monthlyPrice' => 25.00]);
-
-        $sub = $this->createTestSubscription($oldTierID, [
-            'metadata' => json_encode(['pendingTierChange' => [
-                'newTierID' => $newTierID, 'newBillingCycle' => 'monthly', 'newAmount' => '25.00',
-                'effectiveAt' => '2096-07-01', 'idempotencyKey' => 'k', 'requestedAt' => '2096-06-15 10:00:00',
-            ]]),
-        ]);
-
-        $first = PaymentManager::applyPendingTierChange($sub['subscriptionID']);
-        $second = PaymentManager::applyPendingTierChange($sub['subscriptionID']);
-
-        $this->assertTrue($first['applied']);
-        $this->assertFalse($second['applied'], 'the marker was already cleared by the first call');
     }
 
     // ========================================================================

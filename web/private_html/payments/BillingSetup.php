@@ -32,7 +32,7 @@ final class BillingSetup
     private const BLOCKER = ReadinessChecks::BLOCKER;
     private const CHECK = ReadinessChecks::CHECK;
 
-    /** What updates 078 to 084 add, table => columns */
+    /** What updates 078 to 085 add, table => columns */
     private const COLUMNS = [
         'tblSubscriptions' => ['providerStopAsked', 'providerStopTriedAt', 'providerStopAttempts', 'providerStoppedAt',
             'providerCheckedAt', 'providerFinalReadAt', 'providerUnreadSince'],
@@ -42,10 +42,11 @@ final class BillingSetup
         'tblInvoices' => ['creditsInvoiceID', 'refundID', 'voidedAt'],
         'tblPlanNotices' => ['noticeID'],
         'tblWithdrawals' => ['withdrawalID'],
+        'tblPlanChanges' => ['changeID', 'openFor'],
     ];
 
     private const TEMPLATES = ['refund_issued', 'plan_confirmed', 'renewal_reminder', 'cooling_off', 'renewal_off',
-        'plan_ended', 'withdrawal_received'];
+        'plan_ended', 'withdrawal_received', 'plan_change'];
 
     private const PROVIDERS = [
         'stripe' => ['Cards (Stripe)', 'StripeProvider', 'payment.stripe.enabled'],
@@ -291,7 +292,7 @@ final class BillingSetup
         }
 
         return $missing === []
-            ? self::item(self::OK, 'Database holds what billing needs', 'The columns and e-mail templates of updates 078 to 084 are there.')
+            ? self::item(self::OK, 'Database holds what billing needs', 'The columns and e-mail templates of updates 078 to 085 are there.')
             : self::item(self::BLOCKER, 'Database is missing parts of billing',
                 'Apply the database updates. One marked as applied may not have run. Missing: ' . implode(', ', $missing) . '.');
     }
@@ -578,6 +579,8 @@ final class BillingSetup
                 'tblSubscriptions WHERE providerStoppedAt IS NULL AND providerStopAttempts > 0'),
             'refund(s) with no answer yet' => $count("tblPaymentRefunds WHERE status = 'asked'"),
             'withdrawal(s) to refund by hand (/admin/payments/withdrawals)' => $count("tblWithdrawals WHERE refundState = 'manual'"),
+            'payment(s) in the last 30 days that did not match a change of plan (see the log; refund if owed)' => $count(
+                'tblPlanChanges WHERE problem IS NOT NULL AND checkedAt >= UTC_TIMESTAMP() - INTERVAL 30 DAY'),
             'log line(s) in the last 30 days for money taken with no plan given' => $count(
                 "tblActivityLog WHERE activityType IN ('stripe_payment_without_period', 'paypal_subscription_no_plan',
                     'paypal_payment_without_renewal', 'payment_without_plan') AND createdAt >= NOW() - INTERVAL 30 DAY"),
@@ -596,7 +599,7 @@ final class BillingSetup
     {
         return array_map(static fn (array $p): array => self::item(self::CHECK, $p[0], $p[1]), [
             ['A lawyer has confirmed the wording', 'Checkout, terms, privacy, withdrawal and e-mail wording.'],
-            ['A test purchase has been made in the sandbox', 'Buy, renew, cancel, refund and withdraw, with the provider\'s test keys.'],
+            ['A test purchase has been made in the sandbox', 'Buy, renew, change plan, cancel, refund and withdraw, with the provider\'s test keys.'],
             ['Stripe: Adaptive Pricing is off', 'Stripe Dashboard, Settings, Adaptive Pricing.'],
             ['Stripe: its own invoice and receipt e-mails are off', 'Stripe Dashboard, Settings, Customer emails. They do not mention VAT.'],
             ['What each plan lists is real', 'The site does not enforce most plan limits, and this page cannot check the features.'],

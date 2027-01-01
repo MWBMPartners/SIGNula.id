@@ -1537,7 +1537,8 @@ is the single, central, FAIL-CLOSED gate that **every provider HTTP
 money-mover in the codebase calls before touching the network** — PayPal
 order/subscription creation and refunds, Stripe checkout-session creation and
 refunds, Coinbase charge creation, and `PaymentManager::createSubscription()`/
-`::recordPayment()`/`::changeTier()`'s own provider-revision calls. If the
+`::recordPayment()`. A change of plan (`PlanChanges`) is offered only when this
+guard lets Stripe through. If the
 guard is ON **and** the target provider would move real money (its mode is
 `'live'`, a Stripe secret key is a live one, or it is cryptocurrency), the call:
 

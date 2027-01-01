@@ -369,7 +369,7 @@ class CreditManager
         // 💰 Normalise the incoming float to a canonical 2dp bcmath STRING
         // ONCE, at the boundary — every arithmetic step below is then pure
         // bcmath (bcadd/bccomp, scale 2), never native float, matching the
-        // house convention established by PaymentManager::changeTier()
+        // house convention for money
         // (§5.3 bcmath rule). B-071 fix.
         $amountStr = number_format($amount, 2, '.', '');
 

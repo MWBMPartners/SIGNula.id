@@ -73,10 +73,8 @@
  *   expired   -> (none)     (TERMINAL — no outgoing transitions)
  *
  * Deliberately NOT modelled here: the spec's "[any non-terminal] —
- * upgrade/downgrade→ [active]" edge. Upgrade/downgrade (changeTier()) is
- * G-002 Stage S2 — encoding it now, before that method exists, would be
- * speculative and untestable. S2 should extend VALID_TRANSITIONS when it
- * lands, not work around this class.
+ * upgrade/downgrade→ [active]" edge. A change of plan (PlanChanges) takes
+ * effect at a renewal and changes the plan, not the status.
  *
  * ── Idempotency ────────────────────────────────────────────────────────────
  * transition() re-applying the CURRENT status is always a no-op success (no

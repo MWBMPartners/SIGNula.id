@@ -873,10 +873,16 @@ class AccountManager
             'i'
         ) ?: [];
 
-        // 📝 What was agreed to at checkout, withdrawals, and plan e-mails queued (#220)
+        // 📝 What was agreed to at checkout, plan changes, withdrawals, and plan e-mails queued (#220)
         $data['renewalChoices'] = Database::fetchAll(
             "SELECT billingCycle, autoRenew, price, currency, wording, agreedAt, provider
              FROM tblRenewalChoices WHERE userID = ? ORDER BY choiceID DESC",
+            [$userID],
+            'i'
+        ) ?: [];
+        $data['planChanges'] = Database::fetchAll(
+            "SELECT fromCycle, toCycle, fromPrice, price, currency, status, effectiveAt, askedAt, settledAt
+             FROM tblPlanChanges WHERE userID = ? ORDER BY changeID DESC",
             [$userID],
             'i'
         ) ?: [];

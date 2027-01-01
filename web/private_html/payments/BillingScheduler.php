@@ -2320,6 +2320,9 @@ class BillingScheduler
             }
         }
 
+        // The price that was tried, which a change of plan may have moved on
+        $subscription = self::asBilled($subscription);
+
         // 📧 Final-warning email — reuses the standard template mechanism;
         // seeded by migration 039 (`dunning_final_notice`).
         $userEmail = (string) ($subscription['userEmail'] ?? self::getUserEmail($userID));
@@ -2499,6 +2502,7 @@ class BillingScheduler
         if (empty($userEmail)) {
             return;
         }
+        $subscription = self::asBilled($subscription);
 
         EmailService::sendTemplateEmail(
             $userEmail,
@@ -2523,6 +2527,14 @@ class BillingScheduler
             'Dunning retry #' . $attemptNumber . ' failure email sent for subscription #' . $subscription['subscriptionID'],
             ['subscriptionID' => $subscription['subscriptionID'], 'attemptNumber' => $attemptNumber]
         );
+    }
+
+    /** The plan as the provider is billing it (#220 step 11) */
+    private static function asBilled(array $subscription): array
+    {
+        require_once __DIR__ . DIRECTORY_SEPARATOR . 'PlanChanges.php';
+
+        return PlanChanges::billedNow($subscription);
     }
 
     /**

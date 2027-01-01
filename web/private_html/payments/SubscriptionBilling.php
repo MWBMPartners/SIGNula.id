@@ -156,6 +156,7 @@ class SubscriptionBilling
                     'next'   => $day($next === false ? null : $next),
                     'price'  => null,
                     'currency' => null,
+                    'priceID' => null,
                 ];
             }
             self::load('Stripe');
@@ -182,6 +183,7 @@ class SubscriptionBilling
                 'price'  => $amount === null ? null
                     : number_format(in_array($currency, ['JPY', 'KRW', 'VND'], true) ? $amount : $amount / 100, 2, '.', ''),
                 'currency' => $currency === '' ? null : $currency,
+                'priceID' => $item['price']['id'] ?? null,
             ];
         } catch (\Throwable $e) {
             app_log('🚨 [SubscriptionBilling] provider could not be read: ' . $e->getMessage());
@@ -202,6 +204,9 @@ class SubscriptionBilling
         if ($provider === null) {
             return null;
         }
+        // A change of plan may already be in force at Stripe
+        self::load('PlanChanges', '');
+        $plan = PlanChanges::asBilled($plan, $view['priceID'] ?? null);
         $price = number_format((float) $plan['amount'], 2, '.', '');
         $currency = (string) $plan['currency'];
         if ($provider === 'stripe') {
@@ -247,7 +252,7 @@ class SubscriptionBilling
      * Has Stripe a payment it is still trying to take? Setting a subscription
      * to stop at the period end does not stop that one; cancelling does.
      */
-    private static function collecting(array $there): bool
+    public static function collecting(array $there): bool
     {
         return in_array($there['status'] ?? '', ['past_due', 'unpaid', 'incomplete'], true)
             || in_array($there['latest_invoice']['status'] ?? '', ['draft', 'open'], true);
@@ -286,6 +291,10 @@ class SubscriptionBilling
                 default => "The {$plan['tierName']} plan stays on until {$until} and nothing more is to be taken.",
             };
 
+            // A planned change of plan goes with the renewal
+            self::load('PlanChanges', '');
+            $change = PlanChanges::open($subscriptionID);
+
             // Kept before PayPal or Stripe is asked, so a lost answer is not a lost request
             self::record($plan, false, self::stopTerms($plan, $words));
             self::ask($subscriptionID, $asked);
@@ -307,6 +316,10 @@ class SubscriptionBilling
             if ($cancelled && $kind === 'off' && !$paused && !$overdue) {
                 $message .= " {$provider} was still collecting a payment, so the subscription had to be cancelled "
                     . 'rather than paused: it cannot be turned on again.';
+            }
+            // Once its date has passed the new price is already in force
+            if ($change !== null && $change['effectiveAt'] > gmdate('Y-m-d H:i:s')) {
+                $message .= " The change to the {$change['toName']} plan, paid {$change['toCycle']}, has been dropped.";
             }
             if (!$paused) {
                 $message .= self::isRunning($now) ? " Your plan stays on until {$until}."
@@ -335,6 +348,7 @@ class SubscriptionBilling
     /** Put a stop request on a plan. A cancellation already asked for stays one */
     private static function ask(int $subscriptionID, string $kind): void
     {
+        self::dropChange($subscriptionID);
         Database::query(
             "UPDATE tblSubscriptions SET providerStopAsked = IF(providerStopAsked = 'cancel', 'cancel', ?),
                 providerStopTriedAt = NULL, providerStopAttempts = 0 WHERE subscriptionID = ?",
@@ -448,6 +462,9 @@ class SubscriptionBilling
                 return $no("{$name} cannot start this subscription again. {$again}");
             }
             $terms = self::resumeTerms($plan, $view);
+            // What is recorded as agreed names the same plan and period as the words
+            self::load('PlanChanges', '');
+            $plan = PlanChanges::asBilled($plan, $view['priceID'] ?? null);
             if ($terms === null || !hash_equals($terms['token'], $agreed)) {
                 return $no('The price or the terms did not match what you were shown. Please check them and try again.');
             }
@@ -538,6 +555,7 @@ class SubscriptionBilling
         if ($kind === null) {
             return true;
         }
+        self::dropChange($subscriptionID);
         // Paused, or the paid time is over: nothing to keep for turning on again
         if ($kind === 'off' && ($plan['subscriptionStatus'] === 'paused' || self::overdue($plan))) {
             $kind = 'cancel';
@@ -553,7 +571,10 @@ class SubscriptionBilling
                 if ($there === null) {
                     throw new RuntimeException('Stripe could not be asked');
                 }
-                if (self::collecting($there)) {
+                // Or a planned plan change Stripe will not let go of after
+                // three tries: cancelling does not depend on that
+                if (self::collecting($there)
+                    || ((int) $plan['providerStopAttempts'] >= 3 && StripeProvider::scheduleOf($there) !== null)) {
                     $kind = 'cancel';
                 }
             }
@@ -603,6 +624,7 @@ class SubscriptionBilling
     private static function markStopped(array $plan, string $kind): void
     {
         $id = (int) $plan['subscriptionID'];
+        self::dropChange($id);
         if (in_array($plan['subscriptionStatus'], [...self::LIVE, 'paused'], true)) {
             // STOPPED_REASON lets a payment taken before the stop still give its period
             Database::query(
@@ -985,9 +1007,16 @@ class SubscriptionBilling
             $terms, (int) $plan['subscriptionID']);
     }
 
-    private static function load(string $name): void
+    private static function load(string $name, string $suffix = 'Provider'): void
     {
-        require_once __DIR__ . DIRECTORY_SEPARATOR . $name . 'Provider.php';
+        require_once __DIR__ . DIRECTORY_SEPARATOR . $name . $suffix . '.php';
+    }
+
+    /** A plan that is stopped or ended has no change of plan waiting */
+    public static function dropChange(int $subscriptionID): void
+    {
+        self::load('PlanChanges', '');
+        PlanChanges::drop($subscriptionID);
     }
 
     /** One change at a time per person. Null when the lock could not be had */

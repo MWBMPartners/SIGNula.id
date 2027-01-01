@@ -9,7 +9,7 @@ _Last updated: 2027-01-01 · working branch `claude/alpha-wip` (from `alpha`)_
 - `alpha` has the first roll-out fixes (PR #169) on the old-branch work (#160), and the automatic renewal work
   up to 63ccfd2. `beta`, `release-candidate` and `main` do not.
 - Tested on PHP 8.3 with MariaDB (older work also MySQL 8). **Not** tested on PHP 8.4, DreamHost/Apache, or real
-  email, payment or sign-in providers. Deploying needs migrations 051 to 084.
+  email, payment or sign-in providers. Deploying needs migrations 051 to 085.
 - PayPal, crypto, app password sign-in and API registration are off.
 - Standing test failures: #173. The CORS tests in `Unit/API/ResponseTest` also fail now and then. Some unit
   tests leave `php -S` servers running.
@@ -24,13 +24,16 @@ None.
 
 ## Automatic renewal (#220): where it stands
 Plan: **`_docs/AUTOMATIC_RENEWAL_PLAN.md`** (read it before touching billing). Setup:
-`_docs/setup/BILLING_SETUP.md`. Steps 1 to 10 are built, on `claude/alpha-wip`. Step 10 is the setup check page
-`/admin/payments/setup` (`payments/BillingSetup.php`, test `Integration/Pages/BillingSetupPageTest.php`); real
-payments are blocked until it allows them (only there; a Stripe live key, and any crypto, counts as live). Step 10 was
-independently checked (Claude); the fixes since have not been re-checked. Steps 5 (last fix) and 7 to 9 have had
-**no independent check**; none has had a second review. Stand-in providers only. **Before
-publishing:** the seller's address and e-mail must be set, and a lawyer must confirm the wording.
-**Next: step 11** (change plan from the next renewal; the owner wants monthly/yearly switching included), then 12.
+`_docs/setup/BILLING_SETUP.md`. Steps 1 to 11 are built, on `claude/alpha-wip`. Step 10 is the setup check page
+`/admin/payments/setup`; real payments are blocked until it allows them. Step 11 is changing plan at the next
+payment date, cards only (`payments/PlanChanges.php`, test `Integration/Pages/PlanChangePagesTest.php`). Step 10
+was independently checked (Claude), its later fixes not. Step 5's last fix and steps 7 to 9 have had
+**no independent check**; none has had a second review. Stand-in providers only: nothing about schedules has
+been tried against Stripe (`BILLING_SETUP.md` section 8). **Before publishing:** the seller's address and
+e-mail must be set, and a lawyer must confirm the wording.
+An independent check (Claude) of step 11 found two places showing an old price or period after the change
+date; both are fixed, the fixes not re-checked.
+**Next:** step 12 (sandbox test by the account holder).
 Follow-ups: #225, #230, #245, and the two issues #246 (refunds while blocked) and
 #247 (partner keys).
 

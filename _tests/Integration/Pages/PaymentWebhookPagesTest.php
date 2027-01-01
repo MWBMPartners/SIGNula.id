@@ -163,7 +163,7 @@ class PaymentWebhookPagesTest extends PageTestCase
     protected function setUp(): void
     {
         $this->truncateTables = array_merge($this->truncateTables,
-            ['tblInboundWebhooks', 'tblPayments', 'tblSubscriptions', 'tblBillingAttempts', 'tblInvoices', 'tblBillingSchedule',
+            ['tblPlanChanges', 'tblInboundWebhooks', 'tblPayments', 'tblSubscriptions', 'tblBillingAttempts', 'tblInvoices', 'tblBillingSchedule',
                 'tblEmailQueue', 'tblDiscountCodes', 'tblRenewalChoices', 'tblProviderPlans']);
         parent::setUp();
         $this->mendWrites();
@@ -932,10 +932,14 @@ class PaymentWebhookPagesTest extends PageTestCase
     {
         $id = $this->subscription($this->user()['userID'], 'sub_k');
         $tier = $this->otherTier();
-        $this->sql('UPDATE tblSubscriptions SET metadata = ? WHERE subscriptionID = ?', [json_encode(
-            ['pendingTierChange' => ['newTierID' => $tier, 'newBillingCycle' => 'monthly', 'newAmount' => '10.00']]), $id]);
+        $this->sql("INSERT INTO tblPlanChanges (subscriptionID, userID, fromTierID, toTierID, fromCycle, toCycle, fromPrice,
+                price, currency, choiceID, providerPlanID, status, effectiveAt, askedAt)
+             SELECT subscriptionID, userID, tierID, ?, 'monthly', 'monthly', 10, 10, 'GBP', 1, 'price_k', 'agreed',
+                currentPeriodEnd, UTC_TIMESTAMP() FROM tblSubscriptions WHERE subscriptionID = ?", [$tier, $id]);
         $invoice = ['id' => 'in_k', 'subscription' => 'sub_k', 'amount_paid' => 1000, 'currency' => 'gbp',
-            'billing_reason' => 'subscription_cycle'];
+            'billing_reason' => 'subscription_cycle', 'lines' => ['data' => [['type' => 'subscription', 'proration' => false,
+                'price' => ['id' => 'price_k'], 'period' => ['start' => strtotime('2097-02-10 UTC'),
+                    'end' => strtotime('2097-03-10 UTC')]]]]];
         $deliver = fn (string $event = 'evt_k'): int => $this->stripe($this->event($event, 'invoice.paid', $invoice))['status'];
 
         $this->assertAskedForAgainWhileBroken($deliver, 'INSERT', 'tblBillingAttempts');
