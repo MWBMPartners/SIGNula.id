@@ -715,7 +715,9 @@ PHP);
         }
         $this->assertStringContainsString('including £2.00 VAT (20%)', $choice['wording']);
         $this->assertStringContainsString('on the Billing page', $choice['wording']);
-        $this->assertStringContainsString('14 days', $choice['wording']);
+        foreach (['14 days', 'We e-mail you 7 days before each renewal', 'Withdraw from contract here', 'Sold by '] as $words) {
+            $this->assertStringContainsString($words, $choice['wording']);
+        }
     }
 
     public function testUntickedIsOnePaymentAndItsRecordPointsAtThePlan(): void

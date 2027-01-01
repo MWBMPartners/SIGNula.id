@@ -10,8 +10,8 @@
  * payment only starts when the words the buyer saw are the words for what is
  * about to happen. The same words are stored in tblRenewalChoices.
  *
- * Only what is true today is said. There is no online button for the UK and EU
- * 14-day right yet (step 9): change the words here when it is built.
+ * Only what is true today is said. Whether these words, and the button's, meet
+ * the law is to be confirmed by a lawyer.
  *
  * Copyright © 2025-2026 MWBM Partners Ltd (t/a MWservices). All rights reserved.
  *
@@ -25,13 +25,6 @@ require_once __DIR__ . DIRECTORY_SEPARATOR . 'PaymentManager.php';
 class CheckoutTerms
 {
     private const SYMBOLS = ['GBP' => '£', 'USD' => '$', 'EUR' => '€'];
-
-    /**
-     * The words that are true whichever way the buyer pays. The 14-day right is
-     * stated, with no promise of a button or an outcome.
-     */
-    private const WITHDRAWAL = 'If you are a consumer in the UK or EU, the law may give you 14 days to change your mind. '
-        . 'There is no online button for this yet: contact support.';
 
     /**
      * The smallest card payment Stripe takes, in the currencies the site has
@@ -88,6 +81,16 @@ class CheckoutTerms
             . 'the first payment that follows a free trial and after each yearly renewal. We refund the payment in '
             . 'full, within 14 days of you telling us. To withdraw, press "Withdraw from contract here" on the Billing '
             . 'page of your account, or write to ' . self::seller()['email'] . '. You do not have to give a reason.';
+    }
+
+    /** When the billing job's reminders go (PlanNotices; same settings, same floor) */
+    private static function reminderWords(bool $yearly, bool $trial): string
+    {
+        $short = max(1, (int) getSetting('payment.reminder_days', 7));
+        $long = max($short, (int) getSetting('payment.reminder_days_yearly', 30));
+
+        return 'We e-mail you ' . ($yearly && $long > $short ? "{$long} days and again {$short} days" : "{$short} days")
+            . ' before each renewal' . ($trial ? ' and before the first payment after the trial' : '') . '.';
     }
 
     /** The model withdrawal form. Its words are to be confirmed by a lawyer */
@@ -192,9 +195,11 @@ class CheckoutTerms
                     ? 'Nothing is charged during the trial; the first payment is about ' . gmdate('j F Y', strtotime("+{$trial} days") ?: time()) . '.'
                     : "The next payment is about {$until}, and one every {$every} after that.")
                     . ($provider === 'paypal' && (int) ($tier['trialDays'] ?? 0) > 0 ? ' No free trial applies with PayPal.' : ''),
+                self::reminderWords($yearly, $trial > 0),
                 $grace,
                 $stop,
-                self::WITHDRAWAL,
+                self::withdrawalWords(),
+                'Sold by ' . self::sellerLine(),
             ];
         } else {
             $button = "Pay {$amount} once";
@@ -202,7 +207,8 @@ class CheckoutTerms
                 "Price: {$amount} once" . $withCode . ($inVAT !== '' ? $inVAT : $noVAT) . '.',
                 "Pays for one {$every}, until about {$until}. It does not renew: the plan then ends and nothing more is taken. "
                     . 'No free trial applies.',
-                self::WITHDRAWAL,
+                self::withdrawalWords(),
+                'Sold by ' . self::sellerLine(),
             ];
         }
 
