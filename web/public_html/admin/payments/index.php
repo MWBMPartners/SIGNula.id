@@ -832,10 +832,12 @@ $symbol = $currencySymbols[$currency] ?? $currency . ' ';
             <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
         `;
         document.getElementById('alertContainer').appendChild(alert);
-        // ⏰ Auto-dismiss after 5 seconds
-        setTimeout(() => {
-            if (alert.parentNode) { alert.remove(); }
-        }, 5000);
+        // ⏰ Auto-dismiss after 5 seconds; a warning waits to be closed
+        if (type !== 'warning') {
+            setTimeout(() => {
+                if (alert.parentNode) { alert.remove(); }
+            }, 5000);
+        }
     }
 
     /**
@@ -1493,7 +1495,9 @@ $symbol = $currencySymbols[$currency] ?? $currency . ' ';
             const result = await response.json();
 
             if (result.success) {
-                showAlert('<i class="fas fa-check-circle me-1"></i> Subscription status updated', 'success');
+                // The message says when the payment provider was not told: that stays on screen
+                const warn = String(result.message).includes('provider has NOT');
+                showAlert(escapeHtml(result.message), warn ? 'warning' : 'success');
                 bootstrap.Modal.getInstance(document.getElementById('subStatusModal')).hide();
                 loadSubscriptions(currentSubPage);
             } else {

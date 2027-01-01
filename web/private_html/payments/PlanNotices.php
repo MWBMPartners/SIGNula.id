@@ -195,7 +195,9 @@ class PlanNotices
                     $next !== null => "Your {$plan['tierName']} plan changes to {$planName} and the first payment for it is taken.",
                     default => "Your {$plan['tierName']} plan renews automatically and a payment is taken.",
                 },
-                'renewalDate' => SubscriptionBilling::day(max($view['next'] ?? '', $date)),
+                // With a change waiting, the first new-plan payment is due on the paid-to date, even
+                // when the provider already names the payment after it
+                'renewalDate' => SubscriptionBilling::day($next !== null ? $date : max($view['next'] ?? '', $date)),
                 'amount'      => $money,
                 'before'      => $last === null ? 'Nothing has been paid yet.'
                     : 'Your last payment was ' . CheckoutTerms::money($last['amount'], (string) $last['currency'])

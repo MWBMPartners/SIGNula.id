@@ -19,9 +19,11 @@ No database update. Not tried against Stripe or PayPal.
 - A refund of the latest payment ends the plan even when the plan's end date is later than that payment's.
 - A Stripe refund failure still applies when an older charge message had recorded the refund first.
 - Paying an extra charge no longer drops the retries of a renewal that is still unpaid.
-- The usage page shows a trial or overdue plan. Pausing a plan says the payment provider is not told, and the
-  Billing page mentions a paused plan behind the one shown.
+- The usage page shows a trial or overdue plan. Pausing a plan says the payment provider is not told, on the
+  admin payments page too, and the Billing page mentions a paused plan behind the one shown.
 - The partner credits page no longer offers to buy credits online: that does not work yet.
+- The Billing and partner credits pages give the seller's e-mail address for help instead of linking to a support
+  page that does not exist.
 
 ### Changing plan from the next payment date (#220 step 11)
 

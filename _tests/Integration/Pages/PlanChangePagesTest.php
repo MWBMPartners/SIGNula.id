@@ -391,6 +391,25 @@ PHP);
         $body = (string) $this->value("SELECT bodyText FROM tblEmailQueue WHERE subject LIKE '%renew%' ORDER BY emailID DESC LIMIT 1");
         $this->assertStringContainsString('£200.00 every year', $body, implode(', ', $this->mails()));
         $this->assertStringContainsString('Bravo', $body);
+        // Due on the paid-to date, not on the provider's payment a year after it
+        $this->assertStringContainsString('Date: ' . gmdate('j F Y'), $body);
+    }
+
+    public function testAnUnconfirmedChangeIsNotCalledBookedWhenStripeCannotBeRead(): void
+    {
+        $c = $this->customer();
+        $this->change($c, $this->big(), 'yearly');
+        $this->becomeDue($c);
+        $this->sql("UPDATE tblPlanChanges SET status = 'asked', confirmedAt = NULL");
+        $this->sql("UPDATE tblSubscriptions SET subscriptionStatus = 'past_due' WHERE subscriptionID = ?", [$c['plan']]);
+        $this->sql("INSERT INTO tblBillingSchedule (taskType, targetType, targetID, scheduledFor, status, attempts, maxAttempts,
+                metadata, createdAt) VALUES ('dunning_retry', 'subscription', ?, NOW() - INTERVAL 1 MINUTE, 'pending', 0, 3,
+                '{\"attemptNumber\":1}', NOW())", [$c['plan']]);
+        $this->mode('down');
+        $this->job();
+        $mail = $this->failedMails();
+        $this->assertStringContainsString('10.00', $mail);
+        $this->assertStringNotContainsString('200.00', $mail);
     }
 
     public function testChangingOnlyThePeriodIsWordedAsSuch(): void

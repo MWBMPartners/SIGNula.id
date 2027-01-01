@@ -58,6 +58,8 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_
  */
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'AccessControl.php';
 AccessControl::refuseArrayQuery();
+require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments'
+    . DIRECTORY_SEPARATOR . 'CheckoutTerms.php';
 
 
 // ============================================================================
@@ -556,7 +558,7 @@ function getTransactionTypeBadge(string $type): array
                         <!-- ➕ Top Up Button -->
                         <?php if ($creditsEnabled): ?>
                         <p class="text-muted">Buying credits online is not available yet.
-                            Please <a href="/support">contact support</a> to add credit.</p>
+                            Please <?php echo CheckoutTerms::supportLink(); ?> to add credit.</p>
                         <?php endif; ?>
 
                         <!-- ℹ️ Balance limits info -->

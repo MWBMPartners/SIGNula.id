@@ -490,7 +490,7 @@ function handleUpdateSubscriptionStatus($input) {
     if ($newStatus === 'paused' && Database::fetchOne("SELECT subscriptionID FROM tblSubscriptions WHERE subscriptionID = ?
             AND paymentMethod IN ('paypal', 'stripe') AND COALESCE(paymentProviderSubscriptionID, '') <> ''
             AND providerStoppedAt IS NULL", [$subscriptionID], 'i')) {
-        $message .= '. The payment provider has NOT been told, so it will keep taking payments. To stop them, cancel '
+        $message .= '. The payment provider has NOT been told, so it may keep taking payments. To stop them, cancel '
             . 'the plan or pause it at the provider.';
     }
     if (in_array($newStatus, $ended, true)) {

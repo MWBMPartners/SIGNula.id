@@ -30,6 +30,8 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
     . DIRECTORY_SEPARATOR . 'Withdrawals.php';
 require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments'
     . DIRECTORY_SEPARATOR . 'PlanChanges.php';
+require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments'
+    . DIRECTORY_SEPARATOR . 'CheckoutTerms.php';
 
 $pageTitle = 'Billing';
 $userID = (int) $_SESSION['userID'];
@@ -232,7 +234,7 @@ $button = static function (string $action, string $label, string $class, array $
                             <div class="alert alert-warning">You also have a paused <?php echo $e($hiddenPaused['tierName']); ?>
                                 plan. <?php echo $e(SubscriptionBilling::providerName((string) $hiddenPaused['paymentMethod'])); ?> has
                                 not been told to stop it, so it may still take payments. Please
-                                <a href="/support">contact support</a>.</div>
+                                <?php echo CheckoutTerms::supportLink(); ?>.</div>
                         <?php endif; ?>
 
                         <?php if ($free && $running): ?>
@@ -261,7 +263,7 @@ $button = static function (string $action, string $label, string $class, array $
                         <?php elseif ($provider !== null): ?>
                             <p><strong>Does not renew at present.</strong> Your plan stays on until <?php echo $e($untilWords); ?>.</p>
                         <?php elseif ((int) $plan['autoRenew'] === 1): ?>
-                            <p>No automatic payment is set up for this plan. Please <a href="/support">contact support</a>.</p>
+                            <p>No automatic payment is set up for this plan. Please <?php echo CheckoutTerms::supportLink(); ?>.</p>
                         <?php else: ?>
                             <p><strong>Does not renew.</strong> This plan was paid for once and stays on until
                                 <?php echo $e($untilWords); ?>. It cannot be switched to renew without a new agreement<?php echo $deleting ? '' : ': you can buy again when it ends'; ?>.</p>
@@ -281,7 +283,7 @@ $button = static function (string $action, string $label, string $class, array $
                         <?php if ($asked !== null): ?>
                             <div class="alert alert-danger" role="alert">We are stopping automatic renewal, but <?php echo $e($name); ?>
                                 has not confirmed it, so a payment may still be taken. We keep trying. Please
-                                <a href="/support">contact support</a>.</div>
+                                <?php echo CheckoutTerms::supportLink(); ?>.</div>
                         <?php endif; ?>
 
                         <?php
@@ -291,7 +293,7 @@ $button = static function (string $action, string $label, string $class, array $
                                 || $plan['cancellationReason'] !== SubscriptionRenewals::STOPPED_REASON)): ?>
                             <div class="alert alert-warning">We have not yet had confirmation from <?php echo $e($name); ?> that
                                 it will take no more payments. We keep asking. If you are charged, please
-                                <a href="/support">contact support</a>.</div>
+                                <?php echo CheckoutTerms::supportLink(); ?>.</div>
                         <?php endif; ?>
 
                         <?php if ($change !== null):
@@ -307,7 +309,7 @@ $button = static function (string $action, string $label, string $class, array $
                                 <?php elseif ($passed && $change['problem'] !== null): ?>
                                     <p class="mb-2">A payment for the change to <?php echo $e($change['toName']); ?> arrived
                                         that did not match what was expected, so the plan recorded here has not changed.
-                                        Please <a href="/support">contact support</a>.</p>
+                                        Please <?php echo CheckoutTerms::supportLink(); ?>.</p>
                                 <?php elseif ($passed): ?>
                                     <p class="mb-2">The change to <?php echo $e($change['toName']); ?> (<?php echo $e($then); ?>)
                                         is taking effect. It was due on <?php echo $e(PlanChanges::day($change)); ?> and we

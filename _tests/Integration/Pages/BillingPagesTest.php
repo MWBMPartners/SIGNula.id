@@ -874,7 +874,10 @@ PHP);
             'startDate' => self::day('-1 day'), 'currentPeriodStart' => self::day('-1 day'),
             'currentPeriodEnd' => self::day('+29 days'), 'autoRenew' => 0]);
         $this->login($c['user']);
-        $this->assertStringContainsString('You also have a paused', $this->billing());
+        $page = $this->billing();
+        $this->assertStringContainsString('You also have a paused', $page);
+        // There is no support page to send anyone to
+        $this->assertStringNotContainsString('href="/support"', $page);
     }
 
     public function testTheUsagePageShowsAnOverduePlanAsAPlan(): void
