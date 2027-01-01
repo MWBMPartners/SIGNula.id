@@ -295,6 +295,26 @@ class RefundPagesTest extends ProviderStandInTestCase
         $this->assertSame(['active', 1], $this->planStatus($plan));
     }
 
+    public function testAFailureToldAgainUndoesARefundCountedFromAnOlderChargeMessage(): void
+    {
+        $payment = $this->paid('pi_stale');
+        $failed = fn (string $type): int => $this->stripe($type, ['id' => 're_stale', 'object' => 'refund',
+            'charge' => 'ch_1', 'payment_intent' => 'pi_stale', 'amount' => 1000, 'currency' => 'gbp', 'status' => 'failed']);
+
+        $this->assertSame(200, $failed('refund.failed'));
+        $this->mode('stale');
+        $this->assertSame(200, $this->charge('pi_stale', 1000));
+        $this->assertSame(['refunded', '10.00'], $this->state($payment));
+        // While Stripe still counts it, so do we
+        $this->assertSame(200, $failed('refund.updated'));
+        $this->assertSame(['refunded', '10.00'], $this->state($payment));
+
+        $this->mode('');
+        $this->assertSame(200, $failed('charge.refund.updated'));
+        $this->assertSame(['completed', '0.00'], $this->state($payment));
+        $this->assertSame([], $this->credits());
+    }
+
     public function testAPayPalSaleRefundMessageIsRecordedOnce(): void
     {
         $payment = $this->paid('SALE-7', 'paypal');
@@ -321,6 +341,22 @@ class RefundPagesTest extends ProviderStandInTestCase
         $this->assertSame(['completed', '0.00'], $this->state($payment));
         // The window says who can read the reason
         $this->assertStringContainsString('data download', $this->http('GET', '/admin/payments/', browser: 'admin')['body']);
+    }
+
+    public function testTheLatestPaymentIsCurrentWhenThePlanRunsPastItsDate(): void
+    {
+        $this->admin();
+        $first = $this->paid('pi_start');
+        $plan = $this->plan($first);
+        $user = (int) $this->value('SELECT userID FROM tblPayments WHERE paymentID = ?', [$first]);
+        $renewal = $this->paid('pi_next', 'stripe', ['subscriptionID' => $plan], $user);
+        $this->insertRecord('tblBillingAttempts', ['provider' => 'stripe', 'action' => 'webhook_renewal', 'mode' => 'test',
+            'subscriptionID' => $plan, 'userID' => $user, 'idempotencyKey' => 'k1', 'status' => 'succeeded',
+            'detail' => json_encode(['paymentID' => $renewal, 'paidTo' => '2097-02-10'])]);
+        $this->sql("UPDATE tblSubscriptions SET currentPeriodEnd = '2097-03-10' WHERE subscriptionID = ?", [$plan]);
+
+        $this->assertSame('done', $this->refund($renewal, 10.00)['status']);
+        $this->assertSame(['cancelled', 0], $this->planStatus($plan));
     }
 
     public function testRenewalsRecordedNewestFirstStillShowWhichOneIsCurrent(): void

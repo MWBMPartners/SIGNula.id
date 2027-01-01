@@ -46,7 +46,8 @@ if ($mode === "nosignin" && $uri === "/v1/oauth2/token") { $fail(401); }
 if ($mode === "forbid" && str_contains($uri, "/v2/payments/captures/")) { $fail(403); }
 if ($mode === "dark" && $uri === "/v1/refunds" && $method === "GET") { $fail(500); }
 if (str_starts_with($uri, "/v1/charges/")) {
-    echo json_encode(["id" => basename($uri), "amount" => 1000, "amount_refunded" => 0]);
+    // "stale": the charge has not yet caught up with a refund that failed
+    echo json_encode(["id" => basename($uri), "amount" => 1000, "amount_refunded" => $mode === "stale" ? 1000 : 0]);
 } elseif ($uri === "/v1/refunds" && $method === "POST") {
     if ($mode === "refuse") { $fail(402); }
     if ($mode === "dropped") { $fail(500); }

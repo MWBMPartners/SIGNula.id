@@ -276,6 +276,36 @@ class Refunds
         return true;
     }
 
+    /**
+     * A failure can be told before we hold the refund, and an older charge
+     * message then records the money as returned from Stripe's running total,
+     * with no reference. A later failure message finds only the note kept of
+     * the first one. This is the refund that message has still to undo, or null.
+     */
+    public static function countedAfterFailure(int $paymentID, string $providerRefundID, float $amount): ?int
+    {
+        $told = Database::fetchOne("SELECT refundID FROM tblPaymentRefunds
+              WHERE providerRefundID = ? AND status = 'failed' AND origin = 'provider'", [$providerRefundID], 's');
+        $row = $told === null ? null : Database::fetchOne(
+            "SELECT refundID FROM tblPaymentRefunds WHERE paymentID = ? AND origin = 'provider' AND providerRefundID IS NULL
+                AND status = 'done' AND amount = ? ORDER BY refundID DESC LIMIT 1", [$paymentID, $amount], 'id');
+
+        return $row === null ? null : (int) $row['refundID'];
+    }
+
+    /**
+     * Undo that refund, but only when Stripe now shows less returned than we do
+     * by at least its amount: another refund of the same size may be genuine.
+     */
+    public static function undoCounted(int $refundID, float $returnedAtStripe): void
+    {
+        $row = Database::fetchOne('SELECT r.amount, p.refundAmount FROM tblPaymentRefunds r
+              JOIN tblPayments p ON p.paymentID = r.paymentID WHERE r.refundID = ?', [$refundID], 'i');
+        if ($row !== null && $returnedAtStripe + (float) $row['amount'] <= (float) $row['refundAmount'] + 0.004) {
+            self::apply($refundID, 'failed', null, null);
+        }
+    }
+
     /** Move one row on, with the payment it belongs to, and do what follows */
     private static function apply(int $refundID, string $to, ?string $providerRefundID, ?string $error): void
     {
@@ -358,7 +388,7 @@ class Refunds
     public static function coversCurrentPeriod(array $payment): bool
     {
         $plan = empty($payment['subscriptionID']) ? null : Database::fetchOne(
-            'SELECT currentPeriodEnd FROM tblSubscriptions WHERE subscriptionID = ? AND userID = ?',
+            'SELECT subscriptionID FROM tblSubscriptions WHERE subscriptionID = ? AND userID = ?',
             [(int) $payment['subscriptionID'], (int) $payment['userID']], 'ii');
         if ($plan === null || str_starts_with((string) ($payment['description'] ?? ''), 'Subscription adjustment')) {
             return false;
@@ -374,11 +404,13 @@ class Refunds
               WHERE p.subscriptionID = ?",
             [(int) $payment['subscriptionID']], 'i');
         $renewedTo = array_column($rows, 'renewedTo', 'paymentID')[(int) $payment['paymentID']] ?? null;
-        $anyRenewal = Database::fetchOne(
-            "SELECT attemptID FROM tblBillingAttempts WHERE subscriptionID = ? AND action = 'webhook_renewal' AND status = 'succeeded' LIMIT 1",
-            [(int) $payment['subscriptionID']], 'i') !== null;
-        if ($renewedTo === null ? $anyRenewal
-            : substr((string) $renewedTo, 0, 10) !== substr((string) $plan['currentPeriodEnd'], 0, 10)) {
+        // The furthest any renewal (a free one too) has paid; null when none has.
+        // Not the plan's end date, which can be set later than anything paid for
+        $furthest = Database::fetchOne(
+            "SELECT MAX(LEFT(JSON_UNQUOTE(COALESCE(JSON_EXTRACT(detail, '$.paidTo'), JSON_EXTRACT(detail, '$.newPeriodEnd'))), 10)) AS d
+               FROM tblBillingAttempts WHERE subscriptionID = ? AND action = 'webhook_renewal' AND status = 'succeeded'",
+            [(int) $payment['subscriptionID']], 'i')['d'] ?? null;
+        if ($renewedTo === null ? $furthest !== null : substr((string) $renewedTo, 0, 10) < (string) $furthest) {
             return false;
         }
         foreach ($rows as $other) {
