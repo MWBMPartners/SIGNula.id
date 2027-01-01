@@ -857,6 +857,34 @@ PHP);
         $this->assertNull(\PaymentManager::runningPlanBlocker($c['user'], 'a card'));
     }
 
+    public function testPausingSaysTheProviderIsNotToldAndThePlanBehindAnotherIsShown(): void
+    {
+        $admin = $this->user(['isSuperAdmin' => 1])['userID'];
+        $c = $this->customer('stripe');
+        $this->login($admin, 'admin');
+        $token = $this->http('GET', '/__csrf', browser: 'admin')['body'];
+        $answer = $this->http('POST', '/admin/api/payment-actions.php', (string) json_encode([
+            'action' => 'update_subscription_status', 'subscriptionID' => $c['plan'], 'status' => 'paused',
+            'csrf_token' => $token]), ['Content-Type: application/json'], 'admin')['body'];
+        $this->assertStringContainsString('provider has NOT been told', $answer);
+
+        // A running plan takes the page; the paused one must still be mentioned
+        $this->insertRecord('tblSubscriptions', ['userID' => $c['user'], 'tierID' => $this->tier(), 'subscriptionStatus' => 'active',
+            'billingCycle' => 'monthly', 'amount' => '12.00', 'currency' => 'GBP', 'paymentMethod' => 'manual',
+            'startDate' => self::day('-1 day'), 'currentPeriodStart' => self::day('-1 day'),
+            'currentPeriodEnd' => self::day('+29 days'), 'autoRenew' => 0]);
+        $this->login($c['user']);
+        $this->assertStringContainsString('You also have a paused', $this->billing());
+    }
+
+    public function testTheUsagePageShowsAnOverduePlanAsAPlan(): void
+    {
+        $this->customer('stripe', ['subscriptionStatus' => 'past_due']);
+        $answer = $this->http('GET', '/settings/usage');
+        $this->assertSame(200, $answer['status']);
+        $this->assertStringNotContainsString('have an active subscription', $answer['body']);
+    }
+
     // ------------------------------------------------------------------ asking for the account to be deleted
 
     private function askForDeletion(): string

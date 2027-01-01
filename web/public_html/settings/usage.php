@@ -45,7 +45,7 @@ $userID = $_SESSION['userID'];
 // 🔧 Check if usage billing is globally enabled via tblSettings
 $usageBillingEnabled = getSetting('billing.usage.enabled') === '1';
 
-// 💳 Fetch the user's active subscription (if any)
+// 💳 Fetch the user's running subscription (if any): a trial or an overdue one too
 // Expected columns: subscriptionID, userID, tierID, partnerID, billingMode,
 //                   billingCycle, nextBillingDate, currentPeriodStart, currentPeriodEnd, subscriptionStatus
 // 🐛 B-066: the real column is `subscriptionStatus`, not `status` (verified
@@ -53,7 +53,7 @@ $usageBillingEnabled = getSetting('billing.usage.enabled') === '1';
 // on every load of this page.
 $subscription = Database::fetchOne(
     "SELECT * FROM tblSubscriptions s
-     WHERE userID = ? AND subscriptionStatus = 'active' AND " . SubscriptionRenewals::runningSql('s') . "
+     WHERE userID = ? AND " . SubscriptionRenewals::runningSql('s') . "
      ORDER BY createdAt DESC
      LIMIT 1",
     [$userID],

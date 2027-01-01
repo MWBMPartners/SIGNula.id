@@ -486,6 +486,13 @@ function handleUpdateSubscriptionStatus($input) {
     ActivityLogger::log(null, 'subscription_status_changed', 'admin', 'info', 'Subscription #' . $subscriptionID . ' status changed to ' . $newStatus, ['subscriptionID' => $subscriptionID, 'newStatus' => $newStatus]);
 
     $message = 'Subscription status updated to ' . $newStatus;
+    // Pausing is recorded here only
+    if ($newStatus === 'paused' && Database::fetchOne("SELECT subscriptionID FROM tblSubscriptions WHERE subscriptionID = ?
+            AND paymentMethod IN ('paypal', 'stripe') AND COALESCE(paymentProviderSubscriptionID, '') <> ''
+            AND providerStoppedAt IS NULL", [$subscriptionID], 'i')) {
+        $message .= '. The payment provider has NOT been told, so it will keep taking payments. To stop them, cancel '
+            . 'the plan or pause it at the provider.';
+    }
     if (in_array($newStatus, $ended, true)) {
         if (!SubscriptionBilling::stopAtProvider($subscriptionID)) {
             $message .= '. The payment provider has NOT confirmed that payments are stopped: the billing job will keep '

@@ -149,6 +149,13 @@ if ($plan !== null) {
     }
 }
 
+// A paused plan behind the one shown may still be charged by its provider
+$hiddenPaused = $plan === null ? null : Database::fetchOne(
+    "SELECT t.tierName, s.paymentMethod FROM tblSubscriptions s JOIN tblSubscriptionTiers t ON t.tierID = s.tierID
+      WHERE s.userID = ? AND s.subscriptionID <> ? AND s.subscriptionStatus = 'paused' AND s.providerStoppedAt IS NULL
+        AND s.paymentProviderSubscriptionID <> '' AND s.paymentMethod IN ('paypal', 'stripe') LIMIT 1",
+    [$userID, (int) $plan['subscriptionID']], 'ii');
+
 // Plans the customer may still withdraw from, ended ones included
 $withdrawable = Withdrawals::open($userID);
 
@@ -220,6 +227,13 @@ $button = static function (string $action, string $label, string $class, array $
                             <dt class="col-sm-4">Status</dt>
                             <dd class="col-sm-8"><?php echo $e($status); ?></dd>
                         </dl>
+
+                        <?php if ($hiddenPaused !== null): ?>
+                            <div class="alert alert-warning">You also have a paused <?php echo $e($hiddenPaused['tierName']); ?>
+                                plan. <?php echo $e(SubscriptionBilling::providerName((string) $hiddenPaused['paymentMethod'])); ?> has
+                                not been told to stop it, so it may still take payments. Please
+                                <a href="/support">contact support</a>.</div>
+                        <?php endif; ?>
 
                         <?php if ($free && $running): ?>
                             <p>A free plan: nothing is charged.</p>
