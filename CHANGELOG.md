@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Billing follow-ups (#249, #241, #225, #230)
+
+No database update. Not tried against Stripe or PayPal.
+
+- Around a change of plan, the failed-payment e-mail, the renewal reminder, a late older invoice and the Billing
+  page name the terms that apply; the page no longer says a change is "taking effect" once a payment for it did
+  not match.
+- A refund of the latest payment ends the plan even when the plan's end date is later than that payment's.
+- A Stripe refund failure still applies when an older charge message had recorded the refund first.
+- Paying an extra charge no longer drops the retries of a renewal that is still unpaid.
+- The usage page shows a trial or overdue plan. Pausing a plan says the payment provider is not told, and the
+  Billing page mentions a paused plan behind the one shown.
+- The partner credits page no longer offers to buy credits online: that does not work yet.
+
 ### Changing plan from the next payment date (#220 step 11)
 
 **Run migration 085 before this code is used.** Cards (Stripe) only. Not tried against Stripe.
