@@ -156,7 +156,7 @@ For steps 5 and 8:
 - Money recorded with no plan (description "Payment with no plan") and `critical` activity log lines need a
   person; no refund is made automatically.
 - Unfinished subscriptions are now tidied by the daily check (step 5).
-- `tblRenewalChoices` is not in the personal data download.
+- `tblRenewalChoices` is in the personal data download (added in step 9).
 
 To confirm with a PayPal sandbox (step 12). The SDK's types confirm the plan and subscription endpoints, their
 fields and statuses, and the money and date fields used. They do not cover, and this code assumes:

@@ -90,7 +90,7 @@ $csrfToken = SecurityUtils::generateCSRFToken();
                 <td><?php echo $e($row['account']); ?></td>
                 <td><?php echo $e($row['receivedAt']); ?></td>
                 <td><?php echo $e(gmdate('Y-m-d', strtotime($row['receivedAt'] . ' UTC') + Withdrawals::DAYS_PROMISED * 86400)); ?></td>
-                <td><?php echo $row['refundState'] === 'manual' ? 'By hand: ' . $e($row['note']) : 'Being refunded'; ?></td>
+                <td><?php echo $row['refundState'] === 'manual' ? 'By hand: ' . $e($row['note']) : 'Being refunded, or waiting for the payment to reach us'; ?></td>
                 <td><?php if ($row['refundState'] === 'manual'): ?>
                     <form method="post" action="/admin/payments/withdrawals">
                         <input type="hidden" name="csrf_token" value="<?php echo $e($csrfToken); ?>">

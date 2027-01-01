@@ -96,7 +96,8 @@ switched off; turning it back on does not. Within 14 days they can also withdraw
 3. Reminder timing: `payment.reminder_days` (7) and `payment.reminder_days_yearly` (30). Neither can be
    switched off. Only plans PayPal or Stripe will charge again are reminded.
 4. Watch `/admin/payments/withdrawals`. "By hand" means send the money back where it was paid (always so for
-   cryptocurrency), then press "I have refunded it". Record there any withdrawal sent by e-mail or post.
+   cryptocurrency), then press "I have refunded it".
+   A PayPal payment can arrive after the withdrawal: the job waits up to 14 days for it, then lists it. Record there any withdrawal sent by e-mail or post.
 5. Confirmations and "plan ended" e-mails cover only plans from when migration 084 ran
    (`payment.notices_since`).
 

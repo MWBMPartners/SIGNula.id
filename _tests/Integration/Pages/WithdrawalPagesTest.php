@@ -242,6 +242,104 @@ PHP);
         $this->assertSame(['', ''], [$this->withdrawals()[0]['email'], $this->withdrawals()[0]['statement']]);
     }
 
+    /** A PayPal plan switched on before any message about its payment */
+    private function unpaidPayPal(): array
+    {
+        $this->setting('payment.paypal.enabled', '1');
+        $user = (int) $this->user()['userID'];
+        $this->login($user);
+        $plan = $this->insertRecord('tblSubscriptions', ['userID' => $user, 'tierID' => 2, 'subscriptionStatus' => 'active',
+            'billingCycle' => 'monthly', 'amount' => '10.00', 'currency' => 'GBP', 'paymentMethod' => 'paypal',
+            'paymentProviderSubscriptionID' => 'I-1', 'startDate' => '2097-01-10',
+            'currentPeriodStart' => '2097-01-10', 'currentPeriodEnd' => '2097-02-10']);
+
+        return [$plan, $user];
+    }
+
+    public function testAPaymentNotYetToldIsAwaitedAndThenRefunded(): void
+    {
+        [$plan, $user] = $this->unpaidPayPal();
+        $this->assertStringContainsString('Any payment taken', $this->http('GET', "/settings/withdraw?plan={$plan}")['body']);
+        $this->withdraw($plan);
+        $this->billingJob();
+        $this->assertSame('pending', $this->withdrawals()[0]['refundState']);
+        $receipt = $this->queued('withdrawal_received')[0]['bodyText'];
+        $this->assertStringNotContainsString('Nothing is owed back', $receipt);
+        $this->assertStringContainsString('will be refunded in full', $receipt);
+
+        $answer = $this->http('POST', '/webhooks/paypal', (string) json_encode(['id' => 'WH-1',
+            'event_type' => 'PAYMENT.SALE.COMPLETED', 'resource' => ['id' => 'SALE1', 'billing_agreement_id' => 'I-1',
+                'create_time' => gmdate('Y-m-d\TH:i:s\Z', time() - 60), 'amount' => ['total' => '10.00', 'currency' => 'GBP']]]),
+            ['Content-Type: application/json', 'PAYPAL-AUTH-ALGO: SHA256withRSA', 'PAYPAL-CERT-URL: https://example.com/c',
+                'PAYPAL-TRANSMISSION-ID: t1', 'PAYPAL-TRANSMISSION-SIG: good', 'PAYPAL-TRANSMISSION-TIME: 2030-01-01T00:00:00Z']);
+        $this->assertSame(200, $answer['status'], $answer['body']);
+        $this->billingJob();
+
+        $this->assertSame(['refunded'], array_column($this->sql('SELECT status FROM tblPayments WHERE userID = ?', [$user]), 'status'));
+        $row = $this->withdrawals()[0];
+        $this->assertSame(['done', null], [$row['refundState'], $row['note']]);
+    }
+
+    public function testAPaymentThatNeverShowsGoesToAPersonAndOneShowingLaterIsNotLost(): void
+    {
+        [$plan, $user] = $this->unpaidPayPal();
+        $this->withdraw($plan);
+        $this->sql('UPDATE tblWithdrawals SET receivedAt = UTC_TIMESTAMP() - INTERVAL 15 DAY');
+        $this->billingJob();
+        $this->assertSame('manual', $this->withdrawals()[0]['refundState']);
+
+        // One closed as owing nothing is reopened by money, whatever its time
+        $this->sql("UPDATE tblWithdrawals SET refundState = 'nothing', note = NULL, finishedAt = NOW()");
+        $this->paid('SALE2', 'paypal', ['subscriptionID' => $plan, 'paidAt' => $this->ago(1)], $user);
+        $this->billingJob();
+        $this->assertSame('manual', $this->withdrawals()[0]['refundState']);
+    }
+
+    public function testAFirstYearFreeByCodeStillLeavesTheRenewalRight(): void
+    {
+        [$plan, $payment] = $this->bought('pi_free', ['createdAt' => $this->ago(366), 'billingCycle' => 'yearly']);
+        $this->assertStringContainsString('Withdraw from contract here', $this->http('GET', '/settings/billing')['body']);
+        $this->withdraw($plan);
+        $this->assertSame('renewal', $this->withdrawals()[0]['windowKind']);
+        $this->assertSame(['refunded', '10.00'], $this->state($payment));
+    }
+
+    public function testManyOlderPlansDoNotCrowdOutTheNew14DaysEmail(): void
+    {
+        $this->sql("UPDATE tblSettings SET settingValue = '2020-01-01 00:00:00' WHERE settingKey = 'payment.notices_since'");
+        // Monthly plans that began with a trial long ago, paid again this month
+        for ($i = 0; $i < 26; $i++) {
+            [$plan, $first, $user] = $this->bought("pi_o{$i}", ['createdAt' => $this->ago(47), 'trialEndsAt' => $this->ago(40)]);
+            $this->sql('UPDATE tblPayments SET createdAt = NOW() - INTERVAL 40 DAY WHERE paymentID = ?', [$first]);
+            $this->paid("pi_o{$i}b", 'stripe', ['subscriptionID' => $plan], $user);
+        }
+        [, $newest] = $this->bought('pi_new', ['createdAt' => $this->ago(8), 'trialEndsAt' => $this->ago(1)]);
+        $this->billingJob();
+        $this->assertSame([$this->value('SELECT u.email FROM tblPayments p JOIN tblUsers u ON u.userID = p.userID
+            WHERE p.paymentID = ?', [$newest])], array_column($this->queued('cooling_off'), 'recipientEmail'));
+    }
+
+    public function testNoConfirmationFollowsAWithdrawal(): void
+    {
+        $this->sql("UPDATE tblSettings SET settingValue = '2020-01-01 00:00:00' WHERE settingKey = 'payment.notices_since'");
+        [$plan] = $this->bought('pi_nc', ['createdAt' => $this->ago(1)]);
+        $this->withdraw($plan);
+        $this->billingJob();
+        $this->assertSame([], $this->queued('plan_confirmed'));
+    }
+
+    public function testTheAdminListRefusesABadFormToken(): void
+    {
+        [$plan] = $this->bought();
+        $this->mode('refuse');
+        $this->withdraw($plan);
+        $this->sql("UPDATE tblWithdrawals SET refundState = 'manual'");
+        $this->admin();
+        $this->http('POST', '/admin/payments/withdrawals', ['action' => 'dealt', 'csrf_token' => 'wrong',
+            'withdrawalID' => $this->withdrawals()[0]['withdrawalID']], browser: 'admin');
+        $this->assertSame('manual', $this->withdrawals()[0]['refundState']);
+    }
+
     public function testAnAdministratorRecordsOneSentByPost(): void
     {
         [$plan, , $user] = $this->bought('pi_post', ['createdAt' => $this->ago(30)]);

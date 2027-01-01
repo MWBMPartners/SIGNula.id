@@ -65,6 +65,9 @@ if (str_starts_with($uri, "/v1/charges/")) {
 } elseif (preg_match("#^/v1/subscriptions/([^/]+)$#", $uri, $m)) {
     if ($mode === "nostop") { $fail(500); }
     echo json_encode(["id" => $m[1], "status" => $method === "DELETE" ? "canceled" : "active"]);
+} elseif (preg_match("#^/v1/billing/subscriptions/([^/]+)(/cancel|/suspend)?$#", $uri, $m)) {
+    if (!empty($m[2])) { http_response_code(204); exit; }
+    echo json_encode(["id" => $m[1], "status" => "CANCELLED"]);
 } elseif ($uri === "/v1/oauth2/token") {
     echo json_encode(["access_token" => "t", "expires_in" => 3600]);
 } elseif (preg_match("#^/v2/payments/captures/([^/]+)/refund$#", $uri, $m)) {

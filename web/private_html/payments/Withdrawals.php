@@ -36,6 +36,9 @@ class Withdrawals
     public const DAYS_PROMISED = 14;
     private const DAYS_ACCEPTED = 17;
 
+    /** A payment recorded this long after a plan began is not its purchase */
+    public const PURCHASE_DAYS = 30;
+
     /** How often a refund the provider certainly did not make is asked again */
     private const ATTEMPTS = 3;
 
@@ -61,9 +64,11 @@ class Withdrawals
         $payments = array_values(array_filter(self::payments($id),
             static fn (array $p): bool => !str_starts_with((string) $p['description'], 'Subscription adjustment')));
         $trial = $plan['trialEndsAt'] !== null;
-        // With a trial every payment follows it; without one the first is the purchase
+        // A trial's first payment, and any yearly payment well after the purchase
+        // (by date: a first year free by code leaves no earlier payment)
+        $after = gmdate('Y-m-d', strtotime($starts[0][1] . ' UTC') + self::PURCHASE_DAYS * 86400);
         foreach ($payments as $i => $payment) {
-            if (($trial && $i === 0) || ($plan['billingCycle'] === 'yearly' && ($trial || $i > 0))) {
+            if (($trial && $i === 0) || ($plan['billingCycle'] === 'yearly' && self::dayOf($payment) > $after)) {
                 $starts[] = ['renewal', self::dayOf($payment)];
             }
         }
@@ -115,6 +120,22 @@ class Withdrawals
 
             return $p;
         }, self::covered($subscriptionID, $window));
+    }
+
+    /**
+     * The provider is billing this new plan but no payment has reached us yet
+     * (PayPal tells us after the plan starts). A payment of nothing on record
+     * means nothing was taken.
+     */
+    public static function awaiting(int $subscriptionID, array $window): bool
+    {
+        return $window['kind'] === 'initial' && Database::fetchOne(
+            "SELECT s.subscriptionID FROM tblSubscriptions s
+              WHERE s.subscriptionID = ? AND s.trialEndsAt IS NULL AND s.paymentMethod IN ('paypal', 'stripe')
+                AND COALESCE(s.paymentProviderSubscriptionID, '') <> ''
+                AND NOT EXISTS (SELECT 1 FROM tblPayments p WHERE p.subscriptionID = s.subscriptionID
+                      AND p.status IN ('completed', 'partially_refunded', 'refunded'))",
+            [$subscriptionID], 'i') !== null;
     }
 
     public static function amountWords(array $payments): string
@@ -221,7 +242,8 @@ class Withdrawals
         }
         $id = (int) $row['subscriptionID'];
         $window = ['kind' => $row['windowKind'], 'start' => $row['windowStart']];
-        $acknowledged = self::acknowledge($row, self::amountWords(self::owed($id, $window)));
+        $awaiting = self::awaiting($id, $window);
+        $acknowledged = self::acknowledge($row, self::amountWords(self::owed($id, $window)), $awaiting);
         SubscriptionBilling::stopAtProvider($id);
 
         $state = 'done';
@@ -236,7 +258,14 @@ class Withdrawals
             }
         }
         if ($payments === []) {
-            $state = 'nothing';
+            // Open until the payment appears; after 14 days a person must look
+            if (!$awaiting) {
+                $state = 'nothing';
+            } elseif (time() - strtotime($row['receivedAt'] . ' UTC') < self::DAYS_PROMISED * 86400) {
+                $state = 'pending';
+            } else {
+                [$state, $note] = ['manual', 'No payment has reached us: check at the provider and refund any taken'];
+            }
         }
         if ($state === 'manual') {
             ActivityLogger::log((int) $row['userID'], 'withdrawal_refund_by_hand', 'payment', 'critical',
@@ -245,8 +274,7 @@ class Withdrawals
         }
         // Not closed until the buyer has been told
         if ($acknowledged && $state !== 'pending') {
-            // A note already there (money taken meanwhile) means a person must look
-            Database::query("UPDATE tblWithdrawals SET refundState = IF(note IS NULL, ?, 'manual'), note = COALESCE(note, ?),
+            Database::query("UPDATE tblWithdrawals SET refundState = ?, note = ?,
                               finishedAt = NOW() WHERE withdrawalID = ? AND refundState = 'pending'", [$state, $note, $withdrawalID], 'ssi');
         }
     }
@@ -278,7 +306,7 @@ class Withdrawals
     }
 
     /** Queue the acknowledgement, once. @return bool Whether it is queued */
-    private static function acknowledge(array $row, string $amount): bool
+    private static function acknowledge(array $row, string $amount, bool $awaiting): bool
     {
         $id = (int) $row['subscriptionID'];
         $sent = 'SELECT noticeID FROM tblPlanNotices WHERE subscriptionID = ? AND kind = \'withdrawal\'';
@@ -291,8 +319,12 @@ class Withdrawals
                     'name'       => $row['name'],
                     'email'      => $row['email'],
                     'statement'  => $row['statement'],
-                    'refundNote' => $amount === '' ? 'Nothing is owed back: nothing has been paid that is not already refunded.'
-                        : "We will refund {$amount} within " . self::DAYS_PROMISED . ' days, to the way you paid.',
+                    'refundNote' => match (true) {
+                        $amount !== '' => "We will refund {$amount} within " . self::DAYS_PROMISED . ' days, to the way you paid.',
+                        $awaiting => 'Your payment provider has not yet told us of your payment. Any payment taken for this '
+                            . 'plan will be refunded in full within ' . self::DAYS_PROMISED . ' days, to the way you paid.',
+                        default => 'Nothing is owed back: nothing has been paid that is not already refunded.',
+                    },
                 ]);
         }
 
@@ -309,9 +341,12 @@ class Withdrawals
         }
         $note = mb_substr('Money taken after withdrawal: ' . $currency . ' ' . number_format($amount, 2) . ' ('
             . $reference . '). Refund it at the provider.', 0, 255);
-        // While it is still being finished, the note alone sends it to the list
-        Database::query("UPDATE tblWithdrawals SET note = ?, refundState = IF(refundState = 'pending', 'pending', 'manual')
-                          WHERE subscriptionID = ?", [$note, $subscriptionID], 'si');
+        // One still open is refunded by the billing job once the money is recorded
+        Database::query("UPDATE tblWithdrawals SET note = ?, refundState = 'manual'
+                          WHERE subscriptionID = ? AND refundState <> 'pending'", [$note, $subscriptionID], 'si');
+        if (Database::getAffectedRows() === 0) {
+            return;
+        }
         ActivityLogger::log(null, 'withdrawal_money_after', 'payment', 'critical',
             'Subscription #' . $subscriptionID . ': ' . $note, ['subscriptionID' => $subscriptionID]);
     }
@@ -321,10 +356,11 @@ class Withdrawals
      *
      * @return array{looked: int, byHand: int}
      */
-    public static function run(int $limit = 50): array
+    public static function run(): array
     {
+        // All of them: ones waiting for a payment must not hold back newer ones
         $rows = Database::fetchAll("SELECT withdrawalID FROM tblWithdrawals WHERE refundState = 'pending'
-              ORDER BY withdrawalID LIMIT " . max(1, $limit));
+              ORDER BY withdrawalID");
         foreach ($rows as $row) {
             try {
                 self::finish((int) $row['withdrawalID']);
@@ -332,11 +368,12 @@ class Withdrawals
                 app_log('🚨 [Withdrawals] withdrawal ' . $row['withdrawalID'] . ' not finished: ' . $e->getMessage());
             }
         }
-        // A payment completed after its withdrawal was closed is not lost sight of
+        // A payment completed after its withdrawal was closed is not lost sight of;
+        // one closed as owing nothing is wrong whenever money shows
         foreach (Database::fetchAll("SELECT DISTINCT w.subscriptionID, p.amount, p.currency, p.transactionID
                FROM tblWithdrawals w JOIN tblPayments p ON p.subscriptionID = w.subscriptionID
-              WHERE w.refundState IN ('done', 'nothing') AND p.status = 'completed' AND p.amount > 0
-                AND COALESCE(p.paidAt, p.createdAt) > w.finishedAt") as $late) {
+              WHERE p.status = 'completed' AND p.amount > 0 AND (w.refundState = 'nothing'
+                    OR (w.refundState = 'done' AND COALESCE(p.paidAt, p.createdAt) >= w.finishedAt))") as $late) {
             self::moneyAfter((int) $late['subscriptionID'], (float) $late['amount'], (string) $late['currency'],
                 (string) $late['transactionID']);
         }

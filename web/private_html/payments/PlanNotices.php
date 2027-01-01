@@ -64,16 +64,26 @@ class PlanNotices
     private static function coolingOff(string $since, int $limit): int
     {
         require_once __DIR__ . DIRECTORY_SEPARATOR . 'Withdrawals.php';
+        $purchase = Withdrawals::PURCHASE_DAYS;
         $rows = Database::fetchAll(self::FROM . self::BOUGHT . " AND s.subscriptionStatus <> 'pending'
-              AND (s.billingCycle = 'yearly' OR s.trialEndsAt IS NOT NULL)
               AND EXISTS (SELECT 1 FROM tblPayments p WHERE p.subscriptionID = s.subscriptionID AND p.amount > 0
                     AND p.status IN ('completed', 'partially_refunded')
-                    AND COALESCE(p.paidAt, p.createdAt) >= GREATEST(?, DATE_SUB(UTC_TIMESTAMP(), INTERVAL 15 DAY)))
+                    AND COALESCE(p.paidAt, p.createdAt) >= GREATEST(?, DATE_SUB(UTC_TIMESTAMP(), INTERVAL 15 DAY))
+                    -- A trial's first payment, or a yearly one well after the purchase
+                    AND ((s.billingCycle = 'yearly' AND DATE(COALESCE(p.paidAt, p.createdAt))
+                              > DATE(s.createdAt) + INTERVAL {$purchase} DAY)
+                        OR (s.trialEndsAt IS NOT NULL AND NOT EXISTS (SELECT 1 FROM tblPayments o
+                              WHERE o.subscriptionID = s.subscriptionID AND o.paymentID < p.paymentID AND o.amount > 0
+                                AND o.status IN ('completed', 'partially_refunded', 'refunded')))))
               AND NOT EXISTS (SELECT 1 FROM tblPlanNotices n WHERE n.subscriptionID = s.subscriptionID
                     AND n.kind = 'cooling_off' AND n.forDate > DATE_SUB(CURDATE(), INTERVAL 15 DAY))
-            ORDER BY s.subscriptionID LIMIT {$limit}", [$since], 's');
+            ORDER BY s.subscriptionID", [$since], 's');
         $sent = 0;
         foreach ($rows as $plan) {
+            // The limit counts e-mails sent, so rows skipped here cannot crowd others out
+            if ($sent >= $limit) {
+                break;
+            }
             $window = Withdrawals::window($plan);
             if (($window['kind'] ?? '') !== 'renewal') {
                 continue;
@@ -97,6 +107,7 @@ class PlanNotices
         // The agreed words join the plan a moment after it is made: give that an hour
         $rows = Database::fetchAll(self::FROM . self::BOUGHT . " AND s.createdAt >= ? AND s.subscriptionStatus <> 'pending'
               AND NOT EXISTS (SELECT 1 FROM tblPlanNotices n WHERE n.subscriptionID = s.subscriptionID AND n.kind = 'confirmed')
+              AND NOT EXISTS (SELECT 1 FROM tblWithdrawals w WHERE w.subscriptionID = s.subscriptionID)
               AND (s.createdAt < UTC_TIMESTAMP() - INTERVAL 1 HOUR
                    OR EXISTS (SELECT 1 FROM tblRenewalChoices c WHERE c.subscriptionID = s.subscriptionID))
             ORDER BY s.subscriptionID LIMIT {$limit}", [$since], 's');
@@ -138,9 +149,12 @@ class PlanNotices
                     AND n.forDate = IF(s.subscriptionStatus = 'trial', DATE(s.trialEndsAt), s.currentPeriodEnd)
                     AND n.kind = IF(s.billingCycle = 'yearly' AND DATEDIFF(n.forDate, CURDATE()) > {$short},
                         'reminder_early', 'reminder'))
-            ORDER BY s.currentPeriodEnd LIMIT {$limit}");
+            ORDER BY s.currentPeriodEnd");
         $sent = 0;
         foreach ($rows as $plan) {
+            if ($sent >= $limit) {
+                break;
+            }
             $date = SubscriptionBilling::paidUntil($plan);
             $days = (int) round((strtotime($date . ' UTC') - strtotime(gmdate('Y-m-d') . ' UTC')) / 86400);
             $early = $plan['billingCycle'] === 'yearly' && $days > $short;

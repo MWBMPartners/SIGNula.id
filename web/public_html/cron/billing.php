@@ -184,7 +184,7 @@ try {
     // ↩️ Finish withdrawals: the receipt, the stop and the refund
     try {
         require_once dirname($schedulerPath) . DIRECTORY_SEPARATOR . 'Withdrawals.php';
-        $withdrawals = Withdrawals::run($batchSize);
+        $withdrawals = Withdrawals::run();
     } catch (\Throwable $e) {
         error_log('Billing cron: could not finish withdrawals: ' . $e->getMessage());
         $withdrawals = null;
