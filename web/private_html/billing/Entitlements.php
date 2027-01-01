@@ -622,7 +622,7 @@ class Entitlements
     /**
      * 🔒 Is `entitlements.enforcement_enabled` currently true?
      *
-     * Deliberately INVERTED from BillingMode::isGuardEnabled()'s fail-CLOSED
+     * Deliberately INVERTED from BillingMode::guardOn()'s fail-CLOSED
      * default: a missing, ambiguous, or unrecognised value here means
      * "NOT enforcing" (fail OPEN), not "enforcing". This is the single most
      * important line in this class — it is what keeps the whole migration

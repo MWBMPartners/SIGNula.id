@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 No database update. Not tried against Stripe, PayPal or a real mail server.
 
+- `/admin/payments/setup` (global administrators) lists what must be fixed before selling, and what only a
+  person can confirm. It changes nothing and shows no keys.
 - The billing job now records that it ran, and whether every step worked.
 
 ### Renewal reminders, plan e-mails and 14-day withdrawal (#220 step 9)

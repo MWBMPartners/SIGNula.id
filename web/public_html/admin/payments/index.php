@@ -348,6 +348,11 @@ $symbol = $currencySymbols[$currency] ?? $currency . ' ';
             </li>
             <!-- 🔌 Provider config — links to dedicated page -->
             <li class="nav-item ms-auto">
+                <a href="/admin/payments/setup" class="nav-link text-decoration-none">
+                    <i class="fas fa-clipboard-check me-1"></i>Setup check
+                </a>
+            </li>
+            <li class="nav-item">
                 <a href="withdrawals" class="nav-link text-decoration-none">
                     <i class="fas fa-undo me-1"></i>Withdrawals
                 </a>

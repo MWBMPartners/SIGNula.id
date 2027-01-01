@@ -44,6 +44,35 @@ final class ReadinessChecks
         return ['state' => $state, 'title' => $title, 'detail' => $detail];
     }
 
+    /**
+     * What the database does not have. The update records can say an update was
+     * applied when it did not run, so the columns are looked at.
+     *
+     * @param array<string,list<string>> $columns table => columns
+     * @param list<string> $templates keys of active e-mail templates
+     * @return list<string>
+     */
+    public static function missing(array $columns, array $templates): array
+    {
+        $missing = [];
+        foreach ($columns as $table => $wanted) {
+            $have = array_column(Database::fetchAll(
+                'SELECT COLUMN_NAME AS c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?',
+                [$table],
+                's'
+            ), 'c');
+            foreach (array_diff($wanted, $have) as $column) {
+                $missing[] = $table . '.' . $column;
+            }
+        }
+        $have = array_column(Database::fetchAll('SELECT DISTINCT templateKey FROM tblEmailTemplates WHERE isActive = 1'), 'templateKey');
+        foreach (array_diff($templates, $have) as $template) {
+            $missing[] = 'e-mail template ' . $template;
+        }
+
+        return $missing;
+    }
+
     /** No update waiting, by the site's own records */
     public static function updates(mysqli $conn): array
     {

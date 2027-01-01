@@ -144,21 +144,7 @@ final class AgeRuleSwitch
 
     private static function database(): array
     {
-        $missing = [];
-        foreach (self::COLUMNS as $table => $columns) {
-            $have = array_column(Database::fetchAll(
-                'SELECT COLUMN_NAME AS c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?',
-                [$table],
-                's'
-            ), 'c');
-            foreach (array_diff($columns, $have) as $column) {
-                $missing[] = $table . '.' . $column;
-            }
-        }
-        $have = array_column(Database::fetchAll('SELECT DISTINCT templateKey FROM tblEmailTemplates'), 'templateKey');
-        foreach (array_diff(self::TEMPLATES, $have) as $template) {
-            $missing[] = 'e-mail template ' . $template;
-        }
+        $missing = ReadinessChecks::missing(self::COLUMNS, self::TEMPLATES);
 
         return $missing === []
             ? self::item(self::OK, 'Database holds what the rule needs', 'The columns, tables and parents\' e-mail templates are there.')

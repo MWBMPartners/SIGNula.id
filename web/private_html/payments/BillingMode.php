@@ -215,7 +215,7 @@ class BillingMode
         $mode = self::providerMode($providerKey);
 
         // ✅ Fast, silent path — this is what every sandbox-testing call takes.
-        if (!self::isGuardEnabled() || $mode !== self::LIVE_MODE) {
+        if (!self::guardOn() || $mode !== self::LIVE_MODE) {
             return;
         }
 
@@ -247,7 +247,7 @@ class BillingMode
      *
      * @return bool True if the guard is ON (should enforce test-mode)
      */
-    private static function isGuardEnabled(): bool
+    public static function guardOn(): bool
     {
         $raw = getSetting('billing.test_mode_guard', '1');
 

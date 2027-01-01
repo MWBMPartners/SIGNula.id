@@ -3,11 +3,18 @@
 For whoever runs the site. PayPal stays switched off until the steps in `_docs/AUTOMATIC_RENEWAL_PLAN.md` are
 finished, and nothing here has been tried against PayPal or Stripe.
 
+**Check the set-up at `/admin/payments/setup`** (global administrators; linked from Payments). It lists what must
+be fixed and what only you can confirm. It cannot tell that mail arrives, that the wording is lawful, or that a
+payment works: test those.
+
 ## 1. Database
-Run the migrations in order, up to `083_refunds_and_credit_notes.sql`, before the new code is used.
+Run the migrations in order, up to `084_withdrawals_and_notices.sql`, before the new code is used.
 
 ## 2. The billing job
 It also finishes withdrawals and sends plan e-mails (section 7).
+The setup page counts it as running after two runs, no more than 3 hours apart, in which every step worked.
+The admin "process now" button does not count: it only does part of the job.
+
 It first asks PayPal and Stripe what may have been missed (payments, cancellations, failed renewals,
 unfinished sign-ups), then ends plans whose paid time is over, asks PayPal and Stripe again to stop anything they have not yet
 confirmed, and stops the renewal of any account that is waiting to be deleted. **Without it, a failed
