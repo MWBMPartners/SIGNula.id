@@ -176,10 +176,10 @@ $stmt = $db->prepare("
     SELECT
         COUNT(*) AS totalCount,
         SUM(CASE WHEN status = 'paid' THEN 1 ELSE 0 END) AS paidCount,
-        SUM(CASE WHEN status IN ('draft', 'issued', 'sent') THEN 1 ELSE 0 END) AS outstandingCount,
+        SUM(CASE WHEN status IN ('draft', 'issued', 'sent') AND invoiceType <> 'credit_note' THEN 1 ELSE 0 END) AS outstandingCount,
         SUM(CASE WHEN status = 'overdue' THEN 1 ELSE 0 END) AS overdueCount,
         COALESCE(SUM(CASE WHEN status = 'paid' THEN total ELSE 0 END), 0.00) AS totalPaid,
-        COALESCE(SUM(CASE WHEN status IN ('draft', 'issued', 'sent', 'overdue') THEN total ELSE 0 END), 0.00) AS totalOutstanding
+        COALESCE(SUM(CASE WHEN status IN ('draft', 'issued', 'sent', 'overdue') AND invoiceType <> 'credit_note' THEN total ELSE 0 END), 0.00) AS totalOutstanding
     FROM tblInvoices
     WHERE partnerID = ?
 ");

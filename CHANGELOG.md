@@ -21,6 +21,9 @@ Stripe or PayPal.
 - Each refund has a credit note, the customer is e-mailed, and billing shows what was refunded. Revenue figures
   take off only what was given back. The data download includes refunds.
 - Fixed: the admin invoice list and totals, and voiding an invoice, failed against the database.
+- Fixed after review: a repeated PayPal refund request that brings no reference stays "not confirmed"; renewals
+  recorded out of order, a Stripe failure that arrives before its charge message, and credit notes on the partner
+  invoice page are handled; the refund reason is no longer written to the activity log.
 
 ### VAT and price listing are settings (#234)
 

@@ -2921,7 +2921,9 @@ class PayPalProvider
         }
         $again = self::sendRefund($reference, (float) $row['amount'], (string) $row['currency'], (string) $row['requestKey']);
 
-        return $again['status'] === 'unknown' ? null : $again;
+        // A refusal of the repeat (sign-in, permission, the live switch) says
+        // nothing about the first request: only a PayPal reference settles it
+        return $again['id'] === null ? null : $again;
     }
 
     /** @return array{status: string, id: ?string, error: ?string} */

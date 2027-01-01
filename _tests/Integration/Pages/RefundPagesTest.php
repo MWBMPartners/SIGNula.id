@@ -43,7 +43,12 @@ $keep = function (array $refund) use (&$made, $dir, $key) {
     file_put_contents("$dir/refunds", json_encode($made));
 };
 $fail = function (int $code) { http_response_code($code); echo json_encode(["error" => ["message" => "no"], "message" => "no"]); exit; };
-if ($uri === "/v1/refunds" && $method === "POST") {
+if ($mode === "nosignin" && $uri === "/v1/oauth2/token") { $fail(401); }
+if ($mode === "forbid" && str_contains($uri, "/v2/payments/captures/")) { $fail(403); }
+if ($mode === "dark" && $uri === "/v1/refunds" && $method === "GET") { $fail(500); }
+if (str_starts_with($uri, "/v1/charges/")) {
+    echo json_encode(["id" => basename($uri), "amount" => 1000, "amount_refunded" => 0]);
+} elseif ($uri === "/v1/refunds" && $method === "POST") {
     if ($mode === "refuse") { $fail(402); }
     if ($mode === "dropped") { $fail(500); }
     if (!isset($made[$key])) {
@@ -465,6 +470,135 @@ PHP);
         $this->assertSame(['partially_refunded', '2.00'], $this->state($sale));
     }
 
+    public function testARepeatThatBringsNoPayPalReferenceStaysNotConfirmed(): void
+    {
+        $this->admin();
+        foreach (['nosignin', 'forbid'] as $trouble) {
+            $payment = $this->paid("CAP-{$trouble}", 'paypal');
+            $this->mode('lost');
+            $this->assertSame('asked', $this->refund($payment, 4.00)['status']);
+            $this->mode($trouble);
+            $this->billingJob();
+            $this->assertSame('asked', $this->value('SELECT status FROM tblPaymentRefunds WHERE paymentID = ?', [$payment]), $trouble);
+            $this->assertSame('refused', $this->refund($payment, 4.00)['status'], $trouble);
+            $this->mode('');
+            $this->billingJob();
+            $this->assertSame(['partially_refunded', '4.00'], $this->state($payment), $trouble);
+        }
+    }
+
+    public function testAStripeMessageWaitsWhileOurOwnRefundIsNotConfirmed(): void
+    {
+        $this->admin();
+        $payment = $this->paid('pi_wait');
+        $this->mode('lost');
+        $this->assertSame('asked', $this->refund($payment, 4.00)['status']);
+        $this->mode('dark');
+        $this->assertNotSame(200, $this->charge('pi_wait', 400));
+        $this->assertSame(['completed', '0.00'], $this->state($payment));
+        $this->assertSame(1, (int) $this->value('SELECT COUNT(*) FROM tblPaymentRefunds'));
+    }
+
+    public function testARefundStillPendingIsNotCountedAgainInStripesTotal(): void
+    {
+        $this->admin();
+        $payment = $this->paid('pi_both');
+        $this->mode('pending');
+        $this->assertSame('pending', $this->refund($payment, 4.00)['status']);
+        // Stripe's running total holds ours and 3.00 made on its own site
+        $this->assertSame(200, $this->charge('pi_both', 700));
+        $this->assertSame(['partially_refunded', '3.00'], $this->state($payment));
+    }
+
+    public function testAFailureToldBeforeTheChargeMessageLeavesThePaymentPaid(): void
+    {
+        $payment = $this->paid('pi_early');
+        $plan = $this->plan($payment);
+
+        $this->assertSame(200, $this->stripe('refund.failed', ['id' => 're_dash', 'object' => 'refund',
+            'payment_intent' => 'pi_early', 'amount' => 1000, 'currency' => 'gbp', 'status' => 'failed']));
+        // An older message, still showing the money as returned
+        $this->assertSame(200, $this->charge('pi_early', 1000));
+
+        $this->assertSame(['completed', '0.00'], $this->state($payment));
+        $this->assertSame([], $this->credits());
+        $this->assertSame(['active', 1], $this->planStatus($plan));
+    }
+
+    public function testAPayPalSaleRefundMessageIsRecordedOnce(): void
+    {
+        $payment = $this->paid('SALE-7', 'paypal');
+        $body = (string) json_encode(['id' => 'WH-SR', 'event_type' => 'PAYMENT.SALE.REFUNDED',
+            'resource' => ['id' => 'RF1', 'sale_id' => 'SALE-7', 'amount' => ['total' => '-4.00', 'currency' => 'GBP']]]);
+        $headers = ['Content-Type: application/json', 'PayPal-Auth-Algo: SHA256withRSA', 'PayPal-Cert-Url: https://example.com/c',
+            'PayPal-Transmission-Id: id-1', 'PayPal-Transmission-Sig: good', 'PayPal-Transmission-Time: 2026-01-01T00:00:00Z'];
+
+        $this->assertSame(200, $this->http('POST', '/webhooks/paypal', $body, $headers)['status']);
+        $this->assertSame(200, $this->http('POST', '/webhooks/paypal', $body, $headers)['status']);
+        $this->assertSame(['partially_refunded', '4.00'], $this->state($payment));
+        $this->assertCount(1, $this->credits());
+    }
+
+    public function testARefundWithoutTheFormTokenIsNotSent(): void
+    {
+        $this->admin();
+        $payment = $this->paid('pi_token');
+        $this->http('POST', '/admin/api/payment-actions', (string) json_encode(['action' => 'refund', 'paymentID' => $payment,
+            'amount' => 10.00, 'requestKey' => bin2hex(random_bytes(16)), 'seenRefunded' => 0]),
+            ['Content-Type: application/json'], 'admin');
+
+        $this->assertSame([], $this->sent('/refund'));
+        $this->assertSame(['completed', '0.00'], $this->state($payment));
+        // The window says who can read the reason
+        $this->assertStringContainsString('data download', $this->http('GET', '/admin/payments/', browser: 'admin')['body']);
+    }
+
+    public function testRenewalsRecordedNewestFirstStillShowWhichOneIsCurrent(): void
+    {
+        $this->admin();
+        $first = $this->paid('pi_start');
+        $plan = $this->plan($first);
+        $this->sql("UPDATE tblSubscriptions SET currentPeriodStart = '2097-01-10', currentPeriodEnd = '2097-02-10' WHERE subscriptionID = ?", [$plan]);
+
+        file_put_contents(self::$web . '/public_html/renew_driver.php', <<<'PHP'
+<?php
+require_once dirname(__DIR__) . '/_config/config.php';
+require_once SIGNULA_ROOT . '/private_html/payments/PaymentManager.php';
+$r = PaymentManager::recordSubscriptionRenewal((int) $_GET['plan'], 'stripe', 10.00, 'GBP', $_GET['ref'], 'k:' . $_GET['ref'],
+    'test', ['start' => $_GET['from'], 'end' => $_GET['to']]);
+echo $r['success'] ? 'ok' : $r['message'];
+PHP);
+        foreach (['in_march' => '&from=2097-03-10&to=2097-04-10', 'in_feb' => '&from=2097-02-10&to=2097-03-10'] as $ref => $period) {
+            $this->assertStringContainsString('ok',
+                $this->http('GET', "/renew_driver?plan={$plan}&ref={$ref}{$period}", browser: 'job')['body']);
+        }
+        $id = fn (string $ref): int => (int) $this->value('SELECT paymentID FROM tblPayments WHERE transactionID = ?', [$ref]);
+
+        // The current period first: the older payment must not look like a second charge for it
+        $this->assertSame('done', $this->refund($id('in_march'), 10.00)['status']);
+        $this->assertSame(['cancelled', 0], $this->planStatus($plan));
+    }
+
+    public function testACreditNoteIsNotMoneyOwedOnThePartnerInvoicePage(): void
+    {
+        $user = (int) $this->user()['userID'];
+        $partner = $this->insertRecord('tblPartners', ['partnerName' => 'Refund Partner',
+            'partnerEmail' => bin2hex(random_bytes(6)) . '@example.test', 'status' => 'active']);
+        $this->insertRecord('tblPartnerTeamMembers', ['partnerID' => $partner, 'userID' => $user, 'role' => 'root-admin',
+            'isRootAdmin' => 1, 'status' => 'active']);
+        $this->insertRecord('tblInvoices', ['invoiceNumber' => 'SIG-CN-TEST', 'invoiceType' => 'credit_note', 'partnerID' => $partner,
+            'userID' => $user, 'billedToName' => 'A Buyer', 'billedToEmail' => 'buyer@example.com', 'billedByName' => 'Seller',
+            'subtotal' => '5.00', 'total' => '5.00', 'lineItems' => '[]', 'status' => 'issued', 'issuedAt' => '2026-01-05 10:00:00']);
+        $this->login($user, 'partner');
+
+        $page = $this->http('GET', "/partners/admin/invoices?partner={$partner}", browser: 'partner');
+        $this->assertSame(200, $page['status']);
+        $this->assertStringContainsString('id="statOutstanding">0<', $page['body']);
+        $this->assertStringContainsString('<small class="text-warning">&pound;0.00</small>', $page['body']);
+        $this->sql('DELETE FROM tblPartnerTeamMembers WHERE partnerID = ?', [$partner]);
+        $this->sql('DELETE FROM tblPartners WHERE partnerID = ?', [$partner]);
+    }
+
     public function testDeletingAnAccountKeepsTheMoneyRecordsAndDropsTheReason(): void
     {
         $this->admin();
@@ -484,5 +618,6 @@ PHP);
         $this->assertSame(1, (int) $this->value('SELECT COUNT(*) FROM tblPaymentRefunds WHERE reason IS NULL'));
         $this->assertNull($this->value('SELECT refundReason FROM tblPayments WHERE paymentID = ?', [$payment]));
         $this->assertCount(1, $this->credits());
+        $this->assertSame(0, (int) $this->value("SELECT COUNT(*) FROM tblActivityLog WHERE CONCAT_WS(' ', description, metadata) LIKE '%something private%'"));
     }
 }

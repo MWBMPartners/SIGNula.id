@@ -593,6 +593,7 @@ $symbol = $currencySymbols[$currency] ?? $currency . ' ';
                     <div class="mb-3">
                         <label class="form-label fw-semibold">Reason</label>
                         <textarea id="refundReason" class="form-control" rows="3" placeholder="Reason for refund..."></textarea>
+                        <div class="form-text">The customer can read this reason in their data download.</div>
                     </div>
                 </div>
                 <div class="modal-footer">

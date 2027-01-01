@@ -1604,6 +1604,8 @@ class PaymentManager
                 'fromStatus'     => $fromStatus,
                 'newPeriodStart' => $newPeriodStart,
                 'newPeriodEnd'   => $newPeriodEnd,
+                // What this money paid up to: less than the above when told late
+                'paidTo'         => ($period['end'] ?? '') ?: $newPeriodEnd,
                 'tierChanged'    => $tierChangeResult['applied'] ?? false,
             ], true);
 

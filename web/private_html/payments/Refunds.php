@@ -241,6 +241,14 @@ class Refunds
                     AND status = 'done' AND amount = ? ORDER BY refundID DESC LIMIT 1", [$paymentID, $amount], 'id');
         }
         if ($row === null) {
+            // A failure told before the refund itself: kept, so that a charge
+            // message still showing the money as returned is checked first
+            if ($status === 'failed') {
+                Database::query(
+                    "INSERT IGNORE INTO tblPaymentRefunds (paymentID, userID, amount, currency, status, origin, requestKey, providerRefundID, finishedAt)
+                     SELECT paymentID, userID, ?, currency, 'failed', 'provider', ?, ?, NOW() FROM tblPayments WHERE paymentID = ?",
+                    [$amount, bin2hex(random_bytes(16)), $providerRefundID, $paymentID], 'dssi');
+            }
             return false;
         }
         self::apply((int) $row['refundID'], $status, $providerRefundID, null);
@@ -338,7 +346,8 @@ class Refunds
 
         // The period each payment of this plan renewed it to; none for the first
         $rows = Database::fetchAll(
-            "SELECT p.paymentID, p.status, p.description, JSON_UNQUOTE(JSON_EXTRACT(b.detail, '$.newPeriodEnd')) AS renewedTo
+            "SELECT p.paymentID, p.status, p.description, JSON_UNQUOTE(COALESCE(JSON_EXTRACT(b.detail, '$.paidTo'),
+                    JSON_EXTRACT(b.detail, '$.newPeriodEnd'))) AS renewedTo
                FROM tblPayments p
                LEFT JOIN tblBillingAttempts b ON b.subscriptionID = p.subscriptionID AND b.action = 'webhook_renewal'
                     AND b.status = 'succeeded' AND JSON_UNQUOTE(JSON_EXTRACT(b.detail, '$.paymentID')) = p.paymentID
@@ -404,7 +413,8 @@ class Refunds
         self::email($row, $payment);
         ActivityLogger::log((int) $row['userID'], 'payment_refunded', 'payment', 'warning',
             'Refunded: ' . $row['currency'] . ' ' . $row['amount'],
-            ['paymentID' => (int) $row['paymentID'], 'refundAmount' => (float) $payment['refundAmount'], 'reason' => $row['reason']]);
+            // Not the reason: it is typed text, and the log outlives the account
+            ['paymentID' => (int) $row['paymentID'], 'refundAmount' => (float) $payment['refundAmount']]);
         if (class_exists('WebhookManager')) {
             WebhookManager::dispatch('payment.refunded', [
                 'paymentID' => (int) $row['paymentID'],
