@@ -72,6 +72,21 @@ class CheckoutTerms
     }
 
     /**
+     * Where to write for help, as HTML. The account site has no support page, so
+     * this is the seller's e-mail address; with none set, no link is offered.
+     */
+    public static function supportLink(): string
+    {
+        $email = self::seller()['email'];
+        if (filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+            return 'contact support';
+        }
+        $email = htmlspecialchars($email, ENT_QUOTES, 'UTF-8');
+
+        return "contact support at <a href=\"mailto:{$email}\">{$email}</a>";
+    }
+
+    /**
      * The 14-day right as this site honours it, for every buyer. The wording and
      * what the law requires are still to be confirmed by a lawyer.
      */

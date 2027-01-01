@@ -21,9 +21,9 @@
  * schedule off before it stops anything.
  *
  * Between the date and the first recorded payment Stripe bills the new terms
- * while our plan still says the old ones. Whatever tells a customer a price
- * then asks asBilled() or billedNow(), so a price is never put beside the
- * wrong period or plan.
+ * while our plan still says the old ones. The Billing page, the failed-payment
+ * e-mails and the renewal reminder ask asBilled(), billedNow() or nextTerms()
+ * before stating a price, so it is not put beside the wrong period or plan.
  *
  * Copyright © 2025-2026 MWBM Partners Ltd (t/a MWservices). All rights reserved.
  *
@@ -103,7 +103,10 @@ class PlanChanges
      */
     public static function billedNow(array $plan): array
     {
-        $change = self::open((int) $plan['subscriptionID']);
+        // A plan stopped after the new price started still owes that price
+        $change = self::open((int) $plan['subscriptionID']) ?? Database::fetchOne(self::SELECT
+            . "c.subscriptionID = ? AND c.status = 'undone' AND c.settledAt >= c.effectiveAt ORDER BY c.changeID DESC LIMIT 1",
+            [(int) $plan['subscriptionID']], 'i');
         if ($change === null || $change['effectiveAt'] > gmdate('Y-m-d H:i:s')) {
             return $plan;
         }
@@ -112,7 +115,8 @@ class PlanChanges
             return self::asBilled($plan, $there['items']['data'][0]['price']['id'] ?? null);
         }
 
-        return $change['status'] === 'agreed' ? self::withTerms($plan, $change) : $plan;
+        // Only one Stripe once showed as booked
+        return $change['confirmedAt'] !== null ? self::withTerms($plan, $change) : $plan;
     }
 
     private static function withTerms(array $plan, array $change): array
@@ -731,7 +735,13 @@ class PlanChanges
         }
         $agreed = ['tierName' => (string) $change['toName'], 'cycle' => (string) $change['toCycle'],
             'price' => (string) $change['price'], 'currency' => (string) $change['currency']];
-        $held = self::held($change, StripeProvider::readSubscription((string) $plan['paymentProviderSubscriptionID']));
+        $there = StripeProvider::readSubscription((string) $plan['paymentProviderSubscriptionID']);
+        // Once the new price is charged the old one is gone, but the terms are these
+        if ($change['providerPlanID'] !== null
+            && ($there['items']['data'][0]['price']['id'] ?? null) === $change['providerPlanID']) {
+            return $agreed;
+        }
+        $held = self::held($change, $there);
 
         // Unreadable: a booked change is told as agreed, an unconfirmed one not
         return ($held ?? $change['status'] === 'agreed') ? $agreed : null;

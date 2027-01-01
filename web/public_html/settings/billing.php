@@ -30,6 +30,8 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
     . DIRECTORY_SEPARATOR . 'Withdrawals.php';
 require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments'
     . DIRECTORY_SEPARATOR . 'PlanChanges.php';
+require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments'
+    . DIRECTORY_SEPARATOR . 'CheckoutTerms.php';
 
 $pageTitle = 'Billing';
 $userID = (int) $_SESSION['userID'];
@@ -97,8 +99,12 @@ if ($plan !== null) {
     );
     // A change of plan may be in force at Stripe before its payment is recorded
     $billed = $view === null ? $plan : PlanChanges::asBilled($plan, $view['priceID']);
-    $planName = $billed === $plan ? $plan['tierName']
-        : $billed['tierName'] . ' (the change from ' . $plan['tierName'] . ' is taking effect)';
+    $planName = $billed === $plan ? $plan['tierName'] : $billed['tierName'] . ' (' . match (true) {
+        // A payment arrived that did not fit the change: it will not settle itself
+        (PlanChanges::latest((int) $plan['subscriptionID'])['problem'] ?? null) !== null => 'the change is being checked',
+        $billed['tierName'] === $plan['tierName'] => 'the change to paying ' . $billed['billingCycle'] . ' is taking effect',
+        default => 'the change from ' . $plan['tierName'] . ' is taking effect',
+    } . ')';
     $every = $billed['billingCycle'] === 'yearly' ? 'year' : 'month';
     $price = CheckoutTerms::money($view['price'] ?? $plan['amount'], (string) ($view['currency'] ?? $plan['currency']));
     $until = SubscriptionBilling::paidUntil($plan);
@@ -144,6 +150,13 @@ if ($plan !== null) {
         }
     }
 }
+
+// A paused plan behind the one shown may still be charged by its provider
+$hiddenPaused = $plan === null ? null : Database::fetchOne(
+    "SELECT t.tierName, s.paymentMethod FROM tblSubscriptions s JOIN tblSubscriptionTiers t ON t.tierID = s.tierID
+      WHERE s.userID = ? AND s.subscriptionID <> ? AND s.subscriptionStatus = 'paused' AND s.providerStoppedAt IS NULL
+        AND s.paymentProviderSubscriptionID <> '' AND s.paymentMethod IN ('paypal', 'stripe') LIMIT 1",
+    [$userID, (int) $plan['subscriptionID']], 'ii');
 
 // Plans the customer may still withdraw from, ended ones included
 $withdrawable = Withdrawals::open($userID);
@@ -217,6 +230,13 @@ $button = static function (string $action, string $label, string $class, array $
                             <dd class="col-sm-8"><?php echo $e($status); ?></dd>
                         </dl>
 
+                        <?php if ($hiddenPaused !== null): ?>
+                            <div class="alert alert-warning">You also have a paused <?php echo $e($hiddenPaused['tierName']); ?>
+                                plan. <?php echo $e(SubscriptionBilling::providerName((string) $hiddenPaused['paymentMethod'])); ?> has
+                                not been told to stop it, so it may still take payments. Please
+                                <?php echo CheckoutTerms::supportLink(); ?>.</div>
+                        <?php endif; ?>
+
                         <?php if ($free && $running): ?>
                             <p>A free plan: nothing is charged.</p>
                         <?php elseif ($paused && !$stopped): ?>
@@ -243,7 +263,7 @@ $button = static function (string $action, string $label, string $class, array $
                         <?php elseif ($provider !== null): ?>
                             <p><strong>Does not renew at present.</strong> Your plan stays on until <?php echo $e($untilWords); ?>.</p>
                         <?php elseif ((int) $plan['autoRenew'] === 1): ?>
-                            <p>No automatic payment is set up for this plan. Please <a href="/support">contact support</a>.</p>
+                            <p>No automatic payment is set up for this plan. Please <?php echo CheckoutTerms::supportLink(); ?>.</p>
                         <?php else: ?>
                             <p><strong>Does not renew.</strong> This plan was paid for once and stays on until
                                 <?php echo $e($untilWords); ?>. It cannot be switched to renew without a new agreement<?php echo $deleting ? '' : ': you can buy again when it ends'; ?>.</p>
@@ -263,7 +283,7 @@ $button = static function (string $action, string $label, string $class, array $
                         <?php if ($asked !== null): ?>
                             <div class="alert alert-danger" role="alert">We are stopping automatic renewal, but <?php echo $e($name); ?>
                                 has not confirmed it, so a payment may still be taken. We keep trying. Please
-                                <a href="/support">contact support</a>.</div>
+                                <?php echo CheckoutTerms::supportLink(); ?>.</div>
                         <?php endif; ?>
 
                         <?php
@@ -273,7 +293,7 @@ $button = static function (string $action, string $label, string $class, array $
                                 || $plan['cancellationReason'] !== SubscriptionRenewals::STOPPED_REASON)): ?>
                             <div class="alert alert-warning">We have not yet had confirmation from <?php echo $e($name); ?> that
                                 it will take no more payments. We keep asking. If you are charged, please
-                                <a href="/support">contact support</a>.</div>
+                                <?php echo CheckoutTerms::supportLink(); ?>.</div>
                         <?php endif; ?>
 
                         <?php if ($change !== null):
@@ -286,6 +306,10 @@ $button = static function (string $action, string $label, string $class, array $
                                         made.</strong> <?php echo $e($change['fromName']); ?> stays on for up to
                                         <?php echo SubscriptionRenewals::GRACE_DAYS; ?> days after
                                         <?php echo $e(PlanChanges::day($change)); ?> and then ends.</p>
+                                <?php elseif ($passed && $change['problem'] !== null): ?>
+                                    <p class="mb-2">A payment for the change to <?php echo $e($change['toName']); ?> arrived
+                                        that did not match what was expected, so the plan recorded here has not changed.
+                                        Please <?php echo CheckoutTerms::supportLink(); ?>.</p>
                                 <?php elseif ($passed): ?>
                                     <p class="mb-2">The change to <?php echo $e($change['toName']); ?> (<?php echo $e($then); ?>)
                                         is taking effect. It was due on <?php echo $e(PlanChanges::day($change)); ?> and we

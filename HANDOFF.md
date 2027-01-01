@@ -33,9 +33,12 @@ been tried against Stripe (`BILLING_SETUP.md` section 8). **Before publishing:**
 e-mail must be set, and a lawyer must confirm the wording.
 An independent check (Claude) of step 11 found two places showing an old price or period after the change
 date; both are fixed, the fixes not re-checked.
+Follow-ups cleared on 2027-01-01 (#249; parts of #241, #225, #230; see CHANGELOG). An independent
+check (Claude) found two faults in them; both fixed, those fixes not re-checked. The dunning e-mails are handed a
+`/support` address that does not exist (no template read in the migrations uses it), and the partner dashboard
+links to it. What is left is listed on each issue.
 **Next:** step 12 (sandbox test by the account holder).
-Follow-ups: #225, #230, #245, and the two issues #246 (refunds while blocked) and
-#247 (partner keys).
+Open follow-ups: #225, #230, #241, #245, #246 (refunds while blocked), #247 (partner keys).
 
 ## VAT (#234): built, VAT off
 VAT and whether prices include it are settings, changed at `/admin/payments/vat` (`web/private_html/payments/Vat.php`

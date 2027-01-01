@@ -61,7 +61,7 @@ if ($uri === "/v1/prices") {
     $sub["schedule"] = $id;
     $save($sub);
     $answer("schedule", ["id" => $id, "status" => "active", "subscription" => $sub["id"], "phases" => [[
-        "start_date" => $periodEnd - 30 * 86400, "end_date" => $periodEnd,
+        "start_date" => $periodEnd - 30 * 86400, "end_date" => $periodEnd - ($mode === "shortphase" ? 86400 : 0),
         "items" => [["price" => $sub["items"]["data"][0]["price"]["id"], "quantity" => 1]]]]]);
 } elseif (preg_match("#^/v1/subscription_schedules/([^/]+?)(/release)?$#", $uri, $m)) {
     $schedule = $load($m[1]);
@@ -355,6 +355,94 @@ PHP);
         $this->assertSame([$this->tier(), 'monthly'],
             [(int) $this->row($c['plan'])['tierID'], $this->row($c['plan'])['billingCycle']]);
         $this->assertNotNull($this->changes()[0]['problem']);
+
+        // The page must not go on saying it is taking effect, or that no payment came
+        $this->becomeDue($c);
+        $page = $this->billing();
+        $this->assertStringContainsString('did not match what was expected', $page);
+        $this->assertStringNotContainsString('taking effect', $page);
+        $this->assertStringNotContainsString('not had the first payment', $page);
+    }
+
+    public function testAStoppedPlansFailedPaymentStillNamesThePriceBeingCharged(): void
+    {
+        $c = $this->customer();
+        $this->change($c, $this->big(), 'yearly');
+        $this->becomeDue($c);
+        $page = $this->press('off', $c['plan']);
+        preg_match('/name="agreed" value="([0-9a-f]{32})"/', $page, $m);
+        $this->press('on', $c['plan'], ['agreed' => $m[1]]);
+        $this->sql("UPDATE tblSubscriptions SET subscriptionStatus = 'past_due' WHERE subscriptionID = ?", [$c['plan']]);
+        $this->sql("INSERT INTO tblBillingSchedule (taskType, targetType, targetID, scheduledFor, status, attempts, maxAttempts,
+                metadata, createdAt) VALUES ('dunning_retry', 'subscription', ?, NOW() - INTERVAL 1 MINUTE, 'pending', 0, 3,
+                '{\"attemptNumber\":1}', NOW())", [$c['plan']]);
+        $this->job();
+        $mail = $this->failedMails();
+        // The retry e-mail states the price, not the plan
+        $this->assertStringContainsString('200.00', $mail);
+    }
+
+    public function testAReminderSentOnceTheNewPriceIsChargedNamesTheNewPlan(): void
+    {
+        $c = $this->customer(5);
+        $this->change($c, $this->big(), 'yearly');
+        $this->becomeDue($c);
+        $this->job();
+        $body = (string) $this->value("SELECT bodyText FROM tblEmailQueue WHERE subject LIKE '%renew%' ORDER BY emailID DESC LIMIT 1");
+        $this->assertStringContainsString('£200.00 every year', $body, implode(', ', $this->mails()));
+        $this->assertStringContainsString('Bravo', $body);
+        // Due on the paid-to date, not on the provider's payment a year after it
+        $this->assertStringContainsString('Date: ' . gmdate('j F Y'), $body);
+    }
+
+    public function testAnUnconfirmedChangeIsNotCalledBookedWhenStripeCannotBeRead(): void
+    {
+        $c = $this->customer();
+        $this->change($c, $this->big(), 'yearly');
+        $this->becomeDue($c);
+        $this->sql("UPDATE tblPlanChanges SET status = 'asked', confirmedAt = NULL");
+        $this->sql("UPDATE tblSubscriptions SET subscriptionStatus = 'past_due' WHERE subscriptionID = ?", [$c['plan']]);
+        $this->sql("INSERT INTO tblBillingSchedule (taskType, targetType, targetID, scheduledFor, status, attempts, maxAttempts,
+                metadata, createdAt) VALUES ('dunning_retry', 'subscription', ?, NOW() - INTERVAL 1 MINUTE, 'pending', 0, 3,
+                '{\"attemptNumber\":1}', NOW())", [$c['plan']]);
+        $this->mode('down');
+        $this->job();
+        $mail = $this->failedMails();
+        $this->assertStringContainsString('10.00', $mail);
+        $this->assertStringNotContainsString('200.00', $mail);
+    }
+
+    public function testChangingOnlyThePeriodIsWordedAsSuch(): void
+    {
+        $c = $this->customer(5);
+        $this->change($c, $this->tier(), 'yearly');
+        $this->job();
+        $body = (string) $this->value("SELECT bodyText FROM tblEmailQueue WHERE subject LIKE '%renew%' ORDER BY emailID DESC LIMIT 1");
+        $this->assertStringContainsString('Alpha plan changes to being paid every year', $body);
+        $this->becomeDue($c, 'price_1', 10000);
+        $page = $this->billing();
+        $this->assertStringContainsString('the change to paying yearly is taking effect', $page);
+        $this->assertStringNotContainsString('change from Alpha', $page);
+    }
+
+    public function testAnOlderInvoiceArrivingLateKeepsTheOldPlansName(): void
+    {
+        $c = $this->customer();
+        $this->change($c, $this->big(), 'yearly');
+        $this->invoice($c, 'price_1', 20000, '+1 year', 'subscription_update');
+        $this->invoice($c, 'price_old', 1000, '+30 days', 'subscription_cycle', 'in_old', $c['end'] - 30 * 86400);
+        $words = (string) $this->value("SELECT description FROM tblPayments WHERE transactionID IN ('in_old', 'pi_in_old')");
+        $this->assertStringContainsString('SIGNula Alpha plan (monthly): ' . gmdate('j F Y', $c['end'] - 30 * 86400), $words);
+    }
+
+    public function testNothingIsBookedWhenStripesPhaseDoesNotEndOnThePaidToDate(): void
+    {
+        $c = $this->customer();
+        $this->mode('shortphase');
+        $this->assertStringContainsString('nothing has changed', $this->change($c, $this->big(), 'yearly'));
+        $this->assertSame('failed', $this->changes()[0]['status']);
+        $this->assertNull($this->there($c['id'])['schedule']);
+        $this->assertSame([], array_filter($this->sent(), static fn (array $r): bool => isset($r[2]['phases'])));
     }
 
     public function testAFailedInvoiceGivenAsAnUpdateEndsThePaidTimeAtItsStart(): void
@@ -408,13 +496,13 @@ PHP);
 
     /** Stripe says an invoice was paid for the period starting at the paid-to date */
     private function invoice(array $c, string $priceID, int $amount, string $length, string $reason = 'subscription_cycle',
-        string $id = 'in_new'): void
+        string $id = 'in_new', ?int $start = null): void
     {
         $body = (string) json_encode(['id' => 'evt_' . bin2hex(random_bytes(6)), 'type' => 'invoice.paid',
             'api_version' => '2025-02-24.acacia', 'data' => ['object' => ['id' => $id, 'subscription' => $c['id'],
                 'amount_paid' => $amount, 'currency' => 'gbp', 'payment_intent' => "pi_{$id}", 'billing_reason' => $reason,
                 'lines' => ['data' => [['type' => 'subscription', 'proration' => false, 'price' => ['id' => $priceID],
-                    'period' => ['start' => $c['end'], 'end' => strtotime($length, $c['end'])]]]]]]]);
+                    'period' => ['start' => $start ?? $c['end'], 'end' => strtotime($length, $start ?? $c['end'])]]]]]]]);
         $t = time();
         $answer = $this->http('POST', '/webhooks/stripe', $body, ['Content-Type: application/json',
             "Stripe-Signature: t={$t},v1=" . hash_hmac('sha256', "{$t}.{$body}", self::SECRET)]);
@@ -450,6 +538,9 @@ PHP);
             $this->sent()[2][2]['proration_behavior'], $phases[1]['billing_cycle_anchor'], $phases[1]['iterations'],
             $phases[1]['items'][0]['price'], $phases[0]['default_payment_method'], $phases[1]['default_payment_method'],
             $this->sent()[2][2]['end_behavior']]);
+        // Neither phase is pro rata, no discount carries over, and the old one ends on the paid-to date
+        $this->assertSame(['none', 'none', '', $c['end']], [$phases[0]['proration_behavior'],
+            $phases[1]['proration_behavior'], $phases[1]['discounts'], (int) $phases[0]['end_date']]);
         $change = $this->changes()[0];
         $this->assertSame(['agreed', 'yearly', '200.00', gmdate('Y-m-d H:i:s', $c['end'])],
             [$change['status'], $change['toCycle'], $change['price'], $change['effectiveAt']]);

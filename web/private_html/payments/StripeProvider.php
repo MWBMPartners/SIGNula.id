@@ -3240,9 +3240,21 @@ class StripeProvider
         }
         if ($id !== '' && $payment !== null) {
             require_once __DIR__ . DIRECTORY_SEPARATOR . 'Refunds.php';
-            Refunds::report((int) $payment['paymentID'], $id, self::refundStatus($refund['status'] ?? null),
-                self::fromSmallestUnit((int) ($refund['amount'] ?? 0), strtoupper((string) ($refund['currency'] ?? 'GBP'))),
+            $status = self::refundStatus($refund['status'] ?? null);
+            $currency = strtoupper((string) ($refund['currency'] ?? 'GBP'));
+            $amount = self::fromSmallestUnit((int) ($refund['amount'] ?? 0), $currency);
+            Refunds::report((int) $payment['paymentID'], $id, $status, $amount,
                 (string) ($refund['metadata']['signula_refund'] ?? ''));
+
+            $counted = $status === 'failed' ? Refunds::countedAfterFailure((int) $payment['paymentID'], $id, $amount) : null;
+            $chargeID = (string) ($refund['charge'] ?? '');
+            if ($counted !== null && $chargeID !== '') {
+                $now = self::apiRequest('GET', 'charges/' . rawurlencode($chargeID));
+                if (($now['id'] ?? '') !== $chargeID) {
+                    return ['success' => false, 'retry' => true, 'error' => 'The charge could not be read from Stripe'];
+                }
+                Refunds::undoCounted($counted, self::fromSmallestUnit((int) ($now['amount_refunded'] ?? 0), $currency));
+            }
         }
 
         return ['success' => true, 'action' => 'refund_noted'];

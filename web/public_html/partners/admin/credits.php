@@ -58,6 +58,8 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_
  */
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'AccessControl.php';
 AccessControl::refuseArrayQuery();
+require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments'
+    . DIRECTORY_SEPARATOR . 'CheckoutTerms.php';
 
 
 // ============================================================================
@@ -555,12 +557,8 @@ function getTransactionTypeBadge(string $type): array
 
                         <!-- ➕ Top Up Button -->
                         <?php if ($creditsEnabled): ?>
-                        <button class="btn btn-success btn-lg px-5"
-                                data-bs-toggle="modal"
-                                data-bs-target="#topUpModal"
-                                <?php echo $accessControl->canManagePartnerPayments($selectedPartnerID) ? '' : 'disabled title="Payment management access required"'; ?>>
-                            <i class="fas fa-plus-circle me-2"></i>Top Up Credits
-                        </button>
+                        <p class="text-muted">Buying credits online is not available yet.
+                            Please <?php echo CheckoutTerms::supportLink(); ?> to add credit.</p>
                         <?php endif; ?>
 
                         <!-- ℹ️ Balance limits info -->
@@ -733,8 +731,8 @@ function getTransactionTypeBadge(string $type): array
                     <div class="col-md-4">
                         <h6><i class="fas fa-plus-circle text-success me-1"></i>Top Up</h6>
                         <p class="text-muted small">
-                            Add funds to your credit balance using a card (via Stripe),
-                            PayPal, or cryptocurrency. Credits are added instantly.
+                            Buying credits online is not available yet. Contact support to add
+                            funds to your balance.
                         </p>
                     </div>
                     <div class="col-md-4">
