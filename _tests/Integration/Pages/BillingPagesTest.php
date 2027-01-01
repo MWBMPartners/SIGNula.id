@@ -1396,7 +1396,9 @@ PHP);
         }
         $answer = $this->job();
         $this->assertSame([2, 0], [$answer['processed'], $answer['failed']]);
-        $this->assertSame(0, (int) $this->value('SELECT COUNT(*) FROM tblEmailQueue'));
+        // The plan's own reminder (BillingNoticePagesTest) is not the scheduler's
+        $this->assertSame(0, (int) $this->value("SELECT COUNT(*) FROM tblEmailQueue q LEFT JOIN tblEmailTemplates t
+            ON t.templateID = q.templateID WHERE t.templateKey IS NULL OR t.templateKey <> 'renewal_reminder'"));
         $this->assertSame(0, (int) $this->value('SELECT COUNT(*) FROM tblPayments'));
     }
 

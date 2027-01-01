@@ -22,10 +22,13 @@ $ogImage = '/assets/images/og-legal.png';
 
 // Include header component
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'layout' . DIRECTORY_SEPARATOR . 'public-header.php';
-require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'Vat.php';
+require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'CheckoutTerms.php';
 
-$lastUpdated = '2026-12-25';
-$effectiveDate = '2026-12-25';
+$lastUpdated = '2027-01-01';
+$effectiveDate = '2027-01-01';
+// Who sells the plans: only what the invoice settings say, else a placeholder
+$seller = CheckoutTerms::seller();
+$e = static fn (string $text): string => htmlspecialchars($text, ENT_QUOTES, 'UTF-8');
 ?>
 
 <!-- ========================================================================
@@ -219,14 +222,21 @@ $effectiveDate = '2026-12-25';
                             <li><?php echo !Vat::on() ? 'We do not currently add VAT to our fees'
                                 : (Vat::inclusive() ? 'Our prices include VAT' : 'Our prices are shown before VAT, which is added when you pay'); ?></li>
                             <li>Subscription fees are billed monthly or annually in advance</li>
-                            <li>Payments are non-refundable except as required by law</li>
-                            <li>We reserve the right to change pricing with 30 days' notice</li>
+                            <li>A plan bought with automatic renewal renews, and is charged, every month or year until you turn renewal off or cancel</li>
+                            <li>A plan bought without automatic renewal is paid once, lasts one month or year, and then ends</li>
+                            <li>We e-mail you before each renewal, and before the first payment after a free trial</li>
+                            <li>If a renewal payment fails, your plan stays on for <?php echo SubscriptionRenewals::GRACE_DAYS; ?> days and then ends</li>
                         </ul>
 
                         <h4 class="h5 mt-4 mb-3">6.3 Cancellation</h4>
                         <p>
-                            You may cancel your subscription at any time. Cancellation takes effect at the end of your current billing period. No refunds for partial periods.
+                            You may turn automatic renewal off, or cancel, at any time on the Billing page of your account. Your plan then stays on until the end of the time paid for, and that time is not refunded except as set out in 6.4 or where the law requires it.
                         </p>
+
+                        <h4 class="h5 mt-4 mb-3">6.4 Changing Your Mind (14 Days)</h4>
+                        <p><?php echo $e(CheckoutTerms::withdrawalWords()); ?></p>
+                        <p>You may use this form, but you do not have to:</p>
+                        <div class="border rounded p-3" style="white-space: pre-line;"><?php echo $e(CheckoutTerms::modelForm()); ?></div>
                     </section>
 
                     <!-- 7. Intellectual Property -->
@@ -401,7 +411,7 @@ $effectiveDate = '2026-12-25';
                         <div class="card">
                             <div class="card-body">
                                 <p class="mb-2"><strong>Email:</strong> <a href="mailto:legal@signula.com">legal@signula.com</a></p>
-                                <p class="mb-2"><strong>Mail:</strong> MWBMPartners, Legal Department, [Address]</p>
+                                <p class="mb-2"><strong>Mail:</strong> <?php echo $e($seller['name'] . ', ' . $seller['address']); ?></p>
                                 <p class="mb-0"><strong>Contact Form:</strong> <a href="/contact?type=legal">Legal Inquiry Form</a></p>
                             </div>
                         </div>

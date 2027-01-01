@@ -7,6 +7,7 @@ finished, and nothing here has been tried against PayPal or Stripe.
 Run the migrations in order, up to `083_refunds_and_credit_notes.sql`, before the new code is used.
 
 ## 2. The billing job
+It also finishes withdrawals and sends plan e-mails (section 7).
 It first asks PayPal and Stripe what may have been missed (payments, cancellations, failed renewals,
 unfinished sign-ups), then ends plans whose paid time is over, asks PayPal and Stripe again to stop anything they have not yet
 confirmed, and stops the renewal of any account that is waiting to be deleted. **Without it, a failed
@@ -81,4 +82,24 @@ This lists them, so each person can be checked and, if owed, refunded at the pro
 
 ## 6. Customers
 They manage renewal at `/settings/billing`. Turning it off or cancelling works even when a way of paying is
-switched off; turning it back on does not.
+switched off; turning it back on does not. Within 14 days they can also withdraw (section 7).
+
+## 7. Plan e-mails and withdrawal
+
+**Run migration 084 before this code is used.** Then:
+
+1. At `/admin/payments/vat`, set the business name and contact e-mail, and set
+   `payment.invoice.company_address`. Until set, e-mails and the terms show "[... not yet set]". Do not publish
+   like that.
+2. The e-mails need **two** jobs: the billing job (section 2) queues them and
+   `web/_scripts/process_email_queue.php` sends them. Queued is not delivered.
+3. Reminder timing: `payment.reminder_days` (7) and `payment.reminder_days_yearly` (30). Neither can be
+   switched off. Only plans PayPal or Stripe will charge again are reminded.
+4. Watch `/admin/payments/withdrawals`. "By hand" means send the money back where it was paid (always so for
+   cryptocurrency), then press "I have refunded it".
+   A PayPal payment can arrive after the withdrawal: the job waits up to 14 days for it, then lists it. Record there any withdrawal sent by e-mail or post.
+5. Confirmations and "plan ended" e-mails cover only plans from when migration 084 ran
+   (`payment.notices_since`).
+
+What the law requires (timing, wording, which buyers, which contracts start a new 14 days) is **to be
+confirmed by a lawyer**. Not covered: partner-platform sales, Ko-fi, other languages.

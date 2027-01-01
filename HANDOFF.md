@@ -3,13 +3,13 @@
 > **For every AI tool.** Read `.claude/STANDING_RULES.md`, then this file.
 > Older history: `.claude/archive/` (latest: `HANDOFF_2026-12-31.md`).
 
-_Last updated: 2026-12-31 · working branch `claude/alpha-wip` (from `alpha`)_
+_Last updated: 2027-01-01 · working branch `claude/alpha-wip` (from `alpha`)_
 
 ## Where we are
 - `alpha` has the first roll-out fixes (PR #169) on the old-branch work (#160), and the automatic renewal work
   up to 63ccfd2. `beta`, `release-candidate` and `main` do not.
 - Tested on PHP 8.3 with MariaDB (older work also MySQL 8). **Not** tested on PHP 8.4, DreamHost/Apache, or real
-  email, payment or sign-in providers. Deploying needs migrations 051 to 083.
+  email, payment or sign-in providers. Deploying needs migrations 051 to 084.
 - PayPal, crypto, app password sign-in and API registration are off.
 - Standing test failures: #173. The CORS tests in `Unit/API/ResponseTest` also fail now and then. Some unit
   tests leave `php -S` servers running.
@@ -24,10 +24,11 @@ None.
 
 ## Automatic renewal (#220): where it stands
 Plan: **`_docs/AUTOMATIC_RENEWAL_PLAN.md`** (read it before touching billing). Setup:
-`_docs/setup/BILLING_SETUP.md`. Steps 1 to 8 are built, on `claude/alpha-wip`. Step 8 (real refunds and credit
-notes, `payments/Refunds.php`, tests `Integration/Pages/RefundPagesTest.php`), step 5's last fix and step 7 have
-had **no independent check** and no second review. Stand-in providers only. **Next: step 9** (reminders, legal
-wording, withdrawal button). Follow-ups: #225, #230.
+`_docs/setup/BILLING_SETUP.md`. Steps 1 to 9 are built, on `claude/alpha-wip`. Step 9 (`payments/PlanNotices.php`,
+`payments/Withdrawals.php`, migration 084; tests `Integration/Pages/BillingNoticePagesTest.php` and
+`WithdrawalPagesTest.php`), step 8, step 5's last fix and step 7 have had **no independent check** and no second
+review. Stand-in providers only. **Before publishing:** the seller's address and e-mail must be set, and a lawyer
+must confirm the wording. **Next: steps 10 to 12.** Follow-ups: #225, #230.
 
 ## VAT (#234): built, VAT off
 VAT and whether prices include it are settings, changed at `/admin/payments/vat` (`web/private_html/payments/Vat.php`

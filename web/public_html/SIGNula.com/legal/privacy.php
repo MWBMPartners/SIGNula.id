@@ -22,8 +22,11 @@ $ogImage = '/assets/images/og-legal.png';
 
 // Include header component
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'layout' . DIRECTORY_SEPARATOR . 'public-header.php';
+require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'CheckoutTerms.php';
 
-$lastUpdated = '2026-12-31';
+$lastUpdated = '2027-01-01';
+// Only what the invoice settings say, else a placeholder
+$seller = CheckoutTerms::seller();
 ?>
 
 <!-- ========================================================================
@@ -105,7 +108,8 @@ $lastUpdated = '2026-12-31';
                         <p>We collect information that you voluntarily provide when you:</p>
                         <ul>
                             <li><strong>Create an Account:</strong> Email address, display name, username, password</li>
-                            <li><strong>Buy a Paid Plan:</strong> Your payments and invoices, which carry your name and e-mail address. When we charge VAT and you pay by card, also the name and billing address you give on the card payment page. We need these to take the payment, issue invoices and keep the tax records the law requires</li>
+                            <li><strong>Buy a Paid Plan:</strong> Your payments and invoices, which carry your name and e-mail address. When we charge VAT and you pay by card, also the name and billing address you give on the card payment page. We need these to take the payment, issue invoices and keep the tax records the law requires. We also keep what you agreed to at checkout and which plan e-mails we queued for you</li>
+                            <li><strong>Withdraw from a Purchase:</strong> The name and e-mail address you give, your statement and when we received it</li>
                             <li><strong>Complete Your Profile:</strong> Profile picture, timezone, language preferences</li>
                             <li><strong>Link OAuth Accounts:</strong> Information from third-party providers (Google, Microsoft, Apple, etc.)</li>
                             <li><strong>Contact Us:</strong> Name, email, message content when you use our contact form</li>
@@ -412,6 +416,11 @@ $lastUpdated = '2026-12-31';
                                         the same details, is deleted 90 days after we have processed it; one we could
                                         not process is not deleted automatically</td>
                                 </tr>
+                                <tr>
+                                    <td>Withdrawals from a Purchase</td>
+                                    <td>Not deleted automatically. Deleting your account removes the name, e-mail address
+                                        and statement from them</td>
+                                </tr>
                             </tbody>
                         </table>
                     </section>
@@ -511,7 +520,7 @@ $lastUpdated = '2026-12-31';
                             <div class="card-body">
                                 <h5 class="card-title">Data Protection Officer</h5>
                                 <p class="mb-2"><strong>Email:</strong> <a href="mailto:privacy@signula.com">privacy@signula.com</a></p>
-                                <p class="mb-2"><strong>Mail:</strong> MWBMPartners, Data Protection Officer, [Address]</p>
+                                <p class="mb-2"><strong>Mail:</strong> <?php echo htmlspecialchars($seller['name'] . ', Data Protection Officer, ' . $seller['address'], ENT_QUOTES, 'UTF-8'); ?></p>
                                 <p class="mb-0"><strong>Contact Form:</strong> <a href="/contact?type=privacy">Privacy Inquiry Form</a></p>
                             </div>
                         </div>

@@ -66,17 +66,36 @@ class Refunds
      */
     public static function ask(int $paymentID, float $amount, string $reason, bool $endPlan, string $requestKey, float $seenRefunded, int $adminID): array
     {
-        $no = static fn (string $message): array => ['success' => false, 'status' => 'refused', 'message' => $message];
-        $amount = round($amount, 2);
         if (!preg_match('/^[A-Za-z0-9-]{16,64}$/', $requestKey)) {
-            return $no('Please close the refund window and open it again.');
+            return ['success' => false, 'status' => 'refused', 'message' => 'Please close the refund window and open it again.'];
         }
+
+        return self::request($paymentID, round($amount, 2), $reason, $endPlan, $requestKey, $seenRefunded, $adminID, 'admin');
+    }
+
+    /**
+     * Give back all that is left of a payment a customer has withdrawn from.
+     * The same key is never sent twice: a repeat gets the first answer.
+     *
+     * @return array{success: bool, status: string, message: string} status also
+     *         'refused' when it cannot be asked yet
+     */
+    public static function forWithdrawal(int $paymentID, string $requestKey): array
+    {
+        return self::request($paymentID, null, 'Withdrawn by the customer', false, $requestKey, null, null, 'customer');
+    }
+
+    /** @param float|null $amount Null: all that has not been refunded */
+    private static function request(int $paymentID, ?float $amount, string $reason, bool $endPlan, string $requestKey,
+        ?float $seenRefunded, ?int $adminID, string $origin): array
+    {
+        $no = static fn (string $message): array => ['success' => false, 'status' => 'refused', 'message' => $message];
         $payment = Database::fetchOne('SELECT userID FROM tblPayments WHERE paymentID = ?', [$paymentID], 'i');
         if (!$payment) {
             return $no('Payment not found.');
         }
 
-        $answer = SubscriptionBilling::locked((int) $payment['userID'], static function () use ($no, $paymentID, $amount, $reason, $endPlan, $requestKey, $seenRefunded, $adminID): array {
+        $answer = SubscriptionBilling::locked((int) $payment['userID'], static function () use ($no, $paymentID, $amount, $reason, $endPlan, $requestKey, $seenRefunded, $adminID, $origin): array {
             $byKey = 'SELECT * FROM tblPaymentRefunds WHERE requestKey = ?';
             $before = Database::fetchOne($byKey, [$requestKey], 's');
             if ($before !== null) {
@@ -94,7 +113,8 @@ class Refunds
                     "SELECT refundID FROM tblPaymentRefunds WHERE paymentID = ? AND status IN ('asked', 'pending') LIMIT 1", [$paymentID], 'i')) {
                     $why = 'An earlier refund of this payment is not confirmed yet. Do not refund it again.';
                 }
-                if ($why === null && abs($refunded - $seenRefunded) > 0.004) {
+                $amount ??= round((float) $payment['amount'] - $refunded, 2);
+                if ($why === null && $seenRefunded !== null && abs($refunded - $seenRefunded) > 0.004) {
                     $why = 'This payment has changed since you opened it. Reload the page and look again.';
                 }
                 if ($why === null && ($amount <= 0 || $amount > round((float) $payment['amount'] - $refunded, 2))) {
@@ -105,10 +125,10 @@ class Refunds
                     return $no($why);
                 }
                 Database::query(
-                    "INSERT INTO tblPaymentRefunds (paymentID, userID, amount, currency, endPlan, reason, requestedBy, requestKey, triedAt)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())",
-                    [$paymentID, (int) $payment['userID'], $amount, $payment['currency'], (int) $endPlan, mb_substr($reason, 0, 500), $adminID, $requestKey],
-                    'iidsisis'
+                    "INSERT INTO tblPaymentRefunds (paymentID, userID, amount, currency, endPlan, reason, requestedBy, requestKey, origin, triedAt)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())",
+                    [$paymentID, (int) $payment['userID'], $amount, $payment['currency'], (int) $endPlan, mb_substr($reason, 0, 500), $adminID, $requestKey, $origin],
+                    'iidsisiss'
                 );
                 $id = (int) Database::getLastInsertId();
                 Database::commit();
@@ -118,7 +138,7 @@ class Refunds
             }
 
             $class = self::provider((string) $payment['paymentProvider']);
-            $sent = $class::sendRefund((string) $payment['transactionID'], $amount, (string) $payment['currency'], $requestKey);
+            $sent = $class::sendRefund((string) $payment['transactionID'], (float) $amount, (string) $payment['currency'], $requestKey);
             if ($sent['status'] !== 'unknown') {
                 self::apply($id, $sent['status'], $sent['id'], $sent['error']);
             } else {
@@ -434,9 +454,10 @@ class Refunds
             return;
         }
         $note = Database::fetchOne('SELECT invoiceID, invoiceNumber FROM tblInvoices WHERE refundID = ?', [(int) $row['refundID']], 'i');
-        $ended = (int) $row['endPlan'] === 1 && Database::fetchOne(
-            'SELECT subscriptionID FROM tblSubscriptions WHERE subscriptionID = ? AND cancellationReason = ?',
-            [(int) $payment['subscriptionID'], SubscriptionRenewals::REFUNDED_REASON], 'is') !== null;
+        $why = Database::fetchOne('SELECT cancellationReason FROM tblSubscriptions WHERE subscriptionID = ?',
+            [(int) $payment['subscriptionID']], 'i')['cancellationReason'] ?? null;
+        $ended = $why === SubscriptionRenewals::WITHDRAWN_REASON
+            || ((int) $row['endPlan'] === 1 && $why === SubscriptionRenewals::REFUNDED_REASON);
         try {
             require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'email' . DIRECTORY_SEPARATOR . 'EmailService.php';
             EmailService::sendTemplateEmail($user['email'], 'refund_issued', [

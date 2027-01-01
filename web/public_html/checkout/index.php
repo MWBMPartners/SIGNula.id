@@ -146,7 +146,8 @@ $codeGiven = $discountCode !== '';
 // One pay button with the words beside it, for one way of paying
 $payBlock = static function (string $provider, bool $renews, string $class, string $icon) use ($tier, $billingCycle, $discountCode): void {
     $terms = CheckoutTerms::build($tier, $billingCycle, $renews, $provider, $discountCode);
-    echo '<ul class="small text-muted ps-3">';
+    // The key facts, in one block directly above the button
+    echo '<ul class="small border rounded py-2 pe-2 ps-4 mb-2">';
     foreach ($terms['lines'] as $line) {
         echo '<li class="mb-1">' . htmlspecialchars($line) . '</li>';
     }
@@ -429,7 +430,7 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                                                 </div>
                                             <?php endif; ?>
 
-                                            <ul class="small text-muted ps-3">
+                                            <ul class="small border rounded py-2 pe-2 ps-4 mb-2">
                                                 <?php foreach ($crypto['lines'] as $line): ?>
                                                     <li class="mb-1"><?php echo htmlspecialchars($line); ?></li>
                                                 <?php endforeach; ?>

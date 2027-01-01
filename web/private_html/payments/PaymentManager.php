@@ -1519,6 +1519,11 @@ class PaymentManager
                 self::recordWebhookAuditRow($subscriptionID, $userID, $providerKey, 'webhook_renewal', $modeForLog, $idempotencyKey, 'failed', [
                     'reason' => "Cannot renew from status '{$fromStatus}'",
                 ]);
+                // Money for a plan already withdrawn from must go back: say so
+                if ($why === SubscriptionRenewals::WITHDRAWN_REASON && $amount > 0) {
+                    require_once __DIR__ . DIRECTORY_SEPARATOR . 'Withdrawals.php';
+                    Withdrawals::moneyAfter($subscriptionID, (float) $amount, (string) $currency, (string) $providerTxnID);
+                }
 
                 ActivityLogger::log($userID, 'subscription_renewal_ignored', 'payment', 'warning', 'Ignored a renewal event for subscription #' . $subscriptionID . " — '{$fromStatus}' cannot reach 'active'", ['subscriptionID' => $subscriptionID, 'fromStatus' => $fromStatus, 'provider' => $providerKey]);
 

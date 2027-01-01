@@ -515,6 +515,13 @@ class AccountManager
             Database::query('UPDATE tblPaymentRefunds SET reason = NULL WHERE userID = ?', [$userID], 'i');
             Database::query('UPDATE tblPayments SET refundReason = NULL WHERE userID = ?', [$userID], 'i');
 
+            // A withdrawal stays as a money record, without who it was
+            Database::query(
+                "UPDATE tblWithdrawals SET name = 'Deleted User', email = '', statement = '' WHERE userID = ?",
+                [$userID],
+                'i'
+            );
+
             // 💀 Soft-delete the user (keep record for FK integrity)
             Database::query(
                 "UPDATE tblUsers
@@ -862,6 +869,25 @@ class AccountManager
         $data['refunds'] = Database::fetchAll(
             "SELECT amount, currency, status, reason, createdAt, finishedAt
              FROM tblPaymentRefunds WHERE userID = ? ORDER BY refundID DESC",
+            [$userID],
+            'i'
+        ) ?: [];
+
+        // 📝 What was agreed to at checkout, withdrawals, and plan e-mails queued (#220)
+        $data['renewalChoices'] = Database::fetchAll(
+            "SELECT billingCycle, autoRenew, price, currency, wording, agreedAt, provider
+             FROM tblRenewalChoices WHERE userID = ? ORDER BY choiceID DESC",
+            [$userID],
+            'i'
+        ) ?: [];
+        $data['withdrawals'] = Database::fetchAll(
+            "SELECT reference, name, email, statement, receivedAt, finishedAt
+             FROM tblWithdrawals WHERE userID = ? ORDER BY withdrawalID DESC",
+            [$userID],
+            'i'
+        ) ?: [];
+        $data['planNotices'] = Database::fetchAll(
+            "SELECT kind, forDate, queuedAt FROM tblPlanNotices WHERE userID = ? ORDER BY noticeID DESC",
             [$userID],
             'i'
         ) ?: [];

@@ -36,7 +36,7 @@
  *
  * Features:
  * - Subscription charge scheduling and retry with configurable attempts
- * - Payment reminder emails at configurable intervals before due date
+ * - Renewal reminders are not sent from here: see PlanNotices, run by the billing job
  * - Auto-suspension after grace period with tier preservation
  * - Auto-resume on successful payment (restore original tier)
  * - Generic task queue with status tracking and metadata
@@ -50,7 +50,6 @@
  *
  * Settings (from tblSettings):
  * - billing.grace_period_days       (default: 7)
- * - billing.reminder_days           (default: '7,3,1')
  * - billing.advance_billing_days    (default: 30)
  * - billing.max_charge_attempts     (default: 3)
  * - billing.auto_suspend_enabled    (default: '1')
@@ -58,7 +57,7 @@
  *
  * Auto-Suspension Flow:
  *   1. MySQL event marks subscription past_due when nextBillingDate < CURDATE()
- *   2. BillingScheduler sends reminder emails at configurable intervals
+ *   2. The billing job sends renewal reminders (PlanNotices)
  *   3. After grace period: store accountTier -> suspendedTier, set accountTier='free'
  *   4. Send subscription_suspended email, dispatch webhook
  *
@@ -516,7 +515,7 @@ class BillingScheduler
                 // 📧 Send payment receipt email
                 self::sendPaymentReceiptEmail($userID, $subscription, $amount, $currency, $paymentResult['invoiceNumber'] ?? '');
 
-                // 📅 Schedule the next renewal cycle (charge + reminders)
+                // 📅 Schedule the next renewal charge
                 self::scheduleSubscriptionRenewal($subscriptionID, $nextBillingDate);
 
                 // 📝 Log successful charge
@@ -549,8 +548,10 @@ class BillingScheduler
                     self::getUserEmail($userID),
                     'payment_failed',
                     [
-                        '{{tierName}}'      => $subscription['tierName'],
-                        '{{amount}}'        => $currency . ' ' . number_format($amount, 2),
+                        '{{displayName}}'   => self::getDisplayName($userID),
+                        '{{currency}}'      => $currency,
+                        '{{amount}}'        => number_format($amount, 2),
+                        '{{updateURL}}'     => getSetting('app.url', 'https://signula.id') . '/settings/billing',
                         '{{failureReason}}' => $chargeResult['message'] ?? 'Payment could not be processed',
                         '{{retryInfo}}'     => 'We will retry the charge automatically.',
                     ],
@@ -677,6 +678,9 @@ class BillingScheduler
                         'subscription_suspended',
                         [
                             '{{partnerName}}'  => $partner['partnerName'] ?? 'Partner',
+                            '{{displayName}}'  => $partner['partnerName'] ?? 'Partner',
+                            '{{tierName}}'     => $partner['accountTier'] ?? 'partner',
+                            '{{paymentURL}}'   => getSetting('app.url', 'https://signula.id') . '/settings/billing',
                             '{{previousTier}}' => $partner['accountTier'] ?? 'unknown',
                             '{{reason}}'       => 'Payment not received within the grace period',
                             '{{supportURL}}'   => getSetting('app.url', 'https://signula.id') . '/support',
@@ -755,6 +759,8 @@ class BillingScheduler
                         $userEmail,
                         'subscription_suspended',
                         [
+                            '{{displayName}}' => self::getDisplayName($userID),
+                            '{{paymentURL}}' => getSetting('app.url', 'https://signula.id') . '/settings/billing',
                             '{{tierName}}'   => $subscription['tierName'] ?? 'Unknown',
                             '{{reason}}'     => 'Payment not received within the grace period',
                             '{{supportURL}}' => getSetting('app.url', 'https://signula.id') . '/support',
@@ -809,124 +815,12 @@ class BillingScheduler
     }
 
     // ========================================================================
-    // 📧 PAYMENT REMINDERS
-    // ========================================================================
-
-    /**
-     * 📧 Send Payment Reminder
-     *
-     * Sends an email reminder to the subscription holder that payment is
-     * due in a specified number of days. Uses the 'payment_reminder' email
-     * template with dynamic variables for personalisation.
-     *
-     * @param int $subscriptionID The subscription to remind about
-     * @param int $daysBeforeDue  Number of days remaining before due date
-     *
-     * @return array {
-     *     @type bool   $success Whether the reminder was sent
-     *     @type string $message Human-readable outcome description
-     * }
-     *
-     * @see EmailService::sendTemplateEmail() Sends the templated email
-     * @see https://www.php.net/manual/en/function.number-format.php
-     */
-    public static function sendPaymentReminder(int $subscriptionID, int $daysBeforeDue): array
-    {
-        try {
-            // 🔍 Fetch subscription with tier details
-            $subscription = Database::fetchOne(
-                "SELECT s.*, t.tierName, t.tierSlug, t.currency
-                 FROM tblSubscriptions s
-                 JOIN tblSubscriptionTiers t ON s.tierID = t.tierID
-                 WHERE s.subscriptionID = ?
-                   AND s.subscriptionStatus IN ('active', 'past_due', 'trial')",
-                [$subscriptionID],
-                'i'
-            );
-
-            if (!$subscription) {
-                return ['success' => false, 'message' => 'Active subscription not found: #' . $subscriptionID];
-            }
-
-            // Nothing is due on a plan that will not renew
-            if ((int) $subscription['autoRenew'] !== 1) {
-                return ['success' => true, 'message' => 'Subscription #' . $subscriptionID . ' does not renew — no reminder'];
-            }
-
-            $userID = (int) $subscription['userID'];
-            $amount = (float) $subscription['amount'];
-            $currency = $subscription['currency'] ?? 'GBP';
-            $dueDate = $subscription['nextBillingDate'] ?? 'Unknown';
-
-            // 📧 Send the reminder email via the template system
-            $userEmail = self::getUserEmail($userID);
-            if (empty($userEmail)) {
-                return ['success' => false, 'message' => 'No email address found for user #' . $userID];
-            }
-
-            $emailSent = EmailService::sendTemplateEmail(
-                $userEmail,
-                'payment_reminder',
-                [
-                    '{{tierName}}'      => $subscription['tierName'] ?? 'Your Plan',
-                    '{{amount}}'        => $currency . ' ' . number_format($amount, 2),
-                    '{{dueDate}}'       => $dueDate,
-                    '{{daysRemaining}}' => (string) $daysBeforeDue,
-                    '{{billingCycle}}'  => $subscription['billingCycle'] ?? 'monthly',
-                    '{{manageURL}}'     => getSetting('app.url', 'https://signula.id') . '/account/billing',
-                ],
-                $userID,
-                3 // 📨 Medium-high priority
-            );
-
-            // 📝 Log the reminder
-            ActivityLogger::log(
-                $userID,
-                'payment_reminder_sent',
-                'payment',
-                'info',
-                'Payment reminder sent for subscription #' . $subscriptionID . ' (' . $daysBeforeDue . ' days before due)',
-                [
-                    'subscriptionID' => $subscriptionID,
-                    'daysBeforeDue'  => $daysBeforeDue,
-                    'amount'         => $amount,
-                    'currency'       => $currency,
-                    'dueDate'        => $dueDate,
-                    'emailSent'      => $emailSent,
-                ]
-            );
-
-            return [
-                'success' => $emailSent,
-                'message' => $emailSent
-                    ? 'Payment reminder sent (' . $daysBeforeDue . ' days before due)'
-                    : 'Failed to send payment reminder email',
-            ];
-
-        } catch (\Exception $e) {
-            ActivityLogger::log(
-                null,
-                'reminder_exception',
-                'payment',
-                'error',
-                'Exception sending payment reminder for subscription #' . $subscriptionID . ': ' . $e->getMessage(),
-                ['subscriptionID' => $subscriptionID, 'daysBeforeDue' => $daysBeforeDue]
-            );
-
-            return ['success' => false, 'message' => 'Reminder failed: ' . $e->getMessage()];
-        }
-    }
-
-    // ========================================================================
-    // 📅 RENEWAL SCHEDULING
-    // ========================================================================
 
     /**
      * 📅 Schedule Subscription Renewal
      *
      * Creates all billing schedule tasks for an upcoming subscription renewal
      * cycle. This includes:
-     *   - Reminder emails at configured intervals (e.g., 7, 3, 1 days before)
      *   - The actual charge task on the billing date
      *
      * Existing pending tasks for this subscription are cancelled first to
@@ -951,47 +845,13 @@ class BillingScheduler
             $taskIDs = [];
 
             // 🧹 Cancel any existing pending tasks for this subscription to avoid
-            // duplicate charges or reminders when rescheduling
+            // duplicate charges when rescheduling
             self::cancelPendingTasks('subscription', $subscriptionID);
 
             // 📅 Parse the billing date for date arithmetic
             $billingTimestamp = strtotime($nextBillingDate);
             if ($billingTimestamp === false) {
                 return ['success' => false, 'taskIDs' => [], 'message' => 'Invalid billing date: ' . $nextBillingDate];
-            }
-
-            // 📧 Schedule reminder emails at configured day intervals before due date
-            // Setting format: comma-separated list like '7,3,1'
-            $reminderDaysSetting = self::getSetting('billing.reminder_days', '7,3,1');
-            $reminderDays = array_map('intval', array_filter(explode(',', $reminderDaysSetting)));
-
-            // 🔄 Sort descending so the earliest reminder (most days before) is scheduled first
-            rsort($reminderDays);
-
-            foreach ($reminderDays as $daysBefore) {
-                // 📅 Calculate the reminder date
-                $reminderDate = date('Y-m-d H:i:s', strtotime('-' . $daysBefore . ' days', $billingTimestamp));
-
-                // ⏭️ Skip if the reminder date is already in the past
-                if (strtotime($reminderDate) <= time()) {
-                    continue;
-                }
-
-                // 📝 Create the reminder task
-                $reminderTask = self::createTask(
-                    'send_reminder',
-                    'subscription',
-                    $subscriptionID,
-                    $reminderDate,
-                    [
-                        'daysBeforeDue'   => $daysBefore,
-                        'nextBillingDate' => $nextBillingDate,
-                    ]
-                );
-
-                if ($reminderTask['success']) {
-                    $taskIDs[] = $reminderTask['taskID'];
-                }
             }
 
             // 💳 Schedule the actual charge task on the billing date
@@ -1024,7 +884,6 @@ class BillingScheduler
                     'subscriptionID'  => $subscriptionID,
                     'nextBillingDate' => $nextBillingDate,
                     'taskIDs'         => $taskIDs,
-                    'reminderDays'    => $reminderDays,
                 ]
             );
 
@@ -1400,7 +1259,7 @@ class BillingScheduler
                 );
             }
 
-            // 📅 Schedule the next renewal cycle (reminders + charge)
+            // 📅 Schedule the next renewal charge
             self::scheduleSubscriptionRenewal($subscriptionID, $nextBillingDate);
 
             // 📧 Send restoration email if the account was previously suspended
@@ -1412,6 +1271,9 @@ class BillingScheduler
                         'subscription_restored',
                         [
                             '{{partnerName}}'  => $partner['partnerName'] ?? 'Your Account',
+                            '{{displayName}}'  => $partner['partnerName'] ?? 'Your Account',
+                            '{{tierName}}'     => $restoredTier ?? 'your previous plan',
+                            '{{dashboardURL}}' => getSetting('app.url', 'https://signula.id') . '/dashboard',
                             '{{restoredTier}}' => $restoredTier ?? 'your previous plan',
                             '{{paymentID}}'    => (string) $paymentID,
                             '{{manageURL}}'    => getSetting('app.url', 'https://signula.id') . '/account/billing',
@@ -2041,31 +1903,12 @@ class BillingScheduler
     }
 
     /**
-     * 📧 Process Send Reminder Task
-     *
-     * Internal handler for 'send_reminder' tasks. Extracts the reminder
-     * metadata and delegates to sendPaymentReminder().
-     *
-     * @param array $task The full task record from tblBillingSchedule
-     *
-     * @return array {
-     *     @type bool   $success Whether the reminder was sent
-     *     @type string $message Human-readable outcome
-     * }
+     * Reminder tasks queued before renewal reminders moved to PlanNotices
+     * (run by the billing job) do nothing, so nobody gets two.
      */
     private static function processSendReminder(array $task): array
     {
-        $subscriptionID = (int) $task['targetID'];
-
-        // 📦 Extract daysBeforeDue from the task's metadata JSON
-        $metadata = [];
-        if (!empty($task['metadata'])) {
-            $metadata = json_decode($task['metadata'], true) ?: [];
-        }
-
-        $daysBeforeDue = (int) ($metadata['daysBeforeDue'] ?? 7);
-
-        return self::sendPaymentReminder($subscriptionID, $daysBeforeDue);
+        return ['success' => true, 'message' => 'Reminders are sent by the billing job; nothing to do'];
     }
 
     /**
@@ -2922,8 +2765,12 @@ class BillingScheduler
             $userEmail,
             'payment_receipt',
             [
-                '{{tierName}}'      => $subscription['tierName'] ?? 'Subscription',
-                '{{amount}}'        => $currency . ' ' . number_format($amount, 2),
+                '{{displayName}}'   => self::getDisplayName($userID),
+                '{{description}}'   => $subscription['tierName'] ?? 'Subscription',
+                '{{currency}}'      => $currency,
+                '{{amount}}'        => number_format($amount, 2),
+                '{{paymentDate}}'   => date('d M Y'),
+                '{{invoiceURL}}'    => getSetting('app.url', 'https://signula.id') . '/settings/billing',
                 '{{invoiceNumber}}' => $invoiceNumber,
                 '{{billingCycle}}'  => $subscription['billingCycle'] ?? 'monthly',
                 '{{date}}'          => date('d M Y'),
@@ -2956,6 +2803,12 @@ class BillingScheduler
             'lifetime'  => '9999-12-31',
             default     => date('Y-m-d', strtotime('+1 month')),
         };
+    }
+
+    private static function getDisplayName(int $userID): string
+    {
+        return (string) (Database::fetchOne('SELECT displayName FROM tblUsers WHERE userID = ?', [$userID], 'i')['displayName'] ?? '')
+            ?: 'there';
     }
 
     /**

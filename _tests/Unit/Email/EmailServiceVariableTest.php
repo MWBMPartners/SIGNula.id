@@ -68,6 +68,12 @@ class EmailServiceVariableTest extends TestCase
         $this->assertSame('Hello Jane, welcome to SIGNula.', $out);
     }
 
+    /** A name given with its braces fills the same placeholder */
+    public function testAcceptsNamesGivenWithTheirBraces(): void
+    {
+        $this->assertSame('Hello Jane', $this->replace('Hello {{name}}', ['{{name}}' => 'Jane'], false));
+    }
+
     /**
      * Unknown placeholders are left untouched (no value provided).
      */

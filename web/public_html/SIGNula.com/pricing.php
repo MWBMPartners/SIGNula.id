@@ -259,7 +259,7 @@ $priceBlock = static function (string $slug) use ($plans): void {
         <div class="row mt-5">
             <div class="col-12 text-center">
                 <p class="text-secondary mb-0">
-                    <small>All plans include a 14-day free trial. No credit card required.</small>
+                    <small>Some paid plans include a free trial when you pay by card. The checkout page shows it before you pay.</small>
                 </p>
             </div>
         </div>

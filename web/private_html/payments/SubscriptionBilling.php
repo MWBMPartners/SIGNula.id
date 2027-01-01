@@ -293,8 +293,11 @@ class SubscriptionBilling
                 'Asked to stop renewal of subscription #' . $subscriptionID . ' (' . $kind . ')',
                 ['subscriptionID' => $subscriptionID, 'kind' => $kind]);
 
+            require_once __DIR__ . DIRECTORY_SEPARATOR . 'PlanNotices.php';
             if (!self::stopLocked($subscriptionID)) {
-                return ['success' => false, 'message' => "You asked to stop renewal, but {$provider}" . self::NOT_CONFIRMED];
+                $unconfirmed = "You asked to stop renewal, but {$provider}" . self::NOT_CONFIRMED;
+                PlanNotices::renewalStopped($subscriptionID, $asked === 'cancel', $unconfirmed);
+                return ['success' => false, 'message' => $unconfirmed];
             }
 
             $now = self::plan($userID, $subscriptionID);
@@ -305,12 +308,12 @@ class SubscriptionBilling
                 $message .= " {$provider} was still collecting a payment, so the subscription had to be cancelled "
                     . 'rather than paused: it cannot be turned on again.';
             }
-            if ($paused) {
-                return ['success' => true, 'message' => $message];
+            if (!$paused) {
+                $message .= self::isRunning($now) ? " Your plan stays on until {$until}."
+                    : " Your paid time ended on {$until}, so the plan has ended. If a payment had already been taken "
+                        . 'before this, the plan comes back on for the time it paid for once we are told of it.';
             }
-            $message .= self::isRunning($now) ? " Your plan stays on until {$until}."
-                : " Your paid time ended on {$until}, so the plan has ended. If a payment had already been taken "
-                    . 'before this, the plan comes back on for the time it paid for once we are told of it.';
+            PlanNotices::renewalStopped($subscriptionID, $cancelled, $message);
 
             return ['success' => true, 'message' => $message];
         }) ?? ['success' => false, 'message' => 'Another change to your plan is being made, so nothing was stopped. '
@@ -488,6 +491,8 @@ class SubscriptionBilling
                 [self::paidUntil($plan), $subscriptionID],
                 'si'
             );
+            require_once __DIR__ . DIRECTORY_SEPARATOR . 'PlanNotices.php';
+            PlanNotices::renewalResumed($subscriptionID);
             ActivityLogger::log($userID, 'subscription_renewal_resumed', 'payment', 'info',
                 'Automatic renewal turned on again for subscription #' . $subscriptionID, ['subscriptionID' => $subscriptionID]);
 
