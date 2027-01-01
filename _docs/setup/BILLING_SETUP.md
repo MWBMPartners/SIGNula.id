@@ -7,6 +7,11 @@ finished, and nothing here has been tried against PayPal or Stripe.
 be fixed and what only you can confirm. It cannot tell that mail arrives, that the wording is lawful, or that a
 payment works: test those.
 
+**Real payments are blocked until you allow them on that page** (`billing.test_mode_guard`, changed nowhere else).
+The button appears once a way to pay is set to live and nothing the page can detect is left to fix; blocking again
+is always possible. A Stripe live secret key counts as live whatever `payment.stripe.mode` says. Nothing is
+re-checked afterwards: if you change keys or settings later, look at the page again.
+
 ## 1. Database
 Run the migrations in order, up to `084_withdrawals_and_notices.sql`, before the new code is used.
 

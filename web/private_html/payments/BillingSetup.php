@@ -5,8 +5,9 @@
  * ============================================================================
  *
  * What /admin/payments/setup shows. Only what the server can see is called OK;
- * what it cannot know is left for a person to check. It changes nothing, and no
- * key, secret or token is ever part of what it returns.
+ * what it cannot know is left for a person to check. No key, secret or token is
+ * ever part of what it returns. The one thing it changes is the block on real
+ * payments (billing.test_mode_guard), which is changed nowhere else.
  *
  * Copyright © 2025-2026 MWBM Partners Ltd (t/a MWservices). All rights reserved.
  *
@@ -52,6 +53,11 @@ final class BillingSetup
         'coinbase' => ['Cryptocurrency', 'CoinbaseProvider', 'payment.crypto.enabled'],
     ];
 
+    public const GUARD = 'billing.test_mode_guard';
+
+    /** The one fault that allowing real payments puts right, so it does not stand in the way */
+    private const BLOCKED = 'Real payments are blocked';
+
     /** How far apart two runs of the billing job may be */
     private const JOB_GAP = 10800;
 
@@ -89,7 +95,8 @@ final class BillingSetup
                 array_push($items, ...$check());
             } catch (\Throwable $e) {
                 app_log('[BillingSetup] ' . $title . ': ' . get_class($e) . ': ' . $e->getMessage());
-                $items[] = self::item(self::CHECK, $title . ': could not be checked', 'See the error log.');
+                // A blocker: what could not be looked at may be wrong
+                $items[] = self::item(self::BLOCKER, $title . ': could not be checked', 'See the error log.');
             }
         }
 
@@ -203,6 +210,55 @@ final class BillingSetup
             : self::item(self::BLOCKER, 'PayPal\'s webhook needs attention', implode(' ', $wrong));
     }
 
+    /**
+     * Why real payments may not be allowed yet. Empty when they may
+     *
+     * @param list<array{state:string, title:string, detail:string}> $items from items()
+     */
+    public static function whyNotAllow(array $items): string
+    {
+        $fix = count(array_filter($items, static fn (array $i): bool
+            => $i['state'] === self::BLOCKER && $i['title'] !== self::BLOCKED));
+        if ($fix > 0) {
+            return $fix . ' thing(s) marked "Must be fixed" come first.';
+        }
+        // With everything in test mode the live keys and webhook have not been looked at
+        foreach (array_keys(self::PROVIDERS) as $provider) {
+            if (self::on($provider) && BillingMode::isLive($provider)) {
+                return '';
+            }
+        }
+
+        return 'Change to live keys and live mode first, so that those are what is checked.';
+    }
+
+    /**
+     * Allow real payments, or block them again. Blocking is always possible;
+     * allowing looks at everything afresh. Returns why not, or ''
+     */
+    public static function allowRealPayments(mysqli $conn, bool $allow, int $userID): string
+    {
+        if ($allow) {
+            $why = self::whyNotAllow(self::items($conn));
+            if ($why !== '') {
+                return $why;
+            }
+        }
+        $value = $allow ? '0' : '1';
+        Database::query(
+            "INSERT INTO tblSettings (settingKey, settingValue, settingType, settingCategory, isSensitive, updatedBy)
+             VALUES (?, ?, 'boolean', 'billing', 0, ?)
+             ON DUPLICATE KEY UPDATE settingValue = VALUES(settingValue), updatedBy = VALUES(updatedBy), updatedAt = NOW()",
+            [self::GUARD, $value, $userID],
+            'ssi'
+        );
+        setSetting(self::GUARD, $value);
+        ActivityLogger::log($userID, $allow ? 'real_payments_allowed' : 'real_payments_blocked', 'payment', 'warning',
+            $allow ? 'Real payments allowed' : 'Real payments blocked');
+
+        return '';
+    }
+
     private static function item(string $state, string $title, string $detail): array
     {
         return ReadinessChecks::item($state, $title, $detail);
@@ -259,7 +315,7 @@ final class BillingSetup
 
     private static function stripeMode(): string
     {
-        return BillingMode::isTestMode('stripe') ? 'test' : 'live';
+        return BillingMode::providerMode('stripe') === 'live' ? 'live' : 'test';
     }
 
     private static function stripeKeys(): array
@@ -351,17 +407,20 @@ final class BillingSetup
     /** @param list<string> $on */
     private static function realPayments(array $on): array
     {
-        $live = array_filter($on, static fn (string $p): bool => !BillingMode::isTestMode($p));
+        $live = array_filter($on, static fn (string $p): bool => BillingMode::isLive($p));
         $names = implode(', ', array_map(static fn (string $p): string => self::PROVIDERS[$p][0], $live));
+        $guard = BillingMode::guardOn();
         if ($live === []) {
             return [self::item(self::CHECK, 'No real money can be taken',
-                'Every way to pay that is on is in test mode. Change to live keys and live mode when testing is done.')];
+                'Every way to pay that is on is in test mode. Change to live keys and live mode when testing is done.'
+                . ($guard ? '' : ' The block on real payments is off, so they would be taken as soon as you do:'
+                    . ' switch the block on until then.'))];
         }
 
-        return [BillingMode::guardOn()
-            ? self::item(self::BLOCKER, 'Real payments are blocked',
-                $names . ' in live mode, but billing.test_mode_guard is on, so every live payment is refused.')
-            : self::item(self::OK, 'Real money can be taken', $names . ' in live mode, and billing.test_mode_guard is off.')];
+        return [$guard
+            ? self::item(self::BLOCKER, self::BLOCKED,
+                $names . ' would take real money, so every such payment is refused until you allow real payments here.')
+            : self::item(self::OK, 'Real money can be taken', $names . ' can take real money, and real payments are allowed.')];
     }
 
     private static function billingJob(): array

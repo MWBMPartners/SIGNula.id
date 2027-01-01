@@ -102,8 +102,8 @@ try {
 }
 
 /**
- * The age rule's switch (#170) and the VAT settings (#234) are changed only on
- * their own pages, which check things first. Keys are compared without case, as
+ * The age rule's switch (#170), the VAT settings (#234) and the block on real
+ * payments (#220) are changed only on their own pages, which check things first. Keys are compared without case, as
  * the database compares them.
  */
 function refuseAgeRuleSwitch(string $key): void {
@@ -115,6 +115,9 @@ function refuseAgeRuleSwitch(string $key): void {
         'payment.vat_off_applied'];
     if (in_array(strtolower(rtrim($key)), $vat, true)) {
         throw new Exception('This setting is changed on the VAT page: /admin/payments/vat');
+    }
+    if (strcasecmp(rtrim($key), 'billing.test_mode_guard') === 0) {
+        throw new Exception('This setting is changed on the billing setup page: /admin/payments/setup');
     }
 }
 

@@ -228,7 +228,7 @@ PHP);
 
     private function askNow(): array
     {
-        $answer = $this->post('/admin/payments/setup', []);
+        $answer = $this->post('/admin/payments/setup', ['action' => 'ask']);
         $this->assertSame(200, $answer['status']);
 
         return $this->rows($answer['body']);
@@ -272,7 +272,7 @@ PHP);
         $this->assertState('Check yourself', 'Stripe could not be asked', $this->askNow());
 
         $answer = $this->http('POST', '/admin/payments/setup', ['csrf_token' => 'nope']);
-        $this->assertStringContainsString('Nothing was asked', $answer['body']);
+        $this->assertStringContainsString('Nothing was done', $answer['body']);
     }
 
     public function testAskingPayPal(): void
@@ -309,6 +309,69 @@ PHP);
         preg_match('/- Stripe events to send:(.*?)\n- /s', $guide, $list);
         preg_match_all('/`([a-z_.]+)`/', $list[1] ?? '', $listed);
         $this->assertEqualsCanonicalizing(\StripeProvider::WEBHOOK_EVENTS, $listed[1]);
+    }
+
+    private function guard(): string
+    {
+        return (string) $this->value("SELECT settingValue FROM tblSettings WHERE settingKey = 'billing.test_mode_guard'");
+    }
+
+    public function testRealPaymentsAreAllowedOnlyWhenNothingDetectedIsLeft(): void
+    {
+        $this->setUpBilling();
+        $this->setting('billing.test_mode_guard', '1');
+        $this->login($this->user(['isSuperAdmin' => 1])['userID']);
+        $allow = fn (): string => $this->post('/admin/payments/setup', ['action' => 'allow'])['body'];
+
+        // Test mode: nothing live has been looked at
+        $this->assertStringContainsString('Change to live keys', $allow());
+        $this->assertSame('1', $this->guard());
+
+        // Live, with one thing to fix
+        $this->setting('payment.stripe.mode', 'live');
+        $this->setting('payment.stripe.secret_key', 'sk_live_SECRETVALUE');
+        $this->setting('payment.stripe.publishable_key', 'pk_live_x');
+        $this->setting('payment.invoice.company_name', '');
+        $this->assertStringContainsString('Real payments are still blocked. 1 thing(s)', $allow());
+        $this->assertSame('1', $this->guard());
+        $this->assertStringNotContainsString('value="allow"', $this->http('GET', '/admin/payments/setup')['body']);
+
+        // Put right
+        $this->setting('payment.invoice.company_name', 'Seller Ltd');
+        $this->assertState('Must be fixed', 'Real payments are blocked', $this->page());
+        $bad = $this->http('POST', '/admin/payments/setup', ['action' => 'allow', 'csrf_token' => 'nope']);
+        $this->assertStringContainsString('Nothing was done', $bad['body']);
+        $this->assertSame('1', $this->guard());
+        $this->assertStringContainsString('value="allow"', $this->http('GET', '/admin/payments/setup')['body']);
+        $allow();
+        $this->assertSame('0', $this->guard());
+        $this->assertState('OK', 'Real money can be taken', $this->page());
+
+        // Back again, even with faults
+        $this->setting('payment.invoice.company_name', '');
+        $this->post('/admin/payments/setup', ['action' => 'block']);
+        $this->assertSame('1', $this->guard());
+
+        $this->login($this->user()['userID'], 'two');
+        $this->assertSame(403, $this->post('/admin/payments/setup', ['action' => 'block'], 'two')['status']);
+    }
+
+    public function testTheSettingsEditorCannotChangeTheBlockOnRealPayments(): void
+    {
+        $this->setting('billing.test_mode_guard', '1');
+        $this->login($this->user(['isSuperAdmin' => 1])['userID']);
+        preg_match('/name="csrf_token" value="([^"]+)"/', $this->http('GET', '/admin/payments/setup')['body'], $token);
+        $id = $this->value("SELECT settingID FROM tblSettings WHERE settingKey = 'billing.test_mode_guard'");
+        foreach ([
+            ['action' => 'update_setting', 'settingID' => $id, 'value' => '0'],
+            ['action' => 'delete_setting', 'settingID' => $id],
+            ['action' => 'create_setting', 'key' => 'Billing.Test_Mode_Guard', 'value' => '0', 'category' => 'billing'],
+        ] as $body) {
+            $answer = $this->http('POST', '/admin/api/settings-actions',
+                json_encode($body + ['csrf_token' => $token[1]]));
+            $this->assertStringContainsString('billing setup page', $answer['body'], $body['action']);
+            $this->assertSame('1', $this->guard(), $body['action']);
+        }
     }
 
     private function runJob(): array

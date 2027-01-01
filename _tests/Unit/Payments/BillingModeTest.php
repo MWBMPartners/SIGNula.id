@@ -208,4 +208,25 @@ class BillingModeTest extends TestCase
             $this->assertStringContainsString('#70', $e->getMessage());
         }
     }
+
+    /** Stripe goes by the key, so a live key is live even if the mode says test */
+    public function testALiveStripeKeyIsLiveWhateverTheModeSays(): void
+    {
+        setTestSetting('billing.test_mode_guard', '1');
+        setTestSetting('payment.stripe.mode', 'test');
+        foreach (['sk_live_x', 'rk_live_x'] as $key) {
+            setTestSetting('payment.stripe.secret_key', $key);
+            $this->assertFalse(BillingMode::isTestMode('stripe'), $key);
+            $this->assertTrue(BillingMode::isTestMode('paypal'));
+            try {
+                BillingMode::assertTestMode('stripe');
+                $this->fail('not refused');
+            } catch (BillingModeException $e) {
+                $this->addToAssertionCount(1);
+            }
+        }
+        setTestSetting('payment.stripe.secret_key', 'sk_test_x');
+        $this->assertTrue(BillingMode::isTestMode('stripe'));
+        BillingMode::assertTestMode('stripe');
+    }
 }

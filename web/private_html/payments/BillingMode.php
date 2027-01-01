@@ -174,7 +174,18 @@ class BillingMode
      */
     public static function isTestMode(string $provider): bool
     {
-        return self::providerMode($provider) !== self::LIVE_MODE;
+        return !self::isLive($provider);
+    }
+
+    /**
+     * 💷 Would this provider move real money? Its mode says so, or, for Stripe,
+     * the secret key does: Stripe goes by the key, whatever the mode says
+     */
+    public static function isLive(string $provider): bool
+    {
+        return self::providerMode($provider) === self::LIVE_MODE
+            || (strtolower(trim($provider)) === 'stripe'
+                && preg_match('/^(sk|rk)_live_/', trim((string) getSetting('payment.stripe.secret_key', ''))) === 1);
     }
 
     // ========================================================================
@@ -215,9 +226,10 @@ class BillingMode
         $mode = self::providerMode($providerKey);
 
         // ✅ Fast, silent path — this is what every sandbox-testing call takes.
-        if (!self::guardOn() || $mode !== self::LIVE_MODE) {
+        if (!self::guardOn() || !self::isLive($providerKey)) {
             return;
         }
+        $mode = self::LIVE_MODE;
 
         // 🚫 Guard ON + provider resolved LIVE — fail closed.
         // 📝 Record the blocked attempt BEFORE throwing, so the audit trail
@@ -229,7 +241,7 @@ class BillingMode
             "Refused to execute a LIVE-mode billing operation for provider '{$providerKey}' " .
             "because billing.test_mode_guard is ON (G-002 is TEST-MODE ONLY — see spec §0). " .
             "Going live requires a deliberate, user-gated step: set real live credentials AND " .
-            "explicitly turn billing.test_mode_guard OFF via the admin Settings UI (GitHub issue #70)."
+            "explicitly allow real payments on /admin/payments/setup (GitHub issue #70)."
         );
     }
 
