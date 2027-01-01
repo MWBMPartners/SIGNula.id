@@ -50,10 +50,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $message = ['type' => 'warning', 'text' => 'Partner suspended'];
     } elseif ($action === 'change_tier') {
         $tier = $postString('tier') ?: 'free';
-        $stmt = $db->prepare("UPDATE tblPartners SET tier = ? WHERE partnerID = ?");
-        $stmt->bind_param('si', $tier, $partnerID);
-        $stmt->execute();
-        $message = ['type' => 'success', 'text' => 'Tier updated'];
+        if (!in_array($tier, ['free', 'basic', 'premium', 'enterprise'], true)) {
+            $message = ['type' => 'danger', 'text' => 'Unknown tier'];
+        } else {
+            $stmt = $db->prepare("UPDATE tblPartners SET accountTier = ? WHERE partnerID = ?");
+            $stmt->bind_param('si', $tier, $partnerID);
+            $stmt->execute();
+            $message = ['type' => 'success', 'text' => 'Tier updated'];
+        }
     }
 }
 

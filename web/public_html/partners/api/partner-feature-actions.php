@@ -59,9 +59,9 @@ try {
  * Toggle feature for partner
  */
 function handleToggleFeature($input, $db, $accessControl, $sessionManager, $activityLogger) {
-    $partnerID = $input['partnerID'] ?? 0;
-    $featureID = $input['featureID'] ?? 0;
-    $enabled = $input['enabled'] ?? false;
+    $partnerID = (int) ($input['partnerID'] ?? 0);
+    $featureID = (int) ($input['featureID'] ?? 0);
+    $enabled = (int) !empty($input['enabled']);
 
     // Verify partner admin access
     if (!$accessControl->isPartnerAdmin($partnerID)) {
@@ -96,12 +96,11 @@ function handleToggleFeature($input, $db, $accessControl, $sessionManager, $acti
 
     // Insert or update partner feature
     $stmt = $db->prepare("
-        INSERT INTO tblPartnerFeatures (partnerID, featureID, isEnabled, enabledBy, modifiedAt)
-        VALUES (?, ?, ?, ?, NOW())
+        INSERT INTO tblPartnerFeatures (partnerID, featureID, isEnabled, enabledBy)
+        VALUES (?, ?, ?, ?)
         ON DUPLICATE KEY UPDATE
             isEnabled = VALUES(isEnabled),
-            enabledBy = VALUES(enabledBy),
-            modifiedAt = NOW()
+            enabledBy = VALUES(enabledBy)
     ");
     $stmt->bind_param('iiii', $partnerID, $featureID, $enabled, $userID);
 

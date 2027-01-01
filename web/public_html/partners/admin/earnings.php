@@ -109,7 +109,7 @@ if (empty($memberships)) {
 
 // 🔄 Default to first partner or use the partner selected via GET parameter
 // @see https://www.php.net/manual/en/function.array-key-first.php
-$selectedPartnerID = $_GET['partner'] ?? array_key_first($memberships);
+$selectedPartnerID = (int) ($_GET['partner'] ?? array_key_first($memberships));
 $partner = $memberships[$selectedPartnerID] ?? reset($memberships);
 
 // ============================================================================

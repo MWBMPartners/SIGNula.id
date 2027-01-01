@@ -102,7 +102,7 @@ if (empty($memberships)) {
 
 // 🔄 Default to first partner or use the one specified in the URL query string
 // @see https://www.php.net/manual/en/function.array-key-first.php (PHP 7.3+)
-$selectedPartnerID = $_GET['partner'] ?? array_key_first($memberships);
+$selectedPartnerID = (int) ($_GET['partner'] ?? array_key_first($memberships));
 $partner = $memberships[$selectedPartnerID] ?? reset($memberships);
 
 // ============================================================================

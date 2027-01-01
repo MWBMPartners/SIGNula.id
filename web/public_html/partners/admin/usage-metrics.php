@@ -101,7 +101,7 @@ if (empty($memberships)) {
 // 🎯 Determine which partner is currently selected
 // Priority: URL parameter > first available membership
 // @see https://www.php.net/manual/en/function.array-key-first.php
-$selectedPartnerID = $_GET['partner'] ?? array_key_first($memberships);
+$selectedPartnerID = (int) ($_GET['partner'] ?? array_key_first($memberships));
 $partner = $memberships[$selectedPartnerID] ?? reset($memberships);
 
 // 🛡️ Verify the current user has admin-level access for this partner
