@@ -107,6 +107,13 @@ class PayPalProvider
      */
     public const APPROVAL_OPEN_SECONDS = 10800;
 
+    /** The messages handleWebhookEvent() acts on, so the webhook must send them */
+    public const WEBHOOK_EVENTS = [
+        'PAYMENT.CAPTURE.COMPLETED', 'PAYMENT.CAPTURE.DENIED', 'PAYMENT.CAPTURE.REFUNDED', 'PAYMENT.SALE.COMPLETED',
+        'PAYMENT.SALE.REFUNDED', 'BILLING.SUBSCRIPTION.ACTIVATED', 'BILLING.SUBSCRIPTION.PAYMENT.FAILED',
+        'BILLING.SUBSCRIPTION.SUSPENDED', 'BILLING.SUBSCRIPTION.CANCELLED', 'BILLING.SUBSCRIPTION.EXPIRED',
+    ];
+
     // ========================================================================
     // 🔧 STATIC PROPERTIES (Token Cache)
     // ========================================================================
@@ -311,7 +318,8 @@ class PayPalProvider
                 ]
             );
 
-            throw new RuntimeException('PayPal authentication failed: ' . $errorMessage);
+            // The status says whether PayPal refused the sign-in or was just unwell
+            throw new RuntimeException('PayPal authentication failed: ' . $errorMessage, (int) $httpCode);
         }
 
         // ✅ Cache the access token with a safety buffer before expiry
@@ -442,8 +450,9 @@ class PayPalProvider
         } catch (RuntimeException $e) {
             // ❌ Authentication failure — return error array rather than throwing
             return [
-                'error'   => true,
-                'message' => 'Authentication failed: ' . $e->getMessage(),
+                'error'        => true,
+                'message'      => 'Authentication failed: ' . $e->getMessage(),
+                'signInStatus' => $e->getCode(),
             ];
         }
 
@@ -588,6 +597,12 @@ class PayPalProvider
     // ========================================================================
     // ✅ PUBLIC METHODS
     // ========================================================================
+
+    /** What PayPal holds about one webhook. 'error' is set when it could not be read */
+    public static function readWebhook(string $id): array
+    {
+        return self::apiRequest('GET', '/v1/notifications/webhooks/' . rawurlencode($id));
+    }
 
     /**
      * 🔍 Check if PayPal is Enabled

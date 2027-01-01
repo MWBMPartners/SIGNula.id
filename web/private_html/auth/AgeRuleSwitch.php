@@ -28,22 +28,13 @@ if (!defined('SIGNULA_INIT')) {
 }
 
 require_once __DIR__ . DIRECTORY_SEPARATOR . 'AgeRule.php';
-require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'DatabaseUpdates.php';
-require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'email' . DIRECTORY_SEPARATOR . 'EmailQueueProcessor.php';
+require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'utils' . DIRECTORY_SEPARATOR . 'ReadinessChecks.php';
 
 final class AgeRuleSwitch
 {
-    public const OK = 'ok';
-    public const BLOCKER = 'blocker';
-    /** Cannot be settled by the server: a person has to look */
-    public const CHECK = 'check';
-
-    /** job => [name, longest acceptable gap in seconds, how often to schedule it] */
-    private const JOBS = [
-        'email_queue' => ['E-mail queue (_scripts/process_email_queue.php)', 3600, 'every 5 minutes'],
-        'maintenance' => ['Tidy-up (cron/maintenance.php)', 93600, 'every hour'],
-        'compliance' => ['Privacy jobs (cron/compliance.php, needs compliance.cron.secret_token)', 93600, 'every hour'],
-    ];
+    public const OK = ReadinessChecks::OK;
+    public const BLOCKER = ReadinessChecks::BLOCKER;
+    public const CHECK = ReadinessChecks::CHECK;
 
     /** Columns that migrations 064 to 070 add and the rule needs, table => columns */
     private const COLUMNS = [
@@ -62,9 +53,9 @@ final class AgeRuleSwitch
      */
     public static function readiness(mysqli $conn): array
     {
-        $items = [self::database(), self::updates($conn), self::mail()];
-        foreach (self::JOBS as $job => [$name, $limit, $schedule]) {
-            $items[] = self::job($job, $name, $limit, $schedule);
+        $items = [self::database(), ReadinessChecks::updates($conn), ReadinessChecks::mail('Parents could not be e-mailed.')];
+        foreach (array_keys(ReadinessChecks::JOBS) as $job) {
+            $items[] = ReadinessChecks::job($job);
         }
         array_push($items, self::apps(), self::saml());
         $items[] = self::item(self::CHECK, 'Address used in parents\' e-mails',
@@ -148,73 +139,17 @@ final class AgeRuleSwitch
     /** @return array{state:string, title:string, detail:string} */
     private static function item(string $state, string $title, string $detail): array
     {
-        return ['state' => $state, 'title' => $title, 'detail' => $detail];
+        return ReadinessChecks::item($state, $title, $detail);
     }
 
     private static function database(): array
     {
-        $missing = [];
-        foreach (self::COLUMNS as $table => $columns) {
-            $have = array_column(Database::fetchAll(
-                'SELECT COLUMN_NAME AS c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?',
-                [$table],
-                's'
-            ), 'c');
-            foreach (array_diff($columns, $have) as $column) {
-                $missing[] = $table . '.' . $column;
-            }
-        }
-        $have = array_column(Database::fetchAll('SELECT DISTINCT templateKey FROM tblEmailTemplates'), 'templateKey');
-        foreach (array_diff(self::TEMPLATES, $have) as $template) {
-            $missing[] = 'e-mail template ' . $template;
-        }
+        $missing = ReadinessChecks::missing(self::COLUMNS, self::TEMPLATES);
 
         return $missing === []
             ? self::item(self::OK, 'Database holds what the rule needs', 'The columns, tables and parents\' e-mail templates are there.')
             : self::item(self::BLOCKER, 'Database is missing parts of the rule',
                 'Run the database updates (064 onwards). Missing: ' . implode(', ', $missing) . '.');
-    }
-
-    private static function updates(mysqli $conn): array
-    {
-        try {
-            $pending = DatabaseUpdates::pending($conn);
-        } catch (\Throwable $e) {
-            return self::item(self::CHECK, 'Database updates could not be checked',
-                'The update files or their records could not be read. Check /admin/database-updates.');
-        }
-
-        return $pending === []
-            ? self::item(self::OK, 'No database update is waiting', 'Every update file here is recorded as applied.')
-            : self::item(self::BLOCKER, 'Database updates are waiting',
-                count($pending) . ' not applied, from ' . $pending[0] . '. Use /admin/database-updates.');
-    }
-
-    private static function mail(): array
-    {
-        $providers = (new EmailQueueProcessor())->configuredProviders();
-        if ($providers === []) {
-            return self::item(self::BLOCKER, 'No mail provider is set up',
-                'Parents could not be e-mailed. Fill in one provider\'s settings (email.*).');
-        }
-        $last = Database::fetchOne("SELECT MAX(sentAt) AS at FROM tblEmailQueue WHERE status = 'sent'")['at'] ?? null;
-
-        return self::item(self::CHECK, 'Mail provider filled in: ' . implode(', ', $providers),
-            ($last === null ? 'The queue has no record of a sent message. ' : 'The queue last recorded a sent message at ' . $last . ' UTC. ')
-            . 'Settings being filled in does not prove mail arrives: send yourself a test message.');
-    }
-
-    private static function job(string $job, string $name, int $limit, string $schedule): array
-    {
-        $at = CronRuns::lastRun($job);
-        if ($at === null) {
-            return self::item(self::BLOCKER, 'Never run: ' . $name, 'Schedule it ' . $schedule . ', let it run once, then reload this page.');
-        }
-        $when = 'Last got through at ' . gmdate('Y-m-d H:i', $at) . ' UTC.';
-
-        return time() - $at > $limit
-            ? self::item(self::BLOCKER, 'Not run recently: ' . $name, $when . ' Schedule it ' . $schedule . '.')
-            : self::item(self::OK, 'Running: ' . $name, $when);
     }
 
     private static function apps(): array

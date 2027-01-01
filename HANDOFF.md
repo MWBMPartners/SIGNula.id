@@ -24,11 +24,15 @@ None.
 
 ## Automatic renewal (#220): where it stands
 Plan: **`_docs/AUTOMATIC_RENEWAL_PLAN.md`** (read it before touching billing). Setup:
-`_docs/setup/BILLING_SETUP.md`. Steps 1 to 9 are built, on `claude/alpha-wip`. Step 9 (`payments/PlanNotices.php`,
-`payments/Withdrawals.php`, migration 084; tests `Integration/Pages/BillingNoticePagesTest.php` and
-`WithdrawalPagesTest.php`), step 8, step 5's last fix and step 7 have had **no independent check** and no second
-review. Stand-in providers only. **Before publishing:** the seller's address and e-mail must be set, and a lawyer
-must confirm the wording. **Next: steps 10 to 12.** Follow-ups: #225, #230.
+`_docs/setup/BILLING_SETUP.md`. Steps 1 to 10 are built, on `claude/alpha-wip`. Step 10 is the setup check page
+`/admin/payments/setup` (`payments/BillingSetup.php`, test `Integration/Pages/BillingSetupPageTest.php`); real
+payments are blocked until it allows them (only there; a Stripe live key, and any crypto, counts as live). Step 10 was
+independently checked (Claude); the fixes since have not been re-checked. Steps 5 (last fix) and 7 to 9 have had
+**no independent check**; none has had a second review. Stand-in providers only. **Before
+publishing:** the seller's address and e-mail must be set, and a lawyer must confirm the wording.
+**Next: step 11** (change plan from the next renewal; the owner wants monthly/yearly switching included), then 12.
+Follow-ups: #225, #230, #245, and the two issues #246 (refunds while blocked) and
+#247 (partner keys).
 
 ## VAT (#234): built, VAT off
 VAT and whether prices include it are settings, changed at `/admin/payments/vat` (`web/private_html/payments/Vat.php`

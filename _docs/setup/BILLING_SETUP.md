@@ -3,11 +3,25 @@
 For whoever runs the site. PayPal stays switched off until the steps in `_docs/AUTOMATIC_RENEWAL_PLAN.md` are
 finished, and nothing here has been tried against PayPal or Stripe.
 
+**Check the set-up at `/admin/payments/setup`** (global administrators; linked from Payments). It lists what must
+be fixed and what only you can confirm. It cannot tell that mail arrives, that the wording is lawful, or that a
+payment works: test those.
+
+**Real payments are blocked until you allow them on that page** (`billing.test_mode_guard`, changed nowhere else).
+The button appears once a way to pay is set to live and nothing the page can detect is left to fix; blocking again
+is always possible. A Stripe live secret key counts as live whatever `payment.stripe.mode` says, and cryptocurrency
+(no sandbox here) always does. Pressing the button also asks Stripe and PayPal about their webhooks. While blocked,
+plans already sold still renew at the provider, and refunds cannot be sent from the site. Nothing is
+re-checked afterwards: if you change keys or settings later, look at the page again.
+
 ## 1. Database
-Run the migrations in order, up to `083_refunds_and_credit_notes.sql`, before the new code is used.
+Run the migrations in order, up to `084_withdrawals_and_notices.sql`, before the new code is used.
 
 ## 2. The billing job
 It also finishes withdrawals and sends plan e-mails (section 7).
+The setup page counts it as running after two runs, no more than 3 hours apart, in which every step worked.
+The admin "process now" button does not count: it only does part of the job.
+
 It first asks PayPal and Stripe what may have been missed (payments, cancellations, failed renewals,
 unfinished sign-ups), then ends plans whose paid time is over, asks PayPal and Stripe again to stop anything they have not yet
 confirmed, and stops the renewal of any account that is waiting to be deleted. **Without it, a failed
@@ -47,8 +61,13 @@ once you have checked in the dashboard that nothing can be charged.
 - Stripe: **switch Adaptive Pricing off** (Dashboard, Settings, Adaptive Pricing). The site asks for it to be off
   on every checkout; the setting is a second guard, so nobody is shown one currency and charged another.
 - Card key permissions, if a restricted key is used: Checkout Sessions, Coupons and Subscriptions (write),
-  Refunds (write), Charges, Invoices and Payment Intents (read).
-- PayPal: subscribe to the `BILLING.SUBSCRIPTION.*`, `PAYMENT.SALE.*` and `PAYMENT.CAPTURE.REFUNDED` events.
+  Refunds (write), Charges, Invoices, Payment Intents and Webhook Endpoints (read).
+- PayPal: subscribe to `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.DENIED`, `PAYMENT.CAPTURE.REFUNDED`,
+  `PAYMENT.SALE.COMPLETED`, `PAYMENT.SALE.REFUNDED`, `BILLING.SUBSCRIPTION.ACTIVATED`,
+  `BILLING.SUBSCRIPTION.PAYMENT.FAILED`, `BILLING.SUBSCRIPTION.SUSPENDED`, `BILLING.SUBSCRIPTION.CANCELLED` and
+  `BILLING.SUBSCRIPTION.EXPIRED`.
+- Then press "Ask Stripe and PayPal now" on `/admin/payments/setup`. It reads their webhook settings and changes
+  nothing. A restricted Stripe key without read access to webhook endpoints cannot be asked.
 
 ## 4. VAT
 VAT is **off** until switched on at `/admin/payments/vat` (global administrators only; the general settings page

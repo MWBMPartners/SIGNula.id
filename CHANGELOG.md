@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### A setup check page for billing (#220 step 10)
+
+No database update. Not tried against Stripe, PayPal or a real mail server.
+
+- `/admin/payments/setup` (global administrators) lists what must be fixed before selling, and what only a
+  person can confirm. It shows no keys. A button asks Stripe and PayPal whether their
+  webhooks are set up as needed.
+- **Real payments can be allowed only on that page**, once nothing it can detect is left to fix and a way to pay
+  is live. The general settings page no longer changes `billing.test_mode_guard`; blocking again is always
+  possible. A Stripe live secret key now counts as live even if the mode says test, and cryptocurrency always counts as
+  live, so the block refuses both. A site
+  that had already switched the block off keeps taking payments; the page lists what is still to fix.
+- The billing job now records that it ran, and whether every step worked.
+
 ### Renewal reminders, plan e-mails and 14-day withdrawal (#220 step 9)
 
 **Run migration 084 before this code is used**, and set the seller's address and contact e-mail

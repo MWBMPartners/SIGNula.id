@@ -33,8 +33,8 @@
  *   changes, but no provider HTTP call is ever reached first.
  *
  *   Going live is a separate, USER-GATED operational step (GitHub issue #70):
- *   the user sets live credentials AND explicitly flips
- *   `billing.test_mode_guard` to '0' via the admin Settings UI. This exception
+ *   the user sets live credentials AND allows real payments on
+ *   /admin/payments/setup. This exception
  *   (and the guard that throws it) is the safety net that makes "we
  *   accidentally went live" impossible without that deliberate act.
  *
