@@ -1673,6 +1673,72 @@ class StripeProvider
     // 🔧 PRIVATE HELPERS — API Communication
     // ========================================================================
 
+    // ------------------------------------------------------- plan changes (#220 step 11)
+
+    /*
+     * A change of plan is a Stripe subscription schedule: the current price up
+     * to the paid-to date, then the new one. The subscription keeps its old
+     * price until then, and releasing the schedule undoes the change. Never
+     * call the schedule's own "cancel": that ends the subscription at once.
+     */
+
+    /** Which account and mode a stored price belongs to */
+    public static function accountFingerprint(): string
+    {
+        return substr(hash('sha256', (string) getSetting('payment.stripe.secret_key', '')), 0, 16);
+    }
+
+    /** A price billed every month or year, with its product */
+    public static function createPrice(string $name, float $price, string $currency, string $cycle, string $key): array
+    {
+        return self::apiRequest('POST', 'prices', [
+            'currency'     => strtolower($currency),
+            'unit_amount'  => self::toSmallestUnit($price, $currency),
+            'recurring'    => ['interval' => $cycle === 'yearly' ? 'year' : 'month'],
+            'product_data' => ['name' => $name],
+        ], $key);
+    }
+
+    /** Puts a schedule on a subscription. Stripe allows no other settings in this call */
+    public static function createSchedule(string $subscriptionID, string $key): array
+    {
+        return self::apiRequest('POST', 'subscription_schedules', ['from_subscription' => $subscriptionID], $key);
+    }
+
+    public static function updateSchedule(string $id, array $params, string $key): array
+    {
+        return self::apiRequest('POST', 'subscription_schedules/' . rawurlencode($id), $params, $key);
+    }
+
+    /** What Stripe holds about one schedule, or null when it could not be read */
+    public static function readSchedule(string $id): ?array
+    {
+        $answer = self::apiRequest('GET', 'subscription_schedules/' . rawurlencode($id));
+
+        return ($answer['id'] ?? '') === $id ? $answer : null;
+    }
+
+    /** The schedule a subscription (as read from Stripe) is under, if any */
+    public static function scheduleOf(?array $subscription): ?string
+    {
+        $schedule = $subscription['schedule'] ?? null;
+        $schedule = is_array($schedule) ? ($schedule['id'] ?? null) : $schedule;
+
+        return is_string($schedule) && $schedule !== '' ? $schedule : null;
+    }
+
+    /**
+     * Let a subscription go from its schedule. It carries on at the price it
+     * has now. True only when Stripe shows the schedule no longer holds it.
+     */
+    public static function releaseSchedule(string $id): bool
+    {
+        $answer = self::apiRequest('POST', 'subscription_schedules/' . rawurlencode($id) . '/release');
+        $status = ($answer['id'] ?? '') === $id ? ($answer['status'] ?? '') : (self::readSchedule($id)['status'] ?? '');
+
+        return in_array($status, ['released', 'completed', 'canceled'], true);
+    }
+
     // ------------------------------------------------------------------ stopping renewal (#220 step 6)
 
     /** The webhook endpoints Stripe holds for this account, in the key's mode */
@@ -1818,6 +1884,11 @@ class StripeProvider
      */
     public static function setCancelAtPeriodEnd(string $id, bool $cancel): array
     {
+        // A planned plan change is taken off first: it would otherwise carry on
+        $schedule = self::scheduleOf(self::readSubscription($id));
+        if ($schedule !== null && !self::releaseSchedule($schedule)) {
+            return ['success' => false, 'message' => 'Stripe did not confirm taking off the planned plan change'];
+        }
         $answer = self::apiRequest('POST', 'subscriptions/' . rawurlencode($id),
             ['cancel_at_period_end' => $cancel ? 'true' : 'false']);
         $done = ($answer['id'] ?? '') === $id && ($answer['cancel_at_period_end'] ?? null) === $cancel;
@@ -1837,6 +1908,11 @@ class StripeProvider
      */
     public static function cancelSubscription(string $id): array
     {
+        // Tried first, and cancelled whatever the answer
+        $schedule = self::scheduleOf(self::readSubscription($id));
+        if ($schedule !== null) {
+            self::releaseSchedule($schedule);
+        }
         $answer = self::apiRequest('DELETE', 'subscriptions/' . rawurlencode($id));
         $done = ($answer['status'] ?? '') === 'canceled'
             || in_array(self::readSubscription($id)['status'] ?? '', ['canceled', 'incomplete_expired'], true);
@@ -2151,7 +2227,7 @@ class StripeProvider
     }
 
     /** Stripe's smallest-unit figure as an amount of money */
-    private static function fromSmallestUnit(int|float|string $amount, string $currency): float
+    public static function fromSmallestUnit(int|float|string $amount, string $currency): float
     {
         return in_array(strtoupper($currency), self::ZERO_DECIMAL_CURRENCIES, true)
             ? (float)$amount : round((float)$amount / 100, 2);
@@ -2771,7 +2847,7 @@ class StripeProvider
      * invoice's own period, and not a part-period adjustment line). Null when
      * no line says.
      *
-     * @return array{start: string, end: string}|null UTC dates
+     * @return array{start: string, end: string, priceID: ?string}|null UTC dates
      */
     private static function invoicePeriod(array $invoice): ?array
     {
@@ -2785,10 +2861,12 @@ class StripeProvider
                 || $start <= 0 || $end <= $start || ($best !== null && $end <= $best[1])) {
                 continue;
             }
-            $best = [$start, $end];
+            $price = $line['price']['id'] ?? $line['pricing']['price_details']['price'] ?? null;
+            $best = [$start, $end, is_string($price) ? $price : null];
         }
 
-        return $best === null ? null : ['start' => gmdate('Y-m-d', $best[0]), 'end' => gmdate('Y-m-d', $best[1])];
+        return $best === null ? null
+            : ['start' => gmdate('Y-m-d', $best[0]), 'end' => gmdate('Y-m-d', $best[1]), 'priceID' => $best[2]];
     }
 
     /**
@@ -2843,7 +2921,9 @@ class StripeProvider
         }
 
         $unpaid = self::invoicePeriod($invoice);
-        if ($unpaid !== null && ($invoice['billing_reason'] ?? '') === 'subscription_cycle') {
+        // subscription_update too: the reason Stripe gives for the first
+        // invoice after a plan change is not confirmed
+        if ($unpaid !== null && in_array($invoice['billing_reason'] ?? '', ['subscription_cycle', 'subscription_update'], true)) {
             PaymentManager::noteUnpaidFrom((int)$subscription['subscriptionID'], $unpaid['start']);
         }
 

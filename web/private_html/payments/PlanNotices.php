@@ -28,6 +28,7 @@ if (!defined('SIGNULA_INIT')) {
 
 require_once __DIR__ . DIRECTORY_SEPARATOR . 'PaymentManager.php';
 require_once __DIR__ . DIRECTORY_SEPARATOR . 'SubscriptionBilling.php';
+require_once __DIR__ . DIRECTORY_SEPARATOR . 'PlanChanges.php';
 require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'email' . DIRECTORY_SEPARATOR . 'EmailService.php';
 
 class PlanNotices
@@ -69,8 +70,9 @@ class PlanNotices
               AND EXISTS (SELECT 1 FROM tblPayments p WHERE p.subscriptionID = s.subscriptionID AND p.amount > 0
                     AND p.status IN ('completed', 'partially_refunded')
                     AND COALESCE(p.paidAt, p.createdAt) >= GREATEST(?, DATE_SUB(UTC_TIMESTAMP(), INTERVAL 15 DAY))
-                    -- A trial's first payment, or a yearly one well after the purchase
-                    AND ((s.billingCycle = 'yearly' AND DATE(COALESCE(p.paidAt, p.createdAt))
+                    -- The first for a changed plan, a trial's first, or a yearly one well after the purchase
+                    AND (EXISTS (SELECT 1 FROM tblPlanChanges c WHERE c.paymentID = p.paymentID AND c.status = 'applied')
+                        OR (s.billingCycle = 'yearly' AND DATE(COALESCE(p.paidAt, p.createdAt))
                               > DATE(s.createdAt) + INTERVAL {$purchase} DAY)
                         OR (s.trialEndsAt IS NOT NULL AND NOT EXISTS (SELECT 1 FROM tblPayments o
                               WHERE o.subscriptionID = s.subscriptionID AND o.paymentID < p.paymentID AND o.amount > 0
@@ -92,11 +94,14 @@ class PlanNotices
             $afterTrial = $plan['trialEndsAt'] !== null && Database::fetchOne('SELECT paymentID FROM tblPayments
                     WHERE subscriptionID = ? AND amount > 0 AND status IN (\'completed\', \'partially_refunded\', \'refunded\')
                       AND DATE(COALESCE(paidAt, createdAt)) < ?', [(int) $plan['subscriptionID'], $window['start']], 'is') === null;
+            $what = match (true) {
+                $window['changed'] => "Your plan has changed to {$plan['tierName']} and the first payment for it has been taken.",
+                $afterTrial => "Your free trial of the {$plan['tierName']} plan has ended and the first payment has been taken.",
+                default => "Your {$plan['tierName']} plan has been paid for another year.",
+            };
             $sent += (int) self::once($plan, 'cooling_off', $window['start'], 'cooling_off', [
                 'planName'    => $plan['tierName'],
-                'what'        => $afterTrial
-                    ? "Your free trial of the {$plan['tierName']} plan has ended and the first payment has been taken."
-                    : "Your {$plan['tierName']} plan has been paid for another year.",
+                'what'        => $what,
                 'lastDay'     => SubscriptionBilling::day($window['lastDay']),
                 'withdrawURL' => self::url('/settings/withdraw'),
                 'seller'      => CheckoutTerms::sellerLine(),
@@ -172,13 +177,22 @@ class PlanNotices
                     AND status IN ('completed', 'partially_refunded', 'refunded') ORDER BY paymentID DESC LIMIT 1",
                 [(int) $plan['subscriptionID']], 'i');
             $every = $plan['billingCycle'] === 'yearly' ? 'year' : 'month';
-            $money = CheckoutTerms::money($amount, $currency);
             $trial = $plan['subscriptionStatus'] === 'trial';
+            // With a change of plan waiting, the next payment is on the new terms
+            $next = PlanChanges::nextTerms($plan);
+            $planName = $next['tierName'] ?? $plan['tierName'];
+            if ($next !== null) {
+                [$amount, $currency] = [(float) $next['price'], $next['currency']];
+                $every = $next['cycle'] === 'yearly' ? 'year' : 'month';
+            }
+            $money = CheckoutTerms::money($amount, $currency);
             $sent += (int) self::once($plan, $early ? 'reminder_early' : 'reminder', $date, 'renewal_reminder', [
-                'planName'    => $plan['tierName'],
-                'what'        => $trial
-                    ? "Your free trial of the {$plan['tierName']} plan ends and the first payment is taken."
-                    : "Your {$plan['tierName']} plan renews automatically and a payment is taken.",
+                'planName'    => $planName,
+                'what'        => match (true) {
+                    $trial => "Your free trial of the {$plan['tierName']} plan ends and the first payment is taken.",
+                    $next !== null => "Your {$plan['tierName']} plan changes to {$planName} and the first payment for it is taken.",
+                    default => "Your {$plan['tierName']} plan renews automatically and a payment is taken.",
+                },
                 'renewalDate' => SubscriptionBilling::day(max($view['next'] ?? '', $date)),
                 'amount'      => $money,
                 'before'      => $last === null ? 'Nothing has been paid yet.'

@@ -82,7 +82,8 @@ include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATO
                                     ? 'Any payment taken for this plan, in full, within ' . Withdrawals::DAYS_PROMISED . ' days.'
                                     : 'Nothing has been paid that is not already refunded.'); ?></dd>
                         </dl>
-                        <p>The plan ends as soon as you confirm, and nothing more is taken.</p>
+                        <p>The plan ends as soon as you confirm, and nothing more is taken.<?php if ($right['window']['changed']): ?>
+                            This ends the whole plan: you do not go back to the plan you had before the change.<?php endif; ?></p>
                         <form method="post" action="<?php echo $self; ?>">
                             <input type="hidden" name="csrf_token" value="<?php echo $e($csrfToken); ?>">
                             <input type="hidden" name="plan" value="<?php echo (int) $plan['subscriptionID']; ?>">

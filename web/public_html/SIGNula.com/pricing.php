@@ -479,7 +479,7 @@ $priceBlock = static function (string $slug) use ($plans): void {
                         </h2>
                         <div id="faq1" class="accordion-collapse collapse show" data-bs-parent="#pricingFAQ">
                             <div class="accordion-body">
-                                You cannot change plan online yet. Contact support and we will help.
+                                A paid plan that is paid by card and renews automatically can be changed on the Billing page of your account, including between monthly and yearly. The change happens when the time you have paid for ends, and nothing is charged before then. Other plans cannot be changed online: contact support and we will help.
                             </div>
                         </div>
                     </div>

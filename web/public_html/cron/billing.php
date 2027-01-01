@@ -190,6 +190,16 @@ try {
         $withdrawals = null;
     }
 
+    // 🔀 Changes of plan: decide those with no clear answer and look that booked
+    // ones are still booked, before anyone is reminded of the new price
+    try {
+        require_once dirname($schedulerPath) . DIRECTORY_SEPARATOR . 'PlanChanges.php';
+        $planChanges = PlanChanges::settle($batchSize);
+    } catch (\Throwable $e) {
+        error_log('Billing cron: could not check plan changes: ' . $e->getMessage());
+        $planChanges = null;
+    }
+
     // ✉️ Confirmations, renewal reminders and ended plans (#220 step 9). After the
     // daily check and the stops, so nobody is told of money that will not be taken
     try {
@@ -209,7 +219,7 @@ try {
     // only when no step failed
     require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'utils' . DIRECTORY_SEPARATOR . 'CronRuns.php';
     CronRuns::record('billing');
-    if (!in_array(null, [$checks, $expired, $stops, $refunds, $withdrawals, $notices], true)
+    if (!in_array(null, [$checks, $expired, $stops, $refunds, $withdrawals, $planChanges, $notices], true)
         && ($result['success'] ?? false)) {
         CronRuns::record('billing_clean');
     }
@@ -227,6 +237,7 @@ try {
         'expired'       => $expired,
         'providerStops' => $stops,
         'openRefunds'   => $refunds,
+        'planChanges'   => $planChanges,
         'notices'       => $notices,
         'withdrawals'   => $withdrawals,
         'processed'     => $result['processed'] ?? 0,

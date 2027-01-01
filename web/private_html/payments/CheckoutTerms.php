@@ -78,13 +78,14 @@ class CheckoutTerms
     public static function withdrawalWords(): string
     {
         return 'You can change your mind within 14 days of buying: starting the day after you buy, and again after '
-            . 'the first payment that follows a free trial and after each yearly renewal. We refund the payment in '
+            . 'the first payment that follows a free trial, after the first payment for a changed plan and after each yearly '
+            . 'renewal. We refund the payment in '
             . 'full, within 14 days of you telling us. To withdraw, press "Withdraw from contract here" on the Billing '
             . 'page of your account, or write to ' . self::seller()['email'] . '. You do not have to give a reason.';
     }
 
     /** When the billing job's reminders go (PlanNotices; same settings, same floor) */
-    private static function reminderWords(bool $yearly, bool $trial): string
+    public static function reminderWords(bool $yearly, bool $trial): string
     {
         $short = max(1, (int) getSetting('payment.reminder_days', 7));
         $long = max($short, (int) getSetting('payment.reminder_days_yearly', 30));

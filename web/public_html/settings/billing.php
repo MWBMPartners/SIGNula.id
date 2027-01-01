@@ -11,7 +11,8 @@
  *
  * Turning renewal off or cancelling needs only a signed-in session, so that
  * stopping payments is never hard. Turning it on is a new agreement to pay, so
- * it also needs a sign-in within the last few minutes.
+ * it also needs a sign-in within the last few minutes. So does agreeing to a
+ * change of plan (PlanChanges); undoing one does not.
  *
  * Copyright © 2025-2026 MWBM Partners Ltd (t/a MWservices). All rights reserved.
  *
@@ -27,6 +28,8 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
     . DIRECTORY_SEPARATOR . 'SubscriptionBilling.php';
 require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments'
     . DIRECTORY_SEPARATOR . 'Withdrawals.php';
+require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments'
+    . DIRECTORY_SEPARATOR . 'PlanChanges.php';
 
 $pageTitle = 'Billing';
 $userID = (int) $_SESSION['userID'];
@@ -45,6 +48,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             redirect(Auth::reauthUrl($self));
         }
         $result = SubscriptionBilling::resumeRenewal($userID, $subscriptionID, (string) ($_POST['agreed'] ?? ''));
+    } elseif ($action === 'change') {
+        [$tierID, $cycle] = [(int) ($_POST['tier'] ?? 0), (string) ($_POST['cycle'] ?? '')];
+        if (!Auth::signedInRecently($userID)) {
+            redirect(Auth::reauthUrl($self . '?change=' . $tierID . '-' . rawurlencode($cycle)));
+        }
+        $result = PlanChanges::ask($userID, $subscriptionID, $tierID, $cycle, (string) ($_POST['agreed'] ?? ''));
+    } elseif ($action === 'keep') {
+        $result = PlanChanges::undo($userID, $subscriptionID);
     } else {
         $result = ['success' => false, 'message' => 'Nothing was changed.'];
     }
@@ -105,6 +116,29 @@ if ($plan !== null) {
     $confirming = ($_GET['confirm'] ?? '') === 'cancel' && $stoppable;
     $deleting = PaymentManager::deletionPending($userID);
     $terms = $running && !$deleting && $view !== null && $view['paused'] ? SubscriptionBilling::resumeTerms($plan, $view) : null;
+
+    // A change of plan: the one waiting, one that lately failed, or the choice of one
+    $change = PlanChanges::open((int) $plan['subscriptionID']);
+    $last = $change === null ? PlanChanges::latest((int) $plan['subscriptionID']) : null;
+    $failed = $last !== null && $last['status'] === 'failed'
+        && $last['settledAt'] >= gmdate('Y-m-d H:i:s', time() - 14 * 86400) ? $last : null;
+    $changeable = $change === null && $stoppable && PlanChanges::whyNotHere($plan) === null;
+    $choosing = $change === null && isset($_GET['change']);
+    $options = [];
+    $chosen = null;
+    $why = null;
+    if ($choosing) {
+        $there = PlanChanges::whyNotHere($plan) === null
+            ? StripeProvider::readSubscription((string) $plan['paymentProviderSubscriptionID']) : null;
+        $why = PlanChanges::whyNot($plan, $there);
+        if ($why === null) {
+            $options = PlanChanges::options($plan, $there);
+            if (preg_match('/^(\d+)-(monthly|yearly)$/', (string) $_GET['change'], $m) === 1) {
+                $chosen = PlanChanges::terms($plan, $there, (int) $m[1], $m[2]);
+                $picked = [(int) $m[1], $m[2]];
+            }
+        }
+    }
 }
 
 // Plans the customer may still withdraw from, ended ones included
@@ -236,6 +270,64 @@ $button = static function (string $action, string $label, string $class, array $
                             <div class="alert alert-warning">We have not yet had confirmation from <?php echo $e($name); ?> that
                                 it will take no more payments. We keep asking. If you are charged, please
                                 <a href="/support">contact support</a>.</div>
+                        <?php endif; ?>
+
+                        <?php if ($change !== null):
+                            $now = PlanChanges::priceWords($view['price'] ?? $change['fromPrice'], (string) $change['currency'], (string) $change['fromCycle']);
+                            $then = PlanChanges::priceWords($change['price'], (string) $change['currency'], (string) $change['toCycle']);
+                            $passed = $change['effectiveAt'] <= gmdate('Y-m-d H:i:s'); ?>
+                            <div class="border rounded p-3 mb-3">
+                                <?php if ($passed && $overdue): ?>
+                                    <p class="mb-2"><strong>The first payment for <?php echo $e($change['toName']); ?> has not been
+                                        made.</strong> <?php echo $e($change['fromName']); ?> stays on for up to
+                                        <?php echo SubscriptionRenewals::GRACE_DAYS; ?> days after
+                                        <?php echo $e(PlanChanges::day($change)); ?> and then ends.</p>
+                                <?php elseif ($passed): ?>
+                                    <p class="mb-2">The change to <?php echo $e($change['toName']); ?> (<?php echo $e($then); ?>)
+                                        was due on <?php echo $e(PlanChanges::day($change)); ?>. It shows here once we have
+                                        the first payment.</p>
+                                <?php else: ?>
+                                    <p class="mb-2"><?php echo $e($change['fromName'] . ', ' . $now . ', until ' . PlanChanges::day($change)
+                                        . '. Then ' . $change['toName'] . ', ' . $then . '.'); ?></p>
+                                    <?php if ($change['status'] === 'asked'): ?>
+                                        <p class="mb-2">Stripe has not confirmed this change yet, so we cannot tell whether it
+                                            was made. We will check, and e-mail you either way.</p>
+                                    <?php endif; ?>
+                                    <?php $button('keep', 'Keep ' . $change['fromName'] . ', ' . $change['fromCycle'], 'btn-outline-primary'); ?>
+                                <?php endif; ?>
+                            </div>
+                        <?php elseif ($failed !== null): ?>
+                            <div class="alert alert-warning">The change to <?php echo $e($failed['toName']); ?> was not made. Your
+                                plan and what you pay for it are as shown above.</div>
+                        <?php endif; ?>
+
+                        <?php if ($choosing): ?>
+                            <div class="border rounded p-3 mb-3">
+                                <h2 class="h5">Change plan</h2>
+                                <?php if ($why !== null): ?>
+                                    <p><?php echo $e($why); ?></p>
+                                <?php elseif ($chosen !== null): ?>
+                                    <?php foreach ($chosen['lines'] as $line): ?>
+                                        <p class="small mb-1"><?php echo $e($line); ?></p>
+                                    <?php endforeach; ?>
+                                    <?php $button('change', $chosen['button'], 'btn-primary',
+                                        ['tier' => $picked[0], 'cycle' => $picked[1], 'agreed' => $chosen['token']]); ?>
+                                <?php elseif ($options === []): ?>
+                                    <p>There is no other plan to change to.</p>
+                                <?php else: ?>
+                                    <p>Your plan changes when the time you have paid for ends. Choose one to see what it means:</p>
+                                    <ul>
+                                        <?php foreach ($options as $option): ?>
+                                            <li><a href="<?php echo $self; ?>?change=<?php echo (int) $option['tier']['tierID'] . '-' . $e($option['cycle']); ?>"><?php
+                                                echo $e($option['tier']['tierName'] . ', '
+                                                    . PlanChanges::priceWords($option['price'], (string) $option['tier']['currency'], $option['cycle'])); ?></a></li>
+                                        <?php endforeach; ?>
+                                    </ul>
+                                <?php endif; ?>
+                                <a href="<?php echo $self; ?>">Leave my plan as it is</a>
+                            </div>
+                        <?php elseif ($changeable): ?>
+                            <p><a href="<?php echo $self; ?>?change=1" class="btn btn-outline-primary">Change plan</a></p>
                         <?php endif; ?>
 
                         <?php if ($confirming): ?>
