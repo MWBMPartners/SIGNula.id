@@ -189,6 +189,11 @@ class BillingSetupPageTest extends PageTestCase
 header("Content-Type: application/json");
 $say = json_decode((string) @file_get_contents(__DIR__ . "/answer.json"), true);
 if (str_ends_with($_SERVER["REQUEST_URI"], "/v1/oauth2/token")) {
+    http_response_code($say["tokenCode"] ?? 200);
+    if (($say["tokenCode"] ?? 200) !== 200) {
+        echo json_encode(["error" => "nope"]);
+        return;
+    }
     echo json_encode(["access_token" => "t", "expires_in" => 3600]);
     return;
 }
@@ -221,9 +226,9 @@ PHP);
         parent::tearDownAfterClass();
     }
 
-    private function providerSays(int $code, array $body): void
+    private function providerSays(int $code, array $body, int $tokenCode = 200): void
     {
-        file_put_contents(self::$web . '/answer.json', json_encode(['code' => $code, 'body' => $body]));
+        file_put_contents(self::$web . '/answer.json', json_encode(compact('code', 'body', 'tokenCode')));
     }
 
     private function askNow(): array
@@ -292,6 +297,10 @@ PHP);
         $this->assertState('Must be fixed', "PayPal's webhook needs attention", $this->askNow());
         $this->providerSays(404, ['name' => 'INVALID_RESOURCE_ID']);
         $this->assertState('Must be fixed', 'PayPal has no webhook with this id', $this->askNow());
+        $this->providerSays(200, [], 401);
+        $this->assertState('Must be fixed', 'PayPal did not accept the sign-in', $this->askNow());
+        $this->providerSays(200, [], 503);
+        $this->assertState('Check yourself', 'PayPal could not be asked', $this->askNow());
     }
 
     /** The one list of Stripe messages: the handler acts on each, and the guide asks for the same */
@@ -323,6 +332,7 @@ PHP);
         $this->login($this->user(['isSuperAdmin' => 1])['userID']);
         $allow = fn (): string => $this->post('/admin/payments/setup', ['action' => 'allow'])['body'];
 
+        $this->providerSays(200, $this->endpoint(['livemode' => true]));
         // Test mode: nothing live has been looked at
         $this->assertStringContainsString('Change to live keys', $allow());
         $this->assertSame('1', $this->guard());
@@ -343,6 +353,17 @@ PHP);
         $this->assertStringContainsString('Nothing was done', $bad['body']);
         $this->assertSame('1', $this->guard());
         $this->assertStringContainsString('value="allow"', $this->http('GET', '/admin/payments/setup')['body']);
+
+        // What Stripe answers counts, although the page does not ask on loading
+        foreach ([[200, ['data' => []]], [401, ['error' => ['message' => 'bad key']]]] as [$code, $body]) {
+            $this->providerSays($code, $body);
+            $refused = $allow();
+            $this->assertStringContainsString('Real payments are still blocked', $refused);
+            $this->assertStringNotContainsString('value="allow"', $refused);
+            $this->assertStringStartsWith('Not ready:', $this->rows($refused)['headline'][1]);
+            $this->assertSame('1', $this->guard());
+        }
+        $this->providerSays(200, $this->endpoint(['livemode' => true]));
         $allow();
         $this->assertSame('0', $this->guard());
         $this->assertState('OK', 'Real money can be taken', $this->page());
@@ -372,6 +393,54 @@ PHP);
             $this->assertStringContainsString('billing setup page', $answer['body'], $body['action']);
             $this->assertSame('1', $this->guard(), $body['action']);
         }
+    }
+
+    public function testCryptocurrencyIsRealMoney(): void
+    {
+        $this->setUpBilling();
+        $this->setting('billing.test_mode_guard', '1');
+        $this->setting('payment.stripe.enabled', '0');
+        $this->setting('payment.crypto.enabled', '1');
+        $this->setting('payment.crypto.api_key', 'SECRETVALUE');
+        $this->login($this->user(['isSuperAdmin' => 1])['userID']);
+        $page = $this->page();
+        $this->assertState('Must be fixed', 'Real payments are blocked', $page);
+        $this->assertArrayNotHasKey('No real money can be taken', $page);
+    }
+
+    public function testMoreFaultsAreSeen(): void
+    {
+        $this->setUpBilling();
+        $admin = $this->user(['isSuperAdmin' => 1])['userID'];
+        $this->login($admin);
+
+        $this->setting('cron.last_run.billing', gmdate('Y-m-d H:i:s', time() - 4 * 3600));
+        $this->assertState('Must be fixed', 'The billing job has not run for over 3 hours', $this->page());
+
+        $tier = $this->sql("SELECT tierID, monthlyPrice FROM tblSubscriptionTiers
+            WHERE isActive = 1 AND isCustom = 0 AND monthlyPrice > 0 LIMIT 1")[0];
+        $this->sql('UPDATE tblSubscriptionTiers SET monthlyPrice = 0.10 WHERE tierID = ?', [$tier['tierID']]);
+        try {
+            $this->assertState('Must be fixed', 'A price is too small for a card payment', $this->page());
+        } finally {
+            $this->sql('UPDATE tblSubscriptionTiers SET monthlyPrice = ? WHERE tierID = ?',
+                [$tier['monthlyPrice'], $tier['tierID']]);
+        }
+
+        $this->sql("INSERT INTO tblActivityLog (activityType, activityCategory, severity, description, ipAddress)
+            VALUES ('payment_without_plan', 'payment', 'critical', 'test', '127.0.0.1')");
+        $this->assertState('Check yourself', 'Things are waiting for a person', $this->page());
+
+        $this->sql('RENAME TABLE tblInboundWebhooks TO tblInboundWebhooks_away');
+        try {
+            $page = $this->page();
+        } finally {
+            $this->sql('RENAME TABLE tblInboundWebhooks_away TO tblInboundWebhooks');
+        }
+        $this->assertState('Must be fixed', 'Messages from Stripe: could not be checked', $page);
+
+        $this->sql("UPDATE tblUsers SET accountStatus = 'suspended' WHERE userID = ?", [$admin]);
+        $this->assertNotSame(200, $this->http('GET', '/admin/payments/setup')['status']);
     }
 
     private function runJob(): array

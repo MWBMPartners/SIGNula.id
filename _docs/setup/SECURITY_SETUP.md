@@ -1538,8 +1538,8 @@ money-mover in the codebase calls before touching the network** — PayPal
 order/subscription creation and refunds, Stripe checkout-session creation and
 refunds, Coinbase charge creation, and `PaymentManager::createSubscription()`/
 `::recordPayment()`/`::changeTier()`'s own provider-revision calls. If the
-guard is ON **and** the target provider's configured mode resolves to
-`'live'`, the call:
+guard is ON **and** the target provider would move real money (its mode is
+`'live'`, a Stripe secret key is a live one, or it is cryptocurrency), the call:
 
 1. Writes an auditable `'blocked'` row to `tblBillingAttempts` (so a
    would-be-live attempt is never silent), then
@@ -1547,9 +1547,9 @@ guard is ON **and** the target provider's configured mode resolves to
    its own try/catch, so the caller gets its normal `['success' => false,
    ...]` failure response. **No provider HTTP call is ever reached.**
 
-When the guard is OFF, or the resolved mode is anything other than the
-literal string `'live'` (the normal sandbox/test-mode path), the check
-returns silently with zero extra overhead.
+Otherwise the check returns silently. Renewals of plans already sold are
+charged by Stripe and PayPal themselves, so the guard does not stop them; it
+does stop refunds being sent from the site.
 
 This class **never flips the guard itself** — turning it off is a
 deliberate, user-gated, two-step act (see **GitHub issue #70** — "Configure
@@ -1568,49 +1568,28 @@ Each payment provider resolves its own mode independently from `tblSettings`
 | `payment.coinbase.mode` | `sandbox` \| `live` | `sandbox` | Coinbase Commerce (crypto charges) |
 
 Different providers historically use different vocabulary for "not live"
-(`sandbox` vs `test`) — `BillingMode` only ever treats the literal string
-`live` as dangerous; anything else (including a typo) is treated as safe.
+(`sandbox` vs `test`). Two exceptions to "only the word `live` is live": a
+Stripe live secret key (`sk_live_`, `rk_live_`) counts as live whatever the
+mode says, and cryptocurrency always counts as live, because the site uses no
+Coinbase sandbox (`payment.coinbase.mode` does not make it safe).
 
 ### The EXACT Go-Live Step (GitHub issue #70)
 
-To accept **REAL payments in production**, you must do **BOTH** of the
-following — setting only the credentials, or only the guard, is not enough:
+To accept **REAL payments in production**:
 
-1. **Set the live provider credentials** for whichever provider(s) you are
-   enabling (PayPal live client ID/secret, Stripe live secret/publishable
-   keys, Coinbase live API key — stored encrypted in `tblSettings`,
-   `isSensitive = 1`, per this document's general credential-storage rules),
-   **and set that provider's own `payment.<provider>.mode` to `live`**.
-2. **Turn `billing.test_mode_guard` OFF** — via the backend database, not a
-   CLI:
+1. **Set the live credentials** for each provider you are enabling, and set
+   `payment.paypal.mode` / `payment.stripe.mode` to `live`.
+2. **Open `/admin/payments/setup`** (global administrators), fix everything
+   marked "Must be fixed", read the "Check yourself" items, then press
+   **Allow real payments**. This is the only place the guard is changed: the
+   general settings page refuses it. Do not change it with SQL, which skips
+   every check.
 
-   > **Backend DB → tblSettings → key `billing.test_mode_guard` → value `0`
-   > → Save.**
-   > (Admin UI path: **Global Admin → Settings → `billing` category →
-   > `billing.test_mode_guard` → Save**, the same generic settings editor
-   > used for every other `tblSettings`-backed feature in this document.)
-
-   ```sql
-   -- Turn OFF the TEST-MODE guard (run ONLY after live credentials are set
-   -- AND you have verified the engine end-to-end in sandbox/test mode):
-   UPDATE tblSettings SET settingValue = '0' WHERE settingKey = 'billing.test_mode_guard';
-   ```
-
-   Verify:
-
-   ```sql
-   SELECT settingValue FROM tblSettings WHERE settingKey = 'billing.test_mode_guard';
-   -- Must show '0' before ANY provider will accept a live-mode call
-   ```
-
-**⚠️ WARNING:** turning the guard OFF enables REAL charges, REAL
-subscriptions, and REAL refunds to flow through whichever provider(s) you
-have set to `live` mode. Only do this after you have exercised the full
-signup → renewal → dunning → cancellation lifecycle against each provider's
-own sandbox/test mode and are confident in the result. Leave the guard ON
-for every provider you have not yet finished verifying — the guard is
-evaluated per-call against that call's own resolved provider mode, so PayPal
-can safely go live while Stripe and Coinbase remain sandboxed, for example.
+**⚠️ WARNING:** allowing real payments applies to every provider at once, and
+nothing is re-checked afterwards. Test the whole lifecycle (buy, renew, cancel,
+refund) in each provider's sandbox first, and look at the setup page again
+after changing any payment setting. "Block real payments" on the same page
+turns the guard back on.
 
 ### Dunning Ladder + Grace Period Settings
 

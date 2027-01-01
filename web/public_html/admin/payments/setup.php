@@ -46,14 +46,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($action === 'ask') {
         $asked = BillingSetup::ask();
     } elseif ($action === 'allow' || $action === 'block') {
-        $why = BillingSetup::allowRealPayments(Database::getConnection(), $action === 'allow', $userID);
+        $why = BillingSetup::allowRealPayments(Database::getConnection(), $action === 'allow', $userID, $asked);
         $refused = $why === '' ? '' : 'Real payments are still blocked. ' . $why;
     }
 }
 $list = BillingSetup::items(Database::getConnection());
 $guard = BillingMode::guardOn();
-$whyNot = $guard ? BillingSetup::whyNotAllow($list) : '';
 $items = array_merge($asked, $list);
+$whyNot = $guard ? BillingSetup::whyNotAllow($items) : '';
 $states = array_count_values(array_column($items, 'state'));
 $fix = $states[ReadinessChecks::BLOCKER] ?? 0;
 $check = $states[ReadinessChecks::CHECK] ?? 0;
@@ -91,11 +91,13 @@ $labels = [
         <input type="hidden" name="csrf_token" value="<?php echo $e(SecurityUtils::generateCSRFToken()); ?>">
         <h2 class="h5">Real payments are <?php echo $guard ? 'blocked' : 'allowed'; ?></h2>
         <?php if (!$guard): ?>
-            <p class="mb-2">Blocking them again is always possible.</p>
+            <p class="mb-2">Blocking them refuses new purchases. Plans already sold still renew at Stripe or PayPal, and
+                refunds cannot be sent from here while the block is on.</p>
             <div><button class="btn btn-outline-danger" type="submit" name="action" value="block">Block real payments</button></div>
         <?php elseif ($whyNot === ''): ?>
-            <p class="mb-2">Nothing the site can detect is left to fix. Read the "Check yourself" items first: the site
-                cannot see them, and a live message from Stripe or PayPal cannot arrive before the first sale.</p>
+            <p class="mb-2">Nothing in this list must be fixed. Pressing the button also asks Stripe and PayPal about
+                their webhooks. Read the "Check yourself" items first: the site cannot see them, and a live message
+                from Stripe or PayPal cannot arrive before the first sale.</p>
             <div><button class="btn btn-danger" type="submit" name="action" value="allow">Allow real payments</button></div>
         <?php else: ?>
             <p class="mb-0">They cannot be allowed yet. <?php echo $e($whyNot); ?></p>

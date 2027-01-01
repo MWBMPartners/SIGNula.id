@@ -318,7 +318,8 @@ class PayPalProvider
                 ]
             );
 
-            throw new RuntimeException('PayPal authentication failed: ' . $errorMessage);
+            // The status says whether PayPal refused the sign-in or was just unwell
+            throw new RuntimeException('PayPal authentication failed: ' . $errorMessage, (int) $httpCode);
         }
 
         // ✅ Cache the access token with a safety buffer before expiry
@@ -449,8 +450,9 @@ class PayPalProvider
         } catch (RuntimeException $e) {
             // ❌ Authentication failure — return error array rather than throwing
             return [
-                'error'   => true,
-                'message' => 'Authentication failed: ' . $e->getMessage(),
+                'error'        => true,
+                'message'      => 'Authentication failed: ' . $e->getMessage(),
+                'signInStatus' => $e->getCode(),
             ];
         }
 

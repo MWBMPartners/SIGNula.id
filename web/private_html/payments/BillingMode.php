@@ -31,10 +31,9 @@
  *
  *   1. BillingMode::providerMode('paypal'|'stripe'|'coinbase'|…) resolves the
  *      provider's configured mode from tblSettings (payment.{provider}.mode).
- *   2. BillingMode::isTestMode($provider) is true iff that mode is anything
- *      OTHER than the literal string 'live' (so an unrecognised/misspelled
- *      mode value fails safely towards "treat as test", never towards "treat
- *      as live").
+ *   2. BillingMode::isLive($provider) says whether real money would move: the
+ *      mode is 'live', or Stripe has a live secret key, or it is
+ *      cryptocurrency, which has no sandbox here and is always live.
  *   3. BillingMode::assertTestMode($provider) is the actual gate: if the
  *      `billing.test_mode_guard` setting (tblSettings, default '1'/ON — see
  *      migration 036) is ON AND the provider is resolved as 'live', it writes
@@ -53,9 +52,9 @@
  * ── Turning the guard OFF is the user's deliberate act (#70) ─────────────
  * This class NEVER flips `billing.test_mode_guard` itself. The only way a
  * live charge can ever flow through these entry points again is for a human
- * to explicitly set `billing.test_mode_guard = '0'` via the admin Settings UI
- * (or DB) AFTER they have set real live provider credentials — a conscious,
- * auditable, two-step act. That step is entirely OUT OF SCOPE for G-002.
+ * to allow real payments on /admin/payments/setup (#220), which does so only
+ * when nothing it can detect is left to fix. The general settings page
+ * refuses to change it.
  *
  * @see https://developer.paypal.com/docs/api/overview/ (PayPal REST API — mode is sandbox|live)
  * @see https://docs.stripe.com/keys#test-live-modes (Stripe test vs live mode keys)
@@ -178,13 +177,17 @@ class BillingMode
     }
 
     /**
-     * 💷 Would this provider move real money? Its mode says so, or, for Stripe,
-     * the secret key does: Stripe goes by the key, whatever the mode says
+     * 💷 Would this provider move real money? Its mode says so. Stripe goes by
+     * the secret key, whatever the mode says. Cryptocurrency (Coinbase) always
+     * does: we call its one real address and use no sandbox
      */
     public static function isLive(string $provider): bool
     {
-        return self::providerMode($provider) === self::LIVE_MODE
-            || (strtolower(trim($provider)) === 'stripe'
+        $key = strtolower(trim($provider));
+
+        return $key === 'coinbase' || $key === 'crypto'
+            || self::providerMode($key) === self::LIVE_MODE
+            || ($key === 'stripe'
                 && preg_match('/^(sk|rk)_live_/', trim((string) getSetting('payment.stripe.secret_key', ''))) === 1);
     }
 

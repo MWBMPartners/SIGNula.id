@@ -1960,7 +1960,9 @@ class PaymentWebhookPagesTest extends PageTestCase
     {
         foreach ($settings + ['payment.tax_rate' => '20.00', 'payment.price_listing' => 'inclusive',
             'payment.invoice.vat_number' => 'GB123456789', 'payment.paypal.enabled' => '1', 'payment.crypto.enabled' => '1',
-            'payment.crypto.discount_percent' => '5'] as $key => $value) {
+            'payment.crypto.discount_percent' => '5',
+            // Cryptocurrency is real money, so real payments must be allowed
+            'billing.test_mode_guard' => '0'] as $key => $value) {
             $this->setting($key, $value);
         }
         $this->secret('payment.crypto.api_key', 'key_test_only');

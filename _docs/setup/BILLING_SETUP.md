@@ -9,7 +9,9 @@ payment works: test those.
 
 **Real payments are blocked until you allow them on that page** (`billing.test_mode_guard`, changed nowhere else).
 The button appears once a way to pay is set to live and nothing the page can detect is left to fix; blocking again
-is always possible. A Stripe live secret key counts as live whatever `payment.stripe.mode` says. Nothing is
+is always possible. A Stripe live secret key counts as live whatever `payment.stripe.mode` says, and cryptocurrency
+(no sandbox here) always does. Pressing the button also asks Stripe and PayPal about their webhooks. While blocked,
+plans already sold still renew at the provider, and refunds cannot be sent from the site. Nothing is
 re-checked afterwards: if you change keys or settings later, look at the page again.
 
 ## 1. Database

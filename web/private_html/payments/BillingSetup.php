@@ -186,7 +186,7 @@ final class BillingSetup
         $answer = PayPalProvider::readWebhook($id);
         if (!empty($answer['error'])) {
             return match (true) {
-                str_contains((string) ($answer['message'] ?? ''), 'PayPal authentication failed'),
+                in_array($answer['signInStatus'] ?? 0, [400, 401, 403], true),
                 str_contains((string) ($answer['message'] ?? ''), 'credentials not configured')
                     => self::item(self::BLOCKER, 'PayPal did not accept the sign-in', 'Check the client id, secret and mode.'),
                 ($answer['httpCode'] ?? 0) === 404
@@ -234,12 +234,16 @@ final class BillingSetup
 
     /**
      * Allow real payments, or block them again. Blocking is always possible;
-     * allowing looks at everything afresh. Returns why not, or ''
+     * allowing looks at everything afresh and asks Stripe and PayPal too (their
+     * answers are left in $asked). Returns why not, or ''
+     *
+     * @param list<array{state:string, title:string, detail:string}> $asked
      */
-    public static function allowRealPayments(mysqli $conn, bool $allow, int $userID): string
+    public static function allowRealPayments(mysqli $conn, bool $allow, int $userID, array &$asked = []): string
     {
         if ($allow) {
-            $why = self::whyNotAllow(self::items($conn));
+            $asked = self::ask();
+            $why = self::whyNotAllow(array_merge($asked, self::items($conn)));
             if ($why !== '') {
                 return $why;
             }
@@ -419,7 +423,7 @@ final class BillingSetup
 
         return [$guard
             ? self::item(self::BLOCKER, self::BLOCKED,
-                $names . ' would take real money, so every such payment is refused until you allow real payments here.')
+                $names . ' would take real money, so new purchases are refused until you allow real payments here.')
             : self::item(self::OK, 'Real money can be taken', $names . ' can take real money, and real payments are allowed.')];
     }
 
