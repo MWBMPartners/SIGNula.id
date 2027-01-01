@@ -70,7 +70,7 @@ class AccessControl {
             SELECT tm.*, p.partnerName AS companyName, p.accountTier AS tier, p.isActive AS partnerStatus
             FROM tblPartnerTeamMembers tm
             JOIN tblPartners p ON tm.partnerID = p.partnerID
-            WHERE tm.userID = ? AND tm.status = 'active'
+            WHERE tm.userID = ? AND tm.status = 'active' AND p.status = 'active'
         ");
         $stmt->bind_param('i', $this->userID);
         $stmt->execute();

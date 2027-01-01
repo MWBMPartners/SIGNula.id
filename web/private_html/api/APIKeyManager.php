@@ -143,7 +143,7 @@ class APIKeyManager {
 
         // Look up key in database
         $stmt = $this->db->prepare("
-            SELECT k.*, p.partnerName, p.accountTier, p.isActive as partnerActive
+            SELECT k.*, p.partnerName, p.accountTier, p.isActive as partnerActive, p.status as partnerStatus
             FROM tblAPIKeys k
             JOIN tblPartners p ON k.partnerID = p.partnerID
             WHERE k.keyHash = ?
@@ -172,7 +172,7 @@ class APIKeyManager {
         }
 
         // Check if partner is active
-        if (!$keyData['partnerActive']) {
+        if (!$keyData['partnerActive'] || $keyData['partnerStatus'] !== 'active') {
             return false;
         }
 
