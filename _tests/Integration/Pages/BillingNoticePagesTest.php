@@ -116,7 +116,7 @@ class BillingNoticePagesTest extends ProviderStandInTestCase
         [$ended] = $this->renewing(-1, set: ['autoRenew' => 0]);
         $this->insertRecord('tblPayments', ['userID' => $this->value('SELECT userID FROM tblSubscriptions WHERE subscriptionID = ?', [$ended]),
             'subscriptionID' => $ended, 'transactionID' => 'pi_end', 'paymentMethod' => 'stripe', 'paymentProvider' => 'stripe',
-            'amount' => '10.00', 'currency' => 'GBP', 'status' => 'completed', 'ipAddress' => '127.0.0.1']);
+            'amount' => '10.00', 'netAmount' => '10.00', 'currency' => 'GBP', 'status' => 'completed', 'ipAddress' => '127.0.0.1']);
         $this->sql('UPDATE tblSubscriptions SET endDate = currentPeriodEnd WHERE subscriptionID = ?', [$ended]);
         $this->sql("UPDATE tblSettings SET settingValue = '2020-01-01 00:00:00' WHERE settingKey = 'payment.notices_since'");
         $this->billingJob();
