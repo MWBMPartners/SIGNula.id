@@ -1604,6 +1604,8 @@ class PaymentManager
                 'fromStatus'     => $fromStatus,
                 'newPeriodStart' => $newPeriodStart,
                 'newPeriodEnd'   => $newPeriodEnd,
+                // What this money paid up to: less than the above when told late
+                'paidTo'         => ($period['end'] ?? '') ?: $newPeriodEnd,
                 'tierChanged'    => $tierChangeResult['applied'] ?? false,
             ], true);
 
@@ -3114,123 +3116,9 @@ class PaymentManager
         ?string $refundID = null,
         string $reason = ''
     ): bool {
-        Database::beginTransaction();
-        try {
-            $payment = Database::fetchOne('SELECT * FROM tblPayments WHERE paymentID = ? FOR UPDATE', [$paymentID], 'i');
-            if (!$payment || !in_array($payment['status'], ['completed', 'partially_refunded', 'refunded'], true)) {
-                Database::rollback();
-                return false;
-            }
+        require_once __DIR__ . DIRECTORY_SEPARATOR . 'Refunds.php';
 
-            $metadata = json_decode((string)($payment['metadata'] ?? ''), true);
-            $metadata = is_array($metadata) ? $metadata : [];
-            $seen = (array)($metadata['providerRefunds'] ?? []);
-            if ($refundID !== null && in_array($refundID, $seen, true)) {
-                Database::rollback();
-                return true;
-            }
-            if ($refundID !== null) {
-                $metadata['providerRefunds'] = array_merge($seen, [$refundID]);
-            }
-
-            $paid = (float)$payment['amount'];
-            $before = (float)($payment['refundAmount'] ?? 0);
-            $after = round(min($paid, max($before, $total ?? $before + $part)), 2);
-            if ($after <= 0) {
-                Database::rollback();
-                return true;
-            }
-            $status = $after < $paid ? 'partially_refunded' : 'refunded';
-
-            Database::query(
-                'UPDATE tblPayments SET status = ?, refundAmount = ?, refundedAt = NOW(), refundReason = ?, metadata = ?
-                  WHERE paymentID = ?',
-                [$status, $after, $reason, json_encode($metadata), $paymentID],
-                'sdssi'
-            );
-            Database::commit();
-        } catch (\Throwable $e) {
-            Database::rollback();
-            throw $e;
-        }
-
-        if ($after > $before) {
-            ActivityLogger::log(
-                (int)$payment['userID'],
-                'payment_refunded',
-                'payment',
-                'warning',
-                'Refunded so far: ' . $payment['currency'] . ' ' . number_format($after, 2),
-                ['paymentID' => $paymentID, 'refundAmount' => $after, 'reason' => $reason]
-            );
-            if (class_exists('WebhookManager')) {
-                WebhookManager::dispatch('payment.refunded', [
-                    'paymentID' => $paymentID,
-                    'userID' => (int)$payment['userID'],
-                    'refundAmount' => $after,
-                    'isPartial' => $status === 'partially_refunded',
-                    'reason' => $reason,
-                ]);
-            }
-        }
-
-        return true;
-    }
-
-    /**
-     * 💸 Process a refund
-     *
-     * @param int $paymentID Payment ID
-     * @param float|null $amount Partial refund amount (null = full refund)
-     * @param string $reason Refund reason
-     * @return array ['success' => bool, 'message' => string]
-     */
-    public static function refundPayment(int $paymentID, ?float $amount = null, string $reason = ''): array
-    {
-        try {
-            $payment = Database::fetchOne(
-                "SELECT * FROM tblPayments WHERE paymentID = ? AND status = 'completed'",
-                [$paymentID],
-                'i'
-            );
-
-            if (!$payment) {
-                return ['success' => false, 'message' => 'Completed payment not found'];
-            }
-
-            $refundAmount = $amount ?? (float)$payment['amount'];
-            $isPartial = $refundAmount < (float)$payment['amount'];
-            $status = $isPartial ? 'partially_refunded' : 'refunded';
-
-            Database::query(
-                "UPDATE tblPayments SET status = ?, refundedAt = NOW(), refundAmount = ?, refundReason = ? WHERE paymentID = ?",
-                [$status, $refundAmount, $reason, $paymentID],
-                'sdsi'
-            );
-
-            ActivityLogger::log(
-                (int)$payment['userID'],
-                'payment_refunded',
-                'payment',
-                'warning',
-                ($isPartial ? 'Partial refund' : 'Full refund') . ': ' . $payment['currency'] . ' ' . number_format($refundAmount, 2),
-                ['paymentID' => $paymentID, 'refundAmount' => $refundAmount, 'reason' => $reason]
-            );
-
-            if (class_exists('WebhookManager')) {
-                WebhookManager::dispatch('payment.refunded', [
-                    'paymentID' => $paymentID,
-                    'userID' => (int)$payment['userID'],
-                    'refundAmount' => $refundAmount,
-                    'isPartial' => $isPartial,
-                    'reason' => $reason,
-                ]);
-            }
-
-            return ['success' => true, 'message' => ($isPartial ? 'Partial' : 'Full') . ' refund processed'];
-        } catch (\Exception $e) {
-            return ['success' => false, 'message' => 'Failed to process refund'];
-        }
+        return Refunds::announced($paymentID, $total, $part, $refundID, $reason);
     }
 
     // ========================================================================
@@ -3492,9 +3380,10 @@ class PaymentManager
             "SELECT
                 COUNT(*) as totalTransactions,
                 SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) as completedCount,
-                SUM(CASE WHEN status = 'completed' THEN amount ELSE 0 END) as totalRevenue,
-                SUM(CASE WHEN status = 'completed' THEN netAmount ELSE 0 END) as netRevenue,
-                SUM(CASE WHEN status = 'completed' THEN taxAmount ELSE 0 END) as totalTax,
+                -- What was kept: a part refund takes off its share only
+                SUM(CASE WHEN status IN ('completed', 'partially_refunded') THEN amount - COALESCE(refundAmount, 0) ELSE 0 END) as totalRevenue,
+                SUM(CASE WHEN status IN ('completed', 'partially_refunded') AND amount > 0 THEN ROUND(netAmount * (amount - COALESCE(refundAmount, 0)) / amount, 2) ELSE 0 END) as netRevenue,
+                SUM(CASE WHEN status IN ('completed', 'partially_refunded') AND amount > 0 THEN ROUND(taxAmount * (amount - COALESCE(refundAmount, 0)) / amount, 2) ELSE 0 END) as totalTax,
                 SUM(CASE WHEN status = 'refunded' OR status = 'partially_refunded' THEN refundAmount ELSE 0 END) as totalRefunds,
                 SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) as failedCount,
                 COUNT(DISTINCT userID) as uniqueCustomers,

@@ -390,11 +390,11 @@ function handleGetInvoices(): void
                     i.subtotal,
                     i.discountAmount,
                     i.taxAmount,
-                    i.totalAmount,
+                    i.total AS totalAmount,
                     i.dueDate,
                     i.issuedAt,
                     i.paidAt,
-                    i.transactionReference,
+                    p.transactionID AS transactionReference,
                     i.notes,
                     i.createdAt,
                     u.email,
@@ -402,6 +402,7 @@ function handleGetInvoices(): void
                     u.username
                 FROM tblInvoices i
                 LEFT JOIN tblUsers u ON i.userID = u.userID
+                LEFT JOIN tblPayments p ON p.paymentID = i.paymentID
                 {$whereClause}
                 ORDER BY i.createdAt DESC
                 LIMIT ?, ?";
@@ -474,6 +475,11 @@ function handleGetInvoice(): void
         [$invoice['userID']],
         'i'
     );
+
+    // The names the page reads
+    $invoice['totalAmount'] = $invoice['total'];
+    $invoice['transactionReference'] = $invoice['paymentID'] === null ? null : Database::fetchOne(
+        'SELECT transactionID FROM tblPayments WHERE paymentID = ?', [(int) $invoice['paymentID']], 'i')['transactionID'] ?? null;
 
     // 📎 Merge user info into the invoice data
     if ($userInfo) {

@@ -107,6 +107,7 @@ class InvoiceManager
         'service_fee',
         'remittance',
         'usage', // 📊 Usage-based billing invoice (added in v2.7.0-beta)
+        'credit_note', // Money given back: made only by createCreditNote()
     ];
 
     /**
@@ -137,16 +138,18 @@ class InvoiceManager
     }
 
     /**
-     * The next number in the one series: PREFIX-YYYYMMDD-00001. Call inside the
-     * transaction that stores the invoice; the counter row is held until commit.
+     * The next number in a series: PREFIX-YYYYMMDD-00001, credit notes
+     * PREFIX-CN-YYYYMMDD-00001 from their own counter. Call inside the
+     * transaction that stores the document; the counter row is held until commit.
      */
-    private static function nextNumber(): string
+    private static function nextNumber(bool $credit = false): string
     {
-        $prefix = getSetting('payment.invoice_prefix', self::DEFAULT_INVOICE_PREFIX);
+        $prefix = getSetting('payment.invoice_prefix', self::DEFAULT_INVOICE_PREFIX) . ($credit ? '-CN' : '');
+        $counter = $credit ? 'payment.credit_note.last_number' : 'payment.invoice.last_number';
         // A number already used (by an invoice numbered some other way) is passed over
         for ($try = 0; $try < 1000; $try++) {
             Database::query("UPDATE tblSettings SET settingValue = LAST_INSERT_ID(settingValue + 1)
-                              WHERE settingKey = 'payment.invoice.last_number'");
+                              WHERE settingKey = ?", [$counter], 's');
             if (Database::getAffectedRows() !== 1) {
                 throw new \RuntimeException('The invoice number counter is missing: run the database migrations');
             }
@@ -157,6 +160,71 @@ class InvoiceManager
             }
         }
         throw new \RuntimeException('No free invoice number was found');
+    }
+
+    /**
+     * The credit note for one refund. Everything about seller, buyer and VAT is
+     * copied from the invoice it credits, never read from today's settings.
+     * Safe to call again: one refund has one credit note.
+     *
+     * @return int|null Null when there is no invoice that matches the payment
+     */
+    public static function createCreditNote(int $refundID): ?int
+    {
+        Database::beginTransaction();
+        try {
+            $refund = Database::fetchOne('SELECT * FROM tblPaymentRefunds WHERE refundID = ? FOR UPDATE', [$refundID], 'i');
+            $made = Database::fetchOne('SELECT invoiceID FROM tblInvoices WHERE refundID = ?', [$refundID], 'i');
+            if ($made !== null) {
+                Database::commit();
+                return (int) $made['invoiceID'];
+            }
+            $original = Database::fetchOne(
+                "SELECT i.*, p.amount AS paid FROM tblInvoices i JOIN tblPayments p ON p.paymentID = i.paymentID
+                  WHERE i.paymentID = ? AND i.invoiceType <> 'credit_note' AND i.status NOT IN ('void', 'cancelled')
+                  ORDER BY i.invoiceID DESC LIMIT 1",
+                [(int) $refund['paymentID']], 'i');
+            if ($original === null || abs((float) $original['total'] - (float) $original['paid']) > 0.004) {
+                Database::commit();
+                ActivityLogger::log((int) $refund['userID'], 'credit_note_not_made', 'payment', 'warning',
+                    'No credit note: there is no invoice that matches the refunded payment',
+                    ['refundID' => $refundID, 'paymentID' => (int) $refund['paymentID']]);
+                return null;
+            }
+
+            $before = Database::fetchOne(
+                "SELECT COALESCE(SUM(total), 0) AS total, COALESCE(SUM(taxAmount), 0) AS vat FROM tblInvoices
+                  WHERE creditsInvoiceID = ? AND status <> 'void'",
+                [(int) $original['invoiceID']], 'i');
+            $vat = Vat::part((float) $original['taxAmount'], (float) $original['total'], (float) $before['total'],
+                (float) $before['vat'], (float) $refund['amount']);
+            $net = number_format((float) $refund['amount'] - (float) $vat, 2, '.', '');
+            $line = 'Refund of invoice ' . $original['invoiceNumber'] . ' dated '
+                . date('j F Y', strtotime((string) ($original['issuedAt'] ?? $original['createdAt'])));
+
+            Database::query(
+                "INSERT INTO tblInvoices
+                    (invoiceNumber, invoiceType, status, creditsInvoiceID, refundID, issuedAt, subtotal, taxAmount, total,
+                     lineItems, userID, partnerID, paymentID, subscriptionID, currency, taxRate, billedToName, billedToEmail,
+                     billedToAddress, billedToVATNumber, billedByName, billedByAddress, billedByVATNumber)
+                 SELECT ?, 'credit_note', 'issued', invoiceID, ?, NOW(), ?, ?, ?,
+                     ?, userID, partnerID, paymentID, subscriptionID, currency, taxRate, billedToName, billedToEmail,
+                     billedToAddress, billedToVATNumber, billedByName, billedByAddress, billedByVATNumber
+                   FROM tblInvoices WHERE invoiceID = ?",
+                [self::nextNumber(true), $refundID, $net, $vat, $refund['amount'],
+                    json_encode([['description' => $line, 'quantity' => 1, 'unitPrice' => (float) $net, 'total' => (float) $net]],
+                        JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                    (int) $original['invoiceID']],
+                'sissssi'
+            );
+            $id = (int) Database::getLastInsertId();
+            Database::commit();
+
+            return $id;
+        } catch (\Throwable $e) {
+            Database::rollback();
+            throw $e;
+        }
     }
 
     /** The supplier address setting as JSON for the invoice, null when none is set */
@@ -682,8 +750,9 @@ class InvoiceManager
             // 📄 Set document information
             $pdf->SetCreator('SIGNula Invoice System');
             $pdf->SetAuthor($companyName);
-            $pdf->SetTitle('Invoice ' . $invoice['invoiceNumber']);
-            $pdf->SetSubject('Invoice');
+            $label = $invoice['invoiceType'] === 'credit_note' ? 'Credit note' : 'Invoice';
+            $pdf->SetTitle($label . ' ' . $invoice['invoiceNumber']);
+            $pdf->SetSubject($label);
             $pdf->SetKeywords('invoice, SIGNula, ' . $invoice['invoiceNumber']);
 
             // 🚫 Remove default header/footer — we build our own
@@ -742,7 +811,7 @@ class InvoiceManager
             // ─────────────────────────────────────────────────────────────────
             $pdf->SetFont('helvetica', 'B', 24);
             $pdf->SetTextColor(44, 62, 80);
-            $pdf->Cell(0, 12, 'INVOICE', 0, 1, 'L');
+            $pdf->Cell(0, 12, strtoupper($label), 0, 1, 'L');
 
             $pdf->SetFont('helvetica', '', 10);
             $pdf->SetTextColor(80, 80, 80);
@@ -806,13 +875,13 @@ class InvoiceManager
             // Right column — Invoice details
             $pdf->SetXY(110, $metaY);
             $pdf->SetFont('helvetica', 'B', 10);
-            $pdf->Cell(40, 6, 'Invoice Number:', 0, 0, 'L');
+            $pdf->Cell(40, 6, $label . ' Number:', 0, 0, 'L');
             $pdf->SetFont('helvetica', '', 10);
             $pdf->Cell(40, 6, $invoice['invoiceNumber'], 0, 1, 'R');
 
             $pdf->SetX(110);
             $pdf->SetFont('helvetica', 'B', 10);
-            $pdf->Cell(40, 6, 'Invoice Date:', 0, 0, 'L');
+            $pdf->Cell(40, 6, $label . ' Date:', 0, 0, 'L');
             $pdf->SetFont('helvetica', '', 10);
             $issuedDate = $invoice['issuedAt']
                 ? date('d M Y', strtotime($invoice['issuedAt']))
@@ -1489,12 +1558,14 @@ class InvoiceManager
         // Uses Bootstrap 5.3.2 from CDN for consistent styling
         // @see https://getbootstrap.com/docs/5.3/
         // ─────────────────────────────────────────────────────────────────
+        $label = $invoice['invoiceType'] === 'credit_note' ? 'Credit note' : 'Invoice';
+
         $html = '<!DOCTYPE html>' . PHP_EOL
             . '<html lang="en">' . PHP_EOL
             . '<head>' . PHP_EOL
             . '    <meta charset="UTF-8">' . PHP_EOL
             . '    <meta name="viewport" content="width=device-width, initial-scale=1.0">' . PHP_EOL
-            . '    <title>Invoice ' . $esc($invoice['invoiceNumber']) . ' | SIGNula</title>' . PHP_EOL
+            . '    <title>' . $label . ' ' . $esc($invoice['invoiceNumber']) . ' | SIGNula</title>' . PHP_EOL
             . '    <!-- Bootstrap 5.3.2 CSS (CDN) -->' . PHP_EOL
             . '    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.2/css/bootstrap.min.css"' . PHP_EOL
             . '          integrity="sha384-T3c6CoIi6uLrA9TneNEoa7RxnatzjcDSCmG1MXxSR1GAsXEV/Dwwykc2MPK8M2HN"' . PHP_EOL
@@ -1520,7 +1591,7 @@ class InvoiceManager
             . '    <!-- 🖨️ Print button (hidden when printing) -->' . PHP_EOL
             . '    <div class="text-end mb-3 no-print">' . PHP_EOL
             . '        <button onclick="window.print()" class="btn btn-outline-secondary btn-sm">' . PHP_EOL
-            . '            <i class="fa-solid fa-print me-1"></i> Print Invoice' . PHP_EOL
+            . '            <i class="fa-solid fa-print me-1"></i> Print' . PHP_EOL
             . '        </button>' . PHP_EOL
             . '    </div>' . PHP_EOL
             . PHP_EOL
@@ -1529,7 +1600,7 @@ class InvoiceManager
             . '        <div class="invoice-header mb-4">' . PHP_EOL
             . '            <div class="row">' . PHP_EOL
             . '                <div class="col-md-6">' . PHP_EOL
-            . '                    <h2 class="mb-0 text-dark">INVOICE</h2>' . PHP_EOL
+            . '                    <h2 class="mb-0 text-dark">' . strtoupper($label) . '</h2>' . PHP_EOL
             . '                </div>' . PHP_EOL
             . '                <div class="col-md-6 text-md-end">' . PHP_EOL
             . '                    <h4 class="mb-1">' . $companyName . '</h4>' . PHP_EOL
@@ -1556,9 +1627,9 @@ class InvoiceManager
             . '            </div>' . PHP_EOL
             . '            <div class="col-md-6 text-md-end">' . PHP_EOL
             . '                <table class="table table-borderless table-sm ms-auto" style="max-width: 300px;">' . PHP_EOL
-            . '                    <tr><td class="text-muted">Invoice #</td><td class="fw-bold">' . $esc($invoice['invoiceNumber']) . '</td></tr>' . PHP_EOL
+            . '                    <tr><td class="text-muted">' . $label . ' #</td><td class="fw-bold">' . $esc($invoice['invoiceNumber']) . '</td></tr>' . PHP_EOL
             . '                    <tr><td class="text-muted">Date</td><td>' . $esc($invoiceDate) . '</td></tr>' . PHP_EOL
-            . '                    <tr><td class="text-muted">Due Date</td><td>' . $esc($dueDateFormatted) . '</td></tr>' . PHP_EOL
+            . ($label === 'Invoice' ? '                    <tr><td class="text-muted">Due Date</td><td>' . $esc($dueDateFormatted) . '</td></tr>' . PHP_EOL : '')
             . '                    <tr><td class="text-muted">Status</td><td><span class="badge ' . $statusBadgeClass . '">' . $esc(strtoupper($invoice['status'])) . '</span></td></tr>' . PHP_EOL
             . '                    <tr><td class="text-muted">Currency</td><td>' . $esc($invoice['currency']) . '</td></tr>' . PHP_EOL
             . '                </table>' . PHP_EOL
@@ -1778,6 +1849,10 @@ class InvoiceManager
                 return ['success' => false, 'message' => 'Invoice not found'];
             }
 
+            if ($invoice['invoiceType'] === 'credit_note') {
+                return ['success' => false, 'message' => 'A credit note is not something to be paid'];
+            }
+
             $payableStatuses = ['draft', 'issued', 'overdue'];
             if (!in_array($invoice['status'], $payableStatuses, true)) {
                 return [
@@ -1891,6 +1966,10 @@ class InvoiceManager
                 return ['success' => false, 'message' => 'Invoice not found'];
             }
 
+            if ($invoice['invoiceType'] === 'credit_note') {
+                return ['success' => false, 'message' => 'A credit note records money sent back and cannot be voided'];
+            }
+
             $nonVoidableStatuses = ['void', 'cancelled'];
             if (in_array($invoice['status'], $nonVoidableStatuses, true)) {
                 return [
@@ -2000,6 +2079,11 @@ class InvoiceManager
                     'originalInvoiceID' => $originalInvoiceID,
                     'message'           => 'Original invoice not found',
                 ];
+            }
+
+            if ($original['invoiceType'] === 'credit_note') {
+                return ['success' => false, 'invoiceID' => 0, 'invoiceNumber' => '', 'originalInvoiceID' => $originalInvoiceID,
+                    'message' => 'A credit note cannot be reissued'];
             }
 
             // ─────────────────────────────────────────────────────────────────
@@ -2385,9 +2469,9 @@ class InvoiceManager
         // ─────────────────────────────────────────────────────────────────
         $sql = "SELECT
                     -- 📊 Invoice counts by status
-                    COUNT(CASE WHEN status != 'draft' THEN 1 END) AS totalIssued,
+                    COUNT(CASE WHEN status != 'draft' AND invoiceType <> 'credit_note' THEN 1 END) AS totalIssued,
                     COUNT(CASE WHEN status = 'paid' THEN 1 END) AS totalPaid,
-                    COUNT(CASE WHEN status IN ('issued', 'overdue') THEN 1 END) AS totalOutstanding,
+                    COUNT(CASE WHEN status IN ('issued', 'overdue') AND invoiceType <> 'credit_note' THEN 1 END) AS totalOutstanding,
                     COUNT(CASE WHEN status = 'void' THEN 1 END) AS totalVoid,
                     COUNT(CASE WHEN status = 'cancelled' THEN 1 END) AS totalCancelled,
                     COUNT(CASE WHEN status = 'draft' THEN 1 END) AS totalDraft,
@@ -2396,14 +2480,15 @@ class InvoiceManager
                     -- B-070 fix: real column is total, not totalAmount
                     -- (output KEYS below, e.g. revenueTotal, are unchanged).
                     COALESCE(SUM(CASE WHEN status = 'paid' THEN total ELSE 0 END), 0) AS revenueTotal,
-                    COALESCE(SUM(CASE WHEN status = 'issued' THEN total ELSE 0 END), 0) AS revenueIssued,
+                    COALESCE(SUM(CASE WHEN status = 'issued' AND invoiceType <> 'credit_note' THEN total ELSE 0 END), 0) AS revenueIssued,
                     COALESCE(SUM(CASE WHEN status = 'overdue' THEN total ELSE 0 END), 0) AS revenueOverdue,
 
                     -- 📈 Averages
                     COALESCE(AVG(CASE WHEN status = 'paid' THEN total ELSE NULL END), 0) AS averageInvoice,
 
                     -- 🏷️ Tax and discount totals
-                    COALESCE(SUM(CASE WHEN status = 'paid' THEN taxAmount ELSE 0 END), 0) AS totalTaxCollected,
+                    COALESCE(SUM(CASE WHEN status = 'paid' THEN taxAmount
+                        WHEN invoiceType = 'credit_note' AND status = 'issued' THEN -taxAmount ELSE 0 END), 0) AS totalTaxCollected,
                     COALESCE(SUM(CASE WHEN status = 'paid' THEN discountAmount ELSE 0 END), 0) AS totalDiscountsGiven
 
                 FROM tblInvoices

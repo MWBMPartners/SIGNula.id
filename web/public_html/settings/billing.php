@@ -109,8 +109,13 @@ $history = PaymentManager::getPaymentHistory($userID, 25);
 // The invoice each payment has, to link to
 $invoices = array_column(Database::fetchAll(
     "SELECT paymentID, MAX(invoiceID) AS invoiceID FROM tblInvoices
-      WHERE userID = ? AND status NOT IN ('void', 'cancelled') GROUP BY paymentID",
+      WHERE userID = ? AND status NOT IN ('void', 'cancelled') AND invoiceType <> 'credit_note' GROUP BY paymentID",
     [$userID], 'i'), 'invoiceID', 'paymentID');
+$credits = [];
+foreach (Database::fetchAll("SELECT paymentID, invoiceID, invoiceNumber FROM tblInvoices
+      WHERE userID = ? AND status <> 'void' AND invoiceType = 'credit_note' ORDER BY invoiceID", [$userID], 'i') as $note) {
+    $credits[$note['paymentID']][] = $note;
+}
 
 include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'layout' . DIRECTORY_SEPARATOR . 'header.php';
 
@@ -274,13 +279,21 @@ $button = static function (string $action, string $label, string $class, array $
                                                     <div class="small text-muted">includes <?php echo $e(CheckoutTerms::money($payment['taxAmount'], (string) $payment['currency'])); ?> VAT</div>
                                                 <?php endif; ?>
                                             </td>
-                                            <td><?php echo $e(ucfirst(str_replace('_', ' ', (string) $payment['status']))); ?></td>
+                                            <td>
+                                                <?php echo $e(ucfirst(str_replace('_', ' ', (string) $payment['status']))); ?>
+                                                <?php if ((float) ($payment['refundAmount'] ?? 0) > 0): ?>
+                                                    <div class="small text-muted"><?php echo $e(CheckoutTerms::money($payment['refundAmount'], (string) $payment['currency'])); ?> refunded</div>
+                                                <?php endif; ?>
+                                            </td>
                                             <td>
                                                 <?php if (isset($invoices[$payment['paymentID']])): ?>
                                                     <a href="/invoices/view/?id=<?php echo (int) $invoices[$payment['paymentID']]; ?>"><?php echo $e($payment['invoiceNumber']); ?></a>
                                                 <?php else: ?>
                                                     <?php echo $e($payment['invoiceNumber']); ?>
                                                 <?php endif; ?>
+                                                <?php foreach ($credits[$payment['paymentID']] ?? [] as $note): ?>
+                                                    <div class="small"><a href="/invoices/view/?id=<?php echo (int) $note['invoiceID']; ?>">Credit note <?php echo $e($note['invoiceNumber']); ?></a></div>
+                                                <?php endforeach; ?>
                                             </td>
                                         </tr>
                                     <?php endforeach; ?>

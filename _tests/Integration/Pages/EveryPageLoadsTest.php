@@ -29,7 +29,6 @@ class EveryPageLoadsTest extends PageTestCase
     private const KNOWN_BROKEN = [
         '/admin/api/tier-actions'  => 'answers 500 without an action',
         '/admin/payments/credits'  => 'asks for a column that does not exist',
-        '/admin/payments/invoices' => 'asks for a column that does not exist',
         '/admin/system/deployment' => 'declares getSetting() a second time',
         '/admin/system/health'     => 'asks for a column that does not exist',
         '/partners/api-keys'       => 'asks for a column that does not exist',

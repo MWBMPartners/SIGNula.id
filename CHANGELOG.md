@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Real refunds and credit notes (#220, #237)
+
+**Run migration 083 before this code is used**, and add the new Stripe events (`_docs/setup/BILLING_SETUP.md`,
+which also has a query for payments the old button marked refunded without sending money). Not tried against
+Stripe or PayPal.
+
+- The admin Refund button now sends the money back through Stripe or PayPal, in full or in parts, and says
+  whether it is done, waiting or not confirmed. One request cannot refund twice.
+- A full refund of the current period ends the plan and renewal, also when made in the provider's dashboard.
+- Each refund has a credit note, the customer is e-mailed, and billing shows what was refunded. Revenue figures
+  take off only what was given back. The data download includes refunds.
+- Fixed: the admin invoice list and totals, and voiding an invoice, failed against the database.
+- Fixed after review: a repeated PayPal refund request that brings no reference stays "not confirmed"; renewals
+  recorded out of order, a Stripe failure that arrives before its charge message, and credit notes on the partner
+  invoice page are handled; the refund reason is no longer written to the activity log.
+
 ### VAT and price listing are settings (#234)
 
 **Run migration 082 before this code is used.** It switches VAT off once; switch it on at `/admin/payments/vat`.

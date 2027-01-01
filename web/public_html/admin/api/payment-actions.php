@@ -189,6 +189,15 @@ function handleListPayments() {
         $types
     );
 
+    require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments'
+        . DIRECTORY_SEPARATOR . 'Refunds.php';
+    foreach ($payments as &$payment) {
+        $payment['waiting'] = Refunds::waiting((int) $payment['paymentID']);
+        $payment['canRefund'] = Refunds::refusal($payment) === null;
+        $payment['endsPlan'] = $payment['canRefund'] && Refunds::coversCurrentPeriod($payment);
+    }
+    unset($payment);
+
     echo json_encode([
         'success' => true,
         'data' => $payments,
@@ -393,21 +402,22 @@ function handleListDiscounts() {
  * 💸 Process a refund
  */
 function handleRefund($input) {
-    $paymentID = (int)($input['paymentID'] ?? 0);
-    $amount = isset($input['amount']) ? (float)$input['amount'] : null;
-    $reason = trim($input['reason'] ?? '');
+    global $userInfo;
 
-    if ($paymentID <= 0) {
-        throw new Exception('Valid payment ID required');
-    }
+    require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments'
+        . DIRECTORY_SEPARATOR . 'Refunds.php';
+    // Always an explicit sum, so nothing is ever read as "all of it" by mistake
+    $result = Refunds::ask(
+        (int) ($input['paymentID'] ?? 0),
+        (float) ($input['amount'] ?? 0),
+        trim((string) ($input['reason'] ?? '')),
+        !empty($input['endPlan']),
+        (string) ($input['requestKey'] ?? ''),
+        (float) ($input['seenRefunded'] ?? 0),
+        (int) $userInfo['userID']
+    );
 
-    $result = PaymentManager::refundPayment($paymentID, $amount, $reason);
-
-    if ($result['success']) {
-        echo json_encode(['success' => true, 'message' => $result['message']]);
-    } else {
-        throw new Exception($result['message']);
-    }
+    echo json_encode($result);
 }
 
 /**

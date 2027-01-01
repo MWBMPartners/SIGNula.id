@@ -172,6 +172,15 @@ try {
         $stops = null;
     }
 
+    // 💸 Find out about refunds with no final answer, and finish any left over
+    try {
+        require_once dirname($schedulerPath) . DIRECTORY_SEPARATOR . 'Refunds.php';
+        $refunds = Refunds::settle();
+    } catch (\Throwable $e) {
+        error_log('Billing cron: could not settle refunds: ' . $e->getMessage());
+        $refunds = null;
+    }
+
     // 🔄 Process all due billing tasks
     // This handles: subscription charges, payment reminders, auto-suspensions, trial expirations
     $result = BillingScheduler::processDueTasks($batchSize);
@@ -188,6 +197,7 @@ try {
         'dailyCheck'    => $checks,
         'expired'       => $expired,
         'providerStops' => $stops,
+        'openRefunds'   => $refunds,
         'processed'     => $result['processed'] ?? 0,
         'succeeded'     => $result['succeeded'] ?? 0,
         'failed'        => $result['failed'] ?? 0,

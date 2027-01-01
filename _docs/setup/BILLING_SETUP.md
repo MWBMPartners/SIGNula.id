@@ -4,7 +4,7 @@ For whoever runs the site. PayPal stays switched off until the steps in `_docs/A
 finished, and nothing here has been tried against PayPal or Stripe.
 
 ## 1. Database
-Run the migrations in order, up to `082_vat_settings.sql`, before the new code is used.
+Run the migrations in order, up to `083_refunds_and_credit_notes.sql`, before the new code is used.
 
 ## 2. The billing job
 It first asks PayPal and Stripe what may have been missed (payments, cancellations, failed renewals,
@@ -42,12 +42,12 @@ once you have checked in the dashboard that nothing can be charged.
 - Stripe events to send: `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
   `checkout.session.async_payment_failed`, `checkout.session.expired`, `payment_intent.succeeded`,
   `payment_intent.payment_failed`, `invoice.paid`, `invoice.payment_failed`, `customer.subscription.updated`,
-  `customer.subscription.deleted`, `charge.refunded`.
+  `customer.subscription.deleted`, `charge.refunded`, `charge.refund.updated`, `refund.updated`, `refund.failed`.
 - Stripe: **switch Adaptive Pricing off** (Dashboard, Settings, Adaptive Pricing). The site asks for it to be off
   on every checkout; the setting is a second guard, so nobody is shown one currency and charged another.
 - Card key permissions, if a restricted key is used: Checkout Sessions, Coupons and Subscriptions (write),
-  Charges, Invoices and Payment Intents (read).
-- PayPal: subscribe to the `BILLING.SUBSCRIPTION.*` and `PAYMENT.SALE.*` events.
+  Refunds (write), Charges, Invoices and Payment Intents (read).
+- PayPal: subscribe to the `BILLING.SUBSCRIPTION.*`, `PAYMENT.SALE.*` and `PAYMENT.CAPTURE.REFUNDED` events.
 
 ## 4. VAT
 VAT is **off** until switched on at `/admin/payments/vat` (global administrators only; the general settings page
@@ -65,6 +65,20 @@ refuses these keys). Ask an accountant first (#233). While it is off, nothing me
 - The page checks plan currencies only when VAT is switched on, so do not add a plan in another currency while
   VAT is on (#239). Do not switch on usage billing while VAT is on (#238).
 
-## 5. Customers
+## 5. Refunds
+Global administrators refund from `/admin/payments` (Stripe and PayPal payments only; refund anything else where
+it was paid). The money is sent back through the provider, and a credit note is made. "Not confirmed" means the
+provider gave no clear answer: **do not refund it again**; the billing job finds out. A full refund of the current
+period ends the plan and stops renewal, wherever it was made.
+
+**Check once, after deploying.** The old Refund button only marked payments as refunded; **no money was sent**.
+This lists them, so each person can be checked and, if owed, refunded at the provider:
+
+    SELECT paymentID, userID, amount, refundAmount, refundedAt, refundReason FROM tblPayments p
+     WHERE refundAmount IS NOT NULL
+       AND COALESCE(refundReason, '') NOT IN ('Refund processed via Stripe webhook', 'Refunded via PayPal')
+       AND NOT EXISTS (SELECT 1 FROM tblPaymentRefunds r WHERE r.paymentID = p.paymentID);
+
+## 6. Customers
 They manage renewal at `/settings/billing`. Turning it off or cancelling works even when a way of paying is
 switched off; turning it back on does not.

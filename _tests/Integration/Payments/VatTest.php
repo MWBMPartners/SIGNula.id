@@ -99,4 +99,20 @@ class VatTest extends DatabaseTestCase
             $this->assertSame([], $wrong, $rate);
         }
     }
+
+    /** Part refunds add up to exactly the VAT charged, whatever the settings say now */
+    public function testTheVatOnPartRefundsAddsUpExactly(): void
+    {
+        $this->settings('0', '');
+        foreach ([[10.00, 1.67, [3.33, 3.33, 3.34]], [10.00, 1.67, [0.01, 9.98, 0.01]], [9.99, 1.67, [0.03, 0.03, 9.93]],
+            [99.99, 16.67, [33.33, 33.33, 33.33]], [10.00, 0.00, [4.00, 6.00]]] as [$paid, $vat, $parts]) {
+            [$gross, $credited] = [0.0, 0.0];
+            foreach ($parts as $part) {
+                $share = (float) Vat::part($vat, $paid, $gross, $credited, $part);
+                $this->assertGreaterThanOrEqual(0.0, $share);
+                [$gross, $credited] = [$gross + $part, $credited + $share];
+            }
+            $this->assertSame(number_format($vat, 2), number_format($credited, 2), "{$paid} " . implode('+', $parts));
+        }
+    }
 }
