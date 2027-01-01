@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS `tblWithdrawals` (
     `recordedBy` BIGINT UNSIGNED DEFAULT NULL COMMENT 'Administrator, when not made online by the customer',
     `refundState` ENUM('pending', 'done', 'nothing', 'manual') NOT NULL DEFAULT 'pending',
     `finishedAt` DATETIME DEFAULT NULL,
+    `note` VARCHAR(255) DEFAULT NULL COMMENT 'Why someone must look',
     PRIMARY KEY (`withdrawalID`),
     UNIQUE KEY `uq_withdrawal_window` (`subscriptionID`, `windowStart`),
     UNIQUE KEY `uq_withdrawal_reference` (`reference`),

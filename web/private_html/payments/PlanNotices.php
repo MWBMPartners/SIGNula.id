@@ -53,7 +53,43 @@ class PlanNotices
             'confirmed' => $since === '' ? 0 : self::confirmations($since, $limit),
             'reminders' => self::reminders($limit),
             'ended'     => $since === '' ? 0 : self::endings($since, $limit),
+            'coolingOff' => $since === '' ? 0 : self::coolingOff($since, $limit),
         ];
+    }
+
+    /**
+     * On its own, once the first payment after a trial or a yearly renewal is
+     * taken: a new time to withdraw has begun.
+     */
+    private static function coolingOff(string $since, int $limit): int
+    {
+        require_once __DIR__ . DIRECTORY_SEPARATOR . 'Withdrawals.php';
+        $rows = Database::fetchAll(self::FROM . self::BOUGHT . " AND s.subscriptionStatus <> 'pending'
+              AND (s.billingCycle = 'yearly' OR s.trialEndsAt IS NOT NULL)
+              AND EXISTS (SELECT 1 FROM tblPayments p WHERE p.subscriptionID = s.subscriptionID AND p.amount > 0
+                    AND p.status IN ('completed', 'partially_refunded')
+                    AND COALESCE(p.paidAt, p.createdAt) >= GREATEST(?, DATE_SUB(UTC_TIMESTAMP(), INTERVAL 15 DAY)))
+              AND NOT EXISTS (SELECT 1 FROM tblPlanNotices n WHERE n.subscriptionID = s.subscriptionID
+                    AND n.kind = 'cooling_off' AND n.forDate > DATE_SUB(CURDATE(), INTERVAL 15 DAY))
+            ORDER BY s.subscriptionID LIMIT {$limit}", [$since], 's');
+        $sent = 0;
+        foreach ($rows as $plan) {
+            $window = Withdrawals::window($plan);
+            if (($window['kind'] ?? '') !== 'renewal') {
+                continue;
+            }
+            $sent += (int) self::once($plan, 'cooling_off', $window['start'], 'cooling_off', [
+                'planName'    => $plan['tierName'],
+                'what'        => $plan['billingCycle'] === 'yearly'
+                    ? "Your {$plan['tierName']} plan has been paid for another year."
+                    : "Your free trial of the {$plan['tierName']} plan has ended and the first payment has been taken.",
+                'lastDay'     => SubscriptionBilling::day($window['lastDay']),
+                'withdrawURL' => self::url('/settings/withdraw'),
+                'seller'      => CheckoutTerms::sellerLine(),
+            ]);
+        }
+
+        return $sent;
     }
 
     private static function confirmations(string $since, int $limit): int

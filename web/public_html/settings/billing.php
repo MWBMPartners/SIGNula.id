@@ -25,6 +25,8 @@ requireLogin();
 
 require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments'
     . DIRECTORY_SEPARATOR . 'SubscriptionBilling.php';
+require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments'
+    . DIRECTORY_SEPARATOR . 'Withdrawals.php';
 
 $pageTitle = 'Billing';
 $userID = (int) $_SESSION['userID'];
@@ -105,6 +107,9 @@ if ($plan !== null) {
     $terms = $running && !$deleting && $view !== null && $view['paused'] ? SubscriptionBilling::resumeTerms($plan, $view) : null;
 }
 
+// Plans the customer may still withdraw from, ended ones included
+$withdrawable = Withdrawals::open($userID);
+
 $history = PaymentManager::getPaymentHistory($userID, 25);
 // The invoice each payment has, to link to
 $invoices = array_column(Database::fetchAll(
@@ -151,6 +156,16 @@ $button = static function (string $action, string $label, string $class, array $
                             <?php echo $e($result['message']); ?>
                         </div>
                     <?php endif; ?>
+
+                    <?php foreach ($withdrawable as $right): ?>
+                        <div class="border rounded p-3 mb-3">
+                            <p class="mb-2">You can withdraw from your <?php echo $e($right['plan']['tierName']); ?> contract until
+                                <?php echo $e(SubscriptionBilling::day($right['window']['lastDay'])); ?> and be refunded. Withdrawing
+                                ends the plan now and gives the money back; cancelling keeps the plan until the end of the time
+                                paid for, with nothing returned.</p>
+                            <a class="btn btn-outline-danger" href="/settings/withdraw?plan=<?php echo (int) $right['plan']['subscriptionID']; ?>">Withdraw from contract here</a>
+                        </div>
+                    <?php endforeach; ?>
 
                     <?php if ($plan === null): ?>
                         <p>You do not have a paid plan. <a href="/pricing">See the plans</a>.</p>
