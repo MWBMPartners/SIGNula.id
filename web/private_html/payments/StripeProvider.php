@@ -147,6 +147,17 @@ class StripeProvider
      */
     public const API_VERSION = '2025-02-24.acacia';
 
+    /**
+     * The messages the webhook endpoint must send. BILLING_SETUP.md lists the
+     * same ones and /admin/payments/setup looks for them
+     */
+    public const WEBHOOK_EVENTS = [
+        'checkout.session.completed', 'checkout.session.async_payment_succeeded',
+        'checkout.session.async_payment_failed', 'checkout.session.expired', 'payment_intent.succeeded',
+        'payment_intent.payment_failed', 'invoice.paid', 'invoice.payment_failed', 'customer.subscription.updated',
+        'customer.subscription.deleted', 'charge.refunded', 'charge.refund.updated', 'refund.updated', 'refund.failed',
+    ];
+
     /** How long a card checkout that holds a discount code stays open */
     private const CODE_CHECKOUT_SECONDS = 3600;
 
@@ -1663,6 +1674,12 @@ class StripeProvider
     // ========================================================================
 
     // ------------------------------------------------------------------ stopping renewal (#220 step 6)
+
+    /** The webhook endpoints Stripe holds for this account, in the key's mode */
+    public static function listWebhookEndpoints(): array
+    {
+        return self::apiRequest('GET', 'webhook_endpoints', ['limit' => 100]);
+    }
 
     /** What Stripe holds about one subscription, or null when it could not be read */
     public static function readSubscription(string $id): ?array

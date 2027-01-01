@@ -96,6 +96,113 @@ final class BillingSetup
         return array_merge($items, self::onlyYou());
     }
 
+    /**
+     * Ask Stripe and PayPal what their webhook settings are. Only reads. Run
+     * when an administrator asks, not on every load of the page
+     *
+     * @return list<array{state:string, title:string, detail:string}>
+     */
+    public static function ask(): array
+    {
+        $items = [];
+        foreach (['stripe' => 'askStripe', 'paypal' => 'askPayPal'] as $provider => $method) {
+            if (!self::on($provider)) {
+                continue;
+            }
+            try {
+                $items[] = self::$method();
+            } catch (\Throwable $e) {
+                app_log('[BillingSetup] asking ' . $provider . ': ' . get_class($e) . ': ' . $e->getMessage());
+                $items[] = self::item(self::CHECK, self::PROVIDERS[$provider][0] . ' could not be asked', 'See the error log.');
+            }
+        }
+
+        return $items ?: [self::item(self::CHECK, 'Nothing to ask', 'Neither cards nor PayPal is switched on.')];
+    }
+
+    private static function webhookURL(string $provider): string
+    {
+        return rtrim(self::text('app.url'), '/') . '/webhooks/' . $provider;
+    }
+
+    private static function askStripe(): array
+    {
+        $answer = StripeProvider::listWebhookEndpoints();
+        if (!isset($answer['data']) || !is_array($answer['data'])) {
+            return match ($answer['httpCode'] ?? 0) {
+                401 => self::item(self::BLOCKER, 'Stripe did not accept the secret key', 'Copy it again from the Stripe Dashboard.'),
+                403 => self::item(self::CHECK, 'This Stripe key may not read the webhook settings',
+                    'Look at the webhook endpoint in the Stripe Dashboard yourself.'),
+                default => self::item(self::CHECK, 'Stripe could not be asked', 'No usable answer. Try again, or see the error log.'),
+            };
+        }
+        $url = self::webhookURL('stripe');
+        $ours = array_values(array_filter($answer['data'],
+            static fn (array $e): bool => rtrim((string) ($e['url'] ?? ''), '/') === $url));
+        if ($ours === []) {
+            return self::item(self::BLOCKER, 'Stripe has no webhook endpoint for this site',
+                'Add one for ' . $url . ' with API version ' . StripeProvider::API_VERSION . ', in ' . self::stripeMode() . ' mode.');
+        }
+        // The one switched on, if there is more than one
+        usort($ours, static fn (array $a, array $b): int => (($b['status'] ?? '') === 'enabled') <=> (($a['status'] ?? '') === 'enabled'));
+        $endpoint = $ours[0];
+        $wrong = [];
+        if (($endpoint['status'] ?? '') !== 'enabled') {
+            $wrong[] = 'It is switched off.';
+        }
+        if ((bool) ($endpoint['livemode'] ?? false) !== (self::stripeMode() === 'live')) {
+            $wrong[] = 'It is not a ' . self::stripeMode() . ' mode endpoint.';
+        }
+        $version = $endpoint['api_version'] ?? null;
+        if ($version !== StripeProvider::API_VERSION) {
+            $wrong[] = 'Its API version is ' . (is_string($version) ? $version : "the account's default")
+                . ', not ' . StripeProvider::API_VERSION . '.';
+        }
+        $sent = (array) ($endpoint['enabled_events'] ?? []);
+        $missing = in_array('*', $sent, true) ? [] : array_diff(StripeProvider::WEBHOOK_EVENTS, $sent);
+        if ($missing !== []) {
+            $wrong[] = 'It does not send: ' . implode(', ', $missing) . '.';
+        }
+
+        return $wrong === []
+            ? self::item(self::OK, 'Stripe\'s webhook endpoint is right', $url . ' is on, with the right version and messages.'
+                . ' This does not show that the signing secret matches: a received message does.')
+            : self::item(self::BLOCKER, 'Stripe\'s webhook endpoint needs attention', implode(' ', $wrong));
+    }
+
+    private static function askPayPal(): array
+    {
+        $id = self::text('payment.paypal.webhook_id');
+        if ($id === '') {
+            return self::item(self::CHECK, 'PayPal was not asked', 'There is no webhook id to ask about.');
+        }
+        $answer = PayPalProvider::readWebhook($id);
+        if (!empty($answer['error'])) {
+            return match (true) {
+                str_contains((string) ($answer['message'] ?? ''), 'PayPal authentication failed'),
+                str_contains((string) ($answer['message'] ?? ''), 'credentials not configured')
+                    => self::item(self::BLOCKER, 'PayPal did not accept the sign-in', 'Check the client id, secret and mode.'),
+                ($answer['httpCode'] ?? 0) === 404
+                    => self::item(self::BLOCKER, 'PayPal has no webhook with this id', 'Check payment.paypal.webhook_id and the mode.'),
+                default => self::item(self::CHECK, 'PayPal could not be asked', 'No usable answer. Try again, or see the error log.'),
+            };
+        }
+        $url = self::webhookURL('paypal');
+        $wrong = [];
+        if (rtrim((string) ($answer['url'] ?? ''), '/') !== $url) {
+            $wrong[] = 'Its address is not ' . $url . '.';
+        }
+        $sent = array_column((array) ($answer['event_types'] ?? []), 'name');
+        $missing = in_array('*', $sent, true) ? [] : array_diff(PayPalProvider::WEBHOOK_EVENTS, $sent);
+        if ($missing !== []) {
+            $wrong[] = 'It does not send: ' . implode(', ', $missing) . '.';
+        }
+
+        return $wrong === []
+            ? self::item(self::OK, 'PayPal\'s webhook is right', $url . ' is listed with the needed messages.')
+            : self::item(self::BLOCKER, 'PayPal\'s webhook needs attention', implode(' ', $wrong));
+    }
+
     private static function item(string $state, string $title, string $detail): array
     {
         return ReadinessChecks::item($state, $title, $detail);

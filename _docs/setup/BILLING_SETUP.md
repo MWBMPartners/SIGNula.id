@@ -54,8 +54,13 @@ once you have checked in the dashboard that nothing can be charged.
 - Stripe: **switch Adaptive Pricing off** (Dashboard, Settings, Adaptive Pricing). The site asks for it to be off
   on every checkout; the setting is a second guard, so nobody is shown one currency and charged another.
 - Card key permissions, if a restricted key is used: Checkout Sessions, Coupons and Subscriptions (write),
-  Refunds (write), Charges, Invoices and Payment Intents (read).
-- PayPal: subscribe to the `BILLING.SUBSCRIPTION.*`, `PAYMENT.SALE.*` and `PAYMENT.CAPTURE.REFUNDED` events.
+  Refunds (write), Charges, Invoices, Payment Intents and Webhook Endpoints (read).
+- PayPal: subscribe to `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.DENIED`, `PAYMENT.CAPTURE.REFUNDED`,
+  `PAYMENT.SALE.COMPLETED`, `PAYMENT.SALE.REFUNDED`, `BILLING.SUBSCRIPTION.ACTIVATED`,
+  `BILLING.SUBSCRIPTION.PAYMENT.FAILED`, `BILLING.SUBSCRIPTION.SUSPENDED`, `BILLING.SUBSCRIPTION.CANCELLED` and
+  `BILLING.SUBSCRIPTION.EXPIRED`.
+- Then press "Ask Stripe and PayPal now" on `/admin/payments/setup`. It reads their webhook settings and changes
+  nothing. A restricted Stripe key without read access to webhook endpoints cannot be asked.
 
 ## 4. VAT
 VAT is **off** until switched on at `/admin/payments/vat` (global administrators only; the general settings page

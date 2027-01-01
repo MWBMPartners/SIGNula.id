@@ -5,7 +5,8 @@
  * ============================================================================
  *
  * A list of what is missing before paid plans can be sold, and what only a
- * person can confirm. Reading it changes nothing. No key or secret is shown.
+ * person can confirm. It changes nothing. No key or secret is shown. Stripe and
+ * PayPal are asked about their webhooks only when the button is pressed.
  *
  * Who may use it: an active SIGNula global administrator
  * (tblUsers.isSuperAdmin), as for the VAT page. Works without JavaScript.
@@ -34,7 +35,17 @@ if (Database::fetchOne("SELECT 1 AS ok FROM tblUsers WHERE userID = ? AND isSupe
     die('Access denied: only a SIGNula global administrator can see the billing setup.');
 }
 
-$items = BillingSetup::items(Database::getConnection());
+$asked = [];
+$refused = false;
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $token = is_string($_POST['csrf_token'] ?? null) ? $_POST['csrf_token'] : '';
+    if (SecurityUtils::verifyCSRFToken($token)) {
+        $asked = BillingSetup::ask();
+    } else {
+        $refused = true;
+    }
+}
+$items = array_merge($asked, BillingSetup::items(Database::getConnection()));
 $states = array_count_values(array_column($items, 'state'));
 $fix = $states[ReadinessChecks::BLOCKER] ?? 0;
 $check = $states[ReadinessChecks::CHECK] ?? 0;
@@ -64,6 +75,15 @@ $labels = [
             ? 'Not ready: ' . $fix . ($fix === 1 ? ' thing' : ' things') . ' must be fixed.'
             : 'Nothing the site can detect is missing; ' . $check . ($check === 1 ? ' thing' : ' things') . ' only you can confirm.'); ?></strong>
     </div>
+
+    <?php if ($refused): ?>
+        <div class="alert alert-danger" role="alert">Invalid or expired security token. Nothing was asked. Please try again.</div>
+    <?php endif; ?>
+    <form method="POST" action="/admin/payments/setup" class="mb-3">
+        <input type="hidden" name="csrf_token" value="<?php echo $e(SecurityUtils::generateCSRFToken()); ?>">
+        <button class="btn btn-outline-primary" type="submit">Ask Stripe and PayPal now</button>
+        <?php if ($asked !== []): ?><span class="ms-2">Their answers are at the top of the list.</span><?php endif; ?>
+    </form>
 
     <ul class="list-group">
         <?php foreach ($items as $item): ?>

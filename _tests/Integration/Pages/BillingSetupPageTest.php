@@ -10,6 +10,8 @@
 namespace SIGNula\Tests\Integration\Pages;
 
 require_once __DIR__ . '/PageTestCase.php';
+requireSource('private_html/payments/StripeProvider.php');
+requireSource('private_html/payments/PayPalProvider.php');
 
 class BillingSetupPageTest extends PageTestCase
 {
@@ -51,13 +53,18 @@ class BillingSetupPageTest extends PageTestCase
         foreach (['SECRETVALUE', self::TOKEN] as $secret) {
             $this->assertStringNotContainsString($secret, $answer['body']);
         }
+        return $this->rows($answer['body']);
+    }
+
+    private function rows(string $body): array
+    {
         preg_match_all('#<span class="badge[^"]*">([^<]+)</span>\s*<strong>(.*?)</strong>\s*<div>(.*?)</div>#s',
-            $answer['body'], $rows, PREG_SET_ORDER);
+            $body, $rows, PREG_SET_ORDER);
         $items = [];
         foreach ($rows as [, $state, $title, $detail]) {
             $items[html_entity_decode($title, ENT_QUOTES)] = [$state, html_entity_decode($detail, ENT_QUOTES)];
         }
-        preg_match('#role="status">\s*<strong>([^<]+)#', $answer['body'], $headline);
+        preg_match('#role="status">\s*<strong>([^<]+)#', $body, $headline);
         $items['headline'] = ['', trim($headline[1] ?? '')];
 
         return $items;
@@ -168,6 +175,140 @@ class BillingSetupPageTest extends PageTestCase
         $this->assertState('Must be fixed', 'VAT is switched on but not complete', $page);
         $this->assertState('Check yourself', 'Prices are listed before VAT', $page);
         $this->assertState('Check yourself', 'PayPal or cryptocurrency is on with VAT', $page);
+    }
+
+    private static $standIn = null;
+
+    public static function setUpBeforeClass(): void
+    {
+        parent::setUpBeforeClass();
+
+        // Stands in for both providers' webhook settings; answers what answer.json says
+        file_put_contents(self::$web . '/fake_provider.php', <<<'PHP'
+<?php
+header("Content-Type: application/json");
+$say = json_decode((string) @file_get_contents(__DIR__ . "/answer.json"), true);
+if (str_ends_with($_SERVER["REQUEST_URI"], "/v1/oauth2/token")) {
+    echo json_encode(["access_token" => "t", "expires_in" => 3600]);
+    return;
+}
+http_response_code($say["code"] ?? 500);
+echo json_encode($say["body"] ?? []);
+PHP);
+        $probe = stream_socket_server('tcp://127.0.0.1:0');
+        $port = (int) substr(strrchr(stream_socket_get_name($probe, false), ':'), 1);
+        fclose($probe);
+        self::$standIn = proc_open([PHP_BINARY, '-S', "127.0.0.1:{$port}", self::$web . '/fake_provider.php'],
+            [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+        for ($i = 0; $i < 100 && !@fsockopen('127.0.0.1', $port); $i++) {
+            usleep(50000);
+        }
+        foreach (['StripeProvider' => 'https://api.stripe.com', 'PayPalProvider' => 'https://api-m.sandbox.paypal.com'] as $class => $real) {
+            $file = self::$web . "/private_html/payments/{$class}.php";
+            $source = (string) file_get_contents($file);
+            $changed = str_replace("'{$real}", "'http://127.0.0.1:{$port}", $source);
+            self::assertNotSame($source, $changed, $class);
+            file_put_contents($file, $changed);
+        }
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        if (self::$standIn) {
+            proc_terminate(self::$standIn);
+            proc_close(self::$standIn);
+        }
+        parent::tearDownAfterClass();
+    }
+
+    private function providerSays(int $code, array $body): void
+    {
+        file_put_contents(self::$web . '/answer.json', json_encode(['code' => $code, 'body' => $body]));
+    }
+
+    private function askNow(): array
+    {
+        $answer = $this->post('/admin/payments/setup', []);
+        $this->assertSame(200, $answer['status']);
+
+        return $this->rows($answer['body']);
+    }
+
+    /** A Stripe endpoint as it should be */
+    private function endpoint(array $change = []): array
+    {
+        return ['data' => [$change + ['url' => 'https://signula.test/webhooks/stripe', 'status' => 'enabled',
+            'livemode' => false, 'api_version' => \StripeProvider::API_VERSION,
+            'enabled_events' => \StripeProvider::WEBHOOK_EVENTS]]];
+    }
+
+    public function testAskingStripe(): void
+    {
+        $this->setUpBilling();
+        $this->login($this->user(['isSuperAdmin' => 1])['userID']);
+
+        $this->providerSays(200, $this->endpoint());
+        $this->assertArrayNotHasKey("Stripe's webhook endpoint is right", $this->page(), 'not asked on a plain load');
+        $this->assertState('OK', "Stripe's webhook endpoint is right", $this->askNow());
+
+        foreach ([
+            'It is switched off' => ['status' => 'disabled'],
+            'not a test mode endpoint' => ['livemode' => true],
+            'Its API version is 2020-08-27' => ['api_version' => '2020-08-27'],
+            'does not send: refund.failed' => ['enabled_events' => array_slice(\StripeProvider::WEBHOOK_EVENTS, 0, -1)],
+        ] as $words => $change) {
+            $this->providerSays(200, $this->endpoint($change));
+            $page = $this->askNow();
+            $this->assertState('Must be fixed', "Stripe's webhook endpoint needs attention", $page);
+            $this->assertStringContainsString($words, $page["Stripe's webhook endpoint needs attention"][1]);
+        }
+        $this->providerSays(200, $this->endpoint(['url' => 'https://other.test/webhooks/stripe']));
+        $this->assertState('Must be fixed', 'Stripe has no webhook endpoint for this site', $this->askNow());
+        $this->providerSays(401, ['error' => ['message' => 'bad key']]);
+        $this->assertState('Must be fixed', 'Stripe did not accept the secret key', $this->askNow());
+        $this->providerSays(403, ['error' => ['message' => 'no']]);
+        $this->assertState('Check yourself', 'This Stripe key may not read the webhook settings', $this->askNow());
+        $this->providerSays(500, ['error' => ['message' => 'no']]);
+        $this->assertState('Check yourself', 'Stripe could not be asked', $this->askNow());
+
+        $answer = $this->http('POST', '/admin/payments/setup', ['csrf_token' => 'nope']);
+        $this->assertStringContainsString('Nothing was asked', $answer['body']);
+    }
+
+    public function testAskingPayPal(): void
+    {
+        $this->setUpBilling();
+        $this->setting('payment.stripe.enabled', '0');
+        foreach (['enabled' => '1', 'mode' => 'sandbox', 'client_id' => 'id', 'client_secret' => 'SECRETVALUE',
+            'webhook_id' => 'WH-1'] as $key => $value) {
+            $this->setting('payment.paypal.' . $key, $value);
+        }
+        $this->login($this->user(['isSuperAdmin' => 1])['userID']);
+        $names = array_map(static fn (string $n): array => ['name' => $n], \PayPalProvider::WEBHOOK_EVENTS);
+
+        $this->providerSays(200, ['url' => 'https://signula.test/webhooks/paypal', 'event_types' => $names]);
+        $this->assertState('OK', "PayPal's webhook is right", $this->askNow());
+        $this->providerSays(200, ['url' => 'https://signula.test/webhooks/paypal', 'event_types' => array_slice($names, 1)]);
+        $this->assertState('Must be fixed', "PayPal's webhook needs attention", $this->askNow());
+        $this->providerSays(404, ['name' => 'INVALID_RESOURCE_ID']);
+        $this->assertState('Must be fixed', 'PayPal has no webhook with this id', $this->askNow());
+    }
+
+    /** The one list of Stripe messages: the handler acts on each, and the guide asks for the same */
+    public function testTheStripeEventListMatchesTheHandlerAndTheGuide(): void
+    {
+        $provider = (string) file_get_contents(PROJECT_ROOT . '/web/private_html/payments/StripeProvider.php');
+        $handler = substr($provider, (int) strpos($provider, 'function handleWebhookEvent('));
+        $handler = substr($handler, 0, (int) strpos($handler, 'default:'));
+        preg_match_all("/case '([a-z_.]+)':/", $handler, $cases);
+        // invoice.payment_succeeded says the same as invoice.paid; one of the two is enough
+        $this->assertEqualsCanonicalizing(\StripeProvider::WEBHOOK_EVENTS,
+            array_values(array_diff($cases[1], ['invoice.payment_succeeded'])));
+
+        $guide = (string) file_get_contents(PROJECT_ROOT . '/_docs/setup/BILLING_SETUP.md');
+        preg_match('/- Stripe events to send:(.*?)\n- /s', $guide, $list);
+        preg_match_all('/`([a-z_.]+)`/', $list[1] ?? '', $listed);
+        $this->assertEqualsCanonicalizing(\StripeProvider::WEBHOOK_EVENTS, $listed[1]);
     }
 
     private function runJob(): array
