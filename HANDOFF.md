@@ -40,6 +40,14 @@ links to it. What is left is listed on each issue.
 **Next:** step 12 (sandbox test by the account holder).
 Open follow-ups: #225, #230, #241, #245, #246 (refunds while blocked), #247 (partner keys).
 
+## Plan limits and partner sign-up
+Plan: **`_docs/PLAN_LIMITS_PLAN.md`**. **It is waiting for the owner's decisions** (which plans, what numbers,
+downgrades, history, support promises, paused plans, sell now or later): build no limit before them. Only its
+item 8 is built: partner sign-up, API keys, dashboard, team invitations and admin "Change Tier" (#179, test
+`Integration/Pages/PartnerSignUpPagesTest.php`). Not independently checked. Still broken on partner pages:
+discount codes (`partners/admin/discounts.php`, `partners/api/discount-actions.php` name columns that do not
+exist) and saving a minimum payout in `partners/api/earnings-actions.php`.
+
 ## VAT (#234): built, VAT off
 VAT and whether prices include it are settings, changed at `/admin/payments/vat` (`web/private_html/payments/Vat.php`
 is the one place VAT is worked out). Needs migration 082. Independently checked (Claude); not tried
@@ -52,7 +60,7 @@ buyer address), #236 (EU VAT).
 |---|---|
 | 1 | Put the client library into iHymns (`_docs/IHYMNS_INTEGRATION.md`); nothing in iHymns is changed yet |
 | 2 | Age rule, 13 and over (#170): all 9 blocks built, off; second check, then the owner turns it on; needed before new sign-ups go through SIGNula |
-| 3 | Partner invitations (#179); Apple sign-in (#178); privacy work (#81, #101); secrets cleanup (#171) |
+| 3 | Independent check of partner sign-up (#179); Apple sign-in (#178); privacy work (#81, #101); secrets cleanup (#171) |
 | 4 | Admin page faults (#172), tests (#173), MariaDB decision (#174) |
 | 5 | #136 instruction-file audit, #137 polish audit |
 
