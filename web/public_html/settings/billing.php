@@ -95,7 +95,11 @@ if ($plan !== null) {
         [(int) $plan['tierID']],
         'i'
     );
-    $every = $plan['billingCycle'] === 'yearly' ? 'year' : 'month';
+    // A change of plan may be in force at Stripe before its payment is recorded
+    $billed = $view === null ? $plan : PlanChanges::asBilled($plan, $view['priceID']);
+    $planName = $billed === $plan ? $plan['tierName']
+        : $billed['tierName'] . ' (the change from ' . $plan['tierName'] . ' is taking effect)';
+    $every = $billed['billingCycle'] === 'yearly' ? 'year' : 'month';
     $price = CheckoutTerms::money($view['price'] ?? $plan['amount'], (string) ($view['currency'] ?? $plan['currency']));
     $until = SubscriptionBilling::paidUntil($plan);
     $untilWords = $until === '9999-12-31' ? '' : SubscriptionBilling::day($until);
@@ -206,7 +210,7 @@ $button = static function (string $action, string $label, string $class, array $
                     <?php else: ?>
                         <dl class="row">
                             <dt class="col-sm-4">Plan</dt>
-                            <dd class="col-sm-8"><?php echo $e($plan['tierName']); ?></dd>
+                            <dd class="col-sm-8"><?php echo $e($planName); ?></dd>
                             <dt class="col-sm-4">Price</dt>
                             <dd class="col-sm-8"><?php echo $free ? 'Free' : $e($price . ' every ' . $every); ?></dd>
                             <dt class="col-sm-4">Status</dt>
@@ -284,8 +288,8 @@ $button = static function (string $action, string $label, string $class, array $
                                         <?php echo $e(PlanChanges::day($change)); ?> and then ends.</p>
                                 <?php elseif ($passed): ?>
                                     <p class="mb-2">The change to <?php echo $e($change['toName']); ?> (<?php echo $e($then); ?>)
-                                        was due on <?php echo $e(PlanChanges::day($change)); ?>. It shows here once we have
-                                        the first payment.</p>
+                                        is taking effect. It was due on <?php echo $e(PlanChanges::day($change)); ?> and we
+                                        have not had the first payment yet.</p>
                                 <?php else: ?>
                                     <p class="mb-2"><?php echo $e($change['fromName'] . ', ' . $now . ', until ' . PlanChanges::day($change)
                                         . '. Then ' . $change['toName'] . ', ' . $then . '.'); ?></p>

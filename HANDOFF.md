@@ -27,11 +27,13 @@ Plan: **`_docs/AUTOMATIC_RENEWAL_PLAN.md`** (read it before touching billing). S
 `_docs/setup/BILLING_SETUP.md`. Steps 1 to 11 are built, on `claude/alpha-wip`. Step 10 is the setup check page
 `/admin/payments/setup`; real payments are blocked until it allows them. Step 11 is changing plan at the next
 payment date, cards only (`payments/PlanChanges.php`, test `Integration/Pages/PlanChangePagesTest.php`). Step 10
-was independently checked (Claude), its later fixes not. Step 11, step 5's last fix and steps 7 to 9 have had
+was independently checked (Claude), its later fixes not. Step 5's last fix and steps 7 to 9 have had
 **no independent check**; none has had a second review. Stand-in providers only: nothing about schedules has
 been tried against Stripe (`BILLING_SETUP.md` section 8). **Before publishing:** the seller's address and
 e-mail must be set, and a lawyer must confirm the wording.
-**Next:** check step 11, then step 12 (sandbox test by the account holder).
+An independent check (Claude) of step 11 found two places showing an old price or period after the change
+date; both are fixed, the fixes not re-checked.
+**Next:** step 12 (sandbox test by the account holder).
 Follow-ups: #225, #230, #245, and the two issues #246 (refunds while blocked) and
 #247 (partner keys).
 

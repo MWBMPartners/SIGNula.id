@@ -156,6 +156,7 @@ class SubscriptionBilling
                     'next'   => $day($next === false ? null : $next),
                     'price'  => null,
                     'currency' => null,
+                    'priceID' => null,
                 ];
             }
             self::load('Stripe');
@@ -182,6 +183,7 @@ class SubscriptionBilling
                 'price'  => $amount === null ? null
                     : number_format(in_array($currency, ['JPY', 'KRW', 'VND'], true) ? $amount : $amount / 100, 2, '.', ''),
                 'currency' => $currency === '' ? null : $currency,
+                'priceID' => $item['price']['id'] ?? null,
             ];
         } catch (\Throwable $e) {
             app_log('🚨 [SubscriptionBilling] provider could not be read: ' . $e->getMessage());
@@ -202,6 +204,9 @@ class SubscriptionBilling
         if ($provider === null) {
             return null;
         }
+        // A change of plan may already be in force at Stripe
+        self::load('PlanChanges', '');
+        $plan = PlanChanges::asBilled($plan, $view['priceID'] ?? null);
         $price = number_format((float) $plan['amount'], 2, '.', '');
         $currency = (string) $plan['currency'];
         if ($provider === 'stripe') {
@@ -312,7 +317,8 @@ class SubscriptionBilling
                 $message .= " {$provider} was still collecting a payment, so the subscription had to be cancelled "
                     . 'rather than paused: it cannot be turned on again.';
             }
-            if ($change !== null) {
+            // Once its date has passed the new price is already in force
+            if ($change !== null && $change['effectiveAt'] > gmdate('Y-m-d H:i:s')) {
                 $message .= " The change to the {$change['toName']} plan, paid {$change['toCycle']}, has been dropped.";
             }
             if (!$paused) {
@@ -456,6 +462,9 @@ class SubscriptionBilling
                 return $no("{$name} cannot start this subscription again. {$again}");
             }
             $terms = self::resumeTerms($plan, $view);
+            // What is recorded as agreed names the same plan and period as the words
+            self::load('PlanChanges', '');
+            $plan = PlanChanges::asBilled($plan, $view['priceID'] ?? null);
             if ($terms === null || !hash_equals($terms['token'], $agreed)) {
                 return $no('The price or the terms did not match what you were shown. Please check them and try again.');
             }

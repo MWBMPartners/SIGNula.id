@@ -20,6 +20,11 @@
  * Stopping a plan drops its change (drop()), and StripeProvider takes the
  * schedule off before it stops anything.
  *
+ * Between the date and the first recorded payment Stripe bills the new terms
+ * while our plan still says the old ones. Whatever tells a customer a price
+ * then asks asBilled() or billedNow(), so a price is never put beside the
+ * wrong period or plan.
+ *
  * Copyright © 2025-2026 MWBM Partners Ltd (t/a MWservices). All rights reserved.
  *
  * @package    SIGNula
@@ -71,6 +76,49 @@ class PlanChanges
     public static function day(array $change): string
     {
         return SubscriptionBilling::day(substr((string) $change['effectiveAt'], 0, 10));
+    }
+
+    /**
+     * The plan as Stripe is billing it: with the new plan, period, price and
+     * currency when Stripe charges a change's price that our record does not
+     * show yet. Otherwise the plan as it is.
+     *
+     * @param string|null $priceID The price on the subscription at Stripe now
+     */
+    public static function asBilled(array $plan, ?string $priceID): array
+    {
+        if ($priceID === null) {
+            return $plan;
+        }
+        $change = Database::fetchOne(self::SELECT . 'c.subscriptionID = ? AND c.providerPlanID = ? ORDER BY c.changeID DESC LIMIT 1',
+            [(int) $plan['subscriptionID'], $priceID], 'is');
+
+        return $change === null || ((int) $change['toTierID'] === (int) $plan['tierID']
+            && $change['toCycle'] === $plan['billingCycle']) ? $plan : self::withTerms($plan, $change);
+    }
+
+    /**
+     * asBilled() for an e-mail: asks Stripe, once a change's date has passed.
+     * When Stripe cannot be read, a booked change is taken to have happened.
+     */
+    public static function billedNow(array $plan): array
+    {
+        $change = self::open((int) $plan['subscriptionID']);
+        if ($change === null || $change['effectiveAt'] > gmdate('Y-m-d H:i:s')) {
+            return $plan;
+        }
+        $there = StripeProvider::readSubscription((string) $plan['paymentProviderSubscriptionID']);
+        if ($there !== null) {
+            return self::asBilled($plan, $there['items']['data'][0]['price']['id'] ?? null);
+        }
+
+        return $change['status'] === 'agreed' ? self::withTerms($plan, $change) : $plan;
+    }
+
+    private static function withTerms(array $plan, array $change): array
+    {
+        return ['tierID' => (int) $change['toTierID'], 'tierName' => $change['toName'], 'billingCycle' => $change['toCycle'],
+            'amount' => $change['price'], 'currency' => $change['currency']] + $plan;
     }
 
     // ------------------------------------------------------------------ what may be changed

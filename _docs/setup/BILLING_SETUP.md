@@ -147,3 +147,5 @@ Release it instead.
 3. A subscription that renews on the 31st.
 4. A card that fails on the change date: the old plan ends after 7 days.
 5. With a change booked: turn renewal off, cancel, undo. Each must work.
+6. Cancel a subscription while a schedule is attached to it: cancelling must work even if releasing fails.
+7. Release the schedule after the new phase has started: later invoices must stay at the new price.

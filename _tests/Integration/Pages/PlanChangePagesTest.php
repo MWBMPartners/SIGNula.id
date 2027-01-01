@@ -112,6 +112,12 @@ PHP);
         for ($i = 0; $i < 100 && !@fsockopen('127.0.0.1', $port); $i++) {
             usleep(50000);
         }
+        // Do not wait long for the lock a test holds on purpose
+        $file = self::$web . '/private_html/payments/SubscriptionBilling.php';
+        $source = (string) file_get_contents($file);
+        $changed = str_replace("'SELECT GET_LOCK(?, 20) AS got'", "'SELECT GET_LOCK(?, 3) AS got'", $source);
+        self::assertNotSame($source, $changed);
+        file_put_contents($file, $changed);
         $file = self::$web . '/private_html/payments/StripeProvider.php';
         $source = (string) file_get_contents($file);
         $changed = str_replace("'https://api.stripe.com/v1/'", "'http://127.0.0.1:{$port}/v1/'", $source);
@@ -246,6 +252,158 @@ PHP);
     private function mails(): array
     {
         return array_column($this->sql('SELECT subject FROM tblEmailQueue ORDER BY emailID') ?? [], 'subject');
+    }
+
+    /** The change's date has come: Stripe charges the new price, and no money has been recorded yet */
+    private function becomeDue(array $c, string $priceID = 'price_1', int $amount = 20000): void
+    {
+        $this->sql('UPDATE tblPlanChanges SET effectiveAt = UTC_TIMESTAMP() - INTERVAL 1 HOUR');
+        $this->sql('UPDATE tblSubscriptions SET currentPeriodEnd = CURDATE(), nextBillingDate = CURDATE()
+            WHERE subscriptionID = ?', [$c['plan']]);
+        $this->there($c['id'], ['items' => ['data' => [['current_period_end' => strtotime('+1 year'),
+            'price' => ['id' => $priceID, 'unit_amount' => $amount, 'currency' => 'gbp']]]]]);
+    }
+
+    private function failedMails(): string
+    {
+        return implode("\n", array_column($this->sql("SELECT q.bodyText FROM tblEmailQueue q JOIN tblEmailTemplates t
+            ON t.templateID = q.templateID WHERE t.templateKey IN ('payment_failed', 'dunning_final_notice')") ?? [], 'bodyText'));
+    }
+
+    // ------------------------------------------------------------------ between the date and the money
+
+    public function testAFailedFirstPaymentIsCalledByTheNewPriceAndPlan(): void
+    {
+        $c = $this->customer();
+        $this->change($c, $this->big(), 'yearly');
+        $this->becomeDue($c);
+        $this->sql("UPDATE tblSubscriptions SET subscriptionStatus = 'past_due' WHERE subscriptionID = ?", [$c['plan']]);
+        $this->sql("INSERT INTO tblBillingSchedule (taskType, targetType, targetID, scheduledFor, status, attempts, maxAttempts,
+                metadata, createdAt) VALUES ('dunning_retry', 'subscription', ?, NOW() - INTERVAL 1 MINUTE, 'pending', 0, 3,
+                '{\"attemptNumber\":4}', NOW())", [$c['plan']]);
+        $this->job();
+        $mail = $this->failedMails();
+        // The retry e-mail and the final notice
+        $this->assertSame(2, substr_count($mail, '200.00'), $mail);
+        $this->assertStringContainsString('Bravo', $mail);
+        $this->assertStringNotContainsString('10.00', str_replace('200.00', '', $mail));
+        $this->assertStringNotContainsString('Alpha', $mail);
+    }
+
+    public function testThePageAndTheWordsToAgreeKeepThePriceWithItsPeriod(): void
+    {
+        $c = $this->customer();
+        $this->change($c, $this->big(), 'yearly');
+        $this->becomeDue($c);
+        $page = $this->billing();
+        $this->assertStringContainsString('£200.00 every year', $page);
+        $this->assertStringNotContainsString('£200.00 every month', $page);
+        $this->assertStringContainsString('is taking effect', $page);
+
+        $page = $this->press('off', $c['plan']);
+        $this->assertStringNotContainsString('has been dropped', $page);
+        $this->assertStringContainsString('Turn renewal on: pay £200.00 every year', $page);
+        $this->assertStringContainsString('£200.00 every year', $page);
+        $this->assertStringNotContainsString('£200.00 every month', $page);
+        preg_match('/name="agreed" value="([0-9a-f]{32})"/', $page, $m);
+        $this->press('on', $c['plan'], ['agreed' => $m[1]]);
+        $this->assertSame([(string) $this->big(), 'yearly'], array_values(array_map('strval', $this->sql(
+            'SELECT tierID, billingCycle FROM tblRenewalChoices ORDER BY choiceID DESC LIMIT 1')[0])));
+    }
+
+    public function testAYearlyPlanBecomingMonthlyIsNotShownAsAYearAtTheMonthlyPrice(): void
+    {
+        $end = time() + 20 * 86400;
+        $c = $this->customer(20, ['billingCycle' => 'yearly', 'amount' => '200.00', 'tierID' => $this->big()],
+            ['items' => ['data' => [['current_period_end' => $end,
+                'price' => ['id' => 'price_old', 'unit_amount' => 20000, 'currency' => 'gbp']]]]]);
+        $this->change($c, $this->tier(), 'monthly');
+        $this->becomeDue($c, 'price_1', 1000);
+        $page = $this->billing();
+        $this->assertStringContainsString('£10.00 every month', $page);
+        $this->assertStringNotContainsString('£10.00 every year', $page);
+    }
+
+    public function testAPlanStoppedAfterTheNewPriceStartedStillMovesWhenThatMoneyArrives(): void
+    {
+        $c = $this->customer();
+        $this->change($c, $this->big(), 'yearly');
+        $this->becomeDue($c);
+        $this->press('off', $c['plan']);
+        $this->invoice($c, 'price_1', 20000, '+1 year');
+        $this->assertSame([$this->big(), 'yearly'],
+            [(int) $this->row($c['plan'])['tierID'], $this->row($c['plan'])['billingCycle']]);
+        $this->assertNull($this->changes()[0]['problem']);
+    }
+
+    public function testKeepIsRefusedOnceTheNewPriceIsInForce(): void
+    {
+        $c = $this->customer();
+        $this->change($c, $this->big(), 'yearly');
+        $this->there($c['id'], ['items' => ['data' => [['current_period_end' => strtotime('+1 year'),
+            'price' => ['id' => 'price_1', 'unit_amount' => 20000, 'currency' => 'gbp']]]]]);
+        $this->assertStringContainsString('already in force', $this->press('keep', $c['plan']));
+        $this->assertSame('sub_sched_1', $this->there($c['id'])['schedule'], 'the schedule is left alone');
+        $this->assertSame('agreed', $this->changes()[0]['status']);
+    }
+
+    public function testANewPriceForAPeriodOfTheWrongLengthMovesNothing(): void
+    {
+        $c = $this->customer();
+        $this->change($c, $this->big(), 'yearly');
+        $this->invoice($c, 'price_1', 20000, '+1 month');
+        $this->assertSame([$this->tier(), 'monthly'],
+            [(int) $this->row($c['plan'])['tierID'], $this->row($c['plan'])['billingCycle']]);
+        $this->assertNotNull($this->changes()[0]['problem']);
+    }
+
+    public function testAFailedInvoiceGivenAsAnUpdateEndsThePaidTimeAtItsStart(): void
+    {
+        $c = $this->customer();
+        $this->sql('UPDATE tblSubscriptions SET currentPeriodEnd = currentPeriodEnd + INTERVAL 5 DAY WHERE subscriptionID = ?',
+            [$c['plan']]);
+        $body = (string) json_encode(['id' => 'evt_f', 'type' => 'invoice.payment_failed', 'api_version' => '2025-02-24.acacia',
+            'data' => ['object' => ['id' => 'in_f', 'subscription' => $c['id'], 'amount_due' => 1000, 'currency' => 'gbp',
+                'billing_reason' => 'subscription_update', 'lines' => ['data' => [['type' => 'subscription', 'proration' => false,
+                    'period' => ['start' => $c['end'], 'end' => strtotime('+1 month', $c['end'])]]]]]]]);
+        $t = time();
+        $this->assertSame(200, $this->http('POST', '/webhooks/stripe', $body, ['Content-Type: application/json',
+            "Stripe-Signature: t={$t},v1=" . hash_hmac('sha256', "{$t}.{$body}", self::SECRET)])['status']);
+        $this->assertSame(gmdate('Y-m-d', $c['end']), $this->row($c['plan'])['currentPeriodEnd']);
+    }
+
+    public function testAChangeNeedsARecentSignInAndNoWaitingDeletion(): void
+    {
+        $c = $this->customer();
+        $page = $this->billing("?change={$this->big()}-yearly");
+        preg_match('/name="agreed" value="([0-9a-f]{32})"/', $page, $m);
+        $agree = ['action' => 'change', 'subscriptionID' => $c['plan'], 'tier' => $this->big(), 'cycle' => 'yearly',
+            'agreed' => $m[1]];
+
+        $this->sql('UPDATE tblUserSessions SET createdAt = NOW() - INTERVAL 1 DAY');
+        $this->assertStringStartsWith('/login', $this->post('/settings/billing', $agree)['location']);
+        $this->sql('UPDATE tblUserSessions SET createdAt = NOW()');
+
+        $this->sql('UPDATE tblUsers SET deletionRequestedAt = NOW() WHERE userID = ?', [$c['user']]);
+        $this->assertStringContainsString('due to be deleted, so the plan cannot be changed',
+            $this->press('change', $c['plan'], $agree));
+        $this->assertSame([], $this->sent());
+        $this->assertSame([], $this->changes());
+    }
+
+    public function testNothingIsStartedWhileAnotherChangeToThePlanIsBeingMade(): void
+    {
+        $c = $this->customer();
+        $page = $this->billing("?change={$this->big()}-yearly");
+        preg_match('/name="agreed" value="([0-9a-f]{32})"/', $page, $m);
+        $this->sql('SELECT GET_LOCK(?, 0)', ["signula_billing_{$c['user']}"]);
+        try {
+            $this->assertStringContainsString('Another change to your plan is being made', $this->press('change', $c['plan'],
+                ['tier' => $this->big(), 'cycle' => 'yearly', 'agreed' => $m[1]]));
+        } finally {
+            $this->sql('SELECT RELEASE_LOCK(?)', ["signula_billing_{$c['user']}"]);
+        }
+        $this->assertSame([], $this->sent());
     }
 
     /** Stripe says an invoice was paid for the period starting at the paid-to date */
