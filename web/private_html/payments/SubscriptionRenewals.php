@@ -55,6 +55,9 @@ class SubscriptionRenewals
     /** Ended because the period was refunded: a late payment does not revive it */
     public const REFUNDED_REASON = 'The payment for this period was refunded';
 
+    /** Ended by the customer withdrawing: a late payment does not revive it */
+    public const WITHDRAWN_REASON = 'Withdrawn by the customer';
+
     /** The statuses a plan can be running under */
     private const LIVE = "('active', 'trial', 'past_due', 'grace')";
 

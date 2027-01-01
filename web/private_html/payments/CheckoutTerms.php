@@ -52,6 +52,54 @@ class CheckoutTerms
         return $amount > 0 && $amount < (self::SMALLEST_CARD_PAYMENT[$currency] ?? 0.0);
     }
 
+    /**
+     * Who sells the plans, from the invoice settings. What is not set shows as a
+     * clear placeholder: nothing is guessed.
+     *
+     * @return array{name: string, address: string, email: string}
+     */
+    public static function seller(): array
+    {
+        $value = getSetting('payment.invoice.company_address', '');
+        $parts = is_array($value) ? $value : (json_decode((string) $value, true) ?? ['line1' => (string) $value]);
+        $address = implode(', ', array_filter(array_map(static fn ($p): string => trim((string) $p), (array) $parts)));
+
+        return [
+            'name'    => trim((string) getSetting('payment.invoice.company_name', '')) ?: 'MWBM Partners Ltd (t/a MWservices)',
+            'address' => $address !== '' ? $address : '[postal address not yet set]',
+            'email'   => trim((string) getSetting('payment.invoice.contact_email', '')) ?: '[contact e-mail address not yet set]',
+        ];
+    }
+
+    public static function sellerLine(): string
+    {
+        $seller = self::seller();
+
+        return "{$seller['name']}, {$seller['address']}. E-mail: {$seller['email']}";
+    }
+
+    /**
+     * The 14-day right as this site honours it, for every buyer. The wording and
+     * what the law requires are still to be confirmed by a lawyer.
+     */
+    public static function withdrawalWords(): string
+    {
+        return 'You can change your mind within 14 days of buying: starting the day after you buy, and again after '
+            . 'the first payment that follows a free trial and after each yearly renewal. We refund the payment in '
+            . 'full, within 14 days of you telling us. To withdraw, press "Withdraw from contract here" on the Billing '
+            . 'page of your account, or write to ' . self::seller()['email'] . '. You do not have to give a reason.';
+    }
+
+    /** The model withdrawal form. Its words are to be confirmed by a lawyer */
+    public static function modelForm(): string
+    {
+        $seller = self::seller();
+
+        return "To: {$seller['name']}, {$seller['address']}, {$seller['email']}\n"
+            . "I/We (*) give notice that I/We (*) withdraw from my/our (*) contract for the following service:\n"
+            . "Ordered on:\nName:\nAddress:\nSignature (only if sent on paper):\nDate:\n(*) Delete as appropriate.";
+    }
+
     /** Is the "Renew automatically" box ticked before the buyer touches it? */
     public static function renewsByDefault(): bool
     {

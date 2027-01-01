@@ -181,6 +181,16 @@ try {
         $refunds = null;
     }
 
+    // ✉️ Confirmations, renewal reminders and ended plans (#220 step 9). After the
+    // daily check and the stops, so nobody is told of money that will not be taken
+    try {
+        require_once dirname($schedulerPath) . DIRECTORY_SEPARATOR . 'PlanNotices.php';
+        $notices = PlanNotices::run($batchSize);
+    } catch (\Throwable $e) {
+        error_log('Billing cron: could not send plan notices: ' . $e->getMessage());
+        $notices = null;
+    }
+
     // 🔄 Process all due billing tasks
     // This handles: subscription charges, payment reminders, auto-suspensions, trial expirations
     $result = BillingScheduler::processDueTasks($batchSize);
@@ -198,6 +208,7 @@ try {
         'expired'       => $expired,
         'providerStops' => $stops,
         'openRefunds'   => $refunds,
+        'notices'       => $notices,
         'processed'     => $result['processed'] ?? 0,
         'succeeded'     => $result['succeeded'] ?? 0,
         'failed'        => $result['failed'] ?? 0,

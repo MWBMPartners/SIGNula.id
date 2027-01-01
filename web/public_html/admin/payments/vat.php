@@ -48,6 +48,7 @@ $form = [
     'number' => $stored('payment.invoice.vat_number'),
     'listing' => $stored('payment.price_listing', 'inclusive'),
     'company' => $stored('payment.invoice.company_name'),
+    'email' => $stored('payment.invoice.contact_email'),
 ];
 foreach (['line1', 'line2', 'city', 'postcode', 'country'] as $part) {
     $form[$part] = (string) ($address[$part] ?? '');
@@ -69,6 +70,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $rate = filter_var($form['rate'], FILTER_VALIDATE_FLOAT);
         if ($rate === false || $rate <= 0 || $rate > 100) {
             $problems[] = 'The VAT rate must be more than 0 and no more than 100.';
+        }
+        if ($form['email'] !== '' && filter_var($form['email'], FILTER_VALIDATE_EMAIL) === false) {
+            $problems[] = 'Enter a valid contact e-mail address, or leave it empty.';
         }
         if ($form['number'] !== '' && !preg_match('/^GB(\d{9}|\d{12})$/', $form['number'])) {
             $problems[] = 'A UK VAT number is GB followed by 9 or 12 digits.';
@@ -102,6 +106,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'payment.price_listing' => $form['listing'],
                 'payment.invoice.vat_number' => $form['number'],
                 'payment.invoice.company_name' => $form['company'],
+                'payment.invoice.contact_email' => $form['email'],
                 'payment.invoice.company_address' => json_encode((object) array_filter([
                     'line1' => $form['line1'], 'line2' => $form['line2'], 'city' => $form['city'],
                     'postcode' => $form['postcode'], 'country' => $form['country'],
@@ -193,6 +198,7 @@ $text = static function (string $name, string $label) use (&$form, $e): void {
         </div>
         <?php
         $text('company', 'Business name');
+        $text('email', 'Contact e-mail (shown to customers; they write here to withdraw)');
         $text('line1', 'Address line 1');
         $text('line2', 'Address line 2');
         $text('city', 'Town or city');
