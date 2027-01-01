@@ -223,6 +223,25 @@ class WithdrawalPagesTest extends ProviderStandInTestCase
         $this->assertStringContainsString('in_late', $row['note']);
     }
 
+    public function testDeletingTheAccountTakesTheNameOffAndTheDownloadHasIt(): void
+    {
+        [$plan, , $user] = $this->bought('pi_gone');
+        $this->withdraw($plan);
+        file_put_contents(self::$web . '/public_html/data_driver.php', <<<'PHP'
+<?php
+require_once dirname(__DIR__) . '/_config/config.php';
+require_once SIGNULA_ROOT . '/private_html/auth/AccountManager.php';
+$id = (int) $_GET['uid'];
+$method = new ReflectionMethod(AccountManager::class, 'collectUserData');
+$user = Database::fetchOne('SELECT * FROM tblUsers WHERE userID = ?', [$id], 'i');
+echo json_encode(['data' => $method->invoke(null, $id, $user)['withdrawals'], 'deleted' => AccountManager::permanentlyDeleteAccount($id)]);
+PHP);
+        $answer = json_decode($this->http('GET', "/data_driver?uid={$user}", browser: 'job')['body'], true);
+        $this->assertSame('receipt@example.com', $answer['data'][0]['email']);
+        $this->assertTrue($answer['deleted']);
+        $this->assertSame(['', ''], [$this->withdrawals()[0]['email'], $this->withdrawals()[0]['statement']]);
+    }
+
     public function testAnAdministratorRecordsOneSentByPost(): void
     {
         [$plan, , $user] = $this->bought('pi_post', ['createdAt' => $this->ago(30)]);

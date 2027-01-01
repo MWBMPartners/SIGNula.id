@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Renewal reminders, plan e-mails and 14-day withdrawal (#220 step 9)
+
+**Run migration 084 before this code is used**, and set the seller's address and contact e-mail
+(`_docs/setup/BILLING_SETUP.md`, section 7). Wording to be confirmed by a lawyer. Not tried against Stripe,
+PayPal or a real mail server.
+
+- Buyers get a confirmation, a reminder 7 days before each renewal and before a trial's first payment (yearly
+  also 30 days before), and an e-mail when renewal is turned off or a plan ends.
+- "Withdraw from contract here" on the Billing page: a confirm step, an acknowledgement and a full refund.
+  An administrator list shows what must be refunded by hand.
+- Checkout, terms and privacy pages state the facts; untrue claims about trials and refunds are gone.
+- Fixed: e-mail placeholders named with braces were never filled; several billing e-mails used the wrong names.
+- The data download includes checkout choices, withdrawals and plan e-mails.
+
 ### Real refunds and credit notes (#220, #237)
 
 **Run migration 083 before this code is used**, and add the new Stripe events (`_docs/setup/BILLING_SETUP.md`,

@@ -27,7 +27,7 @@ PayPal stays switched off until this is finished.
 | 6 | Billing page with auto-renew on/off and cancel; deleting an account cancels at the provider | Done (migration 079). Not tried against a provider |
 | 7 | Stripe: the same choice (#222, #223, #224 first) | Done; not tried against Stripe |
 | 8 | Real refunds and credit notes | Done (migration 083). Not tried against a provider |
-| 9 | Reminder 7 days before renewal, legal wording, EU withdrawal button (UK and EU buyers), VAT advice | To do |
+| 9 | Reminders, plan e-mails, 14-day withdrawal with full refund (all buyers), checkout and terms facts | Done (migration 084). Wording needs a lawyer. Not tried against a provider |
 | 10 | Admin set-up check | To do |
 | 11 | Plan changes at the next renewal | To do |
 | 12 | Provider sandbox test by the account holder | To do |
@@ -38,14 +38,14 @@ After these: enforce plan limits. Follow-ups: #225.
 - Provider date handling (Stripe invoice line period and both invoice layouts, PayPal next billing time) rests
   on search summaries of their documentation, not the documentation itself or a sandbox. Confirm in step 12.
 - A plan that ends this way sends no "cancelled" e-mail and no `subscription.cancelled` partner webhook; the
-  failed-payment e-mails after day 8 are never reached (steps 5 and 9).
+  failed-payment e-mails after day 8 are never reached (step 5; step 9 added the ended-plan e-mail).
 - A paused plan whose period has passed ends at once if made active (nothing pauses plans today).
 - Most of `admin/api/tier-actions.php` calls the database with arguments in the wrong order, so it fails; only
   tier deletion was fixed. A refused deletion shows a general error, not the reason.
 - A plan that ends here is now cancelled at the provider by the billing job (step 6).
 - A payment that arrives after the end switches the plan back on only if the person has no other paid plan; if
   they do, it is refused and logged, so step 5 must handle that money.
-- Nothing e-mails the person when the job ends a plan (step 9).
+- A plan that ends is now e-mailed about (step 9, `payments/PlanNotices.php`).
 
 ## Step 7: how it works, and what it leaves
 
@@ -144,8 +144,7 @@ address) and the PayPal messages both use it.
 
 Step 4 (the checkout choice):
 - `payments/CheckoutTerms.php` is the one place for the price and words. Each pay button carries a fingerprint
-  of its words; `checkout/process` rebuilds them and refuses a mismatch. **Change the words there** when step 9
-  adds the withdrawal button: today they say to contact support for it.
+  of its words; `checkout/process` rebuilds them and refuses a mismatch. **Change the words there.**
 - Ticked on PayPal is a subscription; unticked is a one-off order. Both are in `tblRenewalChoices`.
 - Discount codes are not supported on PayPal subscriptions (the owner's rule: first payment only). Cards: step 7.
 - An unfinished PayPal subscription is cleared before another payment or capture
