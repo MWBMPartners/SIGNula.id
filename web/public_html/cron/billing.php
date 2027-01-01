@@ -204,6 +204,16 @@ try {
     // This handles: subscription charges, payment reminders, auto-suspensions, trial expirations
     $result = BillingScheduler::processDueTasks($batchSize);
 
+    // ⏱️ Note that the job got through, for /admin/payments/setup. Only here: the
+    // admin "process now" button does not run the steps above. "billing_clean"
+    // only when no step failed
+    require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'utils' . DIRECTORY_SEPARATOR . 'CronRuns.php';
+    CronRuns::record('billing');
+    if (!in_array(null, [$checks, $expired, $stops, $refunds, $withdrawals, $notices], true)
+        && ($result['success'] ?? false)) {
+        CronRuns::record('billing_clean');
+    }
+
     // ⏱️ Calculate execution time
     $executionTime = round((microtime(true) - $startTime) * 1000, 2);
 
