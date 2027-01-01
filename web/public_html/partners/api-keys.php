@@ -12,6 +12,8 @@ require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_S
 require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'Database.php';
 require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'SessionManager.php';
 require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'APIKeyManager.php';
+require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'AccessControl.php';
+AccessControl::refuseArrayQuery();
 
 $db = Database::getInstance();
 $sessionManager = new SessionManager($db);
@@ -22,71 +24,83 @@ if (!$sessionManager->isLoggedIn()) {
     exit;
 }
 
-$userID = $sessionManager->getUserID();
+$userID = (int) $sessionManager->getUserID();
 
-// Get partner info
-$stmt = $db->prepare("SELECT * FROM tblPartners WHERE userID = ? OR email = (SELECT email FROM tblUsers WHERE userID = ?)");
-$stmt->bind_param('ii', $userID, $userID);
-$stmt->execute();
-$partner = $stmt->get_result()->fetch_assoc();
+// Keys belong to a partner. Only its owner, admins and developers may see or
+// change them, and only while the partner is approved (AccessControl lists
+// memberships of approved partners only)
+$allowed = array_filter(
+    (new AccessControl($db, $sessionManager))->getPartnerMemberships(),
+    static fn (array $m): bool => in_array($m['role'], ['root-admin', 'admin', 'developer'], true)
+        && !empty($m['partnerStatus'])
+);
+$requested = isset($_GET['partner']) ? (int) $_GET['partner'] : (int) array_key_first($allowed);
 
-if (!$partner || $partner['status'] !== 'active') {
-    die('Partner account not active');
+if (!isset($allowed[$requested])) {
+    http_response_code(403);
+    die('API keys are for the owner, admins and developers of an approved partner. '
+        . '<a href="/partners/dashboard.php">Go to your partner dashboard</a>');
 }
+$partnerID = $requested;
 
 $message = '';
 $newKey = '';
 
 // Handle actions
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $postString = static fn (string $key): string => is_string($_POST[$key] ?? null) ? trim($_POST[$key]) : '';
+
     // 🛡️ Verify CSRF token
-    if (!SecurityUtils::verifyCSRFToken($_POST['csrf_token'] ?? '')) {
+    if (!SecurityUtils::verifyCSRFToken($postString('csrf_token'))) {
+        http_response_code(403);
         $message = ['type' => 'danger', 'text' => 'Invalid or expired security token. Please refresh and try again.'];
-    } else {
-    $action = $_POST['action'] ?? '';
+    } elseif ($postString('action') === 'generate') {
+        $keyName = $postString('key_name');
+        $environment = $postString('environment');
+        $days = (int) $postString('expires_days');
 
-    if ($action === 'generate') {
-        $keyName = trim($_POST['key_name'] ?? '');
-        $environment = $_POST['environment'] ?? 'test';
-        $expiresInDays = (int)($_POST['expires_days'] ?? 365);
-
-        if (empty($keyName)) {
-            $message = ['type' => 'danger', 'text' => 'Please provide a key name'];
+        if ($keyName === '' || mb_strlen($keyName) > 100) {
+            $message = ['type' => 'danger', 'text' => 'Please provide a key name of up to 100 characters'];
+        } elseif (!in_array($environment, ['test', 'live'], true) || !in_array($days, [30, 90, 365, 730], true)) {
+            $message = ['type' => 'danger', 'text' => 'Please choose an environment and an expiry from the lists'];
         } else {
-            $result = $apiKeyManager->generateKey(
-                $partner['partnerID'],
-                $keyName,
-                $environment,
-                null, // permissions
-                $expiresInDays
-            );
+            $result = $apiKeyManager->generateKey($partnerID, $keyName, $environment, [
+                'expiresAt' => date('Y-m-d H:i:s', strtotime("+{$days} days")),
+            ]);
 
-            if ($result['success']) {
-                $newKey = $result['apiKey']; // Show once!
+            if ($result !== false) {
+                $newKey = $result['key']; // Show once!
                 $message = ['type' => 'success', 'text' => 'API key generated successfully'];
             } else {
-                $message = ['type' => 'danger', 'text' => $result['error']];
+                $message = ['type' => 'danger', 'text' => 'The key could not be generated. If you have reached '
+                    . 'the number of active keys allowed, revoke one first.'];
             }
         }
-    } elseif ($action === 'revoke') {
-        $keyID = (int)($_POST['key_id'] ?? 0);
-        $result = $apiKeyManager->revokeKey($keyID);
-        $message = $result['success']
-            ? ['type' => 'success', 'text' => 'API key revoked']
-            : ['type' => 'danger', 'text' => $result['error']];
+    } elseif ($postString('action') === 'revoke') {
+        $keyID = (int) $postString('key_id');
+
+        // The key must be this partner's own
+        $stmt = $db->prepare('SELECT keyID FROM tblAPIKeys WHERE keyID = ? AND partnerID = ? AND revokedAt IS NULL');
+        $stmt->bind_param('ii', $keyID, $partnerID);
+        $stmt->execute();
+
+        if ($stmt->get_result()->num_rows === 1 && $apiKeyManager->revokeKey($keyID, $userID, 'Revoked by partner')) {
+            $message = ['type' => 'success', 'text' => 'API key revoked'];
+        } else {
+            $message = ['type' => 'danger', 'text' => 'That key could not be revoked'];
+        }
     }
-    } // end CSRF else
 }
 
 // Get all keys
 $stmt = $db->prepare("
-    SELECT apiKeyID, keyName, environment, keyPreview, status,
-           permissions, ipWhitelist, expiresAt, createdAt, lastUsedAt
+    SELECT keyID, keyName, environment, keyPrefix, isActive, revokedAt,
+           expiresAt, createdAt, lastUsedAt
     FROM tblAPIKeys
     WHERE partnerID = ?
-    ORDER BY createdAt DESC
+    ORDER BY createdAt DESC, keyID DESC
 ");
-$stmt->bind_param('i', $partner['partnerID']);
+$stmt->bind_param('i', $partnerID);
 $stmt->execute();
 $apiKeys = $stmt->get_result();
 
@@ -114,7 +128,7 @@ $csrfToken = SecurityUtils::generateCSRFToken();
     <div class="container py-4">
         <!-- Header -->
         <div class="page-header">
-            <a href="dashboard.php" class="text-white text-decoration-none d-inline-flex align-items-center mb-3 opacity-75">
+            <a href="dashboard.php?partner=<?php echo $partnerID; ?>" class="text-white text-decoration-none d-inline-flex align-items-center mb-3 opacity-75">
                 <i class="fas fa-arrow-left me-2"></i> Back to Dashboard
             </a>
             <h1><i class="fas fa-key me-2"></i>API Key Management</h1>
@@ -183,6 +197,8 @@ $csrfToken = SecurityUtils::generateCSRFToken();
         <h4 class="mb-3">Your API Keys</h4>
         <?php if ($apiKeys->num_rows > 0): ?>
             <?php while ($key = $apiKeys->fetch_assoc()): ?>
+            <?php $status = (!$key['isActive'] || $key['revokedAt']) ? 'revoked'
+                : (($key['expiresAt'] && strtotime($key['expiresAt']) < time()) ? 'expired' : 'active'); ?>
             <div class="card key-card mb-3">
                 <div class="card-body">
                     <div class="d-flex justify-content-between align-items-start mb-3">
@@ -194,15 +210,15 @@ $csrfToken = SecurityUtils::generateCSRFToken();
                             <span class="badge bg-<?php echo $key['environment'] === 'live' ? 'danger' : 'info'; ?>">
                                 <?php echo strtoupper($key['environment']); ?>
                             </span>
-                            <span class="badge bg-<?php echo $key['status'] === 'active' ? 'success' : 'secondary'; ?>">
-                                <?php echo strtoupper($key['status']); ?>
+                            <span class="badge bg-<?php echo $status === 'active' ? 'success' : 'secondary'; ?>">
+                                <?php echo strtoupper($status); ?>
                             </span>
                         </div>
                         <form method="POST" onsubmit="return confirm('Revoke this API key? This cannot be undone.')">
                             <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken); ?>">
                             <input type="hidden" name="action" value="revoke">
-                            <input type="hidden" name="key_id" value="<?php echo $key['apiKeyID']; ?>">
-                            <button type="submit" class="btn btn-sm btn-danger" <?php echo $key['status'] !== 'active' ? 'disabled' : ''; ?>>
+                            <input type="hidden" name="key_id" value="<?php echo (int) $key['keyID']; ?>">
+                            <button type="submit" class="btn btn-sm btn-danger" <?php echo $status === 'revoked' ? 'disabled' : ''; ?>>
                                 <i class="fas fa-trash me-1"></i>Revoke
                             </button>
                         </form>
@@ -211,7 +227,7 @@ $csrfToken = SecurityUtils::generateCSRFToken();
                     <div class="row">
                         <div class="col-md-6 mb-2">
                             <small class="text-muted">Key Preview:</small>
-                            <div class="key-preview"><?php echo htmlspecialchars($key['keyPreview']); ?>••••••••</div>
+                            <div class="key-preview"><?php echo htmlspecialchars($key['keyPrefix']); ?>••••••••</div>
                         </div>
                         <div class="col-md-6">
                             <small class="text-muted d-block">Created: <?php echo date('M j, Y', strtotime($key['createdAt'])); ?></small>

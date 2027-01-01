@@ -31,8 +31,6 @@ class EveryPageLoadsTest extends PageTestCase
         '/admin/payments/credits'  => 'asks for a column that does not exist',
         '/admin/system/deployment' => 'declares getSetting() a second time',
         '/admin/system/health'     => 'asks for a column that does not exist',
-        '/partners/api-keys'       => 'asks for a column that does not exist',
-        '/partners/dashboard'      => 'asks for a column that does not exist',
     ];
 
     /** Answer an error status on purpose when asked bare */
