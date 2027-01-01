@@ -296,6 +296,9 @@ class EmailService
     private static function replaceVariables(string $template, array $variables, bool $isHTML = false): string
     {
         foreach ($variables as $key => $value) {
+            // Callers pass 'name' or '{{name}}'; adding braces to the second
+            // left the placeholder in the e-mail unfilled
+            $key = trim((string) $key, '{}');
             // 🔐 Escape user-supplied values in HTML context to prevent XSS
             $safeValue = $isHTML
                 ? htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8')
