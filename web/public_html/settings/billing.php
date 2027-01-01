@@ -97,8 +97,12 @@ if ($plan !== null) {
     );
     // A change of plan may be in force at Stripe before its payment is recorded
     $billed = $view === null ? $plan : PlanChanges::asBilled($plan, $view['priceID']);
-    $planName = $billed === $plan ? $plan['tierName']
-        : $billed['tierName'] . ' (the change from ' . $plan['tierName'] . ' is taking effect)';
+    $planName = $billed === $plan ? $plan['tierName'] : $billed['tierName'] . ' (' . match (true) {
+        // A payment arrived that did not fit the change: it will not settle itself
+        (PlanChanges::latest((int) $plan['subscriptionID'])['problem'] ?? null) !== null => 'the change is being checked',
+        $billed['tierName'] === $plan['tierName'] => 'the change to paying ' . $billed['billingCycle'] . ' is taking effect',
+        default => 'the change from ' . $plan['tierName'] . ' is taking effect',
+    } . ')';
     $every = $billed['billingCycle'] === 'yearly' ? 'year' : 'month';
     $price = CheckoutTerms::money($view['price'] ?? $plan['amount'], (string) ($view['currency'] ?? $plan['currency']));
     $until = SubscriptionBilling::paidUntil($plan);
@@ -286,6 +290,10 @@ $button = static function (string $action, string $label, string $class, array $
                                         made.</strong> <?php echo $e($change['fromName']); ?> stays on for up to
                                         <?php echo SubscriptionRenewals::GRACE_DAYS; ?> days after
                                         <?php echo $e(PlanChanges::day($change)); ?> and then ends.</p>
+                                <?php elseif ($passed && $change['problem'] !== null): ?>
+                                    <p class="mb-2">A payment for the change to <?php echo $e($change['toName']); ?> arrived
+                                        that did not match what was expected, so the plan recorded here has not changed.
+                                        Please <a href="/support">contact support</a>.</p>
                                 <?php elseif ($passed): ?>
                                     <p class="mb-2">The change to <?php echo $e($change['toName']); ?> (<?php echo $e($then); ?>)
                                         is taking effect. It was due on <?php echo $e(PlanChanges::day($change)); ?> and we

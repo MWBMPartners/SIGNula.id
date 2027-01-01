@@ -190,6 +190,8 @@ class PlanNotices
                 'planName'    => $planName,
                 'what'        => match (true) {
                     $trial => "Your free trial of the {$plan['tierName']} plan ends and the first payment is taken.",
+                    $next !== null && $planName === $plan['tierName'] => "Your {$planName} plan changes to being paid every {$every} "
+                        . 'and the first payment for that is taken.',
                     $next !== null => "Your {$plan['tierName']} plan changes to {$planName} and the first payment for it is taken.",
                     default => "Your {$plan['tierName']} plan renews automatically and a payment is taken.",
                 },

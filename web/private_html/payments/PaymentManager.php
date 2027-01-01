@@ -1022,10 +1022,21 @@ class PaymentManager
     /** "SIGNula Basic plan (monthly): 1 May 2026 to 1 June 2026", as far as it is known */
     private static function renewalDescription(array $sub, ?array $period): string
     {
-        $tier = Database::fetchOne('SELECT tierName FROM tblSubscriptionTiers WHERE tierID = ?', [(int)$sub['tierID']], 'i');
         [$start, $end] = self::renewedPeriod($sub, $period);
+        $terms = ['tierID' => (int)$sub['tierID'], 'cycle' => $sub['billingCycle'] ?? 'monthly'];
+        // An older invoice arriving late, from before a change of plan, was for the old terms
+        if (($period['start'] ?? '') !== '') {
+            $before = Database::fetchOne("SELECT fromTierID AS tierID, fromCycle AS cycle FROM tblPlanChanges
+                  WHERE subscriptionID = ? AND status = 'applied' AND DATE(effectiveAt) > ? ORDER BY effectiveAt LIMIT 1",
+                [(int)($sub['subscriptionID'] ?? 0), $period['start']], 'is');
+            if ($before !== null) {
+                $terms = $before;
+                [$start, $end] = [$period['start'], $period['end'] ?? $end];
+            }
+        }
+        $tier = Database::fetchOne('SELECT tierName FROM tblSubscriptionTiers WHERE tierID = ?', [(int)$terms['tierID']], 'i');
 
-        return 'SIGNula ' . ($tier['tierName'] ?? 'Subscription') . ' plan (' . ($sub['billingCycle'] ?? 'monthly') . '): '
+        return 'SIGNula ' . ($tier['tierName'] ?? 'Subscription') . ' plan (' . $terms['cycle'] . '): '
             . date('j F Y', strtotime((string)$start)) . ' to ' . date('j F Y', strtotime((string)$end));
     }
 
