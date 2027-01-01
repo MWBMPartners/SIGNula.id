@@ -1004,7 +1004,8 @@ class PaymentManager
 
             Database::commit();
             $inTransaction = false;
-            self::afterPaymentCompleted($payment, $providerTxnID, true);
+            // One-off: the scheduler would drop the retries of a renewal still unpaid
+            self::afterPaymentCompleted($payment, $providerTxnID, true, true);
 
             return ['success' => true, 'message' => 'Payment recorded; no period changed'];
         } catch (\Throwable $e) {

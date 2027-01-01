@@ -507,6 +507,9 @@ class PaymentWebhookPagesTest extends PageTestCase
             'one-off item' => [500, ['type' => 'invoiceitem', 'proration' => false, 'period' => $period]],
             'nothing to pay' => [0, ['parent' => ['type' => 'invoice_item_details'], 'period' => $period]],
         ];
+        // The renewal is still unpaid, so its retry must survive
+        $this->sql("INSERT INTO tblBillingSchedule (taskType, targetType, targetID, scheduledFor, status, createdAt)
+            VALUES ('dunning_retry', 'subscription', ?, NOW() + INTERVAL 1 DAY, 'pending', NOW())", [$plan]);
         $n = 0;
         foreach ($lines as $what => [$amount, $line]) {
             $invoice = ['id' => 'in_x' . ++$n, 'subscription' => 'sub_extra', 'amount_paid' => $amount, 'currency' => 'gbp',
@@ -517,6 +520,7 @@ class PaymentWebhookPagesTest extends PageTestCase
         }
         $this->assertSame('past_due', $this->value('SELECT subscriptionStatus FROM tblSubscriptions WHERE subscriptionID = ?', [$plan]));
         $this->assertSame(2, $this->count_("tblPayments WHERE subscriptionID = {$plan} AND status = 'completed'"), 'money taken is on record once');
+        $this->assertSame(1, $this->count_("tblBillingSchedule WHERE targetID = {$plan} AND taskType = 'dunning_retry' AND status = 'pending'"));
     }
 
     public function testTheTrialLengthIsSentToStripeWithTheCheckout(): void
