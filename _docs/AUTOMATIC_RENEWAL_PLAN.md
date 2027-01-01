@@ -28,11 +28,25 @@ PayPal stays switched off until this is finished.
 | 7 | Stripe: the same choice (#222, #223, #224 first) | Done; not tried against Stripe |
 | 8 | Real refunds and credit notes | Done (migration 083). Not tried against a provider |
 | 9 | Reminders, plan e-mails, 14-day withdrawal with full refund (all buyers), checkout and terms facts | Done (migration 084). Wording needs a lawyer. Not tried against a provider |
-| 10 | Admin set-up check | To do |
-| 11 | Plan changes at the next renewal | To do |
+| 10 | Admin set-up check | Done. Not tried against a provider |
+| 11 | Plan changes at the next renewal | Done for cards (migration 085). PayPal: not built. Not tried against Stripe |
 | 12 | Provider sandbox test by the account holder | To do |
 
 After these: enforce plan limits. Follow-ups: #225.
+
+## Step 11: how it works, and what it leaves
+
+`payments/PlanChanges.php`. Each change is a Stripe subscription schedule (current price to the paid-to date,
+then the new one), so the subscription is not altered until then and releasing the schedule undoes it. Our plan
+moves only when the first payment at the new price is recorded. Stopping a plan releases the schedule first; if
+Stripe will not release it after three tries, turning renewal off cancels the subscription instead.
+
+- PayPal plans say they cannot be changed online (revising needs the buyer's approval and a sandbox check).
+- The admin users page's "Change tier" still sets only `tblUsers.accountTier`, not the subscription.
+- A yearly customer may wait up to a year; there is no immediate upgrade.
+- Newer Stripe API versions replace a phase's `iterations` with `duration`: change both together.
+- Assumed, to confirm in step 12: Stripe refuses `cancel_at_period_end` while a schedule is attached; the
+  checks listed in `_docs/setup/BILLING_SETUP.md` section 8.
 
 ## What step 1 leaves for later steps
 - Provider date handling (Stripe invoice line period and both invoice layouts, PayPal next billing time) rests

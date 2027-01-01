@@ -15,7 +15,7 @@ plans already sold still renew at the provider, and refunds cannot be sent from 
 re-checked afterwards: if you change keys or settings later, look at the page again.
 
 ## 1. Database
-Run the migrations in order, up to `084_withdrawals_and_notices.sql`, before the new code is used.
+Run the migrations in order, up to `085_plan_changes.sql`, before the new code is used.
 
 ## 2. The billing job
 It also finishes withdrawals and sends plan e-mails (section 7).
@@ -60,8 +60,10 @@ once you have checked in the dashboard that nothing can be charged.
   `customer.subscription.deleted`, `charge.refunded`, `charge.refund.updated`, `refund.updated`, `refund.failed`.
 - Stripe: **switch Adaptive Pricing off** (Dashboard, Settings, Adaptive Pricing). The site asks for it to be off
   on every checkout; the setting is a second guard, so nobody is shown one currency and charged another.
-- Card key permissions, if a restricted key is used: Checkout Sessions, Coupons and Subscriptions (write),
-  Refunds (write), Charges, Invoices, Payment Intents and Webhook Endpoints (read).
+- Card key permissions, if a restricted key is used: Checkout Sessions, Coupons, Subscriptions, Products and
+  Prices (write), Refunds (write), Charges, Invoices, Payment Intents and Webhook Endpoints (read). Plan changes
+  also need to write subscription schedules: **check in the sandbox** which permission in the dashboard covers
+  that (not confirmed here).
 - PayPal: subscribe to `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.DENIED`, `PAYMENT.CAPTURE.REFUNDED`,
   `PAYMENT.SALE.COMPLETED`, `PAYMENT.SALE.REFUNDED`, `BILLING.SUBSCRIPTION.ACTIVATED`,
   `BILLING.SUBSCRIPTION.PAYMENT.FAILED`, `BILLING.SUBSCRIPTION.SUSPENDED`, `BILLING.SUBSCRIPTION.CANCELLED` and
@@ -122,3 +124,26 @@ switched off; turning it back on does not. Within 14 days they can also withdraw
 
 What the law requires (timing, wording, which buyers, which contracts start a new 14 days) is **to be
 confirmed by a lawyer**. Not covered: partner-platform sales, Ko-fi, other languages.
+
+## 8. Changing plan
+
+Card plans that are paid up and renewing can be changed at `/settings/billing`: another plan, monthly or yearly,
+or both, from the end of the time already paid for. Nothing is charged, refunded or prorated before then. PayPal,
+crypto, one-off plans and free trials cannot be changed online. **Run migration 085 first.** The billing job
+(section 2) is needed: it settles changes Stripe did not clearly answer, and looks once a day that booked ones
+are still booked (`planChanges` in its answer).
+
+A `critical` line `plan_change_wrong_payment` means Stripe took a price that did not match the change: check the
+subscription in the Stripe dashboard and refund what is owed. The setup page counts these.
+
+Do not cancel a subscription schedule by hand in the Stripe dashboard: that ends the subscription at once.
+Release it instead.
+
+**Check with a Stripe test clock before selling** (none of this has been tried against Stripe):
+1. Do this first: a plan bought through the site's checkout can be given a schedule that keeps its current price
+   (checkout makes the price inline, and Stripe may treat such a price as inactive).
+2. Monthly to yearly, yearly to monthly, and same period: exactly one invoice on the date, for the full new
+   price, nothing prorated. Its `billing_reason`, and that the site moves the plan.
+3. A subscription that renews on the 31st.
+4. A card that fails on the change date: the old plan ends after 7 days.
+5. With a change booked: turn renewal off, cancel, undo. Each must work.

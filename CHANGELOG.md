@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changing plan from the next payment date (#220 step 11)
+
+**Run migration 085 before this code is used.** Cards (Stripe) only. Not tried against Stripe.
+
+- On the Billing page a paid-up, renewing card plan can be changed to another plan, between monthly and yearly,
+  or both, from the end of the time already paid for. Nothing is charged before then, and it can be undone until
+  then. Stopping the plan drops the change.
+- A change starts a new 14 days to withdraw from the first payment for it.
+- The customer is e-mailed when a change is booked, undone or not made, and the renewal reminder names the new
+  price.
+- Removed: the earlier plan-change code, which no page used and which charged nothing at Stripe.
+
 ### A setup check page for billing (#220 step 10)
 
 No database update. Not tried against Stripe, PayPal or a real mail server.
