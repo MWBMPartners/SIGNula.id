@@ -295,6 +295,27 @@ PHP);
         $this->assertSame('manual', $this->withdrawals()[0]['refundState']);
     }
 
+    public function testACardPlanWithNothingTakenIsNotLeftWaiting(): void
+    {
+        [$plan, $user] = $this->unpaidPayPal();
+        $this->sql("UPDATE tblSubscriptions SET paymentMethod = 'stripe', paymentProviderSubscriptionID = 'sub_free'
+            WHERE subscriptionID = ?", [$plan]);
+        $this->assertStringContainsString('Nothing has been paid', $this->http('GET', "/settings/withdraw?plan={$plan}")['body']);
+        $this->withdraw($plan);
+        $this->assertSame('nothing', $this->withdrawals()[0]['refundState']);
+        $this->assertStringContainsString('Nothing is owed back', $this->queued('withdrawal_received')[0]['bodyText']);
+    }
+
+    public function testAYearlyPlanAfterATrialIsNotToldItPaidForAnotherYear(): void
+    {
+        $this->sql("UPDATE tblSettings SET settingValue = '2020-01-01 00:00:00' WHERE settingKey = 'payment.notices_since'");
+        $this->bought('pi_ty', ['createdAt' => $this->ago(15), 'trialEndsAt' => $this->ago(1), 'billingCycle' => 'yearly']);
+        $this->billingJob();
+        $body = $this->queued('cooling_off')[0]['bodyText'];
+        $this->assertStringContainsString('free trial', $body);
+        $this->assertStringNotContainsString('another year', $body);
+    }
+
     public function testAFirstYearFreeByCodeStillLeavesTheRenewalRight(): void
     {
         [$plan, $payment] = $this->bought('pi_free', ['createdAt' => $this->ago(366), 'billingCycle' => 'yearly']);

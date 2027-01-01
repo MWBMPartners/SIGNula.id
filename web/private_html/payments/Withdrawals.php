@@ -123,15 +123,15 @@ class Withdrawals
     }
 
     /**
-     * The provider is billing this new plan but no payment has reached us yet
-     * (PayPal tells us after the plan starts). A payment of nothing on record
+     * PayPal is billing this new plan but no payment has reached us yet (it
+     * tells us after the plan starts; a card plan starts only once paid for). A payment of nothing on record
      * means nothing was taken.
      */
     public static function awaiting(int $subscriptionID, array $window): bool
     {
         return $window['kind'] === 'initial' && Database::fetchOne(
             "SELECT s.subscriptionID FROM tblSubscriptions s
-              WHERE s.subscriptionID = ? AND s.trialEndsAt IS NULL AND s.paymentMethod IN ('paypal', 'stripe')
+              WHERE s.subscriptionID = ? AND s.trialEndsAt IS NULL AND s.paymentMethod = 'paypal'
                 AND COALESCE(s.paymentProviderSubscriptionID, '') <> ''
                 AND NOT EXISTS (SELECT 1 FROM tblPayments p WHERE p.subscriptionID = s.subscriptionID
                       AND p.status IN ('completed', 'partially_refunded', 'refunded'))",
@@ -271,6 +271,11 @@ class Withdrawals
             ActivityLogger::log((int) $row['userID'], 'withdrawal_refund_by_hand', 'payment', 'critical',
                 'Withdrawal ' . $row['reference'] . ' must be refunded by hand: see /admin/payments/withdrawals',
                 ['subscriptionID' => $id]);
+        }
+        // One recorded while the others were being refunded keeps it open
+        if (($state === 'done' || $state === 'nothing') && array_filter(self::covered($id, $window),
+            static fn (array $p): bool => $p['status'] !== 'refunded') !== []) {
+            $state = 'pending';
         }
         // Not closed until the buyer has been told
         if ($acknowledged && $state !== 'pending') {

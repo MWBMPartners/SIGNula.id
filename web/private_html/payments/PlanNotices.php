@@ -88,11 +88,15 @@ class PlanNotices
             if (($window['kind'] ?? '') !== 'renewal') {
                 continue;
             }
+            // After a trial only until a payment before this one is on record
+            $afterTrial = $plan['trialEndsAt'] !== null && Database::fetchOne('SELECT paymentID FROM tblPayments
+                    WHERE subscriptionID = ? AND amount > 0 AND status IN (\'completed\', \'partially_refunded\', \'refunded\')
+                      AND DATE(COALESCE(paidAt, createdAt)) < ?', [(int) $plan['subscriptionID'], $window['start']], 'is') === null;
             $sent += (int) self::once($plan, 'cooling_off', $window['start'], 'cooling_off', [
                 'planName'    => $plan['tierName'],
-                'what'        => $plan['billingCycle'] === 'yearly'
-                    ? "Your {$plan['tierName']} plan has been paid for another year."
-                    : "Your free trial of the {$plan['tierName']} plan has ended and the first payment has been taken.",
+                'what'        => $afterTrial
+                    ? "Your free trial of the {$plan['tierName']} plan has ended and the first payment has been taken."
+                    : "Your {$plan['tierName']} plan has been paid for another year.",
                 'lastDay'     => SubscriptionBilling::day($window['lastDay']),
                 'withdrawURL' => self::url('/settings/withdraw'),
                 'seller'      => CheckoutTerms::sellerLine(),
