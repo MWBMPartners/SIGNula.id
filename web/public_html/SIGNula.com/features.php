@@ -495,12 +495,6 @@ Content-Type: application/json
                                 <td class="text-center">Partial</td>
                                 <td class="text-center"><i class="fas fa-check text-success"></i></td>
                             </tr>
-                            <tr class="table-light">
-                                <td><strong>Monthly Cost (per user)</strong></td>
-                                <td class="text-center">Variable</td>
-                                <td class="text-center">$5-15</td>
-                                <td class="text-center"><strong>$0-10</strong></td>
-                            </tr>
                         </tbody>
                     </table>
                 </div>

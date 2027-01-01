@@ -328,10 +328,9 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                         </h2>
                         <div id="faq2" class="accordion-collapse collapse" data-bs-parent="#pricingFAQ">
                             <div class="accordion-body">
-                                Yes! Our Basic and Premium plans include a 14-day free trial, and our
-                                Enterprise plan includes a 30-day trial. A trial is for card payments that
-                                renew automatically: you enter your card to start it, and nothing is charged until
-                                it ends.
+                                Some paid plans include a free trial, shown with each plan above. A trial is for card
+                                payments that renew automatically: you enter your card to start it, and nothing is
+                                charged until it ends.
                             </div>
                         </div>
                     </div>

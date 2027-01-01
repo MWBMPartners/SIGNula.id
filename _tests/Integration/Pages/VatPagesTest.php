@@ -60,6 +60,9 @@ class VatPagesTest extends PageTestCase
             $page = $this->read('/SIGNula.com/legal/terms');
             $this->assertStringContainsString($words, $page);
             $this->assertStringContainsString('pounds sterling (GBP)', $page);
+            $this->assertStringContainsString('Withdraw from contract here', $page);
+            $this->assertStringNotContainsString('non-refundable', $page);
+            $this->assertStringNotContainsString('[Address]', $page);
         }
     }
 
