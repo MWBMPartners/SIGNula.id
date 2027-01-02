@@ -76,6 +76,14 @@ UPDATE `tblFeatureToggles` SET `isEnabledGlobally` = 1
  WHERE `featureKey` = 'entitlement_enforcement'
    AND NOT EXISTS (SELECT 1 FROM `tblSettings` WHERE `settingKey` = 'billing.plan_limits_applied');
 
+-- The "plan has ended" e-mail says what is then above a limit. An edited
+-- template without the Billing link is left as it is
+UPDATE `tblEmailTemplates`
+   SET `bodyHTML` = REPLACE(`bodyHTML`, '<p><a href="{{billingURL}}">', '<p>{{afterwards}}</p><p><a href="{{billingURL}}">'),
+       `bodyText` = REPLACE(`bodyText`, 'Your Billing page:', '{{afterwards}}\n\nYour Billing page:'),
+       `requiredVariables` = REPLACE(`requiredVariables`, '"billingURL"', '"afterwards","billingURL"')
+ WHERE `templateKey` = 'plan_ended' AND `bodyHTML` NOT LIKE '%{{afterwards}}%';
+
 INSERT IGNORE INTO `tblSettings` (`settingKey`, `settingValue`, `settingType`, `settingCategory`, `description`)
 VALUES ('billing.plan_limits_applied', '1', 'boolean', 'system', 'Database update 086 has set up plan limits once');
 

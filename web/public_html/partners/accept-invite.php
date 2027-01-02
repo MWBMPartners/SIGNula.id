@@ -13,6 +13,7 @@ require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_
 require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'SessionManager.php';
 require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'AccessControl.php';
 require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'ActivityLogger.php';
+require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'billing' . DIRECTORY_SEPARATOR . 'Entitlements.php';
 
 $db = Database::getInstance();
 $sessionManager = new SessionManager($db);
@@ -26,8 +27,7 @@ $invitation = null;
 // Validate token
 if ($token) {
     $stmt = $db->prepare("
-        SELECT i.*, p.partnerName AS companyName, p.accountTier AS tier,
-               p.isActive AS partnerIsActive, p.status AS partnerStatus
+        SELECT i.*, p.partnerName AS companyName, p.isActive AS partnerIsActive, p.status AS partnerStatus
         FROM tblTeamInvitations i
         JOIN tblPartners p ON i.partnerID = p.partnerID
         WHERE i.invitationToken = ? AND i.status = 'pending'
@@ -87,19 +87,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['accept']) && $invitat
                 throw new Exception('Your membership of this organization is suspended. Please contact your administrator.');
             }
 
-            // Check team size limit
-            $maxTeamMembers = $accessControl->getMaxTeamMembers($invitation['tier']);
-
-            $stmt = $db->prepare("
-                SELECT COUNT(*) as count FROM tblPartnerTeamMembers
-                WHERE partnerID = ? AND status = 'active'
-            ");
-            $stmt->bind_param('i', $invitation['partnerID']);
-            $stmt->execute();
-            $currentCount = $stmt->get_result()->fetch_assoc()['count'];
-
-            if ($maxTeamMembers > 0 && $currentCount >= $maxTeamMembers) {
-                throw new Exception('This organization has reached its team size limit. Please contact your administrator to upgrade.');
+            // The plan's team limit, locked so two people cannot take the last
+            // place. The invitation stays valid for another try
+            Database::beginTransaction();
+            Entitlements::lockPartner((int) $invitation['partnerID']);
+            if (Entitlements::refusal((int) $invitation['partnerID'], Entitlements::TEAM) !== null) {
+                Database::commit();
+                throw new Exception('This team is full. Ask the person who invited you.');
             }
 
             // Add team member
@@ -137,6 +131,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['accept']) && $invitat
             ");
             $stmt->bind_param('ii', $userID, $invitation['invitationID']);
             $stmt->execute();
+            Database::commit();
 
             // Log activity
             $accessControl->logAdminAction('accept_invitation', 'partner', $invitation['partnerID'], [
@@ -160,10 +155,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['accept']) && $invitat
             // Redirect to partner dashboard after 3 seconds
             header("Refresh: 3; url=/partners/dashboard.php?partner=" . $invitation['partnerID']);
         } catch (mysqli_sql_exception $e) {
+            Database::rollback();
             // Database text is for the log, not for the person
             app_log('accept-invite: ' . $e->getMessage());
             $message = 'Failed to add you to the team. Please try again or contact support.';
         } catch (Exception $e) {
+            if (Database::inTransaction()) {
+                Database::rollback();
+            }
             $message = $e->getMessage();
         }
     }

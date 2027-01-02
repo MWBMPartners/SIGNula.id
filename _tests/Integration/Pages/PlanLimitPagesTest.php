@@ -1,0 +1,160 @@
+<?php
+/**
+ * 🎟️ Plan limits at the places that add things, and what is shown
+ *
+ * Copyright © 2025-2026 MWBM Partners Ltd (t/a MWservices). All rights reserved.
+ *
+ * @package SIGNula\Tests\Integration\Pages
+ */
+
+namespace SIGNula\Tests\Integration\Pages;
+
+require_once __DIR__ . '/PageTestCase.php';
+
+class PlanLimitPagesTest extends PageTestCase
+{
+    /** @return array{int,int} an active partner and its owner, signed in as $browser */
+    private function partner(string $browser): array
+    {
+        $owner = $this->user(['emailVerified' => 1]);
+        $this->login($owner['userID'], $browser);
+        $partnerID = $this->insertRecord('tblPartners', [
+            'partnerName' => 'Acme', 'partnerEmail' => 'acme' . bin2hex(random_bytes(6)) . '@example.com', 'contactName' => 'A',
+            'status' => 'active', 'isActive' => 1, 'accountTier' => 'free',
+        ]);
+        $this->insertRecord('tblPartnerTeamMembers', [
+            'partnerID' => $partnerID, 'userID' => $owner['userID'], 'role' => 'root-admin', 'isRootAdmin' => 1,
+            'status' => 'active',
+        ]);
+        // other tests leave rows behind under numbers that are used again
+        $this->sql('DELETE FROM tblOAuthClients WHERE partnerID = ?', [$partnerID]);
+        return [$partnerID, $owner['userID']];
+    }
+
+    private function invitationToken(string $email): string
+    {
+        $body = (string) $this->value('SELECT bodyText FROM tblEmailQueue WHERE recipientEmail = ?
+            ORDER BY emailID DESC LIMIT 1', [$email]);
+        $this->assertSame(1, preg_match('#/partners/accept-invite\?token=([0-9a-f]{64})#', $body, $m), $body);
+        return $m[1];
+    }
+
+    private function enforce(): void
+    {
+        $this->setting('entitlements.log_only', 'false');
+    }
+
+    private function app(int $partnerID, int $firstParty = 0): int
+    {
+        return $this->insertRecord('tblOAuthClients', [
+            'clientIdentifier' => bin2hex(random_bytes(16)), 'clientName' => 'App', 'clientType' => 'public',
+            'partnerID' => $partnerID, 'isFirstParty' => $firstParty, 'allowedScopes' => 'openid',
+        ]);
+    }
+
+    private function apps(int $partnerID): int
+    {
+        return (int) $this->value('SELECT COUNT(*) FROM tblOAuthClients WHERE partnerID = ? AND isActive = 1 AND isFirstParty = 0',
+            [$partnerID]);
+    }
+
+    private function json(string $path, array $fields, string $browser): array
+    {
+        $token = $this->http('GET', '/__csrf', browser: $browser)['body'];
+        $answer = $this->http('POST', $path, (string) json_encode($fields + ['csrf_token' => $token]),
+            ['Content-Type: application/json'], $browser);
+        $answer['json'] = json_decode($answer['body'], true);
+        return $answer;
+    }
+
+    private function registerByApi(int $partnerID): array
+    {
+        return $this->json('/partners/api/oauth-client-actions', [
+            'action' => 'register_client', 'partnerID' => $partnerID, 'clientName' => 'New', 'clientType' => 'public',
+            'redirectUris' => ['https://example.com/cb'], 'allowedScopes' => ['openid'],
+        ], 'one');
+    }
+
+    private function registerByPage(int $partnerID): string
+    {
+        return $this->post("/partners/admin/oauth-clients?partner={$partnerID}", [
+            'action' => 'register', 'client_name' => 'New', 'client_type' => 'public',
+            'redirect_uris' => 'https://example.com/cb', 'scopes' => ['openid'],
+        ], 'one')['body'];
+    }
+
+    public function testAppsStopAtTheLimitAndOnlyThen(): void
+    {
+        [$partnerID] = $this->partner('one');
+        $this->app($partnerID);
+        $this->app($partnerID, 1); // our own: never counted
+
+        // Watching only (the default): nothing is refused
+        $this->app($partnerID);
+        $this->app($partnerID);
+        $this->assertTrue($this->registerByApi($partnerID)['json']['success'] ?? false);
+
+        $this->enforce();
+        $refused = $this->registerByApi($partnerID);
+        $this->assertSame(402, $refused['status'], $refused['body']);
+        $this->assertSame('plan_limit', $refused['json']['code']);
+        $this->assertSame('Your Free plan includes 2 apps and you have 4. Your apps keep working. '
+            . 'To add another, remove one or change plan.', $refused['json']['message']);
+        $page = $this->registerByPage($partnerID);
+        $this->assertStringContainsString('Your Free plan includes 2 apps and you have 4.', $page);
+        $this->assertStringContainsString('<a href="/settings/billing" class="alert-link">Billing</a>', $page);
+        $this->assertSame(4, $this->apps($partnerID));
+
+        // One below the limit, there is room for exactly one more
+        $this->sql('UPDATE tblOAuthClients SET isActive = 0 WHERE partnerID = ? AND isFirstParty = 0', [$partnerID]);
+        $this->app($partnerID);
+        $this->assertTrue($this->registerByApi($partnerID)['json']['success'] ?? false);
+        $this->assertSame(402, $this->registerByApi($partnerID)['status']);
+        $this->assertSame(2, $this->apps($partnerID));
+    }
+
+    public function testAFullTeam(): void
+    {
+        [$partnerID] = $this->partner('one');
+        $add = fn (): int => $this->insertRecord('tblPartnerTeamMembers', [
+            'partnerID' => $partnerID, 'userID' => $this->user()['userID'], 'role' => 'developer', 'status' => 'active',
+        ]);
+        foreach (range(1, 3) as $i) {
+            $add();
+        }
+        $this->enforce();
+        $invite = ['action' => 'invite', 'partnerID' => $partnerID, 'email' => 'late-plan@example.com', 'role' => 'developer'];
+        $this->assertTrue($this->json('/partners/api/team-actions', $invite, 'one')['json']['success'] ?? false);
+
+        // The last place is taken before the invitation is accepted
+        $add();
+        $refused = $this->json('/partners/api/team-actions', ['email' => 'x@example.com'] + $invite, 'one');
+        $this->assertSame(402, $refused['status'], $refused['body']);
+        $this->assertStringContainsString('includes 5 team members and you have 5', $refused['json']['message']);
+        $team = $this->http('GET', "/partners/admin/team?partner={$partnerID}")['body'];
+        $this->assertStringContainsString('5 / 5', $team);
+        $this->assertStringContainsString('The Free plan includes 5 team members', $team);
+        $this->assertStringContainsString('5 / 5', preg_replace('/\s+/', ' ', $this->http('GET', "/partners/admin/?partner={$partnerID}")['body']));
+
+        $joiner = $this->user(['email' => 'late-plan@example.com', 'emailVerified' => 1]);
+        $this->login($joiner['userID'], 'late');
+        $token = $this->invitationToken('late-plan@example.com');
+        $full = $this->post("/partners/accept-invite?token={$token}", ['accept' => '1'], 'late')['body'];
+        $this->assertStringContainsString('This team is full. Ask the person who invited you.', $full);
+        $this->assertSame('pending', $this->value("SELECT status FROM tblTeamInvitations WHERE email = 'late-plan@example.com'"));
+
+        // Room again: the same link works
+        $this->sql("UPDATE tblPartnerTeamMembers SET status = 'removed' WHERE partnerID = ? AND isRootAdmin = 0 LIMIT 1",
+            [$partnerID]);
+        $welcome = $this->post("/partners/accept-invite?token={$token}", ['accept' => '1'], 'late')['body'];
+        $this->assertStringContainsString('Welcome', $welcome);
+        $this->assertSame('accepted', $this->value("SELECT status FROM tblTeamInvitations WHERE email = 'late-plan@example.com'"));
+    }
+
+    public function testTheBillingPageShowsWhatIsInUse(): void
+    {
+        [$partnerID] = $this->partner('one');
+        $this->app($partnerID);
+        $this->assertStringContainsString('Acme: apps 1 of 2, team 1 of 5', $this->http('GET', '/settings/billing')['body']);
+    }
+}

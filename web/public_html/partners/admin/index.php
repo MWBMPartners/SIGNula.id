@@ -12,6 +12,7 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_S
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'Database.php';
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'SessionManager.php';
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'AccessControl.php';
+require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'billing' . DIRECTORY_SEPARATOR . 'Entitlements.php';
 AccessControl::refuseArrayQuery();
 
 $db = Database::getInstance();
@@ -78,8 +79,8 @@ $stmt->bind_param('i', $selectedPartnerID);
 $stmt->execute();
 $pendingInvites = $stmt->get_result()->fetch_assoc()['count'];
 
-// Get team size limit
-$maxTeamMembers = $accessControl->getMaxTeamMembers($partnerDetails['tier']);
+// The plan's team limit (null: none)
+['limit' => $maxTeamMembers, 'tierName' => $planName] = Entitlements::partnerLimit($selectedPartnerID, Entitlements::TEAM);
 
 // Check enabled features
 $features = ['rate_limiting', 'api_keys', 'email_campaigns', 'usage_analytics'];
@@ -146,7 +147,7 @@ foreach ($features as $feature) {
             <div class="col-md-3 mb-3">
                 <div class="card stat-card border-primary">
                     <div class="card-body text-center">
-                        <h3 class="text-primary"><?php echo $teamCount; ?> / <?php echo $maxTeamMembers ?: '∞'; ?></h3>
+                        <h3 class="text-primary"><?php echo $teamCount; ?> / <?php echo $maxTeamMembers ?? '∞'; ?></h3>
                         <p class="text-muted mb-0">Team Members</p>
                     </div>
                 </div>
@@ -170,7 +171,7 @@ foreach ($features as $feature) {
             <div class="col-md-3 mb-3">
                 <div class="card stat-card border-info">
                     <div class="card-body text-center">
-                        <h3 class="text-info"><?php echo strtoupper($partnerDetails['tier']); ?></h3>
+                        <h3 class="text-info"><?php echo htmlspecialchars(strtoupper($planName), ENT_QUOTES, 'UTF-8'); ?></h3>
                         <p class="text-muted mb-0">Current Tier</p>
                     </div>
                 </div>

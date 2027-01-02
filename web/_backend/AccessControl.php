@@ -250,20 +250,6 @@ class AccessControl {
         return $stmt->execute();
     }
 
-    /**
-     * Get max team members for partner tier
-     */
-    public function getMaxTeamMembers($tier) {
-        $limits = [
-            'free' => $this->getSetting('partners.max_team_members_free', 5),
-            'basic' => $this->getSetting('partners.max_team_members_basic', 10),
-            'premium' => $this->getSetting('partners.max_team_members_premium', 25),
-            'enterprise' => $this->getSetting('partners.max_team_members_enterprise', 0) // 0 = unlimited
-        ];
-
-        return $limits[$tier] ?? 5;
-    }
-
     // ========================================================================
     // 💰 PAYMENT & FINANCE ROLE CHECKS (v2.4.0)
     // ========================================================================

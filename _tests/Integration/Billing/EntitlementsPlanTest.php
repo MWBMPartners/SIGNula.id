@@ -15,6 +15,7 @@ use SIGNula\Tests\DatabaseTestCase;
 
 requireSource('_config/database.php');
 requireSource('private_html/utils/ActivityLogger.php');
+requireSource('private_html/api/RateLimitMiddleware.php');
 require_once PROJECT_ROOT . '/web/private_html/billing/Entitlements.php';
 
 class EntitlementsPlanTest extends DatabaseTestCase
@@ -196,5 +197,56 @@ class EntitlementsPlanTest extends DatabaseTestCase
 
         // no such limit: the count cannot be made
         $this->assertNull(Entitlements::refusal($partnerID, 'no.such.limit'));
+    }
+
+    public function testApiKeysRunAtThePlanOwnersSpeed(): void
+    {
+        [$partnerID, $owner] = $this->partner();
+        $this->plan($owner, 'pro');
+        $middleware = new \RateLimitMiddleware(\Database::getInstance());
+        $tier = new \ReflectionMethod($middleware, 'planTier');
+        $this->assertSame('pro', $tier->invoke($middleware, ['partnerID' => $partnerID, 'accountTier' => 'free']));
+    }
+
+    public function testSaysWhatASmallerPlanMeans(): void
+    {
+        setTestSetting('logs.activity.retention_days_free', '30');
+        setTestSetting('logs.activity.retention_years_pro', '2');
+        [$partnerID, $owner] = $this->partner();
+        $this->plan($owner, 'pro');
+        foreach (range(1, 5) as $i) {
+            $this->member($partnerID, $this->user());
+        }
+        $tiers = array_column(Database::fetchAll('SELECT tierSlug, tierID FROM tblSubscriptionTiers'), 'tierID', 'tierSlug');
+        $lines = Entitlements::afterwards($owner, (int) $tiers['pro']);
+        $this->assertSame([
+            'Ent has 6 team members and the Free plan includes 5. They all keep working, but none can be added.',
+            'API keys of Ent are then limited to 1,000 requests an hour. Slow down before then, or requests are refused.',
+            'Activity history recorded while you paid for Pro is still kept for 2 years. History recorded afterwards is kept for 30 days.',
+        ], $lines);
+    }
+
+    /** Signing in, tokens, MFA, export and deletion must never ask about a plan */
+    public function testOnlyThePlacesThatAddThingsAskAboutPlans(): void
+    {
+        $asks = [];
+        $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator(PROJECT_ROOT . '/web'));
+        foreach ($files as $file) {
+            if ($file->getExtension() === 'php' && preg_match('/Entitlements::|Entitlements\.php/', (string) file_get_contents($file->getPathname()))) {
+                $asks[] = substr($file->getPathname(), strlen(PROJECT_ROOT . '/web/'));
+            }
+        }
+        sort($asks);
+        $this->assertSame([
+            'private_html/api/RateLimitMiddleware.php',
+            'private_html/auth/OAuthClientManager.php',
+            'private_html/payments/PlanChanges.php',
+            'private_html/payments/PlanNotices.php',
+            'public_html/partners/accept-invite.php',
+            'public_html/partners/admin/index.php',
+            'public_html/partners/admin/team.php',
+            'public_html/partners/api/team-actions.php',
+            'public_html/settings/billing.php',
+        ], $asks);
     }
 }

@@ -173,6 +173,8 @@ foreach (Database::fetchAll("SELECT paymentID, invoiceID, invoiceNumber FROM tbl
     $credits[$note['paymentID']][] = $note;
 }
 
+require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'billing' . DIRECTORY_SEPARATOR . 'Entitlements.php';
+
 include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'layout' . DIRECTORY_SEPARATOR . 'header.php';
 
 // One small form per button, so each works without JavaScript
@@ -365,6 +367,9 @@ $button = static function (string $action, string $label, string $class, array $
                                     paid time ended on <?php echo $e($untilWords); ?>.<?php else: ?>, and your plan stays on until
                                     <?php echo $e($untilWords); ?>.<?php endif; ?> A cancelled subscription
                                     cannot be started again: you would have to buy again.</p>
+                                <?php foreach (Entitlements::afterwards($userID, (int) $plan['tierID']) as $line): ?>
+                                    <p class="mb-2"><?php echo $e($line); ?></p>
+                                <?php endforeach; ?>
                                 <?php $button('cancel', 'Yes, cancel my subscription', 'btn-danger'); ?>
                                 <a href="<?php echo $self; ?>" class="btn btn-outline-secondary mb-2">Keep it</a>
                             </div>
@@ -393,6 +398,18 @@ $button = static function (string $action, string $label, string $class, array $
                     <?php endif; ?>
                 </div>
             </div>
+
+            <?php $usage = Entitlements::usage($userID); ?>
+            <?php if ($usage !== []): ?>
+                <div class="card shadow mb-4">
+                    <div class="card-body p-4">
+                        <h2 class="h5">What you are using</h2>
+                        <?php foreach ($usage as $line): ?>
+                            <p class="mb-1"><?php echo $e($line); ?></p>
+                        <?php endforeach; ?>
+                    </div>
+                </div>
+            <?php endif; ?>
 
             <?php if ($history !== []): ?>
                 <div class="card shadow">

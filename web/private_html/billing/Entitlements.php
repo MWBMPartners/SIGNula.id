@@ -195,6 +195,103 @@ final class Entitlements
         );
     }
 
+    /** @return list<array{partnerID:int, partnerName:string}> partners this person owns */
+    private static function ownedBy(int $userID): array
+    {
+        return Database::fetchAll(
+            "SELECT p.partnerID, p.partnerName FROM tblPartnerTeamMembers m JOIN tblPartners p ON p.partnerID = m.partnerID
+              WHERE m.userID = ? AND m.isRootAdmin = 1 AND m.status <> 'removed' ORDER BY p.partnerID",
+            [$userID],
+            'i'
+        );
+    }
+
+    /** @return list<string> "Acme: apps 3 of 5, team 4 of 10" for each partner this person owns */
+    public static function usage(int $userID): array
+    {
+        $lines = [];
+        try {
+            foreach (self::ownedBy($userID) as $partner) {
+                $parts = [];
+                foreach ([self::APPS => 'apps', self::TEAM => 'team'] as $key => $noun) {
+                    $limit = self::partnerLimit((int) $partner['partnerID'], $key)['limit'];
+                    $used = self::used((int) $partner['partnerID'], $key);
+                    $parts[] = $noun . ' ' . $used . ($limit === null ? '' : ' of ' . $limit);
+                }
+                $lines[] = $partner['partnerName'] . ': ' . implode(', ', $parts);
+            }
+        } catch (\Throwable $e) {
+            app_log('[Entitlements] usage not read for ' . $userID . ': ' . $e->getMessage());
+        }
+
+        return $lines;
+    }
+
+    /**
+     * What to tell somebody before (or when) their plan gets smaller: what is
+     * then above a limit, how fast their API keys are, and what happens to
+     * activity history.
+     *
+     * @param int      $fromTierID the plan they are leaving
+     * @param int|null $toTierID   the plan they go to; null is Free
+     * @return list<string>
+     */
+    public static function afterwards(int $userID, int $fromTierID, ?int $toTierID = null): array
+    {
+        try {
+            $tiers = array_column(Database::fetchAll('SELECT tierID, tierName, tierSlug FROM tblSubscriptionTiers'), null, 'tierID');
+            $free = array_column($tiers, 'tierID', 'tierSlug')['free'] ?? 0;
+            $from = $tiers[$fromTierID] ?? null;
+            $to = $tiers[$toTierID ?? $free] ?? null;
+            if ($from === null || $to === null) {
+                return [];
+            }
+            $lines = [];
+            foreach (self::ownedBy($userID) as $partner) {
+                $partnerID = (int) $partner['partnerID'];
+                // A plan we gave the partner still counts afterwards
+                $given = (int) (Database::fetchOne(
+                    'SELECT t.tierID FROM tblPartners p JOIN tblSubscriptionTiers t ON t.tierSlug = p.accountTier
+                      WHERE p.partnerID = ?', [$partnerID], 'i')['tierID'] ?? $free);
+                if (self::enforcing()) {
+                    foreach ([self::APPS => 'apps', self::TEAM => 'team members'] as $key => $noun) {
+                        $limit = self::larger(self::tierLimit((int) $to['tierID'], $key), self::tierLimit($given, $key));
+                        $used = self::used($partnerID, $key);
+                        if ($limit !== null && $used > $limit) {
+                            $lines[] = "{$partner['partnerName']} has {$used} {$noun} and the {$to['tierName']} plan includes "
+                                . "{$limit}. They all keep working, but none can be added.";
+                        }
+                    }
+                }
+                $now = self::apiPlan($partnerID)['perHour'];
+                $then = self::larger(
+                    self::apiPerHour((string) $to['tierSlug']),
+                    self::apiPerHour((string) ($tiers[$given]['tierSlug'] ?? 'free'))
+                );
+                if ($then !== null && ($now === null || $then < $now)) {
+                    $lines[] = "API keys of {$partner['partnerName']} are then limited to " . number_format($then)
+                        . ' requests an hour. Slow down before then, or requests are refused.';
+                }
+            }
+            $kept = self::history((string) $from['tierSlug']);
+            $next = self::history((string) $to['tierSlug']);
+            if ($kept !== null && $next !== null && $kept !== $next) {
+                $lines[] = "Activity history recorded while you paid for {$from['tierName']} is still kept for {$kept}. "
+                    . "History recorded afterwards is kept for {$next}.";
+            }
+
+            return $lines;
+        } catch (\Throwable $e) {
+            app_log('[Entitlements] could not say what changes for ' . $userID . ': ' . $e->getMessage());
+            return [];
+        }
+    }
+
+    private static function larger(?int $a, ?int $b): ?int
+    {
+        return $a === null || $b === null ? null : max($a, $b);
+    }
+
     /** API requests an hour for a plan name, null when the limiter has no row for it */
     public static function apiPerHour(string $tierSlug): ?int
     {

@@ -36,6 +36,8 @@ if (!defined('SIGNULA_INIT')) {
     die('Direct access not permitted');
 }
 
+require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'billing' . DIRECTORY_SEPARATOR . 'Entitlements.php';
+
 require_once __DIR__ . DIRECTORY_SEPARATOR . 'SubscriptionBilling.php';
 require_once __DIR__ . DIRECTORY_SEPARATOR . 'StripeProvider.php';
 require_once __DIR__ . DIRECTORY_SEPARATOR . 'BillingMode.php';
@@ -282,7 +284,7 @@ class PlanChanges
             'You can withdraw within 14 days of the first payment for the changed plan and get that payment back in '
                 . "full. Withdrawing ends the whole plan: you do not go back to the {$from} plan.",
             'Sold by ' . CheckoutTerms::sellerLine(),
-        ]);
+        ], Entitlements::afterwards((int) $plan['userID'], (int) $plan['tierID'], $tierID));
         $wording = implode("\n", array_merge([$button], $lines));
 
         return $quote + [

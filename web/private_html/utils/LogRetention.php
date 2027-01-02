@@ -286,19 +286,25 @@ final class LogRetention
             SubscriptionRenewals::WITHDRAWN_REASON,
         ]));
 
-        return "COALESCE((SELECT MAX(" . self::rank('t.tierSlug') . ")
+        $theirs = "(s.userID = a.userID OR s.userID IN (SELECT o.userID FROM tblPartnerTeamMembers m
+                      JOIN tblPartnerTeamMembers o ON o.partnerID = m.partnerID AND o.isRootAdmin = 1
+                     WHERE m.userID = a.userID AND m.status <> 'removed'))
+              AND s.subscriptionStatus <> 'pending'
+              AND COALESCE(s.cancellationReason, '') NOT IN ({$notPaid})
+              AND (s.trialEndsAt IS NULL OR EXISTS (SELECT 1 FROM tblPayments pay
+                    WHERE pay.subscriptionID = s.subscriptionID AND pay.status IN ('completed', 'partially_refunded')))
+              AND a.createdAt >= s.startDate";
+
+        // The second half: the plan paid for before a change to another one
+        return "GREATEST(COALESCE((SELECT MAX(" . self::rank('t.tierSlug') . ")
                   FROM tblSubscriptions s JOIN tblSubscriptionTiers t ON t.tierID = s.tierID
-                 WHERE (s.userID = a.userID OR s.userID IN (SELECT o.userID FROM tblPartnerTeamMembers m
-                           JOIN tblPartnerTeamMembers o ON o.partnerID = m.partnerID AND o.isRootAdmin = 1
-                          WHERE m.userID = a.userID AND m.status <> 'removed'))
-                   AND s.subscriptionStatus <> 'pending'
-                   AND COALESCE(s.cancellationReason, '') NOT IN ({$notPaid})
-                   AND (s.trialEndsAt IS NULL OR EXISTS (SELECT 1 FROM tblPayments pay
-                         WHERE pay.subscriptionID = s.subscriptionID AND pay.status IN ('completed', 'partially_refunded')))
-                   AND a.createdAt >= s.startDate
+                 WHERE {$theirs}
                    AND (s.subscriptionStatus IN ('active','trial','past_due','grace')
                         OR a.createdAt < COALESCE(s.endDate, s.currentPeriodEnd, DATE(s.updatedAt)) + INTERVAL 1 DAY)
-               ), 0)";
+               ), 0), COALESCE((SELECT MAX(" . self::rank('t.tierSlug') . ")
+                  FROM tblPlanChanges c JOIN tblSubscriptions s ON s.subscriptionID = c.subscriptionID
+                  JOIN tblSubscriptionTiers t ON t.tierID = c.fromTierID
+                 WHERE {$theirs} AND c.status = 'applied' AND a.createdAt < c.effectiveAt), 0))";
     }
 
     /** Delete the rows a query picks, a batch at a time */

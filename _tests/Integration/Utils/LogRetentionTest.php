@@ -259,6 +259,27 @@ class LogRetentionTest extends DatabaseTestCase
         $this->assertSame(1, LogRetention::database(self::NOW)['activity']);
     }
 
+    public function testAChangeToASmallerPlanKeepsWhatWasRecordedBefore(): void
+    {
+        $userID = $this->subscriber('pro');
+        Database::query("UPDATE tblSubscriptions SET startDate = '2025-01-01' WHERE userID = ?", [$userID], 'i');
+        Database::query(
+            "INSERT INTO tblPlanChanges (subscriptionID, userID, fromTierID, toTierID, fromCycle, toCycle, fromPrice, price,
+                 currency, choiceID, effectiveAt, status, askedAt)
+             SELECT s.subscriptionID, s.userID, s.tierID, b.tierID, 'monthly', 'monthly', 49.99, 9.99, 'GBP', 1,
+                    '2026-03-31 00:00:00', 'applied', '2026-03-01 00:00:00'
+               FROM tblSubscriptions s JOIN tblSubscriptionTiers b ON b.tierSlug = 'basic' WHERE s.userID = ?",
+            [$userID],
+            'i'
+        );
+        Database::query("UPDATE tblSubscriptions s JOIN tblSubscriptionTiers b ON b.tierSlug = 'basic' SET s.tierID = b.tierID WHERE s.userID = ?", [$userID], 'i');
+        $this->row($userID, 'account', 'profile_updated', '2026-03-01 00:00:00', 'on pro');
+        $this->row($userID, 'account', 'profile_updated', '2026-05-01 00:00:00', 'on basic');
+
+        $this->assertSame(1, LogRetention::database(self::NOW)['activity']);
+        $this->assertSame(['on pro'], $this->left());
+    }
+
     public function testAPausedPlanKeepsOnlyWhatWasPaidFor(): void
     {
         $userID = $this->subscriber('pro');

@@ -144,6 +144,14 @@ class OAuthClientManager
      *         only) — shown here ONCE and never retrievable again. `false` on
      *         any validation failure.
      */
+    /** Why the last registerClient() was refused by the plan, or null */
+    private static ?string $planRefusal = null;
+
+    public static function planRefusal(): ?string
+    {
+        return self::$planRefusal;
+    }
+
     public static function registerClient(
         ?int $partnerID,
         string $clientName,
@@ -152,6 +160,8 @@ class OAuthClientManager
         array $allowedScopes,
         array $opts = []
     ): array|false {
+        self::$planRefusal = null;
+
         // 🛡️ Validate clientType.
         if (!in_array($clientType, self::VALID_CLIENT_TYPES, true)) {
             app_log("OAuthClientManager::registerClient — invalid clientType '{$clientType}'");
@@ -254,6 +264,17 @@ class OAuthClientManager
         // 💾 Insert client + redirect URIs inside one transaction.
         Database::beginTransaction();
         try {
+            // 🎟️ The plan's app limit: partner apps only, never our own. The
+            // lock stops two requests both taking the last place
+            if ($partnerID !== null && !$isFirstParty) {
+                require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'billing' . DIRECTORY_SEPARATOR . 'Entitlements.php';
+                Entitlements::lockPartner($partnerID);
+                self::$planRefusal = Entitlements::refusal($partnerID, Entitlements::APPS, $createdBy);
+                if (self::$planRefusal !== null) {
+                    Database::commit(); // nothing was written but the note of the refusal
+                    return false;
+                }
+            }
             Database::query(
                 "INSERT INTO tblOAuthClients (
                     clientIdentifier, clientSecretHash, clientName, clientType,
