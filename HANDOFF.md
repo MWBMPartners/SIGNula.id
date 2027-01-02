@@ -45,7 +45,7 @@ Built (#179, #254), on `claude/alpha-wip`, migration 086. Plan (with the owner's
 `_docs/PLAN_LIMITS_PLAN.md`. Limits are **watched, not enforced**, until the owner sets `entitlements.log_only`
 to `false` (`BILLING_SETUP.md`, "Plan limits"). `billing/Entitlements.php` is the one place limits are read.
 An independent check (Claude) found it not clean (history deleted after a refund or withdrawal; old feature claims
-at checkout); its findings are fixed, the fixes not re-checked. Not tried: two additions at the same moment, real
+at checkout); a re-check was not clean either. Both rounds are fixed; the second round's fixes are not re-checked. Not tried: two additions at the same moment, real
 email, MySQL. Still broken on the Plans page: saving the custom-tier settings, and reordering (#255).
 **Still broken:** creating and changing discount codes (`partners/api/discount-actions.php`, refused with 503).
 Before repairing it, checkout must honour a partner's code only for that partner's sales

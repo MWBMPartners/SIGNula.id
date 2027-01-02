@@ -410,6 +410,26 @@ class LogRetentionTest extends DatabaseTestCase
         $this->assertOnlyTheReturnedTimeGoes($userID, '2026-01-15', '2026-10-05');
     }
 
+    public function testAnEntryOnTheRenewalDayBeforeRenewalIsKept(): void
+    {
+        $this->assertOnlyTheReturnedTimeGoes(
+            $this->ended(\SubscriptionRenewals::REFUNDED_REASON, '2026-10-01'), '2026-10-01', '2026-10-02');
+    }
+
+    public function testAnEntryOnTheRenewalDayIsKeptWhenThatRenewalIsWithdrawnFrom(): void
+    {
+        $this->assertOnlyTheReturnedTimeGoes(
+            $this->ended(\SubscriptionRenewals::WITHDRAWN_REASON, '2026-01-01', '2026-01-01'), '2026-01-01', '2026-01-02');
+    }
+
+    public function testARefundedFirstPurchaseKeepsNothingFromItsFirstDay(): void
+    {
+        $userID = $this->ended(\SubscriptionRenewals::REFUNDED_REASON, '2025-01-01');
+        $this->row($userID, 'account', 'profile_updated', '2025-01-01 12:00:00', 'given back');
+        LogRetention::database(self::NOW);
+        $this->assertSame([], $this->left());
+    }
+
     public function testWithdrawingFromAYearlyRenewalKeepsTheFirstYear(): void
     {
         $userID = $this->ended(\SubscriptionRenewals::WITHDRAWN_REASON, '2026-01-01', '2026-01-01');

@@ -74,7 +74,7 @@ if (empty($tierSlug)) {
 
 $tier = PaymentManager::getTier($tierSlug);
 
-if ($tier === null || (int) $tier['isActive'] !== 1) { // not on sale
+if ($tier === null || (int) $tier['isActive'] !== 1 || (int) $tier['isCustom'] === 1) { // not on sale
     header('Location: /pricing');
     exit;
 }

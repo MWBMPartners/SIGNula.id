@@ -164,7 +164,7 @@ $action = $_SERVER['REQUEST_METHOD'] === 'GET'
  * The token can be in the JSON body (csrf_token) or in a custom header (X-CSRF-TOKEN)
  * @see https://owasp.org/www-community/attacks/csrf
  */
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
     $csrfToken = $input['csrf_token'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
     if (!SecurityUtils::verifyCSRFToken($csrfToken)) {
         echo json_encode([

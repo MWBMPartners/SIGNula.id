@@ -142,7 +142,7 @@ $action = $_SERVER['REQUEST_METHOD'] === 'GET'
 // @see https://owasp.org/www-community/attacks/csrf — OWASP CSRF Reference
 // ═══════════════════════════════════════════════════════════════════════════════
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
     /**
      * 🔐 Extract the CSRF token from either the JSON body or the X-CSRF-TOKEN header.
      * This dual approach supports both $.ajax() with JSON body and form submissions.

@@ -125,7 +125,7 @@ $action = $_SERVER['REQUEST_METHOD'] === 'GET'
 // 🛡️ CSRF validation for POST requests — prevents cross-site request forgery
 // The CSRF token is sent either in the JSON body or as an HTTP header
 // @see https://owasp.org/www-community/attacks/csrf — OWASP CSRF Prevention Cheat Sheet
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
     $csrfToken = $input['csrf_token'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
     if (!SecurityUtils::verifyCSRFToken($csrfToken)) {
         echo json_encode([

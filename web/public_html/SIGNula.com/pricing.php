@@ -23,7 +23,8 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
 require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'billing' . DIRECTORY_SEPARATOR . 'Entitlements.php';
 
 // Prices come from the plans, so this page cannot disagree with the checkout
-$plans = array_column(PaymentManager::getTiers(false), null, 'tierSlug');
+// Custom plans are not sold here
+$plans = array_column(array_filter(PaymentManager::getTiers(false), static fn (array $t): bool => !(int) $t['isCustom']), null, 'tierSlug');
 $priceBlock = static function (string $slug) use ($plans): void {
     $plan = $plans[$slug] ?? null;
     if ($plan === null) {

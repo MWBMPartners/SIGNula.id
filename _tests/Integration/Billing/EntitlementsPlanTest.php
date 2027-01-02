@@ -190,6 +190,26 @@ class EntitlementsPlanTest extends DatabaseTestCase
         $this->assertFalse(Entitlements::enforcing());
     }
 
+    public function testAPlanOnSaleWithNothingRecordedIsHeldToFree(): void
+    {
+        $slug = 'bare' . bin2hex(random_bytes(4));
+        Database::query("INSERT INTO tblSubscriptionTiers (tierName, tierSlug, features, isActive) VALUES (?, ?, '[]', 1)",
+            [$slug, $slug], 'ss');
+        try {
+            [$partnerID, $owner] = $this->partner();
+            $this->plan($owner, $slug);
+            $this->assertSame(2, $this->apps($partnerID));
+            $this->assertSame(1000, Entitlements::apiPlan($partnerID)['perHour']);
+
+            // off sale: as before, nothing recorded is no limit
+            Database::query('UPDATE tblSubscriptionTiers SET isActive = 0 WHERE tierSlug = ?', [$slug], 's');
+            $this->assertNull($this->apps($partnerID));
+        } finally {
+            Database::query('DELETE s FROM tblSubscriptions s JOIN tblSubscriptionTiers t ON t.tierID = s.tierID WHERE t.tierSlug = ?', [$slug], 's');
+            Database::query('DELETE FROM tblSubscriptionTiers WHERE tierSlug = ?', [$slug], 's');
+        }
+    }
+
     public function testAMissingRowOrABrokenLookUpAllows(): void
     {
         [$partnerID] = $this->partner();

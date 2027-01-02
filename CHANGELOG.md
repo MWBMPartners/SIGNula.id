@@ -30,6 +30,13 @@ Database update 086. Deletes nothing.
 - After a check: a refund or withdrawal now loses history only for the time given back, not for periods paid
   earlier; the checkout page lists the enforced limits; a plan off sale can still change between monthly and
   yearly; the plan dialog on the Plans page can read, create, change, switch off and bring back plans again.
+- After a second check: plan administration is for global administrators only (partners have their own), and
+  every change through the payment administration needs the form token. Custom plans are not listed on the price
+  pages or sold at checkout. A plan on sale with nothing recorded is held to the Free limits. History entries made
+  on a renewal day before the renewal are kept.
+- The plan dialog: prices are in pounds (the currency box is gone), an empty price is refused, names are no longer
+  garbled by repeated saving, a cleared badge or limit list and the display order are saved, and "default" is set
+  only with its button. Taking a plan off sale says why when it is refused.
 
 ### Partner sign-up, API keys, dashboard and team (#179)
 

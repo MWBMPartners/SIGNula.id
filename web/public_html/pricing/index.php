@@ -34,7 +34,7 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
 
 // 💰 Fetch active subscription tiers from database
 // Enterprise has its own "Contact us" card below
-$tiers = array_filter(PaymentManager::getTiers(false), static fn (array $t): bool => $t['tierSlug'] !== 'enterprise');
+$tiers = array_filter(PaymentManager::getTiers(false), static fn (array $t): bool => $t['tierSlug'] !== 'enterprise' && !(int) $t['isCustom']);
 
 // 🔧 Get default currency from settings
 $defaultCurrency = getSetting('payment.default_currency', 'GBP');

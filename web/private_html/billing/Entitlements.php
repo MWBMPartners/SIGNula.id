@@ -123,6 +123,36 @@ final class Entitlements
         return (int) $row['isUnlimited'] === 1 || $row['valueLimit'] === null ? null : (int) $row['valueLimit'];
     }
 
+    /**
+     * The limit a plan is held to. A plan on sale with nothing recorded gets
+     * Free's limit, not none.
+     */
+    private static function heldTo(int $tierID, string $key): ?int
+    {
+        $free = self::standIn($tierID);
+        $recorded = Database::fetchOne(
+            "SELECT 1 FROM tblPlanFeatures p JOIN tblFeatureCatalog c ON c.featureID = p.featureID
+              WHERE p.planScope = 'global' AND p.planID = ? AND c.featureKey = ? AND p.isActive = 1",
+            [$tierID, $key],
+            'is'
+        );
+
+        return self::tierLimit($recorded === null && $free !== null ? $free : $tierID, $key);
+    }
+
+    /** Free's tierID when this is another plan that is on sale, otherwise null */
+    private static function standIn(int $tierID): ?int
+    {
+        $row = Database::fetchOne(
+            "SELECT f.tierID FROM tblSubscriptionTiers t JOIN tblSubscriptionTiers f ON f.tierSlug = 'free'
+              WHERE t.tierID = ? AND t.isActive = 1 AND t.tierSlug <> 'free'",
+            [$tierID],
+            'i'
+        );
+
+        return $row === null ? null : (int) $row['tierID'];
+    }
+
     /** @return array{apps:?int, team:?int, perHour:?int} as recorded, for the admin's plan form; null = no limit */
     public static function recorded(int $tierID, string $tierSlug): array
     {
@@ -192,7 +222,7 @@ final class Entitlements
     {
         $best = null;
         foreach (self::plansOf($partnerID) as $plan) {
-            $limit = self::tierLimit((int) $plan['tierID'], $key);
+            $limit = self::heldTo((int) $plan['tierID'], $key);
             if ($best === null || $limit === null || ($best['limit'] !== null && $limit > $best['limit'])) {
                 $best = ['limit' => $limit, 'tierName' => (string) $plan['tierName']];
             }
@@ -319,7 +349,7 @@ final class Entitlements
                       WHERE p.partnerID = ?', [$partnerID], 'i')['tierID'] ?? $free);
                 if (self::enforcing()) {
                     foreach ([self::APPS => 'apps', self::TEAM => 'team members'] as $key => $noun) {
-                        $limit = self::larger(self::tierLimit((int) $to['tierID'], $key), self::tierLimit($given, $key));
+                        $limit = self::larger(self::heldTo((int) $to['tierID'], $key), self::heldTo($given, $key));
                         $used = self::used($partnerID, $key);
                         if ($limit !== null && $used > $limit) {
                             $lines[] = "{$partner['partnerName']} has {$used} {$noun} and the {$to['tierName']} plan includes "
@@ -379,6 +409,11 @@ final class Entitlements
         $best = null;
         foreach (self::plansOf($partnerID) as $plan) {
             $perHour = self::apiPerHour((string) $plan['tierSlug']);
+            // The same stand-in for a plan on sale with no speed recorded
+            if ($perHour === null && self::standIn((int) $plan['tierID']) !== null && self::apiPerHour('free') !== null) {
+                $plan = ['tierSlug' => 'free', 'tierName' => $plan['tierName']] + $plan;
+                $perHour = self::apiPerHour('free');
+            }
             if ($best === null || $perHour === null || ($best['perHour'] !== null && $perHour > $best['perHour'])) {
                 $best = ['slug' => (string) $plan['tierSlug'], 'tierName' => (string) $plan['tierName'], 'perHour' => $perHour];
             }

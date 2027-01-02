@@ -162,3 +162,6 @@ the activity log gets an `entitlement_would_deny` line.
 Real payments stay blocked by the setup check page until limits are enforced. API speed limits apply even
 while watching. Above a limit, what already exists keeps working; only adding is refused.
 
+A plan you make yourself and put on sale is held to the Free limits until you set its own. A plan marked
+"Custom" is not listed on the price pages and cannot be bought at checkout.
+

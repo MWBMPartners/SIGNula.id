@@ -296,4 +296,107 @@ class PlanLimitPagesTest extends PageTestCase
         $this->assertStringNotContainsString('tierData', $page);
         $this->assertStringContainsString('result.data.tier;', $page);
     }
+
+    private function planRow(string $name, array $extra = []): array
+    {
+        $slug = 'p' . bin2hex(random_bytes(5));
+        $id = $this->insertRecord('tblSubscriptionTiers', ['tierName' => $name, 'tierSlug' => $slug,
+            'monthlyPrice' => 7, 'yearlyPrice' => 70, 'features' => '[]', 'isActive' => 1] + $extra);
+        return [$id, $slug];
+    }
+
+    public function testPlanAdministrationIsForGlobalAdministratorsOnly(): void
+    {
+        [, $owner] = $this->partner('one');
+        $slug = 'mine-' . bin2hex(random_bytes(4));
+        $answer = $this->json('/admin/api/tier-actions', ['action' => 'create_tier', 'tierName' => 'Mine',
+            'tierSlug' => $slug, 'monthlyPrice' => 1, 'yearlyPrice' => 10], 'one');
+        $this->assertSame(403, $answer['status'], $answer['body']);
+        $this->assertSame(0, (int) $this->value('SELECT COUNT(*) FROM tblSubscriptionTiers WHERE tierSlug = ?', [$slug]));
+    }
+
+    public function testPlanChangesNeedTheFormTokenWhateverTheMethod(): void
+    {
+        $this->login($this->user(['isSuperAdmin' => 1])['userID'], 'admin');
+        [$id] = $this->planRow('Token');
+        try {
+            foreach (['POST', 'PUT', 'PATCH', 'DELETE'] as $method) {
+                $this->http($method, '/admin/api/tier-actions', (string) json_encode(
+                    ['action' => 'update_tier', 'tierID' => $id, 'monthlyPrice' => 99]),
+                    ['Content-Type: application/json'], 'admin');
+            }
+            $this->assertSame(405, $this->http('GET', "/admin/api/tier-actions?action=update_tier", browser: 'admin')['status']);
+            $this->assertSame(7.0, (float) $this->value('SELECT monthlyPrice FROM tblSubscriptionTiers WHERE tierID = ?', [$id]));
+        } finally {
+            $this->sql('DELETE FROM tblSubscriptionTiers WHERE tierID = ?', [$id]);
+        }
+    }
+
+    public function testACustomPlanIsNeitherListedNorSold(): void
+    {
+        [$id, $slug] = $this->planRow('Bespoke Quokka', ['isCustom' => 1]);
+        $this->login($this->user(['emailVerified' => 1])['userID']);
+        try {
+            foreach (['/pricing', '/SIGNula.com/pricing'] as $path) {
+                $page = $this->http('GET', $path);
+                $this->assertSame(200, $page['status'], $path);
+                $this->assertStringNotContainsString('Bespoke Quokka', $page['body'], $path);
+            }
+            $checkout = $this->http('GET', "/checkout?tier={$slug}");
+            $this->assertStringContainsString('/pricing', $checkout['location'], $checkout['body']);
+            $this->assertStringContainsString('/pricing', $this->post('/checkout/process', ['tier' => $slug])['location']);
+        } finally {
+            $this->sql('DELETE FROM tblSubscriptionTiers WHERE tierID = ?', [$id]);
+        }
+    }
+
+    public function testWhatThePlanDialogSendsIsWhatIsSaved(): void
+    {
+        $this->login($this->user(['isSuperAdmin' => 1])['userID'], 'admin');
+        [$id] = $this->planRow('Old', ['badge' => 'Best', 'featureLimits' => '{"a":1}']);
+        $save = fn (array $fields): array => $this->json('/admin/api/tier-actions',
+            ['action' => 'update_tier', 'tierID' => $id] + $fields, 'admin');
+        $row = fn (): array => $this->sql('SELECT * FROM tblSubscriptionTiers WHERE tierID = ?', [$id])[0];
+        try {
+            $done = $save(['tierName' => "Tom's & Co", 'badge' => null, 'featureLimits' => null,
+                'displayOrder' => 42, 'isCustom' => true]);
+            $this->assertTrue($done['json']['success'] ?? false, $done['body']);
+            $saved = $row();
+            $this->assertSame("Tom's & Co", $saved['tierName']);
+            $this->assertNull($saved['badge']);
+            $this->assertNull($saved['featureLimits']);
+            $this->assertSame([42, 1], [(int) $saved['displayOrder'], (int) $saved['isCustom']]);
+
+            foreach ([['monthlyPrice' => null], ['monthlyPrice' => ''], ['yearlyPrice' => null]] as $empty) {
+                $refused = $save($empty);
+                $this->assertSame(422, $refused['status'], $refused['body']);
+                $this->assertStringContainsString('price is needed', $refused['body']);
+            }
+            $this->assertSame([7.0, 70.0], [(float) $row()['monthlyPrice'], (float) $row()['yearlyPrice']]);
+
+            $page = $this->http('GET', '/admin/payments/tiers', browser: 'admin')['body'];
+            // the name reaches the buttons as one script string, quote and all
+            $this->assertStringContainsString('&quot;Tom&#039;s &amp; Co&quot;', $page);
+            $this->assertStringNotContainsString('formCurrency', $page);
+            $this->assertStringNotContainsString('formIsDefault', $page);
+        } finally {
+            $this->sql('DELETE FROM tblSubscriptionTiers WHERE tierID = ?', [$id]);
+        }
+    }
+
+    public function testRefusingToTakeAPlanOffSaleSaysWhy(): void
+    {
+        $this->login($this->user(['isSuperAdmin' => 1])['userID'], 'admin');
+        [$id] = $this->planRow('Busy');
+        $this->insertRecord('tblSubscriptions', ['userID' => $this->user()['userID'], 'tierID' => $id,
+            'subscriptionStatus' => 'active', 'startDate' => date('Y-m-d'), 'currentPeriodStart' => date('Y-m-d'),
+            'currentPeriodEnd' => date('Y-m-d', strtotime('+20 days'))]);
+        try {
+            $answer = $this->json('/admin/api/tier-actions', ['action' => 'deactivate_tier', 'tierID' => $id], 'admin');
+            $this->assertStringContainsString('1 running subscription', $answer['json']['message'] ?? $answer['body']);
+        } finally {
+            $this->sql('DELETE FROM tblSubscriptions WHERE tierID = ?', [$id]);
+            $this->sql('DELETE FROM tblSubscriptionTiers WHERE tierID = ?', [$id]);
+        }
+    }
 }

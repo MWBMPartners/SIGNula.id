@@ -108,18 +108,14 @@ if (!$sessionManager->isLoggedIn()) {
     exit;
 }
 
-// 🔐 Require Super Admin or Partner Admin — both can manage tiers
-// Super Admins can manage ALL tiers (global + custom)
-// Partner Admins can only manage their own custom tiers
-// @see AccessControl — Role-based permission checks
+// 🔐 Plan administration is for global administrators only. Partners manage
+// their own plans through /partners/api/tier-actions.php.
 $userInfo = $sessionManager->getUserInfo();
 $isSuperAdmin = isset($userInfo['isSuperAdmin']) && $userInfo['isSuperAdmin'] == 1;
-$isPartnerAdmin = isset($userInfo['isPartnerAdmin']) && $userInfo['isPartnerAdmin'] == 1;
 
-// 🚫 Reject users who are neither Super Admin nor Partner Admin
-if (!$isSuperAdmin && !$isPartnerAdmin) {
+if (!$isSuperAdmin) {
     http_response_code(403);
-    jsonResponse(false, 'Admin access required. You must be a Super Admin or Partner Admin.', null, 403);
+    jsonResponse(false, 'Super admin access required.', null, 403);
     exit;
 }
 
@@ -138,15 +134,16 @@ $action = $_SERVER['REQUEST_METHOD'] === 'GET'
     ? ($_GET['action'] ?? '')
     : ($input['action'] ?? '');
 
-// 🛡️ CSRF validation for POST requests — prevents cross-site request forgery
-// The token is sent either in the JSON body or as a custom HTTP header
-// @see https://owasp.org/www-community/attacks/csrf — OWASP CSRF Guide
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+// 🛡️ Only reading may use GET; every other method must carry the CSRF token
+if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
     $csrfToken = $input['csrf_token'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
     if (!SecurityUtils::verifyCSRFToken($csrfToken)) {
         jsonResponse(false, 'Invalid or expired CSRF token. Please refresh the page.');
         exit;
     }
+} elseif (!in_array($action, ['get_tiers', 'get_tier'], true)) {
+    jsonResponse(false, 'This action needs a POST request.', null, 405);
+    exit;
 }
 
 // ============================================================================
@@ -214,6 +211,9 @@ try {
         default:
             throw new Exception('Invalid action: ' . htmlspecialchars($action));
     }
+} catch (InvalidArgumentException $e) {
+    // Something the administrator can put right: say what
+    jsonResponse(false, $e->getMessage(), null, 422);
 } catch (Exception $e) {
     // 🚨 Catch-all error handler — return structured error response
     // ⚠️ Never expose raw exception details to the client in production
@@ -233,6 +233,23 @@ try {
 // 📋 HANDLER FUNCTIONS
 // ============================================================================
 // ============================================================================
+
+
+/** A name, description or badge as typed, without any markup */
+function tierText(mixed $value): string
+{
+    return trim(strip_tags((string) $value));
+}
+
+/** A price that was really typed in: an empty box is refused, not saved as 0 */
+function tierPrice(mixed $value, string $label): float
+{
+    if (!is_numeric($value) || !is_finite((float) $value) || (float) $value < 0 || (float) $value > 99999999.99) {
+        throw new InvalidArgumentException($label . ' price is needed: a number, 0 or more.');
+    }
+
+    return (float) $value;
+}
 
 
 // ============================================================================
@@ -457,8 +474,8 @@ function handleCreateTier(?array $input): void
 {
     // 📥 Extract and sanitize required fields
     // @see SecurityUtils::sanitizeString() — XSS-safe string sanitization
-    $tierName     = SecurityUtils::sanitizeString($input['tierName'] ?? '');
-    $tierSlug     = SecurityUtils::sanitizeString($input['tierSlug'] ?? '');
+    $tierName     = tierText($input['tierName'] ?? '');
+    $tierSlug     = tierText($input['tierSlug'] ?? '');
     $monthlyPrice = $input['monthlyPrice'] ?? null;
     $yearlyPrice  = $input['yearlyPrice'] ?? null;
 
@@ -478,21 +495,14 @@ function handleCreateTier(?array $input): void
         throw new Exception('Tier slug must contain only lowercase letters, numbers, hyphens, and underscores');
     }
 
-    // ✅ Validate monthlyPrice — must be a valid non-negative number
-    if ($monthlyPrice === null || !is_numeric($monthlyPrice) || (float) $monthlyPrice < 0) {
-        throw new Exception('Monthly price is required and must be a non-negative number');
-    }
-
-    // ✅ Validate yearlyPrice — must be a valid non-negative number
-    if ($yearlyPrice === null || !is_numeric($yearlyPrice) || (float) $yearlyPrice < 0) {
-        throw new Exception('Yearly price is required and must be a non-negative number');
-    }
+    $monthlyPrice = tierPrice($monthlyPrice, 'A monthly');
+    $yearlyPrice  = tierPrice($yearlyPrice, 'A yearly');
 
     // 📥 Extract and sanitize optional fields
-    $tierDescription  = SecurityUtils::sanitizeString($input['tierDescription'] ?? '');
-    $badge            = SecurityUtils::sanitizeString($input['badge'] ?? '');
-    $badgeColor       = SecurityUtils::sanitizeString($input['badgeColor'] ?? '');
-    $billingMode      = SecurityUtils::sanitizeString($input['billingMode'] ?? 'fixed');
+    $tierDescription  = tierText($input['tierDescription'] ?? '');
+    $badge            = tierText($input['badge'] ?? '');
+    $badgeColor       = tierText($input['badgeColor'] ?? '');
+    $billingMode      = tierText($input['billingMode'] ?? 'fixed');
     $isCustom         = (int) ($input['isCustom'] ?? 0);
     $parentTierID     = isset($input['parentTierID']) && $input['parentTierID'] !== ''
                         ? (int) $input['parentTierID']
@@ -568,6 +578,7 @@ function handleCreateTier(?array $input): void
         if ($isSuperAdmin && isset($input['createdByPartnerID']) && $input['createdByPartnerID'] !== '') {
             $createdByPartnerID = (int) $input['createdByPartnerID'];
         }
+        $createdByPartnerID = $createdByPartnerID ?: null;
 
         // 📊 Check the max custom tiers per partner limit
         // @see getSetting() — Retrieves settings from tblSettings
@@ -615,7 +626,10 @@ function handleCreateTier(?array $input): void
     $maxOrder = tierRow(
         "SELECT MAX(`displayOrder`) AS maxOrder FROM `tblSubscriptionTiers`"
     );
-    $displayOrder = ((int) ($maxOrder['maxOrder'] ?? 0)) + 1;
+    $displayOrder = (int) ($input['displayOrder'] ?? 0);
+    if ($displayOrder <= 0) {
+        $displayOrder = ((int) ($maxOrder['maxOrder'] ?? 0)) + 1;
+    }
 
     // ➕ Insert the new tier into tblSubscriptionTiers
     // @see https://www.php.net/manual/en/mysqli.quickstart.prepared-statements.php
@@ -791,7 +805,7 @@ function handleUpdateTier(?array $input): void
 
     // 📝 tierName — sanitize and validate if provided
     if (isset($input['tierName'])) {
-        $tierName = SecurityUtils::sanitizeString($input['tierName']);
+        $tierName = tierText($input['tierName']);
         if (empty($tierName)) {
             throw new Exception('Tier name cannot be empty');
         }
@@ -802,7 +816,7 @@ function handleUpdateTier(?array $input): void
 
     // 📝 tierSlug — sanitize, validate format, and check uniqueness if provided
     if (isset($input['tierSlug'])) {
-        $tierSlug = SecurityUtils::sanitizeString($input['tierSlug']);
+        $tierSlug = tierText($input['tierSlug']);
         if (empty($tierSlug)) {
             throw new Exception('Tier slug cannot be empty');
         }
@@ -827,27 +841,21 @@ function handleUpdateTier(?array $input): void
     // 📝 tierDescription — optional text description
     if (isset($input['tierDescription'])) {
         $setClauses[] = '`tierDescription` = ?';
-        $params[]     = SecurityUtils::sanitizeString($input['tierDescription']);
+        $params[]     = tierText($input['tierDescription']);
         $types       .= 's';
     }
 
-    // 💰 monthlyPrice — must be non-negative
-    if (isset($input['monthlyPrice'])) {
-        if (!is_numeric($input['monthlyPrice']) || (float) $input['monthlyPrice'] < 0) {
-            throw new Exception('Monthly price must be a non-negative number');
-        }
+    // 💰 monthlyPrice
+    if (array_key_exists('monthlyPrice', $input ?? [])) {
         $setClauses[] = '`monthlyPrice` = ?';
-        $params[]     = (float) $input['monthlyPrice'];
+        $params[]     = tierPrice($input['monthlyPrice'], 'A monthly');
         $types       .= 'd';
     }
 
-    // 💰 yearlyPrice — must be non-negative
-    if (isset($input['yearlyPrice'])) {
-        if (!is_numeric($input['yearlyPrice']) || (float) $input['yearlyPrice'] < 0) {
-            throw new Exception('Yearly price must be a non-negative number');
-        }
+    // 💰 yearlyPrice
+    if (array_key_exists('yearlyPrice', $input ?? [])) {
         $setClauses[] = '`yearlyPrice` = ?';
-        $params[]     = (float) $input['yearlyPrice'];
+        $params[]     = tierPrice($input['yearlyPrice'], 'A yearly');
         $types       .= 'd';
     }
 
@@ -866,7 +874,7 @@ function handleUpdateTier(?array $input): void
     }
 
     // 📦 featureLimits — JSON object of numeric limits
-    if (isset($input['featureLimits'])) {
+    if (array_key_exists('featureLimits', $input ?? [])) {
         $featureLimits = $input['featureLimits'];
         if (is_array($featureLimits)) {
             $featureLimits = json_encode($featureLimits, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
@@ -880,7 +888,7 @@ function handleUpdateTier(?array $input): void
     }
 
     // 📦 usageLimits — JSON object of per-metric usage limits
-    if (isset($input['usageLimits'])) {
+    if (array_key_exists('usageLimits', $input ?? [])) {
         $usageLimits = $input['usageLimits'];
         if (is_array($usageLimits)) {
             $usageLimits = json_encode($usageLimits, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
@@ -928,22 +936,22 @@ function handleUpdateTier(?array $input): void
     }
 
     // 🏷️ badge — optional display badge text
-    if (isset($input['badge'])) {
+    if (array_key_exists('badge', $input ?? [])) {
         $setClauses[] = '`badge` = ?';
-        $params[]     = SecurityUtils::sanitizeString($input['badge']) ?: null;
+        $params[]     = tierText($input['badge'] ?? '') ?: null;
         $types       .= 's';
     }
 
     // 🎨 badgeColor — optional CSS colour class for the badge
-    if (isset($input['badgeColor'])) {
+    if (array_key_exists('badgeColor', $input ?? [])) {
         $setClauses[] = '`badgeColor` = ?';
-        $params[]     = SecurityUtils::sanitizeString($input['badgeColor']) ?: null;
+        $params[]     = tierText($input['badgeColor'] ?? '') ?: null;
         $types       .= 's';
     }
 
     // 💳 billingMode — must be one of the allowed ENUM values
     if (isset($input['billingMode'])) {
-        $billingMode = SecurityUtils::sanitizeString($input['billingMode']);
+        $billingMode = tierText($input['billingMode']);
         $validBillingModes = ['fixed', 'usage', 'hybrid'];
         if (!in_array($billingMode, $validBillingModes, true)) {
             throw new Exception('Billing mode must be one of: ' . implode(', ', $validBillingModes));
@@ -975,6 +983,18 @@ function handleUpdateTier(?array $input): void
         }
         $setClauses[] = '`parentTierID` = ?';
         $params[]     = $parentTierID;
+        $types       .= 'i';
+    }
+
+    // 🔢 displayOrder and 🏢 isCustom
+    if (array_key_exists('displayOrder', $input ?? [])) {
+        $setClauses[] = '`displayOrder` = ?';
+        $params[]     = max(0, (int) $input['displayOrder']);
+        $types       .= 'i';
+    }
+    if (array_key_exists('isCustom', $input ?? [])) {
+        $setClauses[] = '`isCustom` = ?';
+        $params[]     = empty($input['isCustom']) ? 0 : 1;
         $types       .= 'i';
     }
 
@@ -1076,7 +1096,7 @@ function handleDeleteTier(?array $input): void
 
     // 🚫 Prevent deletion of the default tier
     if ($existingTier['isDefault'] == 1) {
-        throw new Exception('Cannot delete the default tier. Set another tier as default first.');
+        throw new InvalidArgumentException('The default plan cannot be deactivated. Set another plan as default first.');
     }
 
     // 🔍 Check for active subscriptions on this tier
@@ -1091,10 +1111,9 @@ function handleDeleteTier(?array $input): void
 
     if ((int) ($activeSubscriptions['cnt'] ?? 0) > 0) {
         $count = (int) $activeSubscriptions['cnt'];
-        throw new Exception(
-            'Cannot delete this tier — ' . $count . ' active subscription' . ($count !== 1 ? 's' : '')
-            . ' exist' . ($count === 1 ? 's' : '') . ' on it. '
-            . 'Please migrate subscribers to another tier first.'
+        throw new InvalidArgumentException(
+            'This plan has ' . $count . ' running subscription' . ($count === 1 ? '' : 's')
+            . ', so it cannot be deactivated. Move them to another plan first.'
         );
     }
 
@@ -1466,6 +1485,7 @@ function handleDuplicateTier(?array $input): void
     if ($isSuperAdmin && isset($input['createdByPartnerID']) && $input['createdByPartnerID'] !== '') {
         $createdByPartnerID = (int) $input['createdByPartnerID'];
     }
+    $createdByPartnerID = $createdByPartnerID ?: null;
 
     // 📊 Check the max custom tiers per partner limit
     // @see getSetting() — Retrieves settings from tblSettings
@@ -1485,8 +1505,8 @@ function handleDuplicateTier(?array $input): void
     }
 
     // 📝 Generate name and slug for the duplicate
-    $newName = SecurityUtils::sanitizeString($input['tierName'] ?? '');
-    $newSlug = SecurityUtils::sanitizeString($input['tierSlug'] ?? '');
+    $newName = tierText($input['tierName'] ?? '');
+    $newSlug = tierText($input['tierSlug'] ?? '');
 
     // 🏷️ Default name: "Copy of [original name]"
     if (empty($newName)) {
@@ -1539,7 +1559,10 @@ function handleDuplicateTier(?array $input): void
     $maxOrder = tierRow(
         "SELECT MAX(`displayOrder`) AS maxOrder FROM `tblSubscriptionTiers`"
     );
-    $displayOrder = ((int) ($maxOrder['maxOrder'] ?? 0)) + 1;
+    $displayOrder = (int) ($input['displayOrder'] ?? 0);
+    if ($displayOrder <= 0) {
+        $displayOrder = ((int) ($maxOrder['maxOrder'] ?? 0)) + 1;
+    }
 
     // ➕ Insert the duplicated tier as a new custom tier
     // 📌 Key differences from source:

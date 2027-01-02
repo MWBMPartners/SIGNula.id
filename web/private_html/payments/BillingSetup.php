@@ -528,15 +528,14 @@ final class BillingSetup
     private static function plans(): array
     {
         require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'billing' . DIRECTORY_SEPARATOR . 'Entitlements.php';
-        $paid = $small = $custom = $unset = [];
+        $paid = $small = $unset = [];
         foreach (Database::fetchAll('SELECT tierID, tierName, tierSlug, monthlyPrice, yearlyPrice, currency, isCustom
               FROM tblSubscriptionTiers WHERE isActive = 1 ORDER BY displayOrder') as $tier) {
             if (!Entitlements::hasLimits((int) $tier['tierID'], (string) $tier['tierSlug'])) {
                 $unset[] = $tier['tierName'];
             }
-            if ((int) $tier['isCustom'] === 1) {
-                $custom[] = $tier['tierName'];
-            } elseif ((float) $tier['monthlyPrice'] > 0 || (float) $tier['yearlyPrice'] > 0) {
+            // A custom plan is not sold, so it is not a paid plan on sale
+            if ((int) $tier['isCustom'] !== 1 && ((float) $tier['monthlyPrice'] > 0 || (float) $tier['yearlyPrice'] > 0)) {
                 $paid[] = $tier['tierName'];
             }
             foreach (['monthlyPrice', 'yearlyPrice'] as $price) {
@@ -557,11 +556,7 @@ final class BillingSetup
                 'Read the activity log (entitlement_would_deny), then set entitlements.log_only to false.');
         if ($unset !== []) {
             $items[] = self::item(self::BLOCKER, 'A plan on sale has no limits recorded',
-                'It would be unlimited: ' . implode(', ', $unset) . '.');
-        }
-        if ($custom !== []) {
-            $items[] = self::item(self::CHECK, 'Custom plans show on the public price page',
-                'Switched on: ' . implode(', ', $custom) . '. Check everyone is meant to see them.');
+                'It would be held to the Free limits: ' . implode(', ', $unset) . '.');
         }
 
         return $items;

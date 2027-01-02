@@ -108,7 +108,7 @@ $action = $_SERVER['REQUEST_METHOD'] === 'GET'
 // @see https://owasp.org/www-community/attacks/csrf — OWASP CSRF Prevention
 // ═══════════════════════════════════════════════════════════════════════════════
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
     // 🔐 Extract CSRF token from JSON body or HTTP header
     $csrfToken = $input['csrf_token'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
 
