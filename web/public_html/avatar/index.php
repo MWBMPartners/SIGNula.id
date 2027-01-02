@@ -11,6 +11,8 @@
  * URL Patterns:
  *   GET /avatar/{userUUID}         → Default size (96px)
  *   GET /avatar/{userUUID}/{size}  → Specific size
+ *   GET /avatar/?app={client_id}&u={that app's user ID}&size={size}
+ *       → the address apps are given as `picture`: an uploaded photo or 404
  *
  * Security:
  *   - Uses userUUID (not userID) to prevent ID enumeration
@@ -35,12 +37,13 @@ if (!file_exists($configPath)) {
 require_once $configPath;
 
 // 🔍 Parse request parameters
+$forApp = isset($_GET['app']) || isset($_GET['u']);
 $uuid = $_GET['uuid'] ?? '';
 $requestedSize = (int) ($_GET['size'] ?? 96);
 
 // ✅ Validate UUID format (standard UUID v4 format)
 // @see https://www.php.net/manual/en/function.preg-match.php
-if (!preg_match('/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i', $uuid)) {
+if (!$forApp && !preg_match('/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i', $uuid)) {
     http_response_code(400);
     die('Invalid request');
 }
@@ -59,8 +62,26 @@ foreach ($validSizes as $thumbSize) {
 
 // 🔍 Look up user by UUID
 // Using UUID instead of userID prevents ID enumeration attacks
-$sql = "SELECT userID FROM tblUsers WHERE userUUID = ? LIMIT 1";
-$user = Database::fetchOne($sql, [$uuid], 's');
+if ($forApp) {
+    $app = is_string($_GET['app'] ?? null) ? $_GET['app'] : '';
+    $sub = is_string($_GET['u'] ?? null) ? $_GET['u'] : '';
+    $user = Database::fetchOne(
+        "SELECT s.userID FROM tblOAuthSubjects s
+         JOIN tblOAuthClients c ON c.clientID = s.clientID AND c.isActive = 1
+              AND c.subjectType = 'pairwise' AND c.clientIdentifier = ?
+         JOIN tblUsers u ON u.userID = s.userID AND u.deletedAt IS NULL AND u.accountStatus = 'active'
+         WHERE s.subjectHash = ? LIMIT 1",
+        [$app, $sub],
+        'ss'
+    );
+    // No photo of an under-18 goes to apps (#170)
+    if ($user !== null && ChildDefaults::applies((int) $user['userID'])) {
+        $user = null;
+    }
+} else {
+    $sql = "SELECT userID FROM tblUsers WHERE userUUID = ? LIMIT 1";
+    $user = Database::fetchOne($sql, [$uuid], 's');
+}
 
 if ($user === null) {
     http_response_code(404);
@@ -137,6 +158,12 @@ if ($avatar !== null && $avatar['avatarType'] === 'upload' && !empty($avatar['av
         readfile($filePath);
         exit;
     }
+}
+
+// An app gets the uploaded photo or nothing: never a redirect elsewhere
+if ($forApp) {
+    http_response_code(404);
+    die('Not found');
 }
 
 // 🌐 If we have an external URL (OAuth or custom), redirect to it

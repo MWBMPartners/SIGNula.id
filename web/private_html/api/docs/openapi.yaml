@@ -643,4 +643,4 @@ components:
         given_name: { type: string }
         family_name: { type: string }
         preferred_username: { type: string }
-        picture: { type: string, description: May be a path on the SIGNula site rather than a full address. }
+        picture: { type: string, description: "A full address for a photo the person uploaded to SIGNula, naming them only by your `sub`; left out otherwise. It needs no token and answers 404 once there is no photo." }

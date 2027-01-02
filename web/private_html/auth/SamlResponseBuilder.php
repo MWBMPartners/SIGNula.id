@@ -469,9 +469,8 @@ class SamlResponseBuilder
         if (in_array('preferred_username', $claimNames, true) && !empty($user['username'])) {
             $claims['preferred_username'] = (string) $user['username'];
         }
-        if (in_array('picture', $claimNames, true) && !empty($user['profilePicture'])) {
-            $claims['picture'] = (string) $user['profilePicture'];
-        }
+        // 'picture' is not sent: the stored value is a path inside SIGNula or
+        // another company's address, neither of which a service should get
 
         return $claims;
     }

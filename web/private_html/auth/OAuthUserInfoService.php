@@ -192,7 +192,7 @@ class OAuthUserInfoService
         $grantedScopes = self::parseScope((string) ($claims['scope'] ?? ''));
 
         $body = ['sub' => $sub];
-        self::addGatedClaims($body, $userID, $grantedScopes);
+        self::addGatedClaims($body, $userID, $grantedScopes, $client);
 
         return ['status' => 200, 'body' => $body, 'headers' => []];
     }
@@ -252,7 +252,7 @@ class OAuthUserInfoService
      * @param array<int,string>    $grantedScopes Granted scope tokens.
      * @return void
      */
-    private static function addGatedClaims(array &$body, int $userID, array $grantedScopes): void
+    private static function addGatedClaims(array &$body, int $userID, array $grantedScopes, array $client): void
     {
         $wantsEmail   = in_array('email', $grantedScopes, true);
         $wantsProfile = in_array('profile', $grantedScopes, true);
@@ -294,10 +294,33 @@ class OAuthUserInfoService
             if (!empty($user['username'])) {
                 $body['preferred_username'] = (string) $user['username'];
             }
-            if (!empty($user['profilePicture'])) {
-                $body['picture'] = (string) $user['profilePicture'];
+            // Only an uploaded photo (profilePicture is emptied for under-18s)
+            $picture = empty($user['profilePicture']) ? null : self::pictureAddress($userID, $client, $body['sub']);
+            if ($picture !== null) {
+                $body['picture'] = $picture;
             }
         }
+    }
+
+    /**
+     * A full address for the person's uploaded photo, naming them only by the
+     * ID this app already has. Nothing for a photo kept by another company
+     * (its address is the same for every app), nor for an app with 'public'
+     * user IDs (they can be counted through).
+     */
+    private static function pictureAddress(int $userID, array $client, string $sub): ?string
+    {
+        if (($client['subjectType'] ?? '') !== 'pairwise' || Database::fetchOne(
+            "SELECT 1 AS x FROM tblUserAvatars
+             WHERE userID = ? AND partnerID IS NULL AND isActive = TRUE AND avatarType = 'upload'",
+            [$userID],
+            'i'
+        ) === null) {
+            return null;
+        }
+
+        return rtrim((string) getSetting('url.base', 'https://signula.id'), '/') . '/avatar/?app='
+            . rawurlencode((string) $client['clientIdentifier']) . '&u=' . rawurlencode($sub) . '&size=256';
     }
 
     // ========================================================================

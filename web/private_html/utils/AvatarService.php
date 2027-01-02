@@ -959,10 +959,11 @@ class AvatarService
         $finfo = new finfo(FILEINFO_MIME_TYPE);
         $detectedMime = $finfo->file($file['tmp_name']);
 
-        $allowedTypes = json_decode(
-            getSetting('avatar.allowed_types', '["image/jpeg","image/png","image/gif","image/webp"]'),
-            true
-        );
+        // A 'json' setting read from the database arrives already decoded
+        $allowedTypes = getSetting('avatar.allowed_types', '["image/jpeg","image/png","image/gif","image/webp"]');
+        if (is_string($allowedTypes)) {
+            $allowedTypes = json_decode($allowedTypes, true);
+        }
 
         if (!is_array($allowedTypes) || !in_array($detectedMime, $allowedTypes, true)) {
             return ['valid' => false, 'error' => 'File type not allowed. Please upload a JPEG, PNG, GIF, or WebP image.'];

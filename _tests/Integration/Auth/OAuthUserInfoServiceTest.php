@@ -241,6 +241,25 @@ class OAuthUserInfoServiceTest extends DatabaseTestCase
         return $pair['access_token'];
     }
 
+    /** The photo's address names the person only by the app's own user ID */
+    public function testPictureIsAFullAddressForAnUploadedPhotoOnly(): void
+    {
+        setTestSetting('url.base', 'https://signula.id');
+        $userID = $this->createUser();
+        $reg = $this->registerClient($this->createPartner());
+        $token = $this->mintAccessToken($userID, $reg, 'openid profile');
+        \Database::query("UPDATE tblUsers SET profilePicture = ? WHERE userID = ?", [$userID . '/avatar_abc', $userID], 'si');
+        \Database::query("INSERT INTO tblUserAvatars (userID, avatarType, avatarPath, isActive) VALUES (?, 'upload', ?, TRUE)",
+            [$userID, $userID . '/avatar_abc'], 'is');
+
+        $body = \OAuthUserInfoService::handleUserInfoRequest($token)['body'];
+        $this->assertSame('https://signula.id/avatar/?app=' . rawurlencode($reg['clientIdentifier'])
+            . '&u=' . rawurlencode($body['sub']) . '&size=256', $body['picture']);
+
+        \Database::query("UPDATE tblUserAvatars SET avatarType = 'url' WHERE userID = ?", [$userID], 'i');
+        $this->assertArrayNotHasKey('picture', \OAuthUserInfoService::handleUserInfoRequest($token)['body']);
+    }
+
     // ========================================================================
     // 🏷️ SCOPE GATING
     // ========================================================================
