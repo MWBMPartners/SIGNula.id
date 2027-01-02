@@ -27,6 +27,9 @@ Database update 086. Deletes nothing.
   cannot be bought. Enterprise is "Contact us".
 - An administrator sets a plan's apps, team members and API speed on the Plans page. The setup check page blocks
   real payments until limits are enforced and every plan on sale has them.
+- After a check: a refund or withdrawal now loses history only for the time given back, not for periods paid
+  earlier; the checkout page lists the enforced limits; a plan off sale can still change between monthly and
+  yearly; the plan dialog on the Plans page can read, create, change, switch off and bring back plans again.
 
 ### Partner sign-up, API keys, dashboard and team (#179)
 

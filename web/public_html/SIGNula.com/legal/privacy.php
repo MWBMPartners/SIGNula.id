@@ -376,7 +376,8 @@ $seller = CheckoutTerms::seller();
                                         Platinum and Enterprise: no fixed end (kept until a period is agreed with
                                         you), sign-in and security entries included. Other plans, and entries not
                                         tied to a person: 1 year. If you have more than one plan, the longest
-                                        applies. A partner's team shares the plan of the partner's owner. A paused
+                                        applies. A partner's team shares the plan of the partner's current owner; after
+                                        ownership passes to someone else, the new owner's plans count. A paused
                                         plan counts as Free. Entries recorded while a plan was paid for are kept for
                                         that plan's period, also after it ends or moves down. Other entries follow the
                                         plan you have when the daily clean-up runs; a plan that has ended still counts

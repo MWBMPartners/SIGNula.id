@@ -277,7 +277,9 @@ final class LogRetention
      * History recorded while a plan was paid for is kept for that plan's
      * period, after the plan has ended too. This is the best plan - the
      * person's own, or their partner owner's - that covered the entry's date;
-     * 0 when none did. Refunded, withdrawn and unpaid trials were not paid for.
+     * 0 when none did. An unpaid trial was not paid for. A refund or withdrawal
+     * takes away only what was given back: the current period (refund), or from
+     * the start of the window withdrawn from. Earlier paid time is kept.
      */
     private static function paidPlanWhenMade(): string
     {
@@ -290,7 +292,11 @@ final class LogRetention
                       JOIN tblPartnerTeamMembers o ON o.partnerID = m.partnerID AND o.isRootAdmin = 1
                      WHERE m.userID = a.userID AND m.status <> 'removed'))
               AND s.subscriptionStatus <> 'pending'
-              AND COALESCE(s.cancellationReason, '') NOT IN ({$notPaid})
+              AND (COALESCE(s.cancellationReason, '') NOT IN ({$notPaid})
+                   OR a.createdAt < COALESCE((SELECT CASE w.windowKind WHEN 'initial' THEN s.startDate
+                            ELSE GREATEST(w.windowStart, s.currentPeriodStart) END
+                          FROM tblWithdrawals w WHERE w.subscriptionID = s.subscriptionID
+                         ORDER BY w.withdrawalID DESC LIMIT 1), s.currentPeriodStart, '9999-12-31'))
               AND (s.trialEndsAt IS NULL OR EXISTS (SELECT 1 FROM tblPayments pay
                     WHERE pay.subscriptionID = s.subscriptionID AND pay.status IN ('completed', 'partially_refunded')))
               AND a.createdAt >= s.startDate";

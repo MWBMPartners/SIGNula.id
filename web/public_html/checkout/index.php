@@ -38,6 +38,7 @@ require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_S
 // 📚 Load required classes
 require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'PaymentManager.php';
 require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'CheckoutTerms.php';
+require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'billing' . DIRECTORY_SEPARATOR . 'Entitlements.php';
 
 // 🔒 Authentication required for checkout
 if (!Auth::isAuthenticated()) {
@@ -535,23 +536,13 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                         <!-- ✅ Features Preview -->
                         <div class="mt-3">
                             <h6 class="fw-bold small text-muted mb-2">WHAT YOU GET</h6>
-                            <?php
-                            $features = json_decode($tier['features'] ?? '[]', true) ?: [];
-                            $showFeatures = array_slice($features, 0, 5);
-                            ?>
                             <ul class="list-unstyled small">
-                                <?php foreach ($showFeatures as $feature): ?>
+                                <?php foreach (Entitlements::words((int) $tier['tierID']) as $feature): // what is enforced ?>
                                     <li class="mb-1">
                                         <i class="fas fa-check text-success me-2"></i>
                                         <?php echo htmlspecialchars($feature); ?>
                                     </li>
                                 <?php endforeach; ?>
-                                <?php if (count($features) > 5): ?>
-                                    <li class="text-muted">
-                                        <i class="fas fa-ellipsis-h me-2"></i>
-                                        and <?php echo count($features) - 5; ?> more features
-                                    </li>
-                                <?php endif; ?>
                             </ul>
                         </div>
 

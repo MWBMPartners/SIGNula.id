@@ -253,8 +253,8 @@ class LogRetentionTest extends DatabaseTestCase
         $this->assertSame(2, LogRetention::database(self::NOW)['activity']);
         $this->assertSame(['last paid day'], $this->left());
 
-        // a refunded period was not paid for
-        Database::query('UPDATE tblSubscriptions SET cancellationReason = ? WHERE userID = ?',
+        // a refunded first period was not paid for
+        Database::query("UPDATE tblSubscriptions SET currentPeriodStart = '2025-01-01', cancellationReason = ? WHERE userID = ?",
             [\SubscriptionRenewals::REFUNDED_REASON, $userID], 'si');
         $this->assertSame(1, LogRetention::database(self::NOW)['activity']);
     }
@@ -369,5 +369,111 @@ class LogRetentionTest extends DatabaseTestCase
                 var_export($value, true)
             );
         }
+    }
+
+    /** A Pro plan since 2025 that ended long ago, for the reason given */
+    private function ended(string $reason, string $periodStart, ?string $window = null, ?string $kind = 'renewal'): int
+    {
+        $userID = $this->subscriber('pro');
+        Database::query(
+            "UPDATE tblSubscriptions SET subscriptionStatus = 'cancelled', cancellationReason = ?, startDate = '2025-01-01',
+                    currentPeriodStart = ?, currentPeriodEnd = '2026-10-31', endDate = '2026-10-10' WHERE userID = ?",
+            [$reason, $periodStart, $userID],
+            'ssi'
+        );
+        if ($window !== null) {
+            Database::query(
+                "INSERT INTO tblWithdrawals (reference, userID, subscriptionID, windowKind, windowStart, name, email,
+                     statement, receivedAt)
+                 SELECT CONCAT('W-T', s.subscriptionID), s.userID, s.subscriptionID, ?, ?, 'R', 'r@example.test', 'x', NOW()
+                   FROM tblSubscriptions s WHERE s.userID = ?",
+                [$kind, $window, $userID],
+                'ssi'
+            );
+        }
+
+        return $userID;
+    }
+
+    /** One entry in paid time that stands and one in the time given back */
+    private function assertOnlyTheReturnedTimeGoes(int $userID, string $keptDay, string $goneDay): void
+    {
+        $this->row($userID, 'account', 'profile_updated', "{$keptDay} 12:00:00", 'paid');
+        $this->row($userID, 'account', 'profile_updated', "{$goneDay} 12:00:00", 'given back');
+        LogRetention::database(self::NOW);
+        $this->assertSame(['paid'], $this->left());
+    }
+
+    public function testRefundingTheLatestPeriodKeepsWhatEarlierOnesPaidFor(): void
+    {
+        $userID = $this->ended(\SubscriptionRenewals::REFUNDED_REASON, '2026-10-01');
+        $this->assertOnlyTheReturnedTimeGoes($userID, '2026-01-15', '2026-10-05');
+    }
+
+    public function testWithdrawingFromAYearlyRenewalKeepsTheFirstYear(): void
+    {
+        $userID = $this->ended(\SubscriptionRenewals::WITHDRAWN_REASON, '2026-01-01', '2026-01-01');
+        $this->assertOnlyTheReturnedTimeGoes($userID, '2025-06-01', '2026-01-05');
+    }
+
+    public function testWithdrawingFromAPlanChangeKeepsTheEarlierPlan(): void
+    {
+        $userID = $this->ended(\SubscriptionRenewals::WITHDRAWN_REASON, '2026-03-31', '2026-03-31');
+        Database::query(
+            "INSERT INTO tblPlanChanges (subscriptionID, userID, fromTierID, toTierID, fromCycle, toCycle, fromPrice, price,
+                 currency, choiceID, effectiveAt, status, askedAt)
+             SELECT s.subscriptionID, s.userID, s.tierID, b.tierID, 'monthly', 'monthly', 49.99, 9.99, 'GBP', 1,
+                    '2026-03-31 00:00:00', 'applied', '2026-03-01 00:00:00'
+               FROM tblSubscriptions s JOIN tblSubscriptionTiers b ON b.tierSlug = 'basic' WHERE s.userID = ?",
+            [$userID],
+            'i'
+        );
+        Database::query("UPDATE tblSubscriptions s JOIN tblSubscriptionTiers b ON b.tierSlug = 'basic' SET s.tierID = b.tierID
+             WHERE s.userID = ?", [$userID], 'i');
+        $this->assertOnlyTheReturnedTimeGoes($userID, '2026-01-15', '2026-04-05');
+    }
+
+    public function testWithdrawingFromTheFirstPurchaseKeepsNothing(): void
+    {
+        $userID = $this->ended(\SubscriptionRenewals::WITHDRAWN_REASON, '2026-10-01', '2025-01-01', 'initial');
+        $this->row($userID, 'account', 'profile_updated', '2026-01-15 12:00:00', 'given back');
+        LogRetention::database(self::NOW);
+        $this->assertSame([], $this->left());
+    }
+
+    public function testATrialNobodyPaidForKeepsNothing(): void
+    {
+        $userID = $this->ended('Cancelled', '2026-10-01');
+        Database::query("UPDATE tblSubscriptions SET trialEndsAt = '2025-01-15' WHERE userID = ?", [$userID], 'i');
+        $this->row($userID, 'account', 'profile_updated', '2025-01-10 12:00:00', 'trial');
+        LogRetention::database(self::NOW);
+        $this->assertSame([], $this->left());
+    }
+
+    public function testTheTeamKeepsWhatTheOwnersOldPlanPaidFor(): void
+    {
+        $owner = $this->ended('Cancelled', '2026-10-01');
+        $member = $this->user('free');
+        Database::query("INSERT INTO tblPartners (partnerName, partnerEmail, contactName) VALUES ('Ret', ?, 'R')",
+            ['old' . $member . '@example.test'], 's');
+        $partnerID = (int) Database::getLastInsertId();
+        foreach ([$owner => 1, $member => 0] as $userID => $isOwner) {
+            Database::query("INSERT INTO tblPartnerTeamMembers (partnerID, userID, isRootAdmin, status) VALUES (?, ?, ?, 'active')",
+                [$partnerID, $userID, $isOwner], 'iii');
+        }
+        $this->row($member, 'account', 'profile_updated', '2026-01-15 12:00:00', 'member');
+        LogRetention::database(self::NOW);
+        $this->assertSame(['member'], $this->left());
+    }
+
+    public function testSecurityLogsRecordedOnAnUnlimitedPlanAreKept(): void
+    {
+        $userID = $this->ended('Cancelled', '2026-10-01');
+        Database::query("INSERT IGNORE INTO tblSubscriptionTiers (tierName, tierSlug, features) VALUES ('platinum', 'platinum', '[]')");
+        Database::query("UPDATE tblSubscriptions s JOIN tblSubscriptionTiers t ON t.tierSlug = 'platinum'
+             SET s.tierID = t.tierID, s.startDate = '2018-01-01' WHERE s.userID = ?", [$userID], 'i');
+        $this->row($userID, 'auth', 'login', '2019-06-01 12:00:00', 'kept');
+        LogRetention::database(self::NOW);
+        $this->assertSame(['kept'], $this->left());
     }
 }

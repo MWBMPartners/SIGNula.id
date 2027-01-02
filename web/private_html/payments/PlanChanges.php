@@ -209,7 +209,7 @@ class PlanChanges
 
     /**
      * Every plan and period this one may become: a plan on public sale, in the
-     * same currency.
+     * same currency. A plan off sale may still change between monthly and yearly.
      *
      * @return list<array{tier: array, cycle: string, price: string}>
      */
@@ -217,13 +217,21 @@ class PlanChanges
     {
         [$price, $currency] = self::current($there);
         $options = [];
-        foreach (PaymentManager::getTiers() as $tier) {
+        $tiers = PaymentManager::getTiers();
+        if (!in_array((int) $plan['tierID'], array_map('intval', array_column($tiers, 'tierID')), true)) {
+            $own = PaymentManager::getTier((int) $plan['tierID']);
+            if ($own !== null) {
+                $tiers[] = ['offSale' => true] + $own;
+            }
+        }
+        foreach ($tiers as $tier) {
             if (!empty($tier['isCustom']) || !empty($tier['createdByPartnerID'])) {
                 continue;
             }
             foreach (['monthly', 'yearly'] as $cycle) {
                 $quote = PaymentManager::quote($tier, $cycle);
                 if ((float) $quote['price'] <= 0 || $quote['currency'] !== $currency
+                    || (!empty($tier['offSale']) && $cycle === $plan['billingCycle'])
                     || ($cycle === $plan['billingCycle']
                         && ((int) $tier['tierID'] === (int) $plan['tierID'] || $quote['price'] === $price))
                     || CheckoutTerms::tooSmallToTake($quote['price'], $currency)) {

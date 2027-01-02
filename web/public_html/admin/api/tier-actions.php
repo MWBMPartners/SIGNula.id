@@ -62,6 +62,22 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_
 // @see web/_backend/AccessControl.php
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'AccessControl.php';
 
+// The handlers below pass (query, types, values...); Database takes (query, [values], types)
+function tierRun(string $sql, string $types = '', mixed ...$values): mixed
+{
+    return Database::query($sql, $values, $types);
+}
+
+function tierRow(string $sql, string $types = '', mixed ...$values): ?array
+{
+    return Database::fetchOne($sql, $values, $types);
+}
+
+function tierRows(string $sql, string $types = '', mixed ...$values): array
+{
+    return Database::fetchAll($sql, $values, $types);
+}
+
 // ============================================================================
 // 📤 RESPONSE HEADERS
 // ============================================================================
@@ -170,6 +186,7 @@ try {
 
         // 🗑️ Soft-delete a subscription tier (set isActive=0)
         case 'delete_tier':
+        case 'deactivate_tier':
             handleDeleteTier($input);
             break;
 
@@ -299,7 +316,7 @@ function handleGetTiers(): void
 
     // 📊 Get total count for pagination metadata
     $countSql = "SELECT COUNT(*) AS total FROM `tblSubscriptionTiers` {$whereClause}";
-    $countResult = Database::fetchOne($countSql, $types, ...$params);
+    $countResult = tierRow($countSql, $types, ...$params);
     $total = (int) ($countResult['total'] ?? 0);
 
     // 📋 Fetch paginated tier records ordered by displayOrder
@@ -307,7 +324,7 @@ function handleGetTiers(): void
     $dataParams = array_merge($params, [$limit, $offset]);
     $dataTypes  = $types . 'ii';
 
-    $tiers = Database::fetchAll($dataSql, $dataTypes, ...$dataParams);
+    $tiers = tierRows($dataSql, $dataTypes, ...$dataParams);
 
     // 📦 Decode JSON fields for each tier (features, featureLimits, usageLimits)
     // These are stored as JSON strings in MySQL but should be returned as arrays/objects
@@ -362,7 +379,7 @@ function handleGetTier(): void
 
     // 📋 Fetch the tier from the database
     // @see https://www.php.net/manual/en/mysqli.quickstart.prepared-statements.php
-    $tier = Database::fetchOne(
+    $tier = tierRow(
         "SELECT * FROM `tblSubscriptionTiers` WHERE `tierID` = ?",
         'i',
         $tierID
@@ -556,7 +573,7 @@ function handleCreateTier(?array $input): void
         // @see getSetting() — Retrieves settings from tblSettings
         $maxCustomTiers = (int) getSetting('tiers.custom.max_per_partner', '10');
 
-        $existingCount = Database::fetchOne(
+        $existingCount = tierRow(
             "SELECT COUNT(*) AS cnt FROM `tblSubscriptionTiers` WHERE `isCustom` = 1 AND `createdByPartnerID` = ?",
             'i',
             $createdByPartnerID
@@ -572,7 +589,7 @@ function handleCreateTier(?array $input): void
 
     // 🔍 Check tierSlug uniqueness — slugs must be unique across ALL tiers
     // @see https://dev.mysql.com/doc/refman/8.0/en/constraint-unique.html
-    $existingSlug = Database::fetchOne(
+    $existingSlug = tierRow(
         "SELECT `tierID` FROM `tblSubscriptionTiers` WHERE `tierSlug` = ?",
         's',
         $tierSlug
@@ -584,7 +601,7 @@ function handleCreateTier(?array $input): void
 
     // ✅ Validate parentTierID — if provided, must reference an existing tier
     if ($parentTierID !== null) {
-        $parentTier = Database::fetchOne(
+        $parentTier = tierRow(
             "SELECT `tierID` FROM `tblSubscriptionTiers` WHERE `tierID` = ?",
             'i',
             $parentTierID
@@ -595,7 +612,7 @@ function handleCreateTier(?array $input): void
     }
 
     // 📊 Determine display order — place new tier at the end by default
-    $maxOrder = Database::fetchOne(
+    $maxOrder = tierRow(
         "SELECT MAX(`displayOrder`) AS maxOrder FROM `tblSubscriptionTiers`"
     );
     $displayOrder = ((int) ($maxOrder['maxOrder'] ?? 0)) + 1;
@@ -654,7 +671,7 @@ function handleCreateTier(?array $input): void
     ];
 
     // 🚀 Execute the insert query
-    $result = Database::query($insertSql, $insertTypes, ...$insertParams);
+    $result = tierRun($insertSql, $insertTypes, ...$insertParams);
 
     // 📊 Get the newly created tier ID
     // @see https://www.php.net/manual/en/mysqli.insert-id.php
@@ -739,7 +756,7 @@ function handleUpdateTier(?array $input): void
     }
 
     // 📋 Fetch the existing tier to verify it exists and check permissions
-    $existingTier = Database::fetchOne(
+    $existingTier = tierRow(
         "SELECT * FROM `tblSubscriptionTiers` WHERE `tierID` = ?",
         'i',
         $tierID
@@ -793,7 +810,7 @@ function handleUpdateTier(?array $input): void
             throw new Exception('Tier slug must contain only lowercase letters, numbers, hyphens, and underscores');
         }
         // 🔍 Check slug uniqueness — exclude the current tier
-        $slugCheck = Database::fetchOne(
+        $slugCheck = tierRow(
             "SELECT `tierID` FROM `tblSubscriptionTiers` WHERE `tierSlug` = ? AND `tierID` != ?",
             'si',
             $tierSlug,
@@ -943,7 +960,7 @@ function handleUpdateTier(?array $input): void
                         : null;
         if ($parentTierID !== null) {
             // ✅ Validate parent tier exists
-            $parentCheck = Database::fetchOne(
+            $parentCheck = tierRow(
                 "SELECT `tierID` FROM `tblSubscriptionTiers` WHERE `tierID` = ?",
                 'i',
                 $parentTierID
@@ -972,7 +989,7 @@ function handleUpdateTier(?array $input): void
     $params[]  = $tierID;
     $types    .= 'i';
 
-    Database::query($updateSql, $types, ...$params);
+    tierRun($updateSql, $types, ...$params);
 
     // 📝 Log the tier update in the activity log
     // @see ActivityLogger::log() — Audit trail logging
@@ -1138,7 +1155,7 @@ function handleActivateTier(?array $input): void
     }
 
     // 📋 Fetch the existing tier to verify it exists and check permissions
-    $existingTier = Database::fetchOne(
+    $existingTier = tierRow(
         "SELECT * FROM `tblSubscriptionTiers` WHERE `tierID` = ?",
         'i',
         $tierID
@@ -1171,7 +1188,7 @@ function handleActivateTier(?array $input): void
     }
 
     // ✅ Reactivate: set isActive=1
-    Database::query(
+    tierRun(
         "UPDATE `tblSubscriptionTiers` SET `isActive` = 1 WHERE `tierID` = ?",
         'i',
         $tierID
@@ -1236,7 +1253,7 @@ function handleSetDefault(?array $input): void
     }
 
     // 📋 Fetch the target tier to verify it exists and is active
-    $targetTier = Database::fetchOne(
+    $targetTier = tierRow(
         "SELECT * FROM `tblSubscriptionTiers` WHERE `tierID` = ?",
         'i',
         $tierID
@@ -1258,12 +1275,12 @@ function handleSetDefault(?array $input): void
 
     // 🔄 Unset all current defaults — only one tier can be the default
     // @see https://dev.mysql.com/doc/refman/8.0/en/update.html
-    Database::query(
+    tierRun(
         "UPDATE `tblSubscriptionTiers` SET `isDefault` = 0 WHERE `isDefault` = 1"
     );
 
     // ⭐ Set the target tier as the new default
-    Database::query(
+    tierRun(
         "UPDATE `tblSubscriptionTiers` SET `isDefault` = 1 WHERE `tierID` = ?",
         'i',
         $tierID
@@ -1345,7 +1362,7 @@ function handleReorderTiers(?array $input): void
 
         // 🔐 Partner Admins can only reorder their own custom tiers
         if (!$isSuperAdmin) {
-            $tierCheck = Database::fetchOne(
+            $tierCheck = tierRow(
                 "SELECT `isCustom`, `createdByPartnerID` FROM `tblSubscriptionTiers` WHERE `tierID` = ?",
                 'i',
                 $entryTierID
@@ -1366,7 +1383,7 @@ function handleReorderTiers(?array $input): void
         }
 
         // 🔄 Update the displayOrder for this tier
-        Database::query(
+        tierRun(
             "UPDATE `tblSubscriptionTiers` SET `displayOrder` = ? WHERE `tierID` = ?",
             'ii',
             $entryDisplayOrder,
@@ -1430,7 +1447,7 @@ function handleDuplicateTier(?array $input): void
     }
 
     // 📋 Fetch the source tier to duplicate
-    $sourceTier = Database::fetchOne(
+    $sourceTier = tierRow(
         "SELECT * FROM `tblSubscriptionTiers` WHERE `tierID` = ?",
         'i',
         $sourceTierID
@@ -1454,7 +1471,7 @@ function handleDuplicateTier(?array $input): void
     // @see getSetting() — Retrieves settings from tblSettings
     $maxCustomTiers = (int) getSetting('tiers.custom.max_per_partner', '10');
 
-    $existingCount = Database::fetchOne(
+    $existingCount = tierRow(
         "SELECT COUNT(*) AS cnt FROM `tblSubscriptionTiers` WHERE `isCustom` = 1 AND `createdByPartnerID` = ?",
         'i',
         $createdByPartnerID
@@ -1485,7 +1502,7 @@ function handleDuplicateTier(?array $input): void
         // 🔄 Handle slug collisions by appending incrementing numbers
         // e.g., "premium-copy", "premium-copy-2", "premium-copy-3", etc.
         while (true) {
-            $slugExists = Database::fetchOne(
+            $slugExists = tierRow(
                 "SELECT `tierID` FROM `tblSubscriptionTiers` WHERE `tierSlug` = ?",
                 's',
                 $newSlug
@@ -1508,7 +1525,7 @@ function handleDuplicateTier(?array $input): void
         }
 
         // 🔍 Check custom slug uniqueness
-        $slugExists = Database::fetchOne(
+        $slugExists = tierRow(
             "SELECT `tierID` FROM `tblSubscriptionTiers` WHERE `tierSlug` = ?",
             's',
             $newSlug
@@ -1519,7 +1536,7 @@ function handleDuplicateTier(?array $input): void
     }
 
     // 📊 Determine display order — place duplicate at the end
-    $maxOrder = Database::fetchOne(
+    $maxOrder = tierRow(
         "SELECT MAX(`displayOrder`) AS maxOrder FROM `tblSubscriptionTiers`"
     );
     $displayOrder = ((int) ($maxOrder['maxOrder'] ?? 0)) + 1;
@@ -1551,7 +1568,7 @@ function handleDuplicateTier(?array $input): void
         1, ?, ?
     )";
 
-    Database::query(
+    tierRun(
         $insertSql,
         'sss' . 'dds' . 'sss' . 'iid' . 'ii' . 'sss' . 'ii',
         $newName,

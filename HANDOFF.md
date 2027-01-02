@@ -44,9 +44,9 @@ Open follow-ups: #225, #230, #241, #245, #246 (refunds while blocked), #247 (par
 Built (#179, #254), on `claude/alpha-wip`, migration 086. Plan (with the owner's decisions of 2027-01-02):
 `_docs/PLAN_LIMITS_PLAN.md`. Limits are **watched, not enforced**, until the owner sets `entitlements.log_only`
 to `false` (`BILLING_SETUP.md`, "Plan limits"). `billing/Entitlements.php` is the one place limits are read.
-**No independent check of the plan-limit work yet.** Not tried: two additions at the same moment, real email,
-MySQL. Found, not fixed: `admin/api/tier-actions.php` calls the database with the wrong arguments and the plan
-dialog sends and reads the wrong shape, so creating, editing and listing plans from that page's dialog cannot work.
+An independent check (Claude) found it not clean (history deleted after a refund or withdrawal; old feature claims
+at checkout); its findings are fixed, the fixes not re-checked. Not tried: two additions at the same moment, real
+email, MySQL. Still broken on the Plans page: saving the custom-tier settings, and reordering (#255).
 **Still broken:** creating and changing discount codes (`partners/api/discount-actions.php`, refused with 503).
 Before repairing it, checkout must honour a partner's code only for that partner's sales
 (`PaymentManager::validateDiscountCode` does not look at the partner). Also: `BaseController::getUserByApiKey`

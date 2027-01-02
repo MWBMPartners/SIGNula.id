@@ -572,6 +572,20 @@ PHP);
         $this->assertStringContainsString('Then Alpha, £10.00 a month.', $this->change($y, $this->tier(), 'monthly'));
     }
 
+    public function testAPlanOffSaleCanStillChangeHowOftenItIsPaid(): void
+    {
+        $this->customer();
+        $this->sql('UPDATE tblSubscriptionTiers SET isActive = 0 WHERE tierID = ?', [$this->tier()]);
+        try {
+            $page = $this->billing('?change=1');
+            $this->assertStringContainsString("?change={$this->tier()}-yearly", $page);
+            $this->assertStringNotContainsString("?change={$this->tier()}-monthly", $page);
+            $this->assertStringContainsString("?change={$this->big()}-monthly", $page);
+        } finally {
+            $this->sql('UPDATE tblSubscriptionTiers SET isActive = 1 WHERE tierID = ?', [$this->tier()]);
+        }
+    }
+
     public function testWhatCannotBeChanged(): void
     {
         $trial = $this->customer(20, ['subscriptionStatus' => 'trial']);

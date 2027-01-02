@@ -1989,7 +1989,7 @@ $badgeColors = [
                     return;
                 }
 
-                const tier = result.data;
+                const tier = result.data.tier;
 
                 // 🏷️ Update modal title and save button text
                 document.getElementById('modalTitleText').textContent = 'Edit Tier: ' + escapeHtml(tier.tierName);
@@ -2120,7 +2120,7 @@ $badgeColors = [
             const payload = {
                 action: tierID ? 'update_tier' : 'create_tier',
                 csrf_token: csrfToken,
-                tierData: {
+                ...{ // the API reads these from the top level
                     tierName: tierName,
                     tierSlug: tierSlug,
                     tierDescription: tierDescription,

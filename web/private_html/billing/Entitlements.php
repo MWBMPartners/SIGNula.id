@@ -339,7 +339,11 @@ final class Entitlements
             }
             $kept = self::history((string) $from['tierSlug']);
             $next = self::history((string) $to['tierSlug']);
-            if ($kept !== null && $next !== null && $kept !== $next) {
+            // Only going down: going up, everything still held is kept for the longer time
+            $rank = static fn (string $slug): int => (int) array_search($slug,
+                ['free', 'basic', 'starter', 'premium', 'business', 'pro', 'platinum', 'enterprise'], true);
+            if ($kept !== null && $next !== null && $kept !== $next
+                && $rank((string) $to['tierSlug']) < $rank((string) $from['tierSlug'])) {
                 $lines[] = "Activity history recorded while you paid for {$from['tierName']} is still kept for {$kept}. "
                     . "History recorded afterwards is kept for {$next}.";
             }

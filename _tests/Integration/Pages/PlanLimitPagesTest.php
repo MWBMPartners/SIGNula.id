@@ -123,7 +123,8 @@ class PlanLimitPagesTest extends PageTestCase
             $add();
         }
         $this->enforce();
-        $invite = ['action' => 'invite', 'partnerID' => $partnerID, 'email' => 'late-plan@example.com', 'role' => 'developer'];
+        $late = 'late-' . bin2hex(random_bytes(6)) . '@example.com';
+        $invite = ['action' => 'invite', 'partnerID' => $partnerID, 'email' => $late, 'role' => 'developer'];
         $this->assertTrue($this->json('/partners/api/team-actions', $invite, 'one')['json']['success'] ?? false);
 
         // The last place is taken before the invitation is accepted
@@ -136,19 +137,19 @@ class PlanLimitPagesTest extends PageTestCase
         $this->assertStringContainsString('The Free plan includes 5 team members', $team);
         $this->assertStringContainsString('5 / 5', preg_replace('/\s+/', ' ', $this->http('GET', "/partners/admin/?partner={$partnerID}")['body']));
 
-        $joiner = $this->user(['email' => 'late-plan@example.com', 'emailVerified' => 1]);
+        $joiner = $this->user(['email' => $late, 'emailVerified' => 1]);
         $this->login($joiner['userID'], 'late');
-        $token = $this->invitationToken('late-plan@example.com');
+        $token = $this->invitationToken($late);
         $full = $this->post("/partners/accept-invite?token={$token}", ['accept' => '1'], 'late')['body'];
         $this->assertStringContainsString('This team is full. Ask the person who invited you.', $full);
-        $this->assertSame('pending', $this->value("SELECT status FROM tblTeamInvitations WHERE email = 'late-plan@example.com'"));
+        $this->assertSame('pending', $this->value('SELECT status FROM tblTeamInvitations WHERE email = ?', [$late]));
 
         // Room again: the same link works
         $this->sql("UPDATE tblPartnerTeamMembers SET status = 'removed' WHERE partnerID = ? AND isRootAdmin = 0 LIMIT 1",
             [$partnerID]);
         $welcome = $this->post("/partners/accept-invite?token={$token}", ['accept' => '1'], 'late')['body'];
         $this->assertStringContainsString('Welcome', $welcome);
-        $this->assertSame('accepted', $this->value("SELECT status FROM tblTeamInvitations WHERE email = 'late-plan@example.com'"));
+        $this->assertSame('accepted', $this->value('SELECT status FROM tblTeamInvitations WHERE email = ?', [$late]));
     }
 
     public function testTheBillingPageShowsWhatIsInUse(): void
@@ -206,8 +207,8 @@ class PlanLimitPagesTest extends PageTestCase
             $this->assertSame(302, $this->http('GET', "/checkout?tier={$slug}", browser: 'one')['status'], $slug);
         }
         $posted = $this->post('/checkout/process',
-            ['tier' => 'starter', 'billing_cycle' => 'monthly', 'payment_provider' => 'stripe'], 'one');
-        $this->assertStringContainsString('/pricing', (string) $posted['location']);
+            ['tier' => 'starter', 'cycle' => 'monthly', 'pay' => 'stripe:' . str_repeat('0', 32)], 'one');
+        $this->assertSame('/pricing', $posted['location']);
     }
 
     public function testAnAdministratorSetsTheNumbersThatAreEnforced(): void
@@ -225,6 +226,10 @@ class PlanLimitPagesTest extends PageTestCase
                  WHERE p.planScope = 'global' AND p.planID = ? ORDER BY c.featureKey", [$tierID]);
             $perHour = fn () => (int) $this->value("SELECT requestsPerHour FROM tblRateLimitConfig WHERE tier = ?", [$slug]);
 
+            // Nothing without the page's token
+            $this->http('POST', '/admin/payments/tiers', ['limits_tier' => $tierID, 'apps' => '9'], browser: 'admin');
+            $this->assertSame([], $read());
+
             $this->post('/admin/payments/tiers', ['limits_tier' => $tierID, 'apps' => '3', 'team' => '', 'perHour' => '200'], 'admin');
             $this->assertEquals([['featureKey' => 'apps.max', 'valueLimit' => 3],
                 ['featureKey' => 'team.members', 'valueLimit' => null]], $read());
@@ -239,5 +244,56 @@ class PlanLimitPagesTest extends PageTestCase
             $this->sql("DELETE FROM tblPlanFeatures WHERE planScope = 'global' AND planID = ?", [$tierID]);
             $this->sql('DELETE FROM tblSubscriptionTiers WHERE tierID = ?', [$tierID]);
         }
+    }
+
+    public function testCheckoutListsOnlyWhatThePlanGives(): void
+    {
+        $this->partner('one');
+        foreach (['basic' => '5 registered apps', 'premium' => '10 registered apps', 'pro' => '20 registered apps'] as $slug => $line) {
+            $text = preg_replace('#<(script|style)\b.*?</\1>#s', '', $this->http('GET', "/checkout?tier={$slug}", browser: 'one')['body']);
+            $text = preg_replace('/\s+/', ' ', strip_tags((string) $text));
+            $this->assertStringContainsString($line, $text, $slug);
+            $this->assertStringContainsString('E-mail support', $text, $slug);
+            foreach (['MFA enforcement', 'calls/month', 'Priority', 'analytics', 'Phone', 'Custom webhooks'] as $untrue) {
+                $this->assertStringNotContainsStringIgnoringCase($untrue, $text, "{$slug}: {$untrue}");
+            }
+        }
+        // signula.id has no contact page of its own
+        $pricing = $this->http('GET', '/pricing')['body'];
+        $this->assertStringContainsString('href="https://signula.com/contact"', $pricing);
+        $this->assertStringNotContainsString('href="/contact"', $pricing);
+    }
+
+    public function testThePlanPagesOwnDialogCanReadSaveAndBringBackAPlan(): void
+    {
+        $this->login($this->user(['isSuperAdmin' => 1])['userID'], 'admin');
+        $slug = 'dialog-' . bin2hex(random_bytes(4));
+        $tier = ['tierName' => 'Dialog', 'tierSlug' => $slug, 'monthlyPrice' => 5, 'yearlyPrice' => 50, 'currency' => 'GBP',
+            'billingMode' => 'fixed', 'features' => [], 'featureLimits' => null, 'usageLimits' => null,
+            'teamMemberLimit' => null, 'apiCallsPerMonth' => null, 'storageGB' => null, 'displayOrder' => 9,
+            'trialDays' => 0, 'badge' => null, 'badgeColor' => null, 'isCustom' => false, 'parentTierID' => null,
+            'isDefault' => false];
+        $made = $this->json('/admin/api/tier-actions', ['action' => 'create_tier'] + $tier, 'admin');
+        $tierID = (int) ($made['json']['data']['tierID'] ?? 0);
+        $this->assertGreaterThan(0, $tierID, $made['body']);
+        try {
+            $ask = fn (string $action, array $more = []): array => $this->json('/admin/api/tier-actions',
+                ['action' => $action, 'tierID' => $tierID] + $more, 'admin');
+            $this->assertTrue($ask('update_tier', ['tierName' => 'Dialog two'] + $tier)['json']['success'] ?? false);
+            $read = json_decode($this->http('GET', "/admin/api/tier-actions?action=get_tier&tierID={$tierID}", browser: 'admin')['body'], true);
+            $this->assertSame('Dialog two', $read['data']['tier']['tierName'] ?? null);
+            foreach (['deactivate_tier' => 0, 'activate_tier' => 1] as $action => $active) {
+                $answer = $ask($action);
+                $this->assertTrue($answer['json']['success'] ?? false, $action . $answer['body']);
+                $this->assertSame($active, (int) $this->value('SELECT isActive FROM tblSubscriptionTiers WHERE tierID = ?', [$tierID]));
+            }
+            $copy = $ask('duplicate_tier');
+            $this->assertTrue($copy['json']['success'] ?? false, $copy['body']);
+        } finally {
+            $this->sql('DELETE FROM tblSubscriptionTiers WHERE tierID = ? OR tierSlug LIKE ?', [$tierID, "{$slug}%"]);
+        }
+        $page = $this->http('GET', '/admin/payments/tiers', browser: 'admin')['body'];
+        $this->assertStringNotContainsString('tierData', $page);
+        $this->assertStringContainsString('result.data.tier;', $page);
     }
 }

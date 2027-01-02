@@ -16,6 +16,8 @@ use SIGNula\Tests\DatabaseTestCase;
 requireSource('_config/database.php');
 requireSource('private_html/utils/ActivityLogger.php');
 requireSource('private_html/api/RateLimitMiddleware.php');
+requireSource('private_html/api/APIKeyManager.php');
+requireSource('private_html/auth/OAuthClientManager.php');
 require_once PROJECT_ROOT . '/web/private_html/billing/Entitlements.php';
 
 class EntitlementsPlanTest extends DatabaseTestCase
@@ -206,6 +208,36 @@ class EntitlementsPlanTest extends DatabaseTestCase
         $middleware = new \RateLimitMiddleware(\Database::getInstance());
         $tier = new \ReflectionMethod($middleware, 'planTier');
         $this->assertSame('pro', $tier->invoke($middleware, ['partnerID' => $partnerID, 'accountTier' => 'free']));
+
+        // and the limiter asks it for a request made with a key
+        $key = (new \APIKeyManager(Database::getInstance()))->generateKey($partnerID, 'Speed', 'test');
+        $this->assertIsArray($key);
+        $_SERVER['HTTP_X_API_KEY'] = $key['key'];
+        try {
+            $this->assertSame('pro', (new \ReflectionMethod($middleware, 'getTier'))->invoke($middleware, 'api_key'));
+        } finally {
+            unset($_SERVER['HTTP_X_API_KEY']);
+        }
+    }
+
+    public function testOurOwnAppsAreRegisteredPastTheLimit(): void
+    {
+        Database::rollback(); // registering commits its own work
+        setTestSetting('entitlements.log_only', false);
+        [$partnerID] = $this->partner();
+        $register = fn (array $opts): array|false => \OAuthClientManager::registerClient($partnerID, 'App', 'public',
+            ['https://example.com/cb'], ['openid'], $opts);
+        try {
+            $this->assertIsArray($register([]));
+            $this->assertIsArray($register([]));
+            $this->assertFalse($register([]));
+            $this->assertIsArray($register(['isFirstParty' => true]));
+        } finally {
+            foreach (['tblOAuthClients', 'tblPartnerTeamMembers', 'tblPartners'] as $table) {
+                Database::query("DELETE FROM {$table} WHERE partnerID = ?", [$partnerID], 'i');
+            }
+            Database::beginTransaction(); // for tearDown
+        }
     }
 
     public function testSaysWhatASmallerPlanMeans(): void
@@ -224,6 +256,15 @@ class EntitlementsPlanTest extends DatabaseTestCase
             'API keys of Ent are then limited to 1,000 requests an hour. Slow down before then, or requests are refused.',
             'Activity history recorded while you paid for Pro is still kept for 2 years. History recorded afterwards is kept for 30 days.',
         ], $lines);
+    }
+
+    public function testGoingUpSaysNothingAboutOlderHistory(): void
+    {
+        setTestSetting('logs.activity.retention_days_basic', '90');
+        setTestSetting('logs.activity.retention_years_pro', '2');
+        [, $owner] = $this->partner();
+        $tiers = array_column(Database::fetchAll('SELECT tierSlug, tierID FROM tblSubscriptionTiers'), 'tierID', 'tierSlug');
+        $this->assertSame([], Entitlements::afterwards($owner, (int) $tiers['basic'], (int) $tiers['pro']));
     }
 
     /** Signing in, tokens, MFA, export and deletion must never ask about a plan */
@@ -245,6 +286,7 @@ class EntitlementsPlanTest extends DatabaseTestCase
             'private_html/payments/PlanNotices.php',
             'public_html/SIGNula.com/pricing.php', // words() only
             'public_html/admin/payments/tiers.php', // what the admin records for a plan
+            'public_html/checkout/index.php', // words() only
             'public_html/partners/accept-invite.php',
             'public_html/partners/admin/index.php',
             'public_html/partners/admin/team.php',

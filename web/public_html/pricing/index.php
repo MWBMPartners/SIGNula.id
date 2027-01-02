@@ -224,7 +224,7 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                                 <span class="fs-3 fw-bold">Contact us</span>
                             </div>
                             <div class="card-footer bg-transparent border-0 text-center pb-4">
-                                <a href="/contact" class="btn btn-outline-primary btn-lg w-100 rounded-pill">Contact us</a>
+                                <a href="https://signula.com/contact" class="btn btn-outline-primary btn-lg w-100 rounded-pill">Contact us</a>
                             </div>
                         </div>
                     </div>
@@ -404,7 +404,7 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                         </h2>
                         <div id="faq5" class="accordion-collapse collapse" data-bs-parent="#pricingFAQ">
                             <div class="accordion-body">
-                                If these plans do not fit, please <a href="/contact">contact us</a>.
+                                If these plans do not fit, please <a href="https://signula.com/contact">contact us</a>.
                             </div>
                         </div>
                     </div>
