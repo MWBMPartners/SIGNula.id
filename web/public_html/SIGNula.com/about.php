@@ -161,7 +161,7 @@ require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                     </div>
                     <h3 class="feature-title">Reliability</h3>
                     <p class="feature-description">
-                        You can count on us. We maintain high uptime, fast response times, and robust infrastructure to ensure you're always connected.
+                        We build SIGNula to stay available and respond quickly, and we work to keep it that way.
                     </p>
                 </div>
             </div>

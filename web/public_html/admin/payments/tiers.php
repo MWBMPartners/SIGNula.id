@@ -65,6 +65,7 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_
 // @see web/_backend/AccessControl.php
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'AccessControl.php';
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'Vat.php';
+require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'billing' . DIRECTORY_SEPARATOR . 'Entitlements.php';
 
 // ============================================================================
 // 🔐 AUTHENTICATION & AUTHORIZATION
@@ -83,6 +84,18 @@ if (!$sessionManager->isLoggedIn()) {
 
 // 🛡️ Super Admin check — only super admins can manage global tiers
 $accessControl->requireSuperAdmin();
+
+// What a plan allows. Its own form posting here, because these numbers are enforced
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $tier = SecurityUtils::verifyCSRFToken($_POST['csrf_token'] ?? '') && is_string($_POST['limits_tier'] ?? null)
+        ? Database::fetchOne('SELECT tierID, tierSlug FROM tblSubscriptionTiers WHERE tierID = ?', [(int) $_POST['limits_tier']], 'i')
+        : null;
+    if ($tier !== null) {
+        Entitlements::record((int) $tier['tierID'], (string) $tier['tierSlug'], $_POST);
+    }
+    header('Location: /admin/payments/tiers?limits=' . ($tier !== null ? 'saved' : 'not-saved'));
+    exit;
+}
 
 // ============================================================================
 // 📊 SERVER-SIDE STATISTICS — Quick stats for initial page render
@@ -806,20 +819,28 @@ $badgeColors = [
                                 </p>
                                 <?php endif; ?>
 
-                                <!-- 📊 Limits summary (team, API, storage) -->
+                                <!-- What is enforced, and printed on the price pages -->
                                 <div class="mb-3">
-                                    <small class="text-muted d-block">
-                                        <i class="fas fa-users me-1"></i>Team:
-                                        <?php echo $tier['teamMemberLimit'] !== null ? (int)$tier['teamMemberLimit'] : 'Unlimited'; ?>
-                                    </small>
-                                    <small class="text-muted d-block">
-                                        <i class="fas fa-bolt me-1"></i>API:
-                                        <?php echo $tier['apiCallsPerMonth'] !== null ? number_format((int)$tier['apiCallsPerMonth']) . '/mo' : 'Unlimited'; ?>
-                                    </small>
-                                    <small class="text-muted d-block">
-                                        <i class="fas fa-database me-1"></i>Storage:
-                                        <?php echo $tier['storageGB'] !== null ? number_format((float)$tier['storageGB'], 1) . ' GB' : 'Unlimited'; ?>
-                                    </small>
+                                    <?php foreach (Entitlements::words((int) $tier['tierID']) as $line): ?>
+                                        <small class="text-muted d-block"><?php echo htmlspecialchars($line); ?></small>
+                                    <?php endforeach; ?>
+                                    <details class="mt-2">
+                                        <summary class="small">Change the limits</summary>
+                                        <form method="post" action="/admin/payments/tiers" class="mt-2">
+                                            <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars(SecurityUtils::generateCSRFToken(), ENT_QUOTES, 'UTF-8'); ?>">
+                                            <input type="hidden" name="limits_tier" value="<?php echo (int) $tier['tierID']; ?>">
+                                            <?php $recorded = Entitlements::recorded((int) $tier['tierID'], (string) $tier['tierSlug']);
+                                            foreach (['apps' => 'Registered apps', 'team' => 'Team members', 'perHour' => 'API requests an hour'] as $name => $label): ?>
+                                                <label class="form-label small mb-1 d-block"><?php echo $label; ?>
+                                                    <input type="number" min="0" step="1" class="form-control form-control-sm"
+                                                           name="<?php echo $name; ?>" value="<?php echo htmlspecialchars((string) ($recorded[$name] ?? '')); ?>">
+                                                </label>
+                                            <?php endforeach; ?>
+                                            <div class="form-text mb-2">Empty apps or team members: no limit. Empty API requests: left as recorded.
+                                                History kept follows the plan's slug.</div>
+                                            <button class="btn btn-sm btn-primary">Save limits</button>
+                                        </form>
+                                    </details>
                                 </div>
 
                                 <!-- ✅ Features list (show first 5) -->

@@ -101,7 +101,7 @@ if (!in_array($billingCycle, ['monthly', 'yearly'], true)) {
 
 // 🔍 Fetch tier
 $tier = PaymentManager::getTier($tierSlug);
-if ($tier === null) {
+if ($tier === null || (int) $tier['isActive'] !== 1) { // not on sale
     $_SESSION['checkout_error'] = 'Invalid subscription plan selected.';
     header('Location: /pricing');
     exit;

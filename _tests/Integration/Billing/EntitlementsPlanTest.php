@@ -240,12 +240,16 @@ class EntitlementsPlanTest extends DatabaseTestCase
         $this->assertSame([
             'private_html/api/RateLimitMiddleware.php',
             'private_html/auth/OAuthClientManager.php',
+            'private_html/payments/BillingSetup.php', // are they enforced, and recorded for each plan on sale
             'private_html/payments/PlanChanges.php',
             'private_html/payments/PlanNotices.php',
+            'public_html/SIGNula.com/pricing.php', // words() only
+            'public_html/admin/payments/tiers.php', // what the admin records for a plan
             'public_html/partners/accept-invite.php',
             'public_html/partners/admin/index.php',
             'public_html/partners/admin/team.php',
             'public_html/partners/api/team-actions.php',
+            'public_html/pricing/index.php', // words() only
             'public_html/settings/billing.php',
         ], $asks);
     }

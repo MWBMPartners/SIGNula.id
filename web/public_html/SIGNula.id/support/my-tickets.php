@@ -295,13 +295,6 @@ function getPriorityBadge($priority) {
                                             </div>
                                         <?php endif; ?>
 
-                                        <?php if ($ticket['slaViolated']): ?>
-                                            <div class="mb-2">
-                                                <span class="badge bg-danger">
-                                                    <i class="fas fa-exclamation-triangle me-1"></i>SLA Violated
-                                                </span>
-                                            </div>
-                                        <?php endif; ?>
 
                                         <a href="/support/view-ticket?id=<?php echo $ticket['ticketID']; ?>" class="btn btn-primary btn-sm">
                                             <i class="fas fa-eye me-1"></i>View Details

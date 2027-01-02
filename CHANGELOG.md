@@ -20,6 +20,13 @@ Database update 086. Deletes nothing.
 - Limits are watched (logged) and not enforced until `entitlements.log_only` is switched off.
 - Activity history recorded while a plan was paid for is now kept for that plan's period after the plan ends.
   The plan owner's plan also covers the partner's team.
+- Registering an app and inviting or accepting a team member stop at the limit (once enforced); existing ones keep
+  working. The Billing page shows what is used, and what a smaller plan would mean.
+- Both price pages print the limits from the rows that are enforced. Claims about things that do not exist (phone
+  support, reply and uptime times, unbuilt features) are removed, as is the comparison table. A plan off sale
+  cannot be bought. Enterprise is "Contact us".
+- An administrator sets a plan's apps, team members and API speed on the Plans page. The setup check page blocks
+  real payments until limits are enforced and every plan on sale has them.
 
 ### Partner sign-up, API keys, dashboard and team (#179)
 

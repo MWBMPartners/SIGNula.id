@@ -157,4 +157,87 @@ class PlanLimitPagesTest extends PageTestCase
         $this->app($partnerID);
         $this->assertStringContainsString('Acme: apps 1 of 2, team 1 of 5', $this->http('GET', '/settings/billing')['body']);
     }
+
+    public function testThePricePagesSayWhatIsEnforcedAndNothingMore(): void
+    {
+        $tierIDs = $this->sql("SELECT tierSlug, tierID FROM tblSubscriptionTiers WHERE tierSlug IN ('free','basic','premium','pro')");
+        $this->assertCount(4, $tierIDs);
+        foreach (['/pricing', '/SIGNula.com/pricing'] as $path) {
+            $text = preg_replace('#<(script|style)\b.*?</\1>#s', '', $this->http('GET', $path)['body']);
+            $text = preg_replace('/\s+/', ' ', strip_tags((string) $text));
+            foreach ([
+                '2 registered apps', '5 team members', '1,000 API requests an hour', '30 days of activity history',
+                '5 registered apps', '10 team members', '10,000 API requests an hour', '90 days of activity history',
+                '10 registered apps', '25 team members', '50,000 API requests an hour', '1 year of activity history',
+                '20 registered apps', '50 team members', '75,000 API requests an hour', '2 years of activity history',
+                'Contact us', 'All security features are on every plan, including Free.',
+            ] as $line) {
+                $this->assertStringContainsString($line, $text, "{$path}: {$line}");
+            }
+            // plan names as written; claims in any case
+            foreach (['Starter', 'Business', 'Platinum', 'SLA', 'SAML'] as $untrue) {
+                $this->assertDoesNotMatchRegularExpression('/\\b' . $untrue . '\\b/', $text, "{$path}: {$untrue}");
+            }
+            foreach (['phone', 'account manager', 'Priority', 'usage-based', 'White-label', 'Storage', 'Save 20%', 'uptime'] as $untrue) {
+                $this->assertStringNotContainsStringIgnoringCase($untrue, $text, "{$path}: {$untrue}");
+            }
+        }
+        // The numbers come from the rows that are enforced
+        $this->sql("UPDATE tblPlanFeatures p JOIN tblFeatureCatalog c ON c.featureID = p.featureID SET p.valueLimit = 7
+             WHERE c.featureKey = 'apps.max' AND p.planScope = 'global'
+               AND p.planID = (SELECT tierID FROM tblSubscriptionTiers WHERE tierSlug = 'basic')");
+        try {
+            foreach (['/pricing', '/SIGNula.com/pricing'] as $path) {
+                $this->assertStringContainsString('7 registered apps', $this->http('GET', $path)['body'], $path);
+            }
+        } finally {
+            $this->sql("UPDATE tblPlanFeatures p JOIN tblFeatureCatalog c ON c.featureID = p.featureID SET p.valueLimit = 5
+                 WHERE c.featureKey = 'apps.max' AND p.planScope = 'global'
+                   AND p.planID = (SELECT tierID FROM tblSubscriptionTiers WHERE tierSlug = 'basic')");
+        }
+    }
+
+    public function testAPlanOffSaleCannotBeBought(): void
+    {
+        $this->partner('one');
+        $on = $this->http('GET', '/checkout?tier=basic', browser: 'one');
+        $this->assertSame(200, $on['status']);
+        foreach (['starter', 'business', 'platinum', 'enterprise'] as $slug) {
+            $this->assertSame(302, $this->http('GET', "/checkout?tier={$slug}", browser: 'one')['status'], $slug);
+        }
+        $posted = $this->post('/checkout/process',
+            ['tier' => 'starter', 'billing_cycle' => 'monthly', 'payment_provider' => 'stripe'], 'one');
+        $this->assertStringContainsString('/pricing', (string) $posted['location']);
+    }
+
+    public function testAnAdministratorSetsTheNumbersThatAreEnforced(): void
+    {
+        $this->login($this->user(['isSuperAdmin' => 1])['userID'], 'admin');
+        $slug = 'extra-' . bin2hex(random_bytes(4));
+        $tierID = $this->insertRecord('tblSubscriptionTiers', ['tierName' => 'Extra', 'tierSlug' => $slug,
+            'monthlyPrice' => 5, 'yearlyPrice' => 50, 'isActive' => 1, 'features' => '[]']);
+        try {
+            $page = $this->http('GET', '/admin/payments/tiers', browser: 'admin');
+            $this->assertSame(200, $page['status']);
+            $this->assertStringContainsString('name="limits_tier" value="' . $tierID . '"', $page['body']);
+            $read = fn () => $this->sql("SELECT c.featureKey, p.valueLimit FROM tblPlanFeatures p
+                 JOIN tblFeatureCatalog c ON c.featureID = p.featureID
+                 WHERE p.planScope = 'global' AND p.planID = ? ORDER BY c.featureKey", [$tierID]);
+            $perHour = fn () => (int) $this->value("SELECT requestsPerHour FROM tblRateLimitConfig WHERE tier = ?", [$slug]);
+
+            $this->post('/admin/payments/tiers', ['limits_tier' => $tierID, 'apps' => '3', 'team' => '', 'perHour' => '200'], 'admin');
+            $this->assertEquals([['featureKey' => 'apps.max', 'valueLimit' => 3],
+                ['featureKey' => 'team.members', 'valueLimit' => null]], $read());
+            $this->assertSame(200, $perHour());
+
+            $this->post('/admin/payments/tiers', ['limits_tier' => $tierID, 'apps' => '4', 'team' => '9', 'perHour' => ''], 'admin');
+            $this->assertEquals([['featureKey' => 'apps.max', 'valueLimit' => 4],
+                ['featureKey' => 'team.members', 'valueLimit' => 9]], $read());
+            $this->assertSame(200, $perHour());
+        } finally {
+            $this->sql("DELETE FROM tblRateLimitConfig WHERE tier = ?", [$slug]);
+            $this->sql("DELETE FROM tblPlanFeatures WHERE planScope = 'global' AND planID = ?", [$tierID]);
+            $this->sql('DELETE FROM tblSubscriptionTiers WHERE tierID = ?', [$tierID]);
+        }
+    }
 }

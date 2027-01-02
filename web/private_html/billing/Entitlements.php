@@ -123,6 +123,70 @@ final class Entitlements
         return (int) $row['isUnlimited'] === 1 || $row['valueLimit'] === null ? null : (int) $row['valueLimit'];
     }
 
+    /** @return array{apps:?int, team:?int, perHour:?int} as recorded, for the admin's plan form; null = no limit */
+    public static function recorded(int $tierID, string $tierSlug): array
+    {
+        return ['apps' => self::tierLimit($tierID, self::APPS), 'team' => self::tierLimit($tierID, self::TEAM),
+            'perHour' => self::apiPerHour($tierSlug)];
+    }
+
+    /**
+     * The admin sets a plan's limits
+     *
+     * @param array $limits any of apps, team (blank = no limit) and perHour (blank = left as it is)
+     */
+    public static function record(int $tierID, string $tierSlug, array $limits): void
+    {
+        foreach (['apps' => self::APPS, 'team' => self::TEAM] as $name => $key) {
+            if (!array_key_exists($name, $limits)) {
+                continue;
+            }
+            $n = self::wholeNumber($limits[$name]);
+            $feature = Database::fetchOne('SELECT featureID FROM tblFeatureCatalog WHERE featureKey = ?', [$key], 's');
+            if ($feature === null) {
+                continue;
+            }
+            Database::query("DELETE FROM tblPlanFeatures WHERE planScope = 'global' AND planID = ? AND featureID = ?",
+                [$tierID, (int) $feature['featureID']], 'ii');
+            Database::query("INSERT INTO tblPlanFeatures (planScope, planID, featureID, valueLimit, isUnlimited, effectiveFrom)
+                 VALUES ('global', ?, ?, ?, ?, '2026-01-01')",
+                [$tierID, (int) $feature['featureID'], $n, $n === null ? 1 : 0], 'iiii');
+        }
+
+        $perHour = self::wholeNumber($limits['perHour'] ?? null);
+        if ($perHour === null) {
+            return;
+        }
+        $values = [$perHour, max(1, (int) ceil($perHour / 20)), max(1, (int) ceil($perHour / 100)), $tierSlug];
+        $where = "identifierType = 'api_key' AND endpoint = 'global' AND tier = ?";
+        if (Database::fetchOne("SELECT 1 FROM tblRateLimitConfig WHERE {$where}", [$tierSlug], 's') === null) {
+            Database::query("INSERT INTO tblRateLimitConfig
+                 (requestsPerHour, requestsPerMinute, burstLimit, tier, identifierType, endpoint, burstWindow, description)
+                 VALUES (?, ?, ?, ?, 'api_key', 'global', 10, 'API keys, by plan')", $values, 'iiis');
+        } else {
+            Database::query("UPDATE tblRateLimitConfig SET requestsPerHour = ?, requestsPerMinute = ?, burstLimit = ?
+                 WHERE {$where}", $values, 'iiis');
+        }
+    }
+
+    private static function wholeNumber(mixed $value): ?int
+    {
+        return is_numeric($value) ? max(0, (int) $value) : null;
+    }
+
+    /** Whether every limit a plan is sold with is recorded for it */
+    public static function hasLimits(int $tierID, string $tierSlug): bool
+    {
+        $rows = Database::fetchOne(
+            "SELECT COUNT(DISTINCT c.featureKey) AS n FROM tblPlanFeatures p JOIN tblFeatureCatalog c ON c.featureID = p.featureID
+              WHERE p.planScope = 'global' AND p.planID = ? AND p.isActive = 1 AND c.featureKey IN (?, ?)",
+            [$tierID, self::APPS, self::TEAM],
+            'iss'
+        );
+
+        return (int) ($rows['n'] ?? 0) === 2 && self::apiPerHour($tierSlug) !== null;
+    }
+
     /** @return array{limit:?int, tierName:string} the most any of the partner's plans allows */
     public static function partnerLimit(int $partnerID, string $key): array
     {
