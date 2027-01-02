@@ -212,6 +212,101 @@ class PartnerSignUpPagesTest extends PageTestCase
         $this->adminDo('suspend', $partnerID);
         $this->assertSame('no', $this->http('GET', "/key_driver?k={$m[1]}", browser: 'k')['body']);
         $this->assertSame(403, $this->http('GET', "/partners/api-keys?partner={$partnerID}")['status']);
+
+        // The usage API says the same, however the key is sent
+        $this->approved('two', 'b@example.com');
+        $twoID = $this->partnerOf((int) $this->value("SELECT userID FROM tblPartnerTeamMembers
+            ORDER BY partnerID DESC LIMIT 1"));
+        $other = $this->post("/partners/api-keys?partner={$twoID}",
+            ['action' => 'generate', 'key_name' => 'K2', 'environment' => 'live', 'expires_days' => '365'], 'two');
+        preg_match('/value="(sk_live_[A-Za-z0-9_-]+)"/', $other['body'], $active);
+        $this->assertSame(401, $this->usage('', ["X-API-Key: {$m[1]}"]));
+        $this->assertSame(401, $this->usage("?api_key={$m[1]}", ["Authorization: Bearer {$active[1]}"]));
+        $this->assertNotSame(401, $this->usage('', ["X-API-Key: {$active[1]}"]));
+
+        // And the list offers the way back
+        $list = $this->loads('/admin/partners/list', 'boss', 'Reinstate');
+        $this->assertStringContainsString('value="approve"', $list);
+        $this->adminDo('approve', $partnerID);
+        $this->assertSame('ok', $this->http('GET', "/key_driver?k={$m[1]}", browser: 'k')['body']);
+    }
+
+    private function usage(string $query, array $headers): int
+    {
+        return $this->http('POST', "/api/v1/usage/record{$query}", '{}',
+            array_merge(['Content-Type: application/json'], $headers), 'usage')['status'];
+    }
+
+    public function testEveryStatusButActiveCanBeMadeActive(): void
+    {
+        [, $partnerID] = $this->approved('one', 'a@example.com');
+        $this->assertStringNotContainsString('value="approve"', $this->loads('/admin/partners/list', 'boss'));
+        foreach (['pending' => 'Approve', 'suspended' => 'Reinstate', 'rejected' => 'Reinstate'] as $status => $label) {
+            $this->sql('UPDATE tblPartners SET status = ? WHERE partnerID = ?', [$status, $partnerID]);
+            $list = $this->loads('/admin/partners/list', 'boss', 'value="approve"');
+            $this->assertMatchesRegularExpression("#</i>{$label}\s*</button>#", $list, $status);
+        }
+    }
+
+    public function testRulesAboutWhoMayActForAPartner(): void
+    {
+        [, $partnerID] = $this->approved('one', 'a@example.com');
+        [, $other] = $this->approved('two', 'b@example.com');
+        $this->member($partnerID, 'dev', 'developer');
+        $this->member($partnerID, 'adm', 'admin');
+
+        // Only the invited address can use an invitation link
+        $this->assertTrue($this->team('one', ['action' => 'invite', 'partnerID' => $partnerID,
+            'email' => 'invited@example.com', 'role' => 'admin'])['json']['success'] ?? false);
+        $token = $this->invitationToken('invited@example.com');
+        $stranger = $this->person('stranger');
+        $this->assertStringContainsString('This invitation was sent to', $this->post(
+            "/partners/accept-invite?token={$token}", ['accept' => '1'], 'stranger')['body']);
+        $this->assertSame(0, $this->partnerOf($stranger['userID']));
+
+        // Feature switches: the partner's own administrators only
+        $featureID = (int) $this->value('SELECT featureID FROM tblFeatureToggles
+            WHERE canPartnersToggle = 1 AND isEnabledGlobally = 1 LIMIT 1');
+        foreach (['dev', 'two'] as $browser) {
+            $token = $this->http('GET', '/__csrf', browser: $browser)['body'];
+            $this->http('POST', '/partners/api/partner-feature-actions', (string) json_encode([
+                'action' => 'toggle_feature', 'partnerID' => $partnerID, 'featureID' => $featureID,
+                'enabled' => false, 'csrf_token' => $token,
+            ]), ['Content-Type: application/json'], $browser);
+        }
+        $this->assertSame(0, (int) $this->value('SELECT COUNT(*) FROM tblPartnerFeatures'));
+
+        // The admin-only interfaces: by role, not by mere membership
+        $tiers = '/admin/api/tier-actions?action=get_tiers';
+        $this->assertSame(403, $this->http('GET', $tiers, browser: 'dev')['status']);
+        $this->assertNotSame(403, $this->http('GET', $tiers, browser: 'adm')['status']);
+    }
+
+    public function testASuspendedPartnersOwnerCannotManageOAuthClients(): void
+    {
+        [, $partnerID] = $this->approved('one', 'a@example.com');
+        $list = "/partners/api/oauth-client-actions?action=list_clients&partnerID={$partnerID}";
+        $this->assertSame(200, $this->http('GET', $list)['status']);
+        foreach (['pending', 'suspended', 'rejected'] as $status) {
+            $this->sql('UPDATE tblPartners SET status = ? WHERE partnerID = ?', [$status, $partnerID]);
+            $this->assertSame(403, $this->http('GET', $list)['status'], $status);
+        }
+    }
+
+    public function testTheInvitationLinkDoesNotComeFromTheRequest(): void
+    {
+        [, $partnerID] = $this->approved('one', 'a@example.com');
+        $this->setting('site.url', 'https://configured.example');
+        $token = $this->http('GET', '/__csrf')['body'];
+        $answer = $this->http('POST', '/partners/api/team-actions', (string) json_encode([
+            'action' => 'invite', 'partnerID' => $partnerID, 'email' => 'h@example.com', 'role' => 'developer',
+            'csrf_token' => $token,
+        ]), ['Content-Type: application/json', 'Host: elsewhere.example', 'X-Forwarded-Host: elsewhere.example']);
+        $this->assertTrue(json_decode($answer['body'], true)['success'] ?? false, $answer['body']);
+        $mail = (string) $this->value("SELECT CONCAT(bodyText, bodyHtml) FROM tblEmailQueue
+            WHERE recipientEmail = 'h@example.com'");
+        $this->assertStringContainsString('https://configured.example/partners/accept-invite?token=', $mail);
+        $this->assertStringNotContainsString('elsewhere.example', $mail);
     }
 
     private function invitationToken(string $email): string

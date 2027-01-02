@@ -105,20 +105,23 @@ class RateLimitMiddleware {
     }
 
     /**
-     * Is this an active API key of ours? Read-only (no "last used" update).
+     * Is this a usable API key of ours? Read-only (no "last used" update).
      */
     private function isKnownApiKey(string $apiKey): bool {
         $keyHash = hash('sha256', $apiKey);
-        $stmt = $this->db->prepare('SELECT 1 FROM tblAPIKeys WHERE keyHash = ? AND isActive = 1 LIMIT 1');
+        $stmt = $this->db->prepare('SELECT p.isActive AS partnerActive, p.status AS partnerStatus
+            FROM tblAPIKeys k JOIN tblPartners p ON p.partnerID = k.partnerID
+            WHERE k.keyHash = ? AND k.isActive = 1 LIMIT 1');
         if (!$stmt) {
             return false;
         }
         $stmt->bind_param('s', $keyHash);
         $stmt->execute();
-        $known = (bool) $stmt->get_result()->fetch_row();
+        $row = $stmt->get_result()->fetch_assoc();
         $stmt->close();
 
-        return $known;
+        require_once __DIR__ . '/APIKeyManager.php';
+        return $row !== null && \APIKeyManager::partnerMayUseKeys($row);
     }
 
     /**

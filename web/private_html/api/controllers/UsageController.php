@@ -740,22 +740,12 @@ class UsageController extends BaseController
             return 0; // ⛔ Unreachable — unauthorized() exits via Response::send().
         }
 
-        // 🔒 Validate the API key against the database
-        // @see https://www.php.net/manual/en/function.hash.php
+        // 🔒 The same check as every other use of a partner key: key active and
+        // not expired, partner approved, IP allowed. Never a separate lookup
         try {
-            $query = "
-                SELECT k.keyID, k.partnerID, k.isActive, k.expiresAt, k.permissions
-                FROM tblAPIKeys k
-                WHERE k.keyHash = ?
-                  AND k.isActive = 1
-                  AND (k.expiresAt IS NULL OR k.expiresAt > NOW())
-            ";
-
-            // 🔐 Hash the API key before comparison — keys are stored hashed (SHA-256)
-            // @see web/private_html/api/APIKeyManager.php — uses hash('sha256', $apiKey)
-            $keyHash = hash('sha256', $apiKey);
-            $result = Database::query($query, [$keyHash], 's');
-            $keyData = $result ? $result->fetch_assoc() : null;
+            require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'APIKeyManager.php';
+            $keys = new \APIKeyManager(\Database::getInstance());
+            $keyData = $keys->validateKey($apiKey, \getClientIP()) ?: null;
 
             if ($keyData === null) {
                 // 📊 Log the failed authentication attempt

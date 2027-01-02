@@ -172,7 +172,7 @@ class APIKeyManager {
         }
 
         // Check if partner is active
-        if (!$keyData['partnerActive'] || $keyData['partnerStatus'] !== 'active') {
+        if (!self::partnerMayUseKeys($keyData)) {
             return false;
         }
 
@@ -194,6 +194,15 @@ class APIKeyManager {
         $this->updateLastUsed($keyData['keyID'], $ipAddress);
 
         return $keyData;
+    }
+
+    /**
+     * The one rule for which partners' keys work: approved and not switched off
+     *
+     * @param array $row With 'partnerActive' and 'partnerStatus'
+     */
+    public static function partnerMayUseKeys(array $row): bool {
+        return !empty($row['partnerActive']) && $row['partnerStatus'] === 'active';
     }
 
     /**
