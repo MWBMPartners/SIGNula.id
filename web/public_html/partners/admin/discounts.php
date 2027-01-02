@@ -143,7 +143,7 @@ $subscriptionTiers = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
 $stmt = $db->prepare("
     SELECT
         COUNT(*) AS totalCodes,
-        SUM(CASE WHEN isActive = 1 AND (validTo IS NULL OR validTo >= CURDATE()) THEN 1 ELSE 0 END) AS activeCodes
+        SUM(CASE WHEN isActive = 1 AND (validUntil IS NULL OR validUntil >= NOW()) THEN 1 ELSE 0 END) AS activeCodes
     FROM tblDiscountCodes
     WHERE partnerID = ?
 ");
@@ -344,6 +344,7 @@ $discountStats = $stmt->get_result()->fetch_assoc();
         <!-- 🚨 ALERT CONTAINER — Dynamic alerts injected via JavaScript    -->
         <!-- ============================================================== -->
         <div id="alertContainer"></div>
+        <div class="alert alert-warning">Discount codes cannot be created or changed here yet.</div>
 
         <!-- ============================================================== -->
         <!-- ➕ ACTION BAR — Create Discount Code button                    -->

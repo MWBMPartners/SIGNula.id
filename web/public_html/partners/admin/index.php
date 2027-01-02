@@ -254,7 +254,7 @@ foreach ($features as $feature) {
             <?php endif; ?>
 
             <div class="col-md-4 mb-3">
-                <a href="../usage.php" class="text-decoration-none">
+                <a href="usage-metrics.php?partner=<?php echo $selectedPartnerID; ?>" class="text-decoration-none">
                     <div class="card feature-card">
                         <div class="card-body">
                             <div class="d-flex align-items-center mb-3">
@@ -265,23 +265,6 @@ foreach ($features as $feature) {
                             </div>
                             <p class="text-muted mb-3">View detailed usage statistics</p>
                             <span class="badge bg-info">Reports</span>
-                        </div>
-                    </div>
-                </a>
-            </div>
-
-            <div class="col-md-4 mb-3">
-                <a href="settings.php?partner=<?php echo $selectedPartnerID; ?>" class="text-decoration-none">
-                    <div class="card feature-card">
-                        <div class="card-body">
-                            <div class="d-flex align-items-center mb-3">
-                                <div class="me-3" style="width: 50px; height: 50px; background: linear-gradient(135deg, #a8edea, #fed6e3); border-radius: 10px; display: flex; align-items: center; justify-content: center;">
-                                    <i class="fas fa-cog text-dark fa-2x"></i>
-                                </div>
-                                <h5 class="mb-0">Organization Settings</h5>
-                            </div>
-                            <p class="text-muted mb-3">Update company details and preferences</p>
-                            <span class="badge bg-secondary">Settings</span>
                         </div>
                     </div>
                 </a>

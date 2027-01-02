@@ -6,7 +6,7 @@
  *
  * Purpose: Partner administration page for viewing earnings, fee breakdowns,
  *          remittance (payout) history, monthly revenue charts, and managing
- *          payout preferences (email, method, threshold).
+ *          payout preferences (email, method).
  *
  * PHP Version: 8.3+ (targeting 8.4 for longevity)
  *
@@ -15,7 +15,7 @@
  *   - 📈 Revenue bar chart: Last 6 months of revenue (pure HTML/CSS, no JS libs)
  *   - 💸 Fee breakdown table: Per-transaction fee details with status badges
  *   - 🏦 Remittance history: Payout records with method, status, transaction ref
- *   - ⚙️ Payout preferences: Editable payout email, method, threshold
+ *   - ⚙️ Payout preferences: Editable payout email and method
  *   - 📅 Date range filter: Filters fee transactions and chart data
  *   - 📄 Pagination: For fee transactions and remittance history tables
  *
@@ -992,7 +992,7 @@ if ($maxMonthlyGross <= 0) {
                 <form id="payoutPreferencesForm" onsubmit="return savePayoutPreferences(event)">
                     <div class="row">
                         <!-- 📧 Payout email address -->
-                        <div class="col-md-4 mb-3">
+                        <div class="col-md-6 mb-3">
                             <label for="payoutEmail" class="form-label fw-bold">
                                 <i class="fas fa-envelope me-1"></i>Payout Email
                             </label>
@@ -1009,7 +1009,7 @@ if ($maxMonthlyGross <= 0) {
                         </div>
 
                         <!-- 🏦 Payout method selection -->
-                        <div class="col-md-4 mb-3">
+                        <div class="col-md-6 mb-3">
                             <label for="payoutMethod" class="form-label fw-bold">
                                 <i class="fas fa-credit-card me-1"></i>Payout Method
                             </label>
@@ -1038,27 +1038,6 @@ if ($maxMonthlyGross <= 0) {
                             </div>
                         </div>
 
-                        <!-- 💰 Minimum payout threshold -->
-                        <div class="col-md-4 mb-3">
-                            <label for="minimumPayoutThreshold" class="form-label fw-bold">
-                                <i class="fas fa-pound-sign me-1"></i>Minimum Payout Threshold
-                            </label>
-                            <div class="input-group">
-                                <span class="input-group-text">&pound;</span>
-                                <input type="number"
-                                       class="form-control"
-                                       id="minimumPayoutThreshold"
-                                       name="minimumPayoutThreshold"
-                                       value="<?php echo htmlspecialchars($partnerDetails['minimumPayoutThreshold'] ?? '50.00'); ?>"
-                                       min="10"
-                                       max="10000"
-                                       step="0.01"
-                                       required>
-                            </div>
-                            <div class="form-text">
-                                Minimum earnings required before a payout is triggered (min &pound;10.00).
-                            </div>
-                        </div>
                     </div>
 
                     <!-- 💾 Save button and feedback area -->
@@ -1090,15 +1069,14 @@ if ($maxMonthlyGross <= 0) {
                     <div class="col-md-4">
                         <h6><i class="fas fa-university me-2 text-info"></i>Payouts</h6>
                         <p class="text-muted small">
-                            Payouts are processed automatically when your net earnings exceed the
-                            minimum threshold. Processing times vary by method: PayPal (1-2 days),
+                            Processing times vary by method: PayPal (1-2 days),
                             Bank Transfer (3-5 days), Credit Balance (instant).
                         </p>
                     </div>
                     <div class="col-md-4">
                         <h6><i class="fas fa-cog me-2 text-success"></i>Payout Settings</h6>
                         <p class="text-muted small">
-                            Update your payout email, preferred method, and minimum threshold above.
+                            Update your payout email and preferred method above.
                             Changes take effect for the next scheduled payout. For urgent requests,
                             contact support.
                         </p>
@@ -1163,7 +1141,7 @@ if ($maxMonthlyGross <= 0) {
         /**
          * 💾 Submit payout preferences via AJAX POST to the earnings-actions API
          *
-         * Sends: payoutEmail, payoutMethod, minimumPayoutThreshold
+         * Sends: payoutEmail, payoutMethod
          * Endpoint: ../api/earnings-actions.php
          *
          * @param {Event} event - The form submit event (prevented for AJAX)
@@ -1195,7 +1173,6 @@ if ($maxMonthlyGross <= 0) {
                         partnerID: partnerID,
                         payoutEmail: document.getElementById('payoutEmail').value.trim(),
                         payoutMethod: document.getElementById('payoutMethod').value,
-                        minimumPayoutThreshold: parseFloat(document.getElementById('minimumPayoutThreshold').value),
                         csrf_token: csrfToken
                     })
                 });

@@ -17,7 +17,7 @@ class PartnerSignUpPagesTest extends PageTestCase
     {
         $this->truncateTables = array_merge($this->truncateTables, [
             'tblPartners', 'tblPartnerTeamMembers', 'tblTeamInvitations', 'tblPartnerFeatures',
-            'tblAPIKeys', 'tblAPIKeyUsage', 'tblAPIKeyAudit', 'tblEmailQueue',
+            'tblAPIKeys', 'tblAPIKeyUsage', 'tblAPIKeyAudit', 'tblEmailQueue', 'tblDiscountCodes',
         ]);
         parent::setUp();
     }
@@ -307,6 +307,40 @@ class PartnerSignUpPagesTest extends PageTestCase
             WHERE recipientEmail = 'h@example.com'");
         $this->assertStringContainsString('https://configured.example/partners/accept-invite?token=', $mail);
         $this->assertStringNotContainsString('elsewhere.example', $mail);
+    }
+
+    public function testPagesForAPartnersAdministrators(): void
+    {
+        [, $partnerID] = $this->approved('one', 'a@example.com');
+        $discountID = $this->insertRecord('tblDiscountCodes', ['partnerID' => $partnerID, 'code' => 'PARTNERTEN',
+            'discountValue' => 10, 'validUntil' => '2099-01-01 00:00:00']);
+
+        $this->loads("/partners/admin/discounts?partner={$partnerID}", 'one', 'cannot be created or changed here yet');
+        foreach (["get_discounts", "get_discount&codeID={$discountID}", "get_assignments&codeID={$discountID}"] as $get) {
+            $answer = $this->http('GET', "/partners/api/discount-actions?action={$get}&partnerID={$partnerID}");
+            $this->assertTrue(json_decode($answer['body'], true)['success'] ?? false, $answer['body']);
+        }
+        $token = $this->http('GET', '/__csrf')['body'];
+        $made = $this->http('POST', '/partners/api/discount-actions', (string) json_encode(['action' => 'create_discount',
+            'partnerID' => $partnerID, 'code' => 'FREE', 'csrf_token' => $token]), ['Content-Type: application/json']);
+        $this->assertSame(503, $made['status'], $made['body']);
+
+        $saved = $this->http('POST', '/partners/api/earnings-actions', (string) json_encode([
+            'action' => 'save_payout_preferences', 'partnerID' => $partnerID, 'payoutEmail' => 'pay@example.com',
+            'payoutMethod' => 'bank_transfer', 'csrf_token' => $this->http('GET', '/__csrf')['body']]),
+            ['Content-Type: application/json']);
+        $this->assertTrue(json_decode($saved['body'], true)['success'] ?? false, $saved['body']);
+        $this->assertSame('bank_transfer', $this->value('SELECT payoutMethod FROM tblPartners WHERE partnerID = ?', [$partnerID]));
+
+        $this->assertStringNotContainsString('No description available',
+            $this->loads("/partners/admin/features?partner={$partnerID}", 'one'));
+
+        $home = $this->loads("/partners/admin/index?partner={$partnerID}", 'one');
+        preg_match_all('/<a href="([^"#]+)"/', $home, $links);
+        foreach ($links[1] as $link) {
+            $path = str_starts_with($link, '../') ? '/partners/' . substr($link, 3) : "/partners/admin/{$link}";
+            $this->assertNotSame(404, $this->http('GET', str_replace('.php', '', $path))['status'], $link);
+        }
     }
 
     private function invitationToken(string $email): string
