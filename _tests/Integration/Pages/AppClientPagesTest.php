@@ -46,6 +46,24 @@ class AppClientPagesTest extends PageTestCase
         $this->assertStringContainsString("Same user IDs as: Web {$run}", $this->http('GET', '/admin/oauth-clients')['body']);
     }
 
+    public function testAnAppCanBeRegisteredAsNotFirstParty(): void
+    {
+        $this->login((int) $this->user(['isSuperAdmin' => 1])['userID']);
+        $run = bin2hex(random_bytes(4));
+        $register = fn (string $name, array $more) => $this->post('/admin/oauth-clients', [
+            'action' => 'register', 'client_name' => $name, 'client_type' => 'public',
+            'redirect_live' => 'https://' . md5($name) . '.example.com/cb',
+        ] + $more);
+
+        $this->assertMatchesRegularExpression('/name="is_first_party" value="1" id="fp_new" checked/',
+            $this->http('GET', '/admin/oauth-clients')['body']);
+        $register("Ours {$run}", ['is_first_party' => '1']);
+        $register("Theirs {$run}", []); // the box unticked
+
+        $this->assertSame(1, (int) $this->client("Ours {$run}")['isFirstParty']);
+        $this->assertSame(0, (int) $this->client("Theirs {$run}")['isFirstParty']);
+    }
+
     public function testAPartnerAdministratorCannotChooseSectorPublicOrGrouping(): void
     {
         $run = bin2hex(random_bytes(4));

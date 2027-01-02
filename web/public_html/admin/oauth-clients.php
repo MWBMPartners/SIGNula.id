@@ -171,7 +171,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $uris,
                     readScopes($_POST),
                     [
-                        'isFirstParty'     => true,
+                        // Ticked unless the administrator says it is not ours (an
+                        // installation registering a customer's app, say)
+                        'isFirstParty'     => !empty($_POST['is_first_party']),
                         // A different user ID for each app, unless "Same app as" says
                         // this is another version of one (web and phone, say)
                         'subjectType'      => 'pairwise',
@@ -353,6 +355,13 @@ $fields = static function (array $client) use ($e, $channelLabels, $scopeCatalog
                         <strong>This cannot be changed later</strong>, because that would change people's user IDs.</div>
                 </div>
                 <?php $fields([]); ?>
+                <div class="form-check mb-3">
+                    <input class="form-check-input" type="checkbox" name="is_first_party" value="1" id="fp_new" checked>
+                    <label class="form-check-label" for="fp_new">
+                        First-party (our own app: no consent screen; a phone or desktop app still asks one tap, "Continue").
+                        Untick for somebody else's app: people are then asked to allow it.
+                    </label>
+                </div>
                 <button class="btn btn-primary" type="submit">Register</button>
             </form>
         </div>
