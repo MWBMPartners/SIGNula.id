@@ -1,6 +1,6 @@
 # Plan: make paid plans real (SIGNula.id)
 
-**Status (2027-01-01): waiting for the owner's decisions (end of this file). No limit has been built.**
+**Status (2027-01-02): the owner has decided (end of this file). No limit has been built yet.**
 Only item 8 (the prerequisite: partner sign-up, keys, dashboard, invitations, change tier; #179) is built; the
 "What is true today" section below describes the code before that.
 Read from the code and migrations on `claude/alpha-wip`. Written without running pages, tests or a database. Paths are from the top of the project.
@@ -114,14 +114,18 @@ Do the count and the insert under one lock per partner, so two clicks cannot pas
 ## Order
 (a) fix the check, migration, tests → (b) partner sign-up and invitations → (c) calls and messages → (d) price pages, admin form, setup blockers → (e) log-only period, then the owner switches it on. Use one GitHub issue and an independent check per block.
 
-## Decisions only the owner can make
-1. **Which plans to sell?** *Recommend Free, Basic, Premium, Pro; Enterprise becomes "Contact us"; Starter, Business, Platinum come off sale.* Customers get a clear ladder. Keeping all eight means overlapping prices and plans promising things that do not exist. First confirm nobody has bought one.
-2. **What numbers?** *Recommend (Free/Basic/Premium/Pro): apps 2/5/10/20; team 5/10/25/50; API requests an hour 1,000/10,000/50,000/75,000; history 30 days/90 days/1 year/2 years.* Lower numbers push people to pay sooner; higher ones are kinder but give less reason to pay. The app limit is new; existing apps stay.
-3. **Above the limit after a downgrade?** *Recommend everything keeps working, nothing new can be added.* Alternative: switch extras off after notice; that earns more upgrades but breaks customers' live sign-ins.
-4. **Activity history when a plan ends?** *Recommend entries made while paying stay for the period paid for, then go.* Today they are trimmed to 30 days once the plan has been over for 30 days, so a Pro customer loses nearly two years of history. Keeping it means holding personal data longer, so the lawyer should see the wording.
-5. **Support promises?** *Recommend the same e-mail support for all, with no uptime or phone promise.* Promise faster replies only if someone will do it; otherwise customers could claim they did not get what they paid for.
-6. **Paused plan?** *Recommend Free limits while paused, everything kept.* Leaving paid limits on would give the plan away free.
-7. **Sell now, or build more first?** After this work, paying buys more apps, team places, API speed and history only. *Recommend launching honestly with those, then building webhooks and custom branding next.* Waiting delays income; selling today's wording means charging for things customers will not receive.
+## The owner's decisions (2027-01-02)
+1. **Sell Free, Basic, Premium and Pro.** Enterprise is shown as "Contact us". The others (Starter, Business,
+   Platinum) come off sale; anyone who already has one keeps it.
+2. **Limits (Free / Basic / Premium / Pro):** apps 2 / 5 / 10 / 20; team members 5 / 10 / 25 / 50; API requests an
+   hour 1,000 / 10,000 / 50,000 / 75,000; activity history 30 days / 90 days / 1 year / 2 years.
+3. **Above a limit** (after a downgrade or an ended plan): everything keeps working, nothing more can be added.
+4. **Activity history** recorded while paying is kept for the period paid for.
+5. **Support:** e-mail only, with no uptime or reply-time promise.
+6. **A paused plan** has the Free limits.
+7. **Launch with these** limits; build nothing further first.
+
+Before launch, still needed: a lawyer to see the privacy wording for decision 4.
 
 ### Main files
 - web/private_html/billing/Entitlements.php
