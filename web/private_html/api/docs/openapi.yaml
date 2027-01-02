@@ -630,7 +630,7 @@ components:
         token_type: { type: string, const: Bearer }
         expires_in: { type: integer, description: Seconds. }
         scope: { type: string }
-        id_token: { type: string, description: "Code exchange only. RS256. Claims: sub, auth_time, nonce, sid, email, email_verified, name, given_name, family_name, iss, aud, iat, exp. email and email_verified are left out until the address is confirmed." }
+        id_token: { type: string, description: "Code exchange only. RS256; email and email_verified are left out until the address is confirmed. Claims: sub, auth_time, nonce, sid, email, email_verified, name, given_name, family_name, iss, aud, iat, exp." }
         refresh_token: { type: string, description: Only when `offline_access` was granted. }
     UserInfo:
       type: object

@@ -9,7 +9,7 @@ _Last updated: 2027-01-02 · working branch `claude/alpha-wip` (from `alpha`)_
 - `alpha` has the first roll-out fixes (PR #169) on the old-branch work (#160), and the automatic renewal work
   up to 63ccfd2. `beta`, `release-candidate` and `main` do not.
 - Tested on PHP 8.3 with MariaDB (older work also MySQL 8). **Not** tested on PHP 8.4, DreamHost/Apache, or real
-  email, payment or sign-in providers. Deploying needs migrations 051 to 086.
+  email, payment or sign-in providers. Deploying needs migrations 051 to 087.
 - PayPal, crypto, app password sign-in and API registration are off.
 - Standing test failures: #173. The CORS tests in `Unit/API/ResponseTest` also fail now and then. Some unit
   tests leave `php -S` servers running.
@@ -21,6 +21,12 @@ passwords · minimum age 13 · different user ID per app.
 
 ## ⏱️ Jobs in flight
 None.
+
+## Before our own apps connect (#257): built, on `claude/alpha-wip`
+Account-deleted notice, e-mail change confirmed before it takes effect (migration 087), First-party box on
+registration, profile photo and `picture`. **No independent check.** A notice on disconnect is not built: the
+owner is deciding. Noticed, not fixed: `/avatar/{uuid}/{size}` has no rewrite rule in `.htaccess`, so under Apache
+that form probably does not work.
 
 ## Automatic renewal (#220): where it stands
 Plan: **`_docs/AUTOMATIC_RENEWAL_PLAN.md`** (read it before touching billing). Setup:

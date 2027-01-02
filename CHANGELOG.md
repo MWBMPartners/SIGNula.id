@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Before our own apps connect (#257)
+
+Database update 087. Until it is run, the old address is not e-mailed about a change.
+
+- A deleted SIGNula account's sign-out message to apps also says the account is gone (`account-purged`), and is
+  retried for about four and a half days. The PHP client reports it. Apps only unlink: their accounts stay usable.
+- An e-mail address changes only once the new one is confirmed, on the website and the API; the old address is told.
+  A password change or reset, "sign out everywhere" or account closure drops a waiting change.
+- Apps are no longer sent an e-mail address that has not been confirmed.
+- "Our own apps" registration has a First-party box, ticked by default.
+- Uploading a profile photo works again. `picture` is a full address for an uploaded photo, naming the person only
+  by the app's own user ID; pictures kept by other companies, and `picture` in SAML, are no longer sent.
+
 ### Plan limits: which plan counts, and what it allows
 
 Database update 086. Deletes nothing.

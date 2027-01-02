@@ -15,7 +15,7 @@ plans already sold still renew at the provider, and refunds cannot be sent from 
 re-checked afterwards: if you change keys or settings later, look at the page again.
 
 ## 1. Database
-Run the migrations in order, up to `086_plan_limits.sql`, before the new code is used.
+Run the migrations in order, up to `087_email_change_confirm.sql`, before the new code is used.
 
 ## 2. The billing job
 It also finishes withdrawals and sends plan e-mails (section 7).
