@@ -29,6 +29,9 @@ $token = $_GET['token'] ?? '';
 
 if (!empty($token)) {
     try {
+        // A change of address waiting for the new one to be confirmed
+        $changed = EmailChange::confirm((string) $token);
+
         // 🔍 Lookup verification token
         $tokenData = Database::fetchOne(
             // The link only counts for the address it was sent to
@@ -42,7 +45,10 @@ if (!empty($token)) {
             's'
         );
 
-        if (!$tokenData) {
+        if ($changed) {
+            $success = true;
+            $message = 'Your new email address is confirmed and is now your SIGNula address.';
+        } elseif (!$tokenData) {
             $error = 'Invalid or expired verification link. Please request a new verification email.';
         } else {
             // 🔄 Begin transaction

@@ -530,45 +530,14 @@ class UserController extends BaseController
                 return;
             }
 
-            // 💾 Update email and set as unverified
-            // Update email and mark as unverified
-            Database::query(
-                "UPDATE tblUsers SET email = ?, emailVerified = 0 WHERE userID = ?",
-                [$data['new_email'], $user['userID']],
-                'si'
-            );
-
-            // Links already sent to the old address must stop working
-            Auth::voidEmailedTokens((int) $user['userID']);
-
-            // Same token and email as the website's profile page
-            $token = SecurityUtils::generateToken();
-            $code = SecurityUtils::generateNumericCode(6);
-            $expiryMinutes = (int) getSetting('security.email_verification_expiry_minutes', 1440);
-
-            Database::query(
-                "INSERT INTO tblVerificationTokens (userID, token, tokenType, email, code, expiresAt)
-                 VALUES (?, ?, 'email_verification', ?, ?, DATE_ADD(NOW(), INTERVAL ? MINUTE))",
-                [$user['userID'], $token, $data['new_email'], $code, $expiryMinutes],
-                'isssi'
-            );
-
-            EmailService::sendTemplateEmail($data['new_email'], 'email_change_verification', [
-                'displayName' => $user['displayName'] ?: 'User',
-                'oldEmail' => $user['email'],
-                'newEmail' => $data['new_email'],
-                'verificationUrl' => getSetting('url.base', 'https://signula.id') . '/verify-email?token=' . rawurlencode($token),
-                'verificationCode' => $code,
-                'expiryMinutes' => intdiv($expiryMinutes, 60) . ' hours',
-            ], (int) $user['userID'], 2);
-
-            ActivityLogger::log((int) $user['userID'], 'email_change', 'account', 'info', 'Email changed to ' . $data['new_email']);
+            // The address changes only when the new one is confirmed
+            EmailChange::request($user, (string) $data['new_email']);
 
             $this->success([
                 'new_email' => $data['new_email'],
                 'email_verified' => false,
                 'verification_sent' => true,
-            ], 'Email changed successfully. Please verify your new email address.');
+            ], 'Check your new address. Your email changes when you confirm it.');
 
         } catch (Exception $e) {
             ErrorLogger::log($e);

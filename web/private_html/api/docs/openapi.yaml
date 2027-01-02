@@ -630,15 +630,15 @@ components:
         token_type: { type: string, const: Bearer }
         expires_in: { type: integer, description: Seconds. }
         scope: { type: string }
-        id_token: { type: string, description: "Code exchange only. RS256. Claims: sub, auth_time, nonce, sid, email, email_verified, name, given_name, family_name, iss, aud, iat, exp." }
+        id_token: { type: string, description: "Code exchange only. RS256. Claims: sub, auth_time, nonce, sid, email, email_verified, name, given_name, family_name, iss, aud, iat, exp. email and email_verified are left out until the address is confirmed." }
         refresh_token: { type: string, description: Only when `offline_access` was granted. }
     UserInfo:
       type: object
       required: [sub]
       properties:
         sub: { type: string, description: The person's ID for your app. }
-        email: { type: string }
-        email_verified: { type: boolean }
+        email: { type: string, description: "Only an address its owner has confirmed; left out otherwise." }
+        email_verified: { type: boolean, description: "true whenever email is present." }
         name: { type: string }
         given_name: { type: string }
         family_name: { type: string }

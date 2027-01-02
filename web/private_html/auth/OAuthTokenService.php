@@ -708,9 +708,10 @@ class OAuthTokenService
         // 🧒 No surname or photo for under-18s (#170)
         $user = \ChildDefaults::userForApps($userID, $user);
 
-        if ($wantsEmail) {
+        // Apps are never given an address nobody has confirmed
+        if ($wantsEmail && !empty($user['emailVerified'])) {
             $claims['email']          = (string) $user['email'];
-            $claims['email_verified'] = (bool) $user['emailVerified'];
+            $claims['email_verified'] = true;
         }
 
         if ($wantsProfile) {

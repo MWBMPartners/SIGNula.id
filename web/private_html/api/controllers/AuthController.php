@@ -286,6 +286,12 @@ class AuthController extends BaseController
         }
 
         try {
+            // A change of address waiting for the new one to be confirmed
+            if (EmailChange::confirm((string) $token)) {
+                $this->success(['email_verified' => true], 'Email verified successfully');
+                return;
+            }
+
             // Tokens are stored the same way the website stores them
             $tokenRecord = Database::fetchOne(
                 // The link only counts for the address it was sent to

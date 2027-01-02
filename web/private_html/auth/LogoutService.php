@@ -155,6 +155,10 @@ class LogoutService
     public static function everythingEnded(int $userID, string $reason, ?int $keepSessionID = null): void
     {
         try {
+            // "This was not me" is answered by changing the password, signing out
+            // everywhere or closing the account: each drops a waiting address change
+            require_once __DIR__ . DIRECTORY_SEPARATOR . 'EmailChange.php';
+            EmailChange::cancel($userID);
             // Older tokens are dealt with even before migration 063
             if (!self::ready()) {
                 TokenService::revokeAllForUser($userID, TokenService::REASON_ADMIN);

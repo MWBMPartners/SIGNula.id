@@ -235,57 +235,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (empty($errors)) {
                 $oldEmail = $user['email'];
 
-                // 📝 Update email
-                $query = "UPDATE tblUsers SET email = ?, emailVerified = 0, updatedAt = NOW() WHERE userID = ?";
-                $result = Database::query($query, [$newEmail, $userID], 'si');
-
-                if ($result) {
-                    // 📧 Send verification email
-                    $verificationToken = SecurityUtils::generateToken();
-                    $verificationCode = strtoupper(substr(bin2hex(random_bytes(3)), 0, 6));
-                    $expiryMinutes = getSetting('security.email_verification_expiry_minutes', 1440); // 24 hours
-
-                    // Store the token with the address it is for
-                    Auth::voidEmailedTokens((int) $userID);
-                    Database::query(
-                        "INSERT INTO tblVerificationTokens (userID, token, tokenType, email, code, expiresAt)
-                         VALUES (?, ?, 'email_verification', ?, ?, DATE_ADD(NOW(), INTERVAL ? MINUTE))",
-                        [$userID, $verificationToken, $newEmail, $verificationCode, $expiryMinutes],
-                        'isssi'
-                    );
-
-                    $baseURL = getSetting('url.base', 'https://signula.id');
-                    $verificationUrl = "{$baseURL}/verify-email?token={$verificationToken}";
-                    $displayName = trim($user['firstName'] . ' ' . $user['lastName']) ?: 'User';
-
-                    $emailVariables = [
-                        'displayName' => $displayName,
-                        'oldEmail' => $oldEmail,
-                        'newEmail' => $newEmail,
-                        'verificationUrl' => $verificationUrl,
-                        'verificationCode' => $verificationCode,
-                        'expiryMinutes' => '24 hours'
-                    ];
-
-                    EmailService::sendTemplateEmail($newEmail, 'email_change_verification', $emailVariables, $userID, 2);
-
-                    // 📝 Log activity
-                    // 🐛 B-066: see the update_profile branch above for why
-                    // $activityResult/$activityDetails (not real ActivityLogger::log()
-                    // parameters) are replaced with $description here.
-                    ActivityLogger::log(
-                        userID: $userID,
-                        activityType: 'email_change',
-                        description: 'Email address changed to ' . $newEmail
-                    );
-
-                    $message = 'Email updated successfully! Please check your inbox to verify your new email address.';
-                    $messageType = 'success';
-
-                    // Refresh user data
-                    $user = getCurrentUser(true);
+                if (strcasecmp($newEmail, $oldEmail) === 0) {
+                    $errors[] = 'That is already your email address';
                 } else {
-                    $errors[] = 'Failed to update email';
+                    // The address changes only when the new one is confirmed
+                    EmailChange::request($user, $newEmail);
+                    $message = 'Check ' . htmlspecialchars($newEmail) . ' for a link. Your address stays '
+                        . htmlspecialchars($oldEmail) . ' until you open it.';
+                    $messageType = 'success';
                 }
             }
 
@@ -736,8 +693,8 @@ include SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATO
                     <div class="alert alert-warning">
                         <strong>⚠️ Important:</strong>
                         <ul class="mb-0 mt-2">
-                            <li>You will need to verify your new email address</li>
-                            <li>You'll receive a confirmation email at your new address</li>
+                            <li>Your address changes only when you open the link sent to the new one</li>
+                            <li>Your current address is told about the change</li>
                             <li>Your password is required for security</li>
                         </ul>
                     </div>

@@ -2246,9 +2246,10 @@ paths:
       operationId: changeEmail
       summary: Change email address
       description: |
-        Changes the address **at once**, marks it unconfirmed and sends a
-        confirmation e-mail to the new address. The current password is
-        required.
+        Asks for a change. The account keeps its old address until the link
+        sent to the new one is opened (`/auth/verify-email` or the website).
+        The old address is told when the change is asked for and again when it
+        happens. The current password is required.
       security:
         - BearerAuth: []
       requestBody:
@@ -2259,14 +2260,14 @@ paths:
               $ref: "#/components/schemas/ChangeEmailRequest"
       responses:
         "200":
-          description: The address has been changed
+          description: The confirmation has been sent; the address has not changed yet
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/SuccessMessage"
               example:
                 success: true
-                message: "Email changed successfully. Please verify your new email address."
+                message: "Check your new address. Your email changes when you confirm it."
                 data:
                   new_email: newemail@example.com
                   email_verified: false

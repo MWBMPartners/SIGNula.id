@@ -53,7 +53,7 @@ Never log `$_GET` on your callback, or any token.
 
 `$who` has `provider`, `client_id`, `sub`, `sid`, `email`, `email_verified`, `name`,
 `id_token`, `access_token`, `refresh_token`, and (website only) `returnTo` and
-`context`.
+`context`. `email` is null until the person has confirmed their address.
 
 ## Rules
 

@@ -273,9 +273,10 @@ class OAuthUserInfoService
         // 🧒 No surname or photo for under-18s (#170)
         $user = ChildDefaults::userForApps($userID, $user);
 
-        if ($wantsEmail) {
+        // Apps are never given an address nobody has confirmed
+        if ($wantsEmail && !empty($user['emailVerified'])) {
             $body['email']          = (string) $user['email'];
-            $body['email_verified'] = (bool) $user['emailVerified'];
+            $body['email_verified'] = true;
         }
 
         if ($wantsProfile) {

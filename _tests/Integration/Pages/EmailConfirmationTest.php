@@ -1,7 +1,7 @@
 <?php
 /**
  * 🧪 A confirmation link only confirms the address it was sent to, an address
- * change cancels links already out, and confirming never lifts a suspension
+ * changes only once the new one is confirmed (cancelling links already out), and confirming never lifts a suspension
  * or a lock.
  *
  * @package SIGNula\Tests\Integration\Pages
@@ -78,9 +78,9 @@ class EmailConfirmationTest extends PageTestCase
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('emailChanges')]
-    public function testChangingEmailCancelsLinksAlreadySent(string $kind, string $path, array $fields): void
+    public function testTheAddressChangesOnlyWhenTheNewOneIsConfirmed(string $kind, string $path, array $fields): void
     {
-        $user = $this->user();
+        $user = $this->user(['emailVerified' => 1]);
         $this->login($user['userID']);
         $verify = $this->token($user['userID'], $user['email']);
         $reset = $this->token($user['userID'], $user['email'], 'password_reset');
@@ -89,15 +89,49 @@ class EmailConfirmationTest extends PageTestCase
 
         $kind === 'api' ? $this->api('POST', $path, $fields) : $this->post($path, $fields);
 
-        $this->assertSame($new, $this->value("SELECT email FROM tblUsers WHERE userID = ?", [$user['userID']]));
+        // Nothing has changed yet, and the old address was told
+        $this->assertSame([$user['email'], 1], $this->address($user['userID']));
+        $this->assertSame(1, $this->mailedTo($user['email'], 'asked to change'));
+        $this->assertSame(1, $this->mailedTo($new, 'Confirm your new email'));
+        $sent = $this->value("SELECT token FROM tblVerificationTokens
+            WHERE userID = ? AND tokenType = 'email_change' AND isUsed = FALSE AND email = ?", [$user['userID'], $new]);
+
+        $this->http('GET', "/verify-email?token={$sent}", browser: 'mail');
+
+        $this->assertSame([$new, 1], $this->address($user['userID']));
+        $this->assertSame(1, $this->mailedTo($user['email'], 'was changed'));
         foreach ([$verify, $reset] as $old) {
             $this->assertSame(1, (int) $this->value(
                 "SELECT isUsed FROM tblVerificationTokens WHERE token = ?", [$old]));
         }
-        // The new link names the new address, so it works
-        $sent = $this->value("SELECT token FROM tblVerificationTokens
-            WHERE userID = ? AND tokenType = 'email_verification' AND isUsed = FALSE", [$user['userID']]);
-        $this->http('GET', "/verify-email?token={$sent}", browser: 'mail');
-        $this->assertSame(1, $this->account($user['userID'])['emailVerified']);
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('confirmRoutes')]
+    public function testAWaitingAddressIsDroppedWhenItCanNoLongerBeTaken(string $route): void
+    {
+        // Somebody else has the address by now
+        $user = $this->user(['emailVerified' => 1]);
+        $other = $this->user();
+        $this->http('GET', $route . $this->token($user['userID'], $other['email'], 'email_change'));
+        $this->assertSame([$user['email'], 1], $this->address($user['userID']));
+
+        // The password was changed, or "sign out everywhere" pressed, since
+        $token = $this->token($user['userID'], 'later-' . $user['email'], 'email_change');
+        $this->login($user['userID']);
+        $this->post('/settings/security', ['action' => 'change_password', 'currentPassword' => self::PASSWORD,
+            'newPassword' => 'Another-Passphrase-52!', 'confirmPassword' => 'Another-Passphrase-52!']);
+        $this->http('GET', $route . $token, browser: 'mail');
+        $this->assertSame([$user['email'], 1], $this->address($user['userID']));
+    }
+
+    private function address(int $userID): array
+    {
+        return array_values($this->sql("SELECT email, emailVerified FROM tblUsers WHERE userID = ?", [$userID])[0]);
+    }
+
+    private function mailedTo(string $address, string $subject): int
+    {
+        return (int) $this->value("SELECT COUNT(*) FROM tblEmailQueue WHERE recipientEmail = ? AND subject LIKE ?",
+            [$address, "%{$subject}%"]);
     }
 }

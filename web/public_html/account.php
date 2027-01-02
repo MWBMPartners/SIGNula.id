@@ -81,51 +81,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         } else {
                             $oldEmail = $user['email'];
 
-                            Database::query(
-                                "UPDATE tblUsers SET email = ?, emailVerified = FALSE WHERE userID = ?",
-                                [$newEmail, $user['userID']],
-                                'si'
-                            );
-
-                            // 📧 Send verification email to new address
-                            $verificationToken = SecurityUtils::generateToken();
-                            $verificationCode = strtoupper(substr(bin2hex(random_bytes(3)), 0, 6));
-                            $expiryMinutes = getSetting('security.email_verification_expiry_minutes', 1440); // 24 hours
-
-                            // Store the token with the address it is for
-                            Auth::voidEmailedTokens((int) $user['userID']);
-                            Database::query(
-                                "INSERT INTO tblVerificationTokens (userID, token, tokenType, email, code, expiresAt)
-                                 VALUES (?, ?, 'email_verification', ?, ?, DATE_ADD(NOW(), INTERVAL ? MINUTE))",
-                                [$user['userID'], $verificationToken, $newEmail, $verificationCode, $expiryMinutes],
-                                'isssi'
-                            );
-
-                            $baseURL = getSetting('url.base', 'https://signula.id');
-                            $verificationUrl = "{$baseURL}/verify-email?token={$verificationToken}";
-                            $displayName = trim($user['firstName'] . ' ' . $user['lastName']) ?: 'User';
-
-                            $emailVariables = [
-                                'displayName' => $displayName,
-                                'oldEmail' => $oldEmail,
-                                'newEmail' => $newEmail,
-                                'verificationUrl' => $verificationUrl,
-                                'verificationCode' => $verificationCode,
-                                'expiryMinutes' => '24 hours'
-                            ];
-
-                            EmailService::sendTemplateEmail($newEmail, 'email_change_verification', $emailVariables, $user['userID'], 2);
-
-                            ActivityLogger::log($user['userID'], 'email_changed', 'account', 'info', 'Email address changed', [
-                                'old_email' => $oldEmail,
-                                'new_email' => $newEmail
-                            ]);
-
-                            $success = 'Email address updated! Please check your new email for verification.';
-
-                            // Refresh user data
-                            Auth::$currentUser = null;
-                            $user = Auth::getCurrentUser();
+                            if (strcasecmp($newEmail, $oldEmail) === 0) {
+                                $error = 'That is already your email address.';
+                            } else {
+                                // The address changes only when the new one is confirmed
+                                EmailChange::request($user, $newEmail);
+                                $success = 'Check your new address for a link. Your address changes only when you open it.';
+                            }
                         }
                     }
                     break;
