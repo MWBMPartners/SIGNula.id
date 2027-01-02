@@ -21,45 +21,69 @@ if (!$sessionManager->isLoggedIn()) {
     exit;
 }
 
-$userID = $sessionManager->getUserID();
+$userID = (int) $sessionManager->getUserID();
 
-// Get partner info
-$stmt = $db->prepare("SELECT * FROM tblPartners WHERE userID = ? OR email = (SELECT email FROM tblUsers WHERE userID = ?)");
-$stmt->bind_param('ii', $userID, $userID);
+// The partners this person is an active member of, whatever the partner's
+// status, so that an applicant can see where their application stands
+$stmt = $db->prepare("
+    SELECT p.partnerID, p.partnerName, p.accountTier, p.status, p.isActive, m.role, m.isRootAdmin
+    FROM tblPartnerTeamMembers m
+    JOIN tblPartners p ON p.partnerID = m.partnerID
+    WHERE m.userID = ? AND m.status = 'active'
+    ORDER BY p.partnerName
+");
+$stmt->bind_param('i', $userID);
 $stmt->execute();
-$partner = $stmt->get_result()->fetch_assoc();
+$partners = array_column($stmt->get_result()->fetch_all(MYSQLI_ASSOC), null, 'partnerID');
 
-if (!$partner) {
-    header('Location: register.php');
+if ($partners === []) {
+    header('Location: /partners/register.php');
     exit;
 }
 
-// Get API keys count
-$stmt = $db->prepare("SELECT COUNT(*) as count FROM tblAPIKeys WHERE partnerID = ? AND status = 'active'");
-$stmt->bind_param('i', $partner['partnerID']);
-$stmt->execute();
-$apiKeysCount = $stmt->get_result()->fetch_assoc()['count'];
+// Only a partner from the list above can be shown
+$requested = is_string($_GET['partner'] ?? null) ? (int) $_GET['partner'] : 0;
+$partner = $partners[$requested] ?? reset($partners);
+$partnerID = (int) $partner['partnerID'];
 
-// Get usage today
-$stmt = $db->prepare("
-    SELECT COUNT(*) as count
-    FROM tblAPIKeyUsage u
-    JOIN tblAPIKeys k ON u.apiKeyID = k.apiKeyID
-    WHERE k.partnerID = ? AND DATE(u.usedAt) = CURDATE()
-");
-$stmt->bind_param('i', $partner['partnerID']);
-$stmt->execute();
-$usageToday = $stmt->get_result()->fetch_assoc()['count'];
+$isActive = $partner['status'] === 'active';
+$isAdmin = $isActive && in_array($partner['role'], ['root-admin', 'admin'], true);
+// Keys and their use are for the people who build with them
+$seesKeys = $isActive && in_array($partner['role'], ['root-admin', 'admin', 'developer'], true);
 
-// Get tier limits
-$tierLimits = [
-    'free' => ['requests' => 1000, 'keys' => 2],
-    'basic' => ['requests' => 10000, 'keys' => 5],
-    'premium' => ['requests' => 50000, 'keys' => 10],
-    'enterprise' => ['requests' => 100000, 'keys' => 'Unlimited']
-];
+$apiKeysCount = 0;
+$usageToday = 0;
+$recentActivity = [];
 
-$currentTier = $tierLimits[$partner['tier']] ?? $tierLimits['free'];
+if ($seesKeys) {
+    $stmt = $db->prepare("SELECT COUNT(*) as count FROM tblAPIKeys
+        WHERE partnerID = ? AND isActive = 1 AND revokedAt IS NULL");
+    $stmt->bind_param('i', $partnerID);
+    $stmt->execute();
+    $apiKeysCount = (int) $stmt->get_result()->fetch_assoc()['count'];
+
+    $stmt = $db->prepare("
+        SELECT COUNT(*) as count
+        FROM tblAPIKeyUsage u
+        JOIN tblAPIKeys k ON u.keyID = k.keyID
+        WHERE k.partnerID = ? AND DATE(u.requestedAt) = CURDATE()
+    ");
+    $stmt->bind_param('i', $partnerID);
+    $stmt->execute();
+    $usageToday = (int) $stmt->get_result()->fetch_assoc()['count'];
+
+    $stmt = $db->prepare("
+        SELECT u.requestedAt, u.endpoint, u.responseTime, u.statusCode, k.keyName
+        FROM tblAPIKeyUsage u
+        JOIN tblAPIKeys k ON u.keyID = k.keyID
+        WHERE k.partnerID = ?
+        ORDER BY u.requestedAt DESC
+        LIMIT 10
+    ");
+    $stmt->bind_param('i', $partnerID);
+    $stmt->execute();
+    $recentActivity = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -84,11 +108,18 @@ $currentTier = $tierLimits[$partner['tier']] ?? $tierLimits['free'];
             <div class="d-flex justify-content-between align-items-center">
                 <div>
                     <h1><i class="fas fa-tachometer-alt me-2"></i>Partner Dashboard</h1>
-                    <p class="mb-0 opacity-75">Welcome back, <?php echo htmlspecialchars($partner['companyName']); ?></p>
+                    <p class="mb-0 opacity-75">Welcome back, <?php echo htmlspecialchars($partner['partnerName']); ?></p>
+                    <?php if (count($partners) > 1): ?>
+                    <p class="mb-0 mt-2">
+                        <?php foreach ($partners as $id => $other): ?>
+                        <a class="text-white me-3" href="?partner=<?php echo (int) $id; ?>"><?php echo htmlspecialchars($other['partnerName']); ?></a>
+                        <?php endforeach; ?>
+                    </p>
+                    <?php endif; ?>
                 </div>
                 <div>
                     <?php
-                    $statusColors = ['pending' => 'warning', 'active' => 'success', 'suspended' => 'danger'];
+                    $statusColors = ['pending' => 'warning', 'active' => 'success', 'suspended' => 'danger', 'rejected' => 'secondary'];
                     $statusColor = $statusColors[$partner['status']] ?? 'secondary';
                     ?>
                     <span class="status-badge bg-<?php echo $statusColor; ?> text-white">
@@ -101,10 +132,11 @@ $currentTier = $tierLimits[$partner['tier']] ?? $tierLimits['free'];
         <?php if ($partner['status'] === 'pending'): ?>
         <div class="alert alert-warning">
             <i class="fas fa-clock me-2"></i><strong>Account Pending Approval</strong>
-            <p class="mb-0 mt-2">Your partner application is under review. You'll receive an email once approved.</p>
+            <p class="mb-0 mt-2">Your partner application is under review. This page shows when it has been approved.</p>
         </div>
         <?php endif; ?>
 
+        <?php if ($seesKeys): ?>
         <!-- Stats -->
         <div class="row mb-4">
             <div class="col-md-3 mb-3">
@@ -126,45 +158,42 @@ $currentTier = $tierLimits[$partner['tier']] ?? $tierLimits['free'];
             <div class="col-md-3 mb-3">
                 <div class="card stat-card border-info">
                     <div class="card-body text-center">
-                        <h3 class="text-info"><?php echo ucfirst($partner['tier']); ?></h3>
+                        <h3 class="text-info"><?php echo htmlspecialchars(ucfirst((string) $partner['accountTier'])); ?></h3>
                         <p class="text-muted mb-0">Current Tier</p>
                     </div>
                 </div>
             </div>
-            <div class="col-md-3 mb-3">
-                <div class="card stat-card border-warning">
-                    <div class="card-body text-center">
-                        <h3 class="text-warning"><?php echo number_format($currentTier['requests']); ?></h3>
-                        <p class="text-muted mb-0">Monthly Limit</p>
-                    </div>
-                </div>
-            </div>
         </div>
+        <?php endif; ?>
 
         <!-- Quick Actions -->
         <div class="row">
+            <?php if ($seesKeys): ?>
             <div class="col-md-6 mb-3">
                 <div class="card stat-card h-100">
                     <div class="card-body">
                         <h5 class="card-title"><i class="fas fa-key me-2 text-primary"></i>API Keys</h5>
                         <p class="text-muted">Manage your API keys, generate new keys, and view usage statistics.</p>
-                        <a href="api-keys.php" class="btn btn-primary">
+                        <a href="api-keys.php?partner=<?php echo $partnerID; ?>" class="btn btn-primary">
                             <i class="fas fa-cog me-2"></i>Manage API Keys
                         </a>
                     </div>
                 </div>
             </div>
+            <?php endif; ?>
+            <?php if ($isAdmin): ?>
             <div class="col-md-6 mb-3">
                 <div class="card stat-card h-100">
                     <div class="card-body">
-                        <h5 class="card-title"><i class="fas fa-chart-line me-2 text-success"></i>Usage Analytics</h5>
-                        <p class="text-muted">View detailed analytics and usage statistics for your API integration.</p>
-                        <a href="usage.php" class="btn btn-success">
-                            <i class="fas fa-chart-bar me-2"></i>View Analytics
+                        <h5 class="card-title"><i class="fas fa-user-cog me-2 text-success"></i>Administration</h5>
+                        <p class="text-muted">Manage your team and your organisation's settings.</p>
+                        <a href="admin/index.php?partner=<?php echo $partnerID; ?>" class="btn btn-success">
+                            <i class="fas fa-cog me-2"></i>Open Administration
                         </a>
                     </div>
                 </div>
             </div>
+            <?php endif; ?>
             <div class="col-md-6 mb-3">
                 <div class="card stat-card h-100">
                     <div class="card-body">
@@ -181,7 +210,7 @@ $currentTier = $tierLimits[$partner['tier']] ?? $tierLimits['free'];
                     <div class="card-body">
                         <h5 class="card-title"><i class="fas fa-life-ring me-2 text-warning"></i>Support</h5>
                         <p class="text-muted">Get help with integration, report issues, or request features.</p>
-                        <a href="/support/" class="btn btn-warning">
+                        <a href="mailto:support@signula.id" class="btn btn-warning">
                             <i class="fas fa-question-circle me-2"></i>Get Support
                         </a>
                     </div>
@@ -189,27 +218,14 @@ $currentTier = $tierLimits[$partner['tier']] ?? $tierLimits['free'];
             </div>
         </div>
 
+        <?php if ($seesKeys): ?>
         <!-- Recent Activity -->
         <div class="card mt-4">
             <div class="card-header bg-white">
                 <h5 class="mb-0"><i class="fas fa-history me-2"></i>Recent API Activity</h5>
             </div>
             <div class="card-body">
-                <?php
-                $stmt = $db->prepare("
-                    SELECT u.*, k.keyName
-                    FROM tblAPIKeyUsage u
-                    JOIN tblAPIKeys k ON u.apiKeyID = k.apiKeyID
-                    WHERE k.partnerID = ?
-                    ORDER BY u.usedAt DESC
-                    LIMIT 10
-                ");
-                $stmt->bind_param('i', $partner['partnerID']);
-                $stmt->execute();
-                $recentActivity = $stmt->get_result();
-
-                if ($recentActivity->num_rows > 0):
-                ?>
+                <?php if ($recentActivity !== []): ?>
                 <div class="table-responsive">
                     <table class="table table-hover">
                         <thead>
@@ -222,19 +238,19 @@ $currentTier = $tierLimits[$partner['tier']] ?? $tierLimits['free'];
                             </tr>
                         </thead>
                         <tbody>
-                            <?php while ($activity = $recentActivity->fetch_assoc()): ?>
+                            <?php foreach ($recentActivity as $activity): ?>
                             <tr>
-                                <td><?php echo date('M j, Y H:i:s', strtotime($activity['usedAt'])); ?></td>
+                                <td><?php echo date('M j, Y H:i:s', strtotime($activity['requestedAt'])); ?></td>
                                 <td><?php echo htmlspecialchars($activity['keyName']); ?></td>
                                 <td><code><?php echo htmlspecialchars($activity['endpoint']); ?></code></td>
-                                <td><?php echo $activity['responseTime']; ?>ms</td>
+                                <td><?php echo (int) $activity['responseTime']; ?>ms</td>
                                 <td>
-                                    <span class="badge bg-<?php echo $activity['responseCode'] < 400 ? 'success' : 'danger'; ?>">
-                                        <?php echo $activity['responseCode']; ?>
+                                    <span class="badge bg-<?php echo $activity['statusCode'] < 400 ? 'success' : 'danger'; ?>">
+                                        <?php echo (int) $activity['statusCode']; ?>
                                     </span>
                                 </td>
                             </tr>
-                            <?php endwhile; ?>
+                            <?php endforeach; ?>
                         </tbody>
                     </table>
                 </div>
@@ -243,6 +259,7 @@ $currentTier = $tierLimits[$partner['tier']] ?? $tierLimits['free'];
                 <?php endif; ?>
             </div>
         </div>
+        <?php endif; ?>
     </div>
 </body>
 </html>

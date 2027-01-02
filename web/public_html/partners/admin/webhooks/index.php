@@ -43,7 +43,7 @@ if (empty($memberships)) {
 }
 
 // 🎯 Default to first partner or use selected
-$selectedPartnerID = $_GET['partner'] ?? array_key_first($memberships);
+$selectedPartnerID = (int) ($_GET['partner'] ?? array_key_first($memberships));
 $partner = $memberships[$selectedPartnerID] ?? reset($memberships);
 
 // 🛡️ Verify admin access for this partner

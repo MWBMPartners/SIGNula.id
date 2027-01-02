@@ -32,7 +32,7 @@ if (empty($memberships)) {
 }
 
 // Default to first partner or use selected
-$selectedPartnerID = $_GET['partner'] ?? array_key_first($memberships);
+$selectedPartnerID = (int) ($_GET['partner'] ?? array_key_first($memberships));
 $partner = $memberships[$selectedPartnerID] ?? reset($memberships);
 
 // Verify admin access
@@ -228,7 +228,7 @@ foreach ($features as $feature) {
                         <div class="col-md-6">
                             <h6 class="mb-1"><?php echo htmlspecialchars($feature['featureName']); ?></h6>
                             <small class="text-muted">
-                                <?php echo htmlspecialchars($feature['description'] ?: 'No description available'); ?>
+                                <?php echo htmlspecialchars($feature['featureDescription'] ?: 'No description available'); ?>
                             </small>
                         </div>
                         <div class="col-md-3 text-center">

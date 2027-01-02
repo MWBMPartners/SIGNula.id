@@ -62,8 +62,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['accept']) && $invitat
     $userID = $sessionManager->getUserID();
     $userInfo = $sessionManager->getUserInfo();
 
-    // Verify email matches
-    if (strtolower($userInfo['email']) !== strtolower($invitation['email'])) {
+    // The address must be proven to be theirs (#179)
+    if (empty($userInfo['emailVerified'])) {
+        $message = 'Please confirm your email address first, then open the invitation link again.';
+    } elseif (strtolower($userInfo['email']) !== strtolower($invitation['email'])) {
         $message = 'This invitation was sent to ' . htmlspecialchars($invitation['email']) . ' but you are logged in as ' . htmlspecialchars($userInfo['email']) . '. Please log in with the correct account.';
     } else {
         try {

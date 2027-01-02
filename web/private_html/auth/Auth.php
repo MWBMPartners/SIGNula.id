@@ -1291,10 +1291,11 @@ class Auth
         // single, self-contained, resilient (zero-row-safe) prepared query.
         $membership = Database::fetchOne(
             "
-                SELECT partnerID, isRootAdmin
-                FROM tblPartnerTeamMembers
-                WHERE userID = ? AND status = 'active'
-                ORDER BY isRootAdmin DESC, partnerID ASC
+                SELECT m.partnerID, m.role, m.isRootAdmin
+                FROM tblPartnerTeamMembers m
+                JOIN tblPartners p ON p.partnerID = m.partnerID AND p.status = 'active'
+                WHERE m.userID = ? AND m.status = 'active'
+                ORDER BY m.role IN ('root-admin', 'admin') DESC, m.isRootAdmin DESC, m.partnerID ASC
                 LIMIT 1
             ",
             [$userID],
@@ -1306,7 +1307,8 @@ class Auth
         // 🚩 Enriched, DERIVED flags — additive keys only, every pre-existing
         // key above is untouched.
         $user['partnerID']      = $hasActiveMembership ? (int)$membership['partnerID'] : null;
-        $user['isPartnerAdmin'] = $hasActiveMembership;
+        $user['isPartnerAdmin'] = $hasActiveMembership
+            && in_array($membership['role'], ['root-admin', 'admin'], true);
         $user['isAdmin']        = $user['isSuperAdmin'] || $hasActiveMembership;
 
         // 💾 Cache the FULLY ENRICHED array (not the raw DB row) so repeat

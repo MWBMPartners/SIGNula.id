@@ -16,7 +16,7 @@
  *   GET  get_fee_transactions  — Paginated fee transaction records
  *   GET  get_remittances       — Paginated remittance (payout) history
  *   GET  get_monthly_revenue   — Monthly revenue data for chart rendering
- *   POST save_payout_preferences — Update partner payout email, method, threshold
+ *   POST save_payout_preferences — Update partner payout email and method
  * ─────────────────────────────────────────────────────────────────────────────
  *
  * Access Control:
@@ -558,12 +558,10 @@ function handleGetMonthlyRevenue(array $input, DatabaseConnection $db, AccessCon
  * Updates the partner's payout preferences in tblPartners:
  *   - payoutEmail: Email address for PayPal payouts and notifications
  *   - payoutMethod: Preferred payout method (paypal_payout, bank_transfer, credit_to_balance)
- *   - minimumPayoutThreshold: Minimum earnings required before a payout is triggered
  *
  * Validates:
  *   - Email format (using PHP's FILTER_VALIDATE_EMAIL)
  *   - Payout method (must be one of the allowed ENUM values)
- *   - Minimum threshold (must be >= 10.00 and <= 10000.00)
  *
  * Logs:
  *   - Activity log entry for audit trail
@@ -573,7 +571,6 @@ function handleGetMonthlyRevenue(array $input, DatabaseConnection $db, AccessCon
  *   - partnerID (int, required): The partner to update
  *   - payoutEmail (string, required): Valid email address
  *   - payoutMethod (string, required): One of paypal_payout, bank_transfer, credit_to_balance
- *   - minimumPayoutThreshold (float, optional): Min payout amount (default: 50.00)
  *   - csrf_token (string, required): CSRF protection token
  *
  * @param array          $input          Request body parameters (from JSON)
@@ -656,32 +653,6 @@ function handleSavePayoutPreferences(
     }
 
     // ====================================================================
-    // 💰 VALIDATE MINIMUM PAYOUT THRESHOLD
-    // ====================================================================
-
-    // 💰 Parse and validate the minimum payout threshold
-    // @see https://www.php.net/manual/en/function.floatval.php
-    $minimumThreshold = round((float) ($input['minimumPayoutThreshold'] ?? 50.00), 2);
-
-    // 🔒 Enforce minimum threshold of £10.00 (prevents micro-payouts)
-    if ($minimumThreshold < 10.00) {
-        echo json_encode([
-            'success' => false,
-            'message' => 'Minimum payout threshold must be at least £10.00.'
-        ]);
-        return;
-    }
-
-    // 🔒 Enforce maximum threshold of £10,000.00 (sanity check)
-    if ($minimumThreshold > 10000.00) {
-        echo json_encode([
-            'success' => false,
-            'message' => 'Minimum payout threshold cannot exceed £10,000.00.'
-        ]);
-        return;
-    }
-
-    // ====================================================================
     // 🗄️ UPDATE PARTNER PAYOUT PREFERENCES IN DATABASE
     // ====================================================================
 
@@ -694,7 +665,6 @@ function handleSavePayoutPreferences(
         SET
             payoutEmail             = ?,
             payoutMethod            = ?,
-            minimumPayoutThreshold  = ?,
             updatedAt               = NOW()
         WHERE partnerID = ?
     ");
@@ -702,10 +672,9 @@ function handleSavePayoutPreferences(
     // 🔒 Bind parameters with type string:
     //   s = payoutEmail (string)
     //   s = payoutMethod (string/ENUM)
-    //   d = minimumPayoutThreshold (double/decimal)
     //   i = partnerID (integer)
     // @see https://www.php.net/manual/en/mysqli-stmt.bind-param.php
-    $stmt->bind_param('ssdi', $payoutEmail, $payoutMethod, $minimumThreshold, $partnerID);
+    $stmt->bind_param('ssi', $payoutEmail, $payoutMethod, $partnerID);
 
     // 🚀 Execute the prepared statement
     if (!$stmt->execute()) {
@@ -749,7 +718,6 @@ function handleSavePayoutPreferences(
             'partnerID'              => $partnerID,
             'payoutEmail'            => $payoutEmail,
             'payoutMethod'           => $payoutMethod,
-            'minimumPayoutThreshold' => $minimumThreshold,
             'updatedBy'              => $currentUserID,
         ]
     );
@@ -763,7 +731,6 @@ function handleSavePayoutPreferences(
         [
             'payoutEmail'            => $payoutEmail,
             'payoutMethod'           => $payoutMethod,
-            'minimumPayoutThreshold' => $minimumThreshold,
         ]
     );
 
@@ -777,7 +744,6 @@ function handleSavePayoutPreferences(
         'data'    => [
             'payoutEmail'            => $payoutEmail,
             'payoutMethod'           => $payoutMethod,
-            'minimumPayoutThreshold' => $minimumThreshold,
         ]
     ]);
 }

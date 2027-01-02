@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Partner sign-up, API keys, dashboard and team (#179)
+
+No database update. Not tried with a real mail service. No plan limit is added; the owner's
+decisions on limits are in `_docs/PLAN_LIMITS_PLAN.md`.
+
+- A signed-in person with a confirmed email address can apply to be a partner. They become its owner, and it
+  waits for an administrator's approval. The API keys page, dashboard, team invitations, withdrawing, removing a
+  member, the partner feature switch and the administrator's "Change Tier" work again.
+- Until a partner is approved (and while it is suspended or rejected) its members have no partner administration
+  rights, and its API keys are refused.
+- API keys can be managed by the owner, admins and developers only.
+- The partner list offers "Reinstate" for a suspended or rejected partner. The usage API applies the same key
+  rules as the rest (partner approved, key not expired, IP allow-list).
+- The discounts page loads and lists codes; creating or changing codes is refused until it is repaired.
+  Payout e-mail and method can be saved; the minimum payout box, which had nowhere to be stored, is removed.
+- Feature descriptions show. Two links to missing pages on the partner admin home are fixed or removed.
+- Accepting an invitation needs a confirmed email address. Removing a member withdraws their open invitations.
+
 ### Billing follow-ups (#249, #241, #225, #230)
 
 No database update. Not tried against Stripe or PayPal.

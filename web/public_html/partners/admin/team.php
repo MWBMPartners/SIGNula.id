@@ -32,7 +32,7 @@ if (empty($memberships)) {
 }
 
 // Default to first partner or use selected
-$selectedPartnerID = $_GET['partner'] ?? array_key_first($memberships);
+$selectedPartnerID = (int) ($_GET['partner'] ?? array_key_first($memberships));
 $partner = $memberships[$selectedPartnerID] ?? reset($memberships);
 
 // Verify admin access
@@ -42,10 +42,14 @@ if (!$accessControl->isPartnerAdmin($selectedPartnerID)) {
 }
 
 // Get partner details
-$stmt = $db->prepare("SELECT * FROM tblPartners WHERE partnerID = ?");
+$stmt = $db->prepare("SELECT *, partnerName AS companyName, accountTier AS tier FROM tblPartners WHERE partnerID = ?");
 $stmt->bind_param('i', $selectedPartnerID);
 $stmt->execute();
 $partnerDetails = $stmt->get_result()->fetch_assoc();
+if (!$partnerDetails) {
+    http_response_code(404);
+    die('Partner not found');
+}
 
 // Get team size limit
 $maxTeamMembers = $accessControl->getMaxTeamMembers($partnerDetails['tier']);
@@ -82,7 +86,7 @@ $canInvite = ($maxTeamMembers == 0 || $teamCount < $maxTeamMembers);
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Team Management - <?php echo htmlspecialchars($partner['companyName']); ?></title>
+    <title>Team Management - <?php echo htmlspecialchars($partnerDetails['companyName']); ?></title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-T3c6CoIi6uLrA9TneNEoa7RxnatzjcDSCmG1MXxSR1GAsXEV/Dwwykc2MPK8M2HN" crossorigin="anonymous">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/all.min.css" integrity="sha512-z3gLpd7yknf1YoNbCzqRKc4qyor8gaKU1qmn+CShxbuBusANI9QpRohGBreCFkKxLhei6S9CQXFEbbKuqLg0DA==" crossorigin="anonymous">
     <style>
@@ -107,7 +111,7 @@ $canInvite = ($maxTeamMembers == 0 || $teamCount < $maxTeamMembers);
                         <i class="fas fa-arrow-left me-2"></i> Back to Admin Dashboard
                     </a>
                     <h1><i class="fas fa-users me-2"></i>Team Management</h1>
-                    <p class="mb-0 opacity-75"><?php echo htmlspecialchars($partner['companyName']); ?></p>
+                    <p class="mb-0 opacity-75"><?php echo htmlspecialchars($partnerDetails['companyName']); ?></p>
                 </div>
                 <div class="col-md-4 text-end">
                     <div class="team-stats">
@@ -179,7 +183,7 @@ $canInvite = ($maxTeamMembers == 0 || $teamCount < $maxTeamMembers);
                                     </span>
                                     <?php endif; ?>
                                 </td>
-                                <td><?php echo date('M j, Y', strtotime($member['joinedAt'])); ?></td>
+                                <td><?php echo date('M j, Y', strtotime($member['joinedAt'] ?? $member['createdAt'])); ?></td>
                                 <td>
                                     <?php if ($member['invitedBy']): ?>
                                     <small class="text-muted">
@@ -198,10 +202,10 @@ $canInvite = ($maxTeamMembers == 0 || $teamCount < $maxTeamMembers);
                                 <td>
                                     <?php if (!$member['isRootAdmin']): ?>
                                     <div class="btn-group btn-group-sm">
-                                        <button class="btn btn-outline-primary" onclick="editMember(<?php echo $member['memberID']; ?>, '<?php echo htmlspecialchars($member['role'], ENT_QUOTES); ?>')">
+                                        <button class="btn btn-outline-primary" onclick="editMember(<?php echo $member['memberID']; ?>, <?php echo htmlspecialchars((string) json_encode($member['role']), ENT_QUOTES, 'UTF-8'); ?>)">
                                             <i class="fas fa-edit"></i>
                                         </button>
-                                        <button class="btn btn-outline-danger" onclick="removeMember(<?php echo $member['memberID']; ?>, '<?php echo htmlspecialchars($member['username'], ENT_QUOTES); ?>')">
+                                        <button class="btn btn-outline-danger" onclick="removeMember(<?php echo $member['memberID']; ?>, <?php echo htmlspecialchars((string) json_encode($member['username']), ENT_QUOTES, 'UTF-8'); ?>)">
                                             <i class="fas fa-trash"></i>
                                         </button>
                                     </div>
@@ -260,7 +264,7 @@ $canInvite = ($maxTeamMembers == 0 || $teamCount < $maxTeamMembers);
                                 </td>
                                 <td><small class="text-muted"><?php echo htmlspecialchars($invitation['invitedByUsername'] ?? 'Unknown'); ?></small></td>
                                 <td>
-                                    <button class="btn btn-sm btn-outline-danger" onclick="revokeInvitation(<?php echo $invitation['invitationID']; ?>, '<?php echo htmlspecialchars($invitation['email'], ENT_QUOTES); ?>')">
+                                    <button class="btn btn-sm btn-outline-danger" onclick="revokeInvitation(<?php echo $invitation['invitationID']; ?>, <?php echo htmlspecialchars((string) json_encode($invitation['email']), ENT_QUOTES, 'UTF-8'); ?>)">
                                         <i class="fas fa-times me-1"></i>Revoke
                                     </button>
                                 </td>

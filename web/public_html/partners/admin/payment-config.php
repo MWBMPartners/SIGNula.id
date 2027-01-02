@@ -125,7 +125,7 @@ if (empty($memberships)) {
 
 // 🔀 Default to first partner or use the one selected via URL parameter
 // @see https://www.php.net/manual/en/function.array-key-first.php
-$selectedPartnerID = $_GET['partner'] ?? array_key_first($memberships);
+$selectedPartnerID = (int) ($_GET['partner'] ?? array_key_first($memberships));
 $partner = $memberships[$selectedPartnerID] ?? reset($memberships);
 
 // 💰 Verify the user has finance role or higher for payment management

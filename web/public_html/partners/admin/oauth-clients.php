@@ -79,8 +79,9 @@ if (!function_exists('oauthClientsUserIsPartnerAdmin')) {
             return true;
         }
         $membership = Database::fetchOne(
-            "SELECT role FROM tblPartnerTeamMembers
-             WHERE userID = ? AND partnerID = ? AND status = 'active' AND role IN ('root-admin', 'admin')",
+            "SELECT m.role FROM tblPartnerTeamMembers m
+             JOIN tblPartners p ON p.partnerID = m.partnerID AND p.status = 'active'
+             WHERE m.userID = ? AND m.partnerID = ? AND m.status = 'active' AND m.role IN ('root-admin', 'admin')",
             [$userID, $partnerID],
             'ii'
         );
@@ -105,7 +106,7 @@ $memberships = Database::fetchAll(
     "SELECT tm.partnerID, tm.role, p.partnerName
      FROM tblPartnerTeamMembers tm
      JOIN tblPartners p ON tm.partnerID = p.partnerID
-     WHERE tm.userID = ? AND tm.status = 'active' AND tm.role IN ('root-admin', 'admin')
+     WHERE tm.userID = ? AND tm.status = 'active' AND p.status = 'active' AND tm.role IN ('root-admin', 'admin')
      ORDER BY p.partnerName ASC",
     [$userID],
     'i'

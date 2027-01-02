@@ -83,6 +83,7 @@ final class LogRetention
         'partner\_feature\_toggled', 'partner\_usage\_%', 'partner\_payment\_test\_%',
         'partner\_tier\_deactivated', 'partner\_tier\_created', 'partner\_tier\_updated',
         'partner\_tier\_activated', 'partner\_payment\_config\_saved', 'partner\_default\_tier\_set',
+        'partner\_application\_submitted',
     ];
 
     /** The only types deleted with the plan's period (exact names) */

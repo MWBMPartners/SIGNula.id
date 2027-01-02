@@ -3,7 +3,7 @@
 > **For every AI tool.** Read `.claude/STANDING_RULES.md`, then this file.
 > Older history: `.claude/archive/` (latest: `HANDOFF_2026-12-31.md`).
 
-_Last updated: 2027-01-01 · working branch `claude/alpha-wip` (from `alpha`)_
+_Last updated: 2027-01-02 · working branch `claude/alpha-wip` (from `alpha`)_
 
 ## Where we are
 - `alpha` has the first roll-out fixes (PR #169) on the old-branch work (#160), and the automatic renewal work
@@ -40,6 +40,23 @@ links to it. What is left is listed on each issue.
 **Next:** step 12 (sandbox test by the account holder).
 Open follow-ups: #225, #230, #241, #245, #246 (refunds while blocked), #247 (partner keys).
 
+## Plan limits and partner sign-up
+Plan: **`_docs/PLAN_LIMITS_PLAN.md`** (build from it; no limit is built yet).
+**Owner's decisions (2027-01-02):** sell Free, Basic, Premium, Pro; Enterprise "Contact us"; other plans off sale.
+Apps 2/5/10/20, team 5/10/25/50, API requests an hour 1000/10000/50000/75000, history 30d/90d/1y/2y. Above a
+limit: everything keeps working, nothing more added. History kept for the period paid for. E-mail support only, no
+uptime or reply promises. Paused plan = Free limits. Launch with these.
+
+Its item 8 is built: partner sign-up, API keys, dashboard, team invitations, admin "Change Tier" and "Reinstate"
+(#179, test `Integration/Pages/PartnerSignUpPagesTest.php`; whole `Integration/Pages` passed, 604 tests, MariaDB).
+An independent check (Claude) found two faults; both fixed, the fixes not re-checked.
+**Still broken:** creating and changing discount codes (`partners/api/discount-actions.php`, refused with 503).
+Before repairing it, checkout must honour a partner's code only for that partner's sales
+(`PaymentManager::validateDiscountCode` does not look at the partner). Also: `BaseController::getUserByApiKey`
+asks for a column `tblAPIKeys` does not have, so it never signs anyone in; ownership transfer is refused where the
+root-admin triggers exist; members of a suspended partner are sent to the application form and cannot see invoices;
+there is no "Reject" button.
+
 ## VAT (#234): built, VAT off
 VAT and whether prices include it are settings, changed at `/admin/payments/vat` (`web/private_html/payments/Vat.php`
 is the one place VAT is worked out). Needs migration 082. Independently checked (Claude); not tried
@@ -52,7 +69,7 @@ buyer address), #236 (EU VAT).
 |---|---|
 | 1 | Put the client library into iHymns (`_docs/IHYMNS_INTEGRATION.md`); nothing in iHymns is changed yet |
 | 2 | Age rule, 13 and over (#170): all 9 blocks built, off; second check, then the owner turns it on; needed before new sign-ups go through SIGNula |
-| 3 | Partner invitations (#179); Apple sign-in (#178); privacy work (#81, #101); secrets cleanup (#171) |
+| 3 | Apple sign-in (#178); privacy work (#81, #101); secrets cleanup (#171) |
 | 4 | Admin page faults (#172), tests (#173), MariaDB decision (#174) |
 | 5 | #136 instruction-file audit, #137 polish audit |
 

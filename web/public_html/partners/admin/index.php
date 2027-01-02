@@ -32,7 +32,7 @@ if (empty($memberships)) {
 }
 
 // Default to first partner or use selected
-$selectedPartnerID = $_GET['partner'] ?? array_key_first($memberships);
+$selectedPartnerID = (int) ($_GET['partner'] ?? array_key_first($memberships));
 $partner = $memberships[$selectedPartnerID] ?? reset($memberships);
 
 // Verify access
@@ -42,10 +42,14 @@ if (!$accessControl->isPartnerAdmin($selectedPartnerID)) {
 }
 
 // Get partner details
-$stmt = $db->prepare("SELECT * FROM tblPartners WHERE partnerID = ?");
+$stmt = $db->prepare("SELECT *, partnerName AS companyName, accountTier AS tier FROM tblPartners WHERE partnerID = ?");
 $stmt->bind_param('i', $selectedPartnerID);
 $stmt->execute();
 $partnerDetails = $stmt->get_result()->fetch_assoc();
+if (!$partnerDetails) {
+    http_response_code(404);
+    die('Partner not found');
+}
 
 // Get team member count
 $stmt = $db->prepare("
@@ -59,7 +63,7 @@ $teamCount = $stmt->get_result()->fetch_assoc()['count'];
 // Get API key count
 $stmt = $db->prepare("
     SELECT COUNT(*) as count FROM tblAPIKeys
-    WHERE partnerID = ? AND status = 'active'
+    WHERE partnerID = ? AND isActive = 1 AND revokedAt IS NULL
 ");
 $stmt->bind_param('i', $selectedPartnerID);
 $stmt->execute();
@@ -89,7 +93,7 @@ foreach ($features as $feature) {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Partner Admin - <?php echo htmlspecialchars($partner['companyName']); ?></title>
+    <title>Partner Admin - <?php echo htmlspecialchars($partnerDetails['companyName']); ?></title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-T3c6CoIi6uLrA9TneNEoa7RxnatzjcDSCmG1MXxSR1GAsXEV/Dwwykc2MPK8M2HN" crossorigin="anonymous">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/all.min.css" integrity="sha512-z3gLpd7yknf1YoNbCzqRKc4qyor8gaKU1qmn+CShxbuBusANI9QpRohGBreCFkKxLhei6S9CQXFEbbKuqLg0DA==" crossorigin="anonymous">
     <style>
@@ -126,7 +130,7 @@ foreach ($features as $feature) {
                         </select>
                     </div>
                     <?php else: ?>
-                    <p class="mb-0 opacity-75 mt-2"><?php echo htmlspecialchars($partner['companyName']); ?></p>
+                    <p class="mb-0 opacity-75 mt-2"><?php echo htmlspecialchars($partnerDetails['companyName']); ?></p>
                     <?php endif; ?>
                 </div>
                 <div class="col-md-4 text-end">
@@ -250,7 +254,7 @@ foreach ($features as $feature) {
             <?php endif; ?>
 
             <div class="col-md-4 mb-3">
-                <a href="../usage.php" class="text-decoration-none">
+                <a href="usage-metrics.php?partner=<?php echo $selectedPartnerID; ?>" class="text-decoration-none">
                     <div class="card feature-card">
                         <div class="card-body">
                             <div class="d-flex align-items-center mb-3">
@@ -261,23 +265,6 @@ foreach ($features as $feature) {
                             </div>
                             <p class="text-muted mb-3">View detailed usage statistics</p>
                             <span class="badge bg-info">Reports</span>
-                        </div>
-                    </div>
-                </a>
-            </div>
-
-            <div class="col-md-4 mb-3">
-                <a href="settings.php?partner=<?php echo $selectedPartnerID; ?>" class="text-decoration-none">
-                    <div class="card feature-card">
-                        <div class="card-body">
-                            <div class="d-flex align-items-center mb-3">
-                                <div class="me-3" style="width: 50px; height: 50px; background: linear-gradient(135deg, #a8edea, #fed6e3); border-radius: 10px; display: flex; align-items: center; justify-content: center;">
-                                    <i class="fas fa-cog text-dark fa-2x"></i>
-                                </div>
-                                <h5 class="mb-0">Organization Settings</h5>
-                            </div>
-                            <p class="text-muted mb-3">Update company details and preferences</p>
-                            <span class="badge bg-secondary">Settings</span>
                         </div>
                     </div>
                 </a>

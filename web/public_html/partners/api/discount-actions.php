@@ -135,6 +135,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
+// 🚧 Reading only for now. The write handlers below name columns that do not
+// exist. Before repairing them, checkout must be made to honour a partner's
+// code only for that partner's own sales (#179)
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action !== 'generate_code') {
+    http_response_code(503);
+    echo json_encode(['success' => false, 'message' => 'Discount codes cannot be created or changed yet.']);
+    exit;
+}
+
 // ============================================================================
 // 🗺️ ACTION ROUTER — Dispatch to the appropriate handler function
 // ============================================================================
@@ -272,21 +281,21 @@ function handleGetDiscounts(DatabaseConnection $db, AccessControl $accessControl
     // @see https://www.php.net/manual/en/mysqli-stmt.bind-param.php
     $stmt = $db->prepare("
         SELECT
-            codeID,
+            discountID AS codeID,
             code,
             partnerID,
             codeType,
             discountType,
             discountValue,
             validFrom,
-            validTo,
+            validUntil AS validTo,
             maxUses,
             currentUses,
             applicableTiers,
-            applicableProviders,
+            applicablePaymentMethods AS applicableProviders,
             allowedCountries,
             blockedCountries,
-            minPurchase,
+            minAmount AS minPurchase,
             isActive,
             createdAt,
             updatedAt
@@ -349,26 +358,26 @@ function handleGetDiscount(DatabaseConnection $db, AccessControl $accessControl)
     // The partnerID check prevents one partner from viewing another's codes
     $stmt = $db->prepare("
         SELECT
-            codeID,
+            discountID AS codeID,
             code,
             partnerID,
             codeType,
             discountType,
             discountValue,
             validFrom,
-            validTo,
+            validUntil AS validTo,
             maxUses,
             currentUses,
             applicableTiers,
-            applicableProviders,
+            applicablePaymentMethods AS applicableProviders,
             allowedCountries,
             blockedCountries,
-            minPurchase,
+            minAmount AS minPurchase,
             isActive,
             createdAt,
             updatedAt
         FROM tblDiscountCodes
-        WHERE codeID = ? AND partnerID = ?
+        WHERE discountID = ? AND partnerID = ?
     ");
     $stmt->bind_param('ii', $codeID, $partnerID);
     $stmt->execute();
@@ -430,8 +439,8 @@ function handleGetAssignments(DatabaseConnection $db, AccessControl $accessContr
     // 🔍 First verify the code belongs to this partner (security check)
     // Prevents one partner from viewing another partner's code assignments
     $stmt = $db->prepare("
-        SELECT codeID FROM tblDiscountCodes
-        WHERE codeID = ? AND partnerID = ?
+        SELECT discountID FROM tblDiscountCodes
+        WHERE discountID = ? AND partnerID = ?
     ");
     $stmt->bind_param('ii', $codeID, $partnerID);
     $stmt->execute();
@@ -445,16 +454,16 @@ function handleGetAssignments(DatabaseConnection $db, AccessControl $accessContr
     $stmt = $db->prepare("
         SELECT
             a.assignmentID,
-            a.codeID,
-            a.userID,
-            a.email,
-            a.assignedAt,
+            a.discountID AS codeID,
+            a.assignedToUserID AS userID,
+            a.assignedToEmail AS email,
+            a.createdAt AS assignedAt,
             a.usedAt,
             u.username
         FROM tblDiscountCodeAssignments a
-        LEFT JOIN tblUsers u ON a.userID = u.userID
-        WHERE a.codeID = ?
-        ORDER BY a.assignedAt DESC
+        LEFT JOIN tblUsers u ON a.assignedToUserID = u.userID
+        WHERE a.discountID = ?
+        ORDER BY a.createdAt DESC
     ");
     $stmt->bind_param('i', $codeID);
     $stmt->execute();

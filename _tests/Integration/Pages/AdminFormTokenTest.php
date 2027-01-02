@@ -30,7 +30,7 @@ class AdminFormTokenTest extends PageTestCase
         $this->ownerID = (int) $this->user()['userID'];
         $this->otherID = (int) $this->user()['userID'];
         $this->partnerID = $this->insertRecord('tblPartners', [
-            'partnerName' => self::NAME, 'partnerEmail' => bin2hex(random_bytes(6)) . '@example.test', 'status' => 'pending',
+            'partnerName' => self::NAME, 'partnerEmail' => bin2hex(random_bytes(6)) . '@example.test', 'status' => 'active',
         ]);
         // Rows left by other tests for user numbers that are used again
         $this->sql("DELETE FROM tblPartnerTeamMembers WHERE userID IN (?, ?)", [$this->ownerID, $this->otherID]);
@@ -170,6 +170,7 @@ class AdminFormTokenTest extends PageTestCase
     public function testPartnerListNeedsTheFormToken(): void
     {
         $this->login((int) $this->user(['isSuperAdmin' => 1])['userID']);
+        $this->sql("UPDATE tblPartners SET status = 'pending' WHERE partnerID = ?", [$this->partnerID]);
         $status = fn () => $this->value("SELECT status FROM tblPartners WHERE partnerID = ?", [$this->partnerID]);
 
         foreach (['approve' => 'active', 'suspend' => 'suspended'] as $action => $after) {

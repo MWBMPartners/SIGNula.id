@@ -44,16 +44,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($action === 'approve') {
         $db->query("UPDATE tblPartners SET status = 'active' WHERE partnerID = $partnerID");
-        $message = ['type' => 'success', 'text' => 'Partner approved'];
+        $message = ['type' => 'success', 'text' => 'Partner is now active'];
     } elseif ($action === 'suspend') {
         $db->query("UPDATE tblPartners SET status = 'suspended' WHERE partnerID = $partnerID");
         $message = ['type' => 'warning', 'text' => 'Partner suspended'];
     } elseif ($action === 'change_tier') {
         $tier = $postString('tier') ?: 'free';
-        $stmt = $db->prepare("UPDATE tblPartners SET tier = ? WHERE partnerID = ?");
-        $stmt->bind_param('si', $tier, $partnerID);
-        $stmt->execute();
-        $message = ['type' => 'success', 'text' => 'Tier updated'];
+        if (!in_array($tier, ['free', 'basic', 'premium', 'enterprise'], true)) {
+            $message = ['type' => 'danger', 'text' => 'Unknown tier'];
+        } else {
+            $stmt = $db->prepare("UPDATE tblPartners SET accountTier = ? WHERE partnerID = ?");
+            $stmt->bind_param('si', $tier, $partnerID);
+            $stmt->execute();
+            $message = ['type' => 'success', 'text' => 'Tier updated'];
+        }
     }
 }
 
@@ -182,13 +186,14 @@ $partners = $db->query("
                         <small class="text-muted">Requests Today</small>
                     </div>
                     <div class="col-md-3 text-end">
-                        <?php if ($partner['status'] === 'pending'): ?>
+                        <?php // Every status but active can be made active: approve a new one, reinstate the others ?>
+                        <?php if ($partner['status'] !== 'active'): ?>
                         <form method="POST" class="d-inline">
                             <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8'); ?>">
                             <input type="hidden" name="action" value="approve">
                             <input type="hidden" name="partner_id" value="<?php echo $partner['partnerID']; ?>">
                             <button type="submit" class="btn btn-success btn-sm">
-                                <i class="fas fa-check me-1"></i>Approve
+                                <i class="fas fa-check me-1"></i><?php echo $partner['status'] === 'pending' ? 'Approve' : 'Reinstate'; ?>
                             </button>
                         </form>
                         <?php endif; ?>

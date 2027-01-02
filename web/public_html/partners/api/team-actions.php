@@ -13,6 +13,7 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'SessionManager.php';
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'AccessControl.php';
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'ActivityLogger.php';
+require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'email' . DIRECTORY_SEPARATOR . 'EmailService.php';
 
 header('Content-Type: application/json');
 
@@ -28,17 +29,24 @@ if (!$sessionManager->isLoggedIn()) {
     exit;
 }
 
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    http_response_code(405);
+    echo json_encode(['success' => false, 'message' => 'Method not allowed']);
+    exit;
+}
+
 // Get request data
 $input = json_decode(file_get_contents('php://input'), true);
+$input = is_array($input) ? $input : [];
+// Every value used below is a single string or number, never a list
+$input = array_filter($input, 'is_scalar');
 $action = $input['action'] ?? '';
 
-// 🛡️ Verify CSRF token for state-changing requests
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $csrfToken = $input['csrf_token'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
-    if (!SecurityUtils::verifyCSRFToken($csrfToken)) {
-        echo json_encode(['success' => false, 'error' => 'Invalid or expired CSRF token. Please refresh the page.']);
-        exit;
-    }
+// 🛡️ Verify CSRF token
+if (!SecurityUtils::verifyCSRFToken($input['csrf_token'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '')) {
+    http_response_code(403);
+    echo json_encode(['success' => false, 'message' => 'Invalid or expired CSRF token. Please refresh the page.']);
+    exit;
 }
 
 try {
@@ -71,7 +79,7 @@ try {
  * Handle team member invitation
  */
 function handleInvite($input, $db, $accessControl, $sessionManager, $activityLogger) {
-    $partnerID = $input['partnerID'] ?? 0;
+    $partnerID = (int) ($input['partnerID'] ?? 0);
     $email = filter_var($input['email'] ?? '', FILTER_VALIDATE_EMAIL);
     $role = $input['role'] ?? '';
 
@@ -90,7 +98,7 @@ function handleInvite($input, $db, $accessControl, $sessionManager, $activityLog
     }
 
     // Get partner details
-    $stmt = $db->prepare("SELECT tier, partnerName FROM tblPartners WHERE partnerID = ?");
+    $stmt = $db->prepare("SELECT accountTier, partnerName FROM tblPartners WHERE partnerID = ? AND status = 'active'");
     $stmt->bind_param('i', $partnerID);
     $stmt->execute();
     $partner = $stmt->get_result()->fetch_assoc();
@@ -100,7 +108,7 @@ function handleInvite($input, $db, $accessControl, $sessionManager, $activityLog
     }
 
     // Check team size limit
-    $maxTeamMembers = $accessControl->getMaxTeamMembers($partner['tier']);
+    $maxTeamMembers = $accessControl->getMaxTeamMembers($partner['accountTier']);
 
     $stmt = $db->prepare("
         SELECT COUNT(*) as count FROM tblPartnerTeamMembers
@@ -167,8 +175,10 @@ function handleInvite($input, $db, $accessControl, $sessionManager, $activityLog
         ['partnerID' => $partnerID, 'email' => $email, 'role' => $role]
     );
 
-    // 📧 Send invitation email
-    $inviteLink = "https://" . $_SERVER['HTTP_HOST'] . "/partners/accept-invite.php?token=" . $invitationToken;
+    // 📧 Send invitation email. The address comes from our settings, never
+    // from the request's Host header
+    $inviteLink = rtrim((string) getSetting('site.url', 'https://SIGNula.id'), '/')
+        . '/partners/accept-invite?token=' . $invitationToken;
 
     // Get inviter details
     $inviterStmt = $db->prepare("SELECT firstName, lastName FROM tblUsers WHERE userID = ?");
@@ -186,31 +196,23 @@ function handleInvite($input, $db, $accessControl, $sessionManager, $activityLog
         'expiryDays' => 7
     ];
 
-    EmailService::sendTemplateEmail($email, 'org_invitation', $emailVariables, null, 3);
+    // The link goes to the invited address only. If it cannot be queued the
+    // invitation is withdrawn, so that sending it again works
+    if (!EmailService::sendTemplateEmail($email, 'org_invitation', $emailVariables, null, 3)) {
+        $stmt = $db->prepare("UPDATE tblTeamInvitations SET status = 'revoked' WHERE invitationToken = ?");
+        $stmt->bind_param('s', $invitationToken);
+        $stmt->execute();
+        throw new Exception('The invitation e-mail could not be sent. Please try again later.');
+    }
 
-    /*
-    Email sent with variables:
-    - organizationName: {$partner['partnerName']}
-    - inviterName: {$inviterName}
-    - role: {$role}
-    - acceptUrl: {$inviteLink}
-    - expiryDays: 7
-
-    If you don't have a SIGNula account yet, you'll need to create one first.
-    */
-
-    echo json_encode([
-        'success' => true,
-        'message' => 'Invitation sent successfully',
-        'inviteLink' => $inviteLink // Remove this in production
-    ]);
+    echo json_encode(['success' => true, 'message' => 'Invitation sent successfully']);
 }
 
 /**
  * Handle role update
  */
 function handleUpdateRole($input, $db, $accessControl, $activityLogger) {
-    $memberID = $input['memberID'] ?? 0;
+    $memberID = (int) ($input['memberID'] ?? 0);
     $newRole = $input['role'] ?? '';
 
     if (!in_array($newRole, ['admin', 'developer', 'support', 'finance'])) {
@@ -219,9 +221,8 @@ function handleUpdateRole($input, $db, $accessControl, $activityLogger) {
 
     // Get member details
     $stmt = $db->prepare("
-        SELECT tm.*, p.tier FROM tblPartnerTeamMembers tm
-        JOIN tblPartners p ON tm.partnerID = p.partnerID
-        WHERE tm.memberID = ?
+        SELECT * FROM tblPartnerTeamMembers
+        WHERE memberID = ?
     ");
     $stmt->bind_param('i', $memberID);
     $stmt->execute();
@@ -269,7 +270,7 @@ function handleUpdateRole($input, $db, $accessControl, $activityLogger) {
  * Handle team member removal
  */
 function handleRemove($input, $db, $accessControl, $activityLogger) {
-    $memberID = $input['memberID'] ?? 0;
+    $memberID = (int) ($input['memberID'] ?? 0);
 
     // Get member details
     $stmt = $db->prepare("
@@ -298,7 +299,7 @@ function handleRemove($input, $db, $accessControl, $activityLogger) {
     // Update status to removed
     $stmt = $db->prepare("
         UPDATE tblPartnerTeamMembers
-        SET status = 'removed', removedAt = NOW()
+        SET status = 'removed'
         WHERE memberID = ? AND isRootAdmin = 0
     ");
     $stmt->bind_param('i', $memberID);
@@ -306,6 +307,14 @@ function handleRemove($input, $db, $accessControl, $activityLogger) {
     if (!$stmt->execute()) {
         throw new Exception('Failed to remove team member');
     }
+
+    // Open invitations to this person, or sent by them, are withdrawn too
+    $stmt = $db->prepare("
+        UPDATE tblTeamInvitations SET status = 'revoked'
+        WHERE partnerID = ? AND status = 'pending' AND (email = ? OR invitedBy = ?)
+    ");
+    $stmt->bind_param('isi', $member['partnerID'], $member['email'], $member['userID']);
+    $stmt->execute();
 
     // Log activity
     $accessControl->logAdminAction('remove_team_member', 'team_member', $memberID, [
@@ -326,7 +335,7 @@ function handleRemove($input, $db, $accessControl, $activityLogger) {
  * Handle invitation revocation
  */
 function handleRevoke($input, $db, $accessControl, $activityLogger) {
-    $invitationID = $input['invitationID'] ?? 0;
+    $invitationID = (int) ($input['invitationID'] ?? 0);
 
     // Get invitation details
     $stmt = $db->prepare("
@@ -348,8 +357,8 @@ function handleRevoke($input, $db, $accessControl, $activityLogger) {
     // Update invitation status
     $stmt = $db->prepare("
         UPDATE tblTeamInvitations
-        SET status = 'revoked', revokedAt = NOW()
-        WHERE invitationID = ?
+        SET status = 'revoked'
+        WHERE invitationID = ? AND status = 'pending'
     ");
     $stmt->bind_param('i', $invitationID);
 
