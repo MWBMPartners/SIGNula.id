@@ -23,6 +23,17 @@ class BillingSetupPageTest extends PageTestCase
         $this->sql("DELETE FROM tblSettings WHERE settingKey LIKE 'cron.%'");
     }
 
+    /** @var int[] plans other tests left on sale, set aside while these run */
+    private array $leftOver = [];
+
+    protected function tearDown(): void
+    {
+        foreach ($this->leftOver as $tierID) {
+            $this->sql('UPDATE tblSubscriptionTiers SET isActive = 1 WHERE tierID = ?', [$tierID]);
+        }
+        parent::tearDown();
+    }
+
     /** Everything the server can see is in order */
     private function setUpBilling(): void
     {
@@ -42,6 +53,12 @@ class BillingSetupPageTest extends PageTestCase
         foreach (['last_run.billing', 'previous_run.billing', 'last_run.billing_clean', 'last_run.email_queue',
             'last_run.maintenance', 'last_run.compliance'] as $key) {
             $this->setting('cron.' . $key, $now);
+        }
+        // Their plans have no limits recorded, which this page rightly blocks on
+        $this->leftOver = array_column($this->sql("SELECT tierID FROM tblSubscriptionTiers WHERE isActive = 1
+             AND tierSlug NOT IN ('free', 'basic', 'premium', 'pro')"), 'tierID');
+        foreach ($this->leftOver as $tierID) {
+            $this->sql('UPDATE tblSubscriptionTiers SET isActive = 0 WHERE tierID = ?', [$tierID]);
         }
     }
 
