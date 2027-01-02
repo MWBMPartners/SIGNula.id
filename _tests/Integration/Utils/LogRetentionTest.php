@@ -237,6 +237,62 @@ class LogRetentionTest extends DatabaseTestCase
         $this->assertSame(['changed 30'], $this->left());
     }
 
+    public function testHistoryMadeWhilePayingIsKeptForThatPlansPeriod(): void
+    {
+        $userID = $this->subscriber('pro');
+        Database::query(
+            "UPDATE tblSubscriptions SET subscriptionStatus = 'cancelled', startDate = '2025-01-01',
+                    endDate = '2026-03-31', currentPeriodEnd = '2026-03-31', updatedAt = '2026-03-31' WHERE userID = ?",
+            [$userID],
+            'i'
+        );
+        $this->row($userID, 'account', 'profile_updated', '2026-03-31 23:00:00', 'last paid day');
+        $this->row($userID, 'account', 'profile_updated', '2026-04-01 00:00:00', 'after it ended');
+        $this->row($userID, 'account', 'profile_updated', '2024-12-27 00:00:00', 'before it began');
+
+        $this->assertSame(2, LogRetention::database(self::NOW)['activity']);
+        $this->assertSame(['last paid day'], $this->left());
+
+        // a refunded period was not paid for
+        Database::query('UPDATE tblSubscriptions SET cancellationReason = ? WHERE userID = ?',
+            [\SubscriptionRenewals::REFUNDED_REASON, $userID], 'si');
+        $this->assertSame(1, LogRetention::database(self::NOW)['activity']);
+    }
+
+    public function testAPausedPlanKeepsOnlyWhatWasPaidFor(): void
+    {
+        $userID = $this->subscriber('pro');
+        Database::query(
+            "UPDATE tblSubscriptions SET subscriptionStatus = 'paused', startDate = '2025-01-01',
+                    currentPeriodEnd = '2026-03-31' WHERE userID = ?",
+            [$userID],
+            'i'
+        );
+        $this->row($userID, 'account', 'profile_updated', '2026-03-01 00:00:00', 'paid');
+        $this->row($userID, 'account', 'profile_updated', '2026-05-01 00:00:00', 'paused');
+
+        $this->assertSame(1, LogRetention::database(self::NOW)['activity']);
+        $this->assertSame(['paid'], $this->left());
+    }
+
+    public function testTheOwnersPlanCoversTheTeam(): void
+    {
+        $owner = $this->subscriber('pro');
+        $member = $this->user('free');
+        Database::query("INSERT INTO tblPartners (partnerName, partnerEmail, contactName) VALUES ('Ret', ?, 'R')", ['ret' . $member . '@example.test'], 's');
+        $partnerID = (int) Database::getLastInsertId();
+        foreach ([$owner => 1, $member => 0] as $userID => $isOwner) {
+            Database::query(
+                "INSERT INTO tblPartnerTeamMembers (partnerID, userID, isRootAdmin, status) VALUES (?, ?, ?, 'active')",
+                [$partnerID, $userID, $isOwner],
+                'iii'
+            );
+        }
+        $this->row($member, 'account', 'profile_updated', self::AGES['year'][0], 'member');
+
+        $this->assertSame(0, LogRetention::database(self::NOW)['activity']);
+    }
+
     public function testSecurityAlertsAfterSevenYears(): void
     {
         foreach (self::AGES['security'] as $when) {

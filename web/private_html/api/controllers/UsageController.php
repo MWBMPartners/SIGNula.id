@@ -789,14 +789,13 @@ class UsageController extends BaseController
      *
      * A partner is considered entitled to a user when a tblSubscriptions row
      * links that userID to that partnerID — the SAME userID/partnerID
-     * relationship Entitlements::resolveActiveSubscription() and
-     * UsageTracker's own billing-period lookups already treat as the
+     * relationship UsageTracker's own billing-period lookups treat as the
      * canonical partner↔user linkage in this schema (tblSubscriptions.userID
      * = "account owner", tblSubscriptions.partnerID = "partner organisation,
      * if applicable" — see _database/signula_complete_install_v2.5.0.sql).
      *
      * Deliberately fail-CLOSED (returns false on any error) — unlike the
-     * dormant, fail-OPEN Entitlements resolver, this is a hard security
+     * plan-limit check (Entitlements), this is a hard security
      * boundary: an ambiguous/errored lookup must NEVER be treated as
      * "entitled", or a DB hiccup would silently reopen the cross-tenant
      * write hole this check exists to close.

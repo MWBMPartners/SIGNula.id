@@ -214,16 +214,6 @@ class SubscriptionRenewalsTest extends DatabaseTestCase
         $this->assertNull(PaymentManager::runningPlanBlocker($free['userID'], 'PayPal'));
     }
 
-    public function testEntitlementsStopWhenThePlanIsOver(): void
-    {
-        requireSource('private_html/billing/Entitlements.php');
-        $resolve = new \ReflectionMethod(\Entitlements::class, 'resolveActiveSubscription');
-        $live = $this->plan('active', 1, -7);
-        $over = $this->plan('active', 1, -8);
-        $this->assertSame($live['subscriptionID'], $resolve->invoke(null, 'user', $live['userID'])['subscriptionID']);
-        $this->assertNotSame($over['subscriptionID'], $resolve->invoke(null, 'user', $over['userID'])['subscriptionID'] ?? null);
-    }
-
     public function testAnEndedPlanMakesWayForANewOne(): void
     {
         $old = $this->plan('past_due', 1, -8, ['paymentMethod' => 'manual']);

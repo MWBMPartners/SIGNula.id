@@ -166,8 +166,8 @@ class GenericOidcProvider extends OAuth
     /**
      * @var array<string,array<string,mixed>> Per-request discovery-document
      *      cache, keyed by issuer URL. Shared by every GenericOidcProvider
-     *      instance within the same PHP process/request (mirrors
-     *      Entitlements::$requestCache's per-request-cache idiom).
+     *      instance within the same PHP process/request (a
+     *      per-request cache).
      */
     private static array $discoveryCache = [];
 
@@ -644,7 +644,7 @@ class GenericOidcProvider extends OAuth
         }
 
         // 1️⃣ Per-request static cache — shared by every GenericOidcProvider
-        // instance in this PHP process (mirrors Entitlements::$requestCache).
+        // instance in this PHP process.
         if (isset(self::$discoveryCache[$this->issuer])) {
             return self::$discoveryCache[$this->issuer];
         }
@@ -653,7 +653,7 @@ class GenericOidcProvider extends OAuth
         $cacheKey = 'signula_oidc_discovery_' . md5($this->issuer);
 
         // 2️⃣ Optional cross-request cache (APCu) — same function_exists()
-        // guard idiom as Entitlements::resolveAll(), so hosts without APCu
+        // guard idiom as usual, so hosts without APCu
         // (some Dreamhost shared-hosting configurations) simply skip this
         // layer and fall back to a per-request fetch.
         if ($ttl > 0 && function_exists('apcu_fetch')) {

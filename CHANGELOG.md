@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Plan limits: which plan counts, and what it allows
+
+Database update 086. Deletes nothing.
+
+- One check says what a partner's plan allows: its owner's running plan, or the plan given to the partner,
+  whichever allows most. A paused plan counts as Free.
+- Limits for apps, team members and API requests an hour are recorded for every plan. Starter, Business,
+  Platinum and Enterprise come off sale; anyone who has one keeps it.
+- Limits are watched (logged) and not enforced until `entitlements.log_only` is switched off.
+- Activity history recorded while a plan was paid for is now kept for that plan's period after the plan ends.
+  The plan owner's plan also covers the partner's team.
+
 ### Partner sign-up, API keys, dashboard and team (#179)
 
 No database update. Not tried with a real mail service. No plan limit is added; the owner's
