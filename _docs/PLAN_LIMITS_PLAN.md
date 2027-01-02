@@ -1,8 +1,7 @@
 # Plan: make paid plans real (SIGNula.id)
 
-**Status (2027-01-02): the owner has decided (end of this file). No limit has been built yet.**
-Only item 8 (the prerequisite: partner sign-up, keys, dashboard, invitations, change tier; #179) is built; the
-"What is true today" section below describes the code before that.
+**Status (2027-01-02): built** (#179 and #254; migration 086), with limits only watched until the owner switches
+them on (`_docs/setup/BILLING_SETUP.md`, "Plan limits"). The text below describes the code **before** that.
 Read from the code and migrations on `claude/alpha-wip`. Written without running pages, tests or a database. Paths are from the top of the project.
 
 ## What is true today

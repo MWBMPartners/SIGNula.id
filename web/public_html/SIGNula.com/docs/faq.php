@@ -46,7 +46,7 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                         </h2>
                         <div id="faq3" class="accordion-collapse collapse" data-bs-parent="#faqAccordion">
                             <div class="accordion-body">
-                                Yes! Our free tier includes basic authentication, 2 OAuth providers, and community support. See <a href="/pricing">pricing</a> for details.
+                                Yes! The free plan has every sign-in and security feature, with limits on apps, team members, API requests and activity history. See <a href="/pricing">pricing</a> for details.
                             </div>
                         </div>
                     </div>

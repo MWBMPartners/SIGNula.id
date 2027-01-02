@@ -154,6 +154,26 @@ class RateLimitMiddleware {
         return $endpoint ?: 'global';
     }
 
+    /** Says which plan set the speed, for the "too many requests" reply */
+    private string $planNote = '';
+
+    /** The fastest plan the key's partner may use (its owner's, or one we gave it) */
+    private function planTier(array $keyData): string {
+        try {
+            require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'billing' . DIRECTORY_SEPARATOR . 'Entitlements.php';
+            $plan = \Entitlements::apiPlan((int) $keyData['partnerID']);
+            if ($plan['perHour'] !== null) {
+                $this->planNote = "The {$plan['tierName']} plan allows " . number_format($plan['perHour'])
+                    . ' API requests an hour.';
+            }
+
+            return $plan['slug'];
+        } catch (\Throwable $e) {
+            app_log('[RateLimitMiddleware] plan not read: ' . $e->getMessage());
+            return $keyData['accountTier'] ?? 'free';
+        }
+    }
+
     /**
      * Get rate limit tier for identifier type
      *
@@ -170,7 +190,7 @@ class RateLimitMiddleware {
                         $keyManager = new APIKeyManager($this->db);
                         $keyData = $keyManager->validateKey($apiKey);
                         if ($keyData) {
-                            return $keyData['accountTier'] ?? 'free';
+                            return $this->planTier($keyData);
                         }
                     }
                 }
@@ -240,6 +260,9 @@ class RateLimitMiddleware {
         // 📝 The human-readable summary, shared by BOTH the legacy nested
         // `error.message` and the new canonical top-level `message`/`errors`.
         $errorMessage = $result['error'] ?? 'Too many requests. Please try again later.';
+        if ($this->planNote !== '') {
+            $errorMessage .= ' ' . $this->planNote;
+        }
 
         // Build error response
         //

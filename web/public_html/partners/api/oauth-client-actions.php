@@ -355,6 +355,11 @@ function handleRegisterClient(array $input, int $userID): void
         ['createdBy' => $userID]
     );
 
+    if ($result === false && OAuthClientManager::planRefusal() !== null) {
+        http_response_code(402);
+        echo json_encode(['success' => false, 'code' => 'plan_limit', 'message' => OAuthClientManager::planRefusal()]);
+        return;
+    }
     if ($result === false) {
         echo json_encode(['success' => false, 'message' => 'Could not register OAuth client — check the client type, name, redirect URIs, and scopes.']);
         return;

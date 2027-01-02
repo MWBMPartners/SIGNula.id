@@ -49,7 +49,7 @@ $action = $_SERVER['REQUEST_METHOD'] === 'GET'
     : ($input['action'] ?? '');
 
 // 🛡️ CSRF for POST requests
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
     $csrfToken = $input['csrf_token'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
     if (!SecurityUtils::verifyCSRFToken($csrfToken)) {
         echo json_encode(['success' => false, 'error' => 'Invalid or expired CSRF token. Please refresh the page.']);

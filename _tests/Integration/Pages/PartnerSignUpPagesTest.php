@@ -276,10 +276,11 @@ class PartnerSignUpPagesTest extends PageTestCase
         }
         $this->assertSame(0, (int) $this->value('SELECT COUNT(*) FROM tblPartnerFeatures'));
 
-        // The admin-only interfaces: by role, not by mere membership
+        // Plan administration is for global administrators only
         $tiers = '/admin/api/tier-actions?action=get_tiers';
-        $this->assertSame(403, $this->http('GET', $tiers, browser: 'dev')['status']);
-        $this->assertNotSame(403, $this->http('GET', $tiers, browser: 'adm')['status']);
+        foreach (['dev', 'adm'] as $browser) {
+            $this->assertSame(403, $this->http('GET', $tiers, browser: $browser)['status'], $browser);
+        }
     }
 
     public function testASuspendedPartnersOwnerCannotManageOAuthClients(): void

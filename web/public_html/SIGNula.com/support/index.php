@@ -175,33 +175,7 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                             </h3>
                             <div id="faq2" class="accordion-collapse collapse" data-bs-parent="#supportFAQ">
                                 <div class="accordion-body">
-                                    You can <a href="/contact">send us a message</a> or email us at <a href="mailto:support@signula.com">support@signula.com</a>. Premium and Enterprise customers can call our priority support line.
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="accordion-item">
-                            <h3 class="accordion-header">
-                                <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#faq3">
-                                    What are your support hours?
-                                </button>
-                            </h3>
-                            <div id="faq3" class="accordion-collapse collapse" data-bs-parent="#supportFAQ">
-                                <div class="accordion-body">
-                                    Our support team is available Monday-Friday, 9 AM - 6 PM EST. Premium and Enterprise customers have access to 24/7 emergency support.
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="accordion-item">
-                            <h3 class="accordion-header">
-                                <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#faq4">
-                                    Do you offer phone support?
-                                </button>
-                            </h3>
-                            <div id="faq4" class="accordion-collapse collapse" data-bs-parent="#supportFAQ">
-                                <div class="accordion-body">
-                                    Phone support is available for Premium and Enterprise plan customers. Free and Basic tier users can access email and ticket support.
+                                    You can <a href="/contact">send us a message</a> or email us at <a href="mailto:support@signula.com">support@signula.com</a>.
                                 </div>
                             </div>
                         </div>
@@ -249,14 +223,8 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECT
                             </h3>
                             <div id="faq5" class="accordion-collapse collapse" data-bs-parent="#supportFAQ">
                                 <div class="accordion-body">
-                                    Response times depend on your plan and ticket priority:
-                                    <ul class="mt-2">
-                                        <li><strong>Urgent:</strong> 4 hours</li>
-                                        <li><strong>High:</strong> 24 hours</li>
-                                        <li><strong>Normal:</strong> 48 hours</li>
-                                        <li><strong>Low:</strong> 72 hours</li>
-                                    </ul>
-                                    Premium and Enterprise customers receive faster response times.
+                                    Support is by e-mail and support ticket, on every plan. We reply as soon as we can, and do not
+                                    promise a time.
                                 </div>
                             </div>
                         </div>

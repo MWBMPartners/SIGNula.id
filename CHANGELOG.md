@@ -9,6 +9,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Plan limits: which plan counts, and what it allows
+
+Database update 086. Deletes nothing.
+
+- One check says what a partner's plan allows: its owner's running plan, or the plan given to the partner,
+  whichever allows most. A paused plan counts as Free.
+- Limits for apps, team members and API requests an hour are recorded for every plan. Starter, Business,
+  Platinum and Enterprise come off sale; anyone who has one keeps it.
+- Limits are watched (logged) and not enforced until `entitlements.log_only` is switched off.
+- Activity history recorded while a plan was paid for is now kept for that plan's period after the plan ends.
+  The plan owner's plan also covers the partner's team.
+- Registering an app and inviting or accepting a team member stop at the limit (once enforced); existing ones keep
+  working. The Billing page shows what is used, and what a smaller plan would mean.
+- Both price pages print the limits from the rows that are enforced. Claims about things that do not exist (phone
+  support, reply and uptime times, unbuilt features) are removed, as is the comparison table. A plan off sale
+  cannot be bought. Enterprise is "Contact us".
+- An administrator sets a plan's apps, team members and API speed on the Plans page. The setup check page blocks
+  real payments until limits are enforced and every plan on sale has them.
+- After a check: a refund or withdrawal now loses history only for the time given back, not for periods paid
+  earlier; the checkout page lists the enforced limits; a plan off sale can still change between monthly and
+  yearly; the plan dialog on the Plans page can read, create, change, switch off and bring back plans again.
+- After a second check: plan administration is for global administrators only (partners have their own), and
+  every change through the payment administration needs the form token. Custom plans are not listed on the price
+  pages or sold at checkout. A plan on sale with nothing recorded is held to the Free limits. History entries made
+  on a renewal day before the renewal are kept.
+- The plan dialog: prices are in pounds (the currency box is gone), an empty price is refused, names are no longer
+  garbled by repeated saving, a cleared badge or limit list and the display order are saved, and "default" is set
+  only with its button. Taking a plan off sale says why when it is refused.
+
 ### Partner sign-up, API keys, dashboard and team (#179)
 
 No database update. Not tried with a real mail service. No plan limit is added; the owner's

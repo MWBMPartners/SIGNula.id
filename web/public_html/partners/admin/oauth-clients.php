@@ -204,7 +204,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $selectedPartnerID, $clientName, $clientType, $redirectUris, $allowedScopes, $opts
                 );
 
-                if ($result === false) {
+                if ($result === false && OAuthClientManager::planRefusal() !== null) {
+                    $message = ['type' => 'warning', 'text' => OAuthClientManager::planRefusal(), 'billing' => true];
+                } elseif ($result === false) {
                     $message = ['type' => 'danger', 'text' => 'Could not register the OAuth client — please check the redirect URI format and try again.'];
                 } else {
                     $message = ['type' => 'success', 'text' => 'OAuth client "' . $clientName . '" registered.'];
@@ -347,6 +349,7 @@ $scopeCatalogue = [
         <?php if ($message): ?>
         <div class="alert alert-<?php echo htmlspecialchars($message['type'], ENT_QUOTES, 'UTF-8'); ?> alert-dismissible">
             <?php echo htmlspecialchars($message['text'], ENT_QUOTES, 'UTF-8'); ?>
+            <?php if (!empty($message['billing'])): ?><a href="/settings/billing" class="alert-link">Billing</a><?php endif; ?>
             <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
         </div>
         <?php endif; ?>

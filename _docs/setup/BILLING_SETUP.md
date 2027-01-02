@@ -15,7 +15,7 @@ plans already sold still renew at the provider, and refunds cannot be sent from 
 re-checked afterwards: if you change keys or settings later, look at the page again.
 
 ## 1. Database
-Run the migrations in order, up to `085_plan_changes.sql`, before the new code is used.
+Run the migrations in order, up to `086_plan_limits.sql`, before the new code is used.
 
 ## 2. The billing job
 It also finishes withdrawals and sends plan e-mails (section 7).
@@ -149,3 +149,19 @@ Release it instead.
 5. With a change booked: turn renewal off, cancel, undo. Each must work.
 6. Cancel a subscription while a schedule is attached to it: cancelling must work even if releasing fails.
 7. Release the schedule after the new phase has started: later invoices must stay at the new price.
+
+## Plan limits
+
+Migration 086 records the limits and starts **watching**: nothing is refused, and each time something would be,
+the activity log gets an `entitlement_would_deny` line.
+
+1. Check the numbers on `/admin/payments/tiers` ("Change the limits" on each plan).
+2. Read the `entitlement_would_deny` lines for a while.
+3. To enforce, change the setting `entitlements.log_only` to `false`. To go back, set it to `true`.
+
+Real payments stay blocked by the setup check page until limits are enforced. API speed limits apply even
+while watching. Above a limit, what already exists keeps working; only adding is refused.
+
+A plan you make yourself and put on sale is held to the Free limits until you set its own. A plan marked
+"Custom" is not listed on the price pages and cannot be bought at checkout.
+

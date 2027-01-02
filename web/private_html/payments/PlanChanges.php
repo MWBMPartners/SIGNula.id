@@ -36,6 +36,8 @@ if (!defined('SIGNULA_INIT')) {
     die('Direct access not permitted');
 }
 
+require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'billing' . DIRECTORY_SEPARATOR . 'Entitlements.php';
+
 require_once __DIR__ . DIRECTORY_SEPARATOR . 'SubscriptionBilling.php';
 require_once __DIR__ . DIRECTORY_SEPARATOR . 'StripeProvider.php';
 require_once __DIR__ . DIRECTORY_SEPARATOR . 'BillingMode.php';
@@ -207,7 +209,7 @@ class PlanChanges
 
     /**
      * Every plan and period this one may become: a plan on public sale, in the
-     * same currency.
+     * same currency. A plan off sale may still change between monthly and yearly.
      *
      * @return list<array{tier: array, cycle: string, price: string}>
      */
@@ -215,13 +217,21 @@ class PlanChanges
     {
         [$price, $currency] = self::current($there);
         $options = [];
-        foreach (PaymentManager::getTiers() as $tier) {
+        $tiers = PaymentManager::getTiers();
+        if (!in_array((int) $plan['tierID'], array_map('intval', array_column($tiers, 'tierID')), true)) {
+            $own = PaymentManager::getTier((int) $plan['tierID']);
+            if ($own !== null) {
+                $tiers[] = ['offSale' => true] + $own;
+            }
+        }
+        foreach ($tiers as $tier) {
             if (!empty($tier['isCustom']) || !empty($tier['createdByPartnerID'])) {
                 continue;
             }
             foreach (['monthly', 'yearly'] as $cycle) {
                 $quote = PaymentManager::quote($tier, $cycle);
                 if ((float) $quote['price'] <= 0 || $quote['currency'] !== $currency
+                    || (!empty($tier['offSale']) && $cycle === $plan['billingCycle'])
                     || ($cycle === $plan['billingCycle']
                         && ((int) $tier['tierID'] === (int) $plan['tierID'] || $quote['price'] === $price))
                     || CheckoutTerms::tooSmallToTake($quote['price'], $currency)) {
@@ -282,7 +292,7 @@ class PlanChanges
             'You can withdraw within 14 days of the first payment for the changed plan and get that payment back in '
                 . "full. Withdrawing ends the whole plan: you do not go back to the {$from} plan.",
             'Sold by ' . CheckoutTerms::sellerLine(),
-        ]);
+        ], Entitlements::afterwards((int) $plan['userID'], (int) $plan['tierID'], $tierID));
         $wording = implode("\n", array_merge([$button], $lines));
 
         return $quote + [

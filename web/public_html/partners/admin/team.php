@@ -12,6 +12,7 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_S
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'Database.php';
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'SessionManager.php';
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'AccessControl.php';
+require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'billing' . DIRECTORY_SEPARATOR . 'Entitlements.php';
 AccessControl::refuseArrayQuery();
 
 $db = Database::getInstance();
@@ -51,8 +52,8 @@ if (!$partnerDetails) {
     die('Partner not found');
 }
 
-// Get team size limit
-$maxTeamMembers = $accessControl->getMaxTeamMembers($partnerDetails['tier']);
+// The plan's team limit (null: none)
+['limit' => $maxTeamMembers, 'tierName' => $planName] = Entitlements::partnerLimit($selectedPartnerID, Entitlements::TEAM);
 
 // Get current team members
 $stmt = $db->prepare("
@@ -79,7 +80,8 @@ $stmt->execute();
 $pendingInvitations = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
 
 $teamCount = count($teamMembers);
-$canInvite = ($maxTeamMembers == 0 || $teamCount < $maxTeamMembers);
+// Only stop inviting when limits are actually enforced
+$canInvite = $maxTeamMembers === null || $teamCount < $maxTeamMembers || !Entitlements::enforcing();
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -115,8 +117,8 @@ $canInvite = ($maxTeamMembers == 0 || $teamCount < $maxTeamMembers);
                 </div>
                 <div class="col-md-4 text-end">
                     <div class="team-stats">
-                        <h3 class="mb-0 <?php echo ($maxTeamMembers > 0 && $teamCount >= $maxTeamMembers) ? 'limit-reached' : (($maxTeamMembers > 0 && $teamCount >= $maxTeamMembers * 0.8) ? 'limit-warning' : ''); ?>">
-                            <?php echo $teamCount; ?> / <?php echo $maxTeamMembers ?: '∞'; ?>
+                        <h3 class="mb-0 <?php echo ($maxTeamMembers !== null && $teamCount >= $maxTeamMembers) ? 'limit-reached' : (($maxTeamMembers !== null && $teamCount >= $maxTeamMembers * 0.8) ? 'limit-warning' : ''); ?>">
+                            <?php echo $teamCount; ?> / <?php echo $maxTeamMembers ?? '∞'; ?>
                         </h3>
                         <small>Team Members</small>
                         <?php if (!$canInvite): ?>
@@ -139,7 +141,7 @@ $canInvite = ($maxTeamMembers == 0 || $teamCount < $maxTeamMembers);
                     <i class="fas fa-user-plus me-2"></i>Invite Team Member
                 </button>
                 <?php if (!$canInvite): ?>
-                <small class="text-muted ms-3">Upgrade to <?php echo $partnerDetails['tier'] == 'free' ? 'Basic' : 'a higher'; ?> tier to add more members</small>
+                <small class="text-muted ms-3">The <?php echo htmlspecialchars($planName, ENT_QUOTES, 'UTF-8'); ?> plan includes <?php echo (int) $maxTeamMembers; ?> team members. Remove one, or change plan on the <a href="/settings/billing">Billing page</a>.</small>
                 <?php endif; ?>
             </div>
         </div>

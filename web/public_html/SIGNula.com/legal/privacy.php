@@ -376,9 +376,12 @@ $seller = CheckoutTerms::seller();
                                         Platinum and Enterprise: no fixed end (kept until a period is agreed with
                                         you), sign-in and security entries included. Other plans, and entries not
                                         tied to a person: 1 year. If you have more than one plan, the longest
-                                        applies. The daily clean-up uses the plan you have when it runs: when a plan
-                                        ends or moves down, the shorter period applies from the next run, with no
-                                        grace period, and older entries are then deleted for good. Sign-ins, changes
+                                        applies. A partner's team shares the plan of the partner's current owner; after
+                                        ownership passes to someone else, the new owner's plans count. A paused
+                                        plan counts as Free. Entries recorded while a plan was paid for are kept for
+                                        that plan's period, also after it ends or moves down. Other entries follow the
+                                        plan you have when the daily clean-up runs; a plan that has ended still counts
+                                        for 30 days, and older entries are then deleted for good. Sign-ins, changes
                                         to passwords, e-mail addresses, linked accounts and notification settings,
                                         security events, changes to API keys, refused API keys, changes to webhooks
                                         and payment events count as security logs, as does anything we have not classed as

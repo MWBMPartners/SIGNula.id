@@ -30,9 +30,11 @@ require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '_config' . DIRECTORY_S
 // 📚 Load payment manager for tier data
 require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'PaymentManager.php';
 require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'CheckoutTerms.php';
+require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'billing' . DIRECTORY_SEPARATOR . 'Entitlements.php';
 
 // 💰 Fetch active subscription tiers from database
-$tiers = PaymentManager::getTiers(false);
+// Enterprise has its own "Contact us" card below
+$tiers = array_filter(PaymentManager::getTiers(false), static fn (array $t): bool => $t['tierSlug'] !== 'enterprise' && !(int) $t['isCustom']);
 
 // 🔧 Get default currency from settings
 $defaultCurrency = getSetting('payment.default_currency', 'GBP');
@@ -107,7 +109,8 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                     $yearlyPrice = floatval($tier['yearlyPrice']);
                     $yearlyMonthly = $yearlyPrice > 0 ? round($yearlyPrice / 12, 2) : 0;
                     $savings = $monthlyPrice > 0 ? round((1 - ($yearlyMonthly / $monthlyPrice)) * 100) : 0;
-                    $features = json_decode($tier['features'] ?? '[]', true) ?: [];
+                    // From the same rows that are enforced, never typed by hand
+                    $features = Entitlements::words((int) $tier['tierID']);
                     // Each plan's own currency, and what to say about VAT
                     $currency = strtoupper((string) ($tier['currency'] ?? $defaultCurrency));
                     $isFree = ($monthlyPrice <= 0 && $yearlyPrice <= 0);
@@ -210,7 +213,24 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                         </div>
                     </div>
                 <?php endforeach; ?>
+
+                    <div class="col-lg-3 col-md-6">
+                        <div class="card h-100 border-0 shadow-sm pricing-card">
+                            <div class="card-header text-center bg-light py-4">
+                                <h3 class="fw-bold mb-1">Enterprise</h3>
+                                <p class="mb-0 opacity-75 small">For needs beyond these plans</p>
+                            </div>
+                            <div class="card-body text-center pt-4">
+                                <span class="fs-3 fw-bold">Contact us</span>
+                            </div>
+                            <div class="card-footer bg-transparent border-0 text-center pb-4">
+                                <a href="https://signula.com/contact" class="btn btn-outline-primary btn-lg w-100 rounded-pill">Contact us</a>
+                            </div>
+                        </div>
+                    </div>
             </div>
+            <p class="text-center text-muted mt-4 mb-0">All security features are on every plan, including Free.
+                A limit only stops something new being added: what you already have keeps working.</p>
         <?php endif; ?>
 
         <!-- 🎁 Discount Code Section -->
@@ -384,9 +404,7 @@ require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEP
                         </h2>
                         <div id="faq5" class="accordion-collapse collapse" data-bs-parent="#pricingFAQ">
                             <div class="accordion-body">
-                                Yes! For organisations with specific requirements, custom SLAs, or
-                                high-volume needs, please contact our sales team. We offer bespoke
-                                pricing, dedicated support, and custom integrations.
+                                If these plans do not fit, please <a href="https://signula.com/contact">contact us</a>.
                             </div>
                         </div>
                     </div>

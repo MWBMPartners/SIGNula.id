@@ -265,9 +265,8 @@ abstract class BaseController
      * future cookie-session REST client until someone wires up the token,
      * with no way to migrate first. This mirrors the SAME dormant-rollout
      * pattern already established in this codebase for exactly this reason
-     * (see Entitlements::isSettingEnforcementEnabled() — "deploying this
-     * class changes NO current behaviour whatsoever until a human
-     * deliberately flips the switch"). Flip
+     * (nothing changes until a person
+     * switches it on). Flip
      * `api.security.csrf_enforce_session_mutations` to '1'/'true' in
      * tblSettings once a session-based REST caller actually threads
      * SecurityUtils::generateCSRFToken() through to its requests (e.g. via

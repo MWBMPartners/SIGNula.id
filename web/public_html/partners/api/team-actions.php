@@ -14,6 +14,7 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'AccessControl.php';
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'ActivityLogger.php';
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'email' . DIRECTORY_SEPARATOR . 'EmailService.php';
+require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'billing' . DIRECTORY_SEPARATOR . 'Entitlements.php';
 
 header('Content-Type: application/json');
 
@@ -98,7 +99,7 @@ function handleInvite($input, $db, $accessControl, $sessionManager, $activityLog
     }
 
     // Get partner details
-    $stmt = $db->prepare("SELECT accountTier, partnerName FROM tblPartners WHERE partnerID = ? AND status = 'active'");
+    $stmt = $db->prepare("SELECT partnerName FROM tblPartners WHERE partnerID = ? AND status = 'active'");
     $stmt->bind_param('i', $partnerID);
     $stmt->execute();
     $partner = $stmt->get_result()->fetch_assoc();
@@ -107,19 +108,12 @@ function handleInvite($input, $db, $accessControl, $sessionManager, $activityLog
         throw new Exception('Partner not found');
     }
 
-    // Check team size limit
-    $maxTeamMembers = $accessControl->getMaxTeamMembers($partner['accountTier']);
-
-    $stmt = $db->prepare("
-        SELECT COUNT(*) as count FROM tblPartnerTeamMembers
-        WHERE partnerID = ? AND status = 'active'
-    ");
-    $stmt->bind_param('i', $partnerID);
-    $stmt->execute();
-    $currentCount = $stmt->get_result()->fetch_assoc()['count'];
-
-    if ($maxTeamMembers > 0 && $currentCount >= $maxTeamMembers) {
-        throw new Exception('Team size limit reached. Please upgrade to add more members.');
+    // The plan's team limit. Acceptance checks again, so this need not lock
+    $refusal = Entitlements::refusal($partnerID, Entitlements::TEAM, (int) $sessionManager->getUserID());
+    if ($refusal !== null) {
+        http_response_code(402);
+        echo json_encode(['success' => false, 'code' => 'plan_limit', 'message' => $refusal]);
+        return;
     }
 
     // Check if user already exists as team member

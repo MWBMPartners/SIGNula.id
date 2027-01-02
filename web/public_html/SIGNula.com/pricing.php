@@ -13,16 +13,18 @@
 
 // Page configuration
 $pageTitle = 'Pricing - SIGNula Universal Authentication System';
-$metaDescription = 'Choose the perfect SIGNula plan for your needs. Free tier available with premium options for advanced features and enterprise support.';
+$metaDescription = 'SIGNula plans and prices. There is a free plan.';
 $currentPage = 'pricing';
 $ogImage = '/assets/images/og-pricing.png';
 
 // Include header component
 require_once dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'layout' . DIRECTORY_SEPARATOR . 'public-header.php';
 require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'CheckoutTerms.php';
+require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'billing' . DIRECTORY_SEPARATOR . 'Entitlements.php';
 
 // Prices come from the plans, so this page cannot disagree with the checkout
-$plans = array_column(PaymentManager::getTiers(false), null, 'tierSlug');
+// Custom plans are not sold here
+$plans = array_column(array_filter(PaymentManager::getTiers(false), static fn (array $t): bool => !(int) $t['isCustom']), null, 'tierSlug');
 $priceBlock = static function (string $slug) use ($plans): void {
     $plan = $plans[$slug] ?? null;
     if ($plan === null) {
@@ -75,183 +77,58 @@ $priceBlock = static function (string $slug) use ($plans): void {
                     </button>
                     <button class="btn btn-sm px-4 py-2 rounded-pill billing-toggle" data-billing="annual">
                         Annual
-                        <span class="badge bg-success ms-2">Save 20%</span>
                     </button>
                 </div>
             </div>
         </div>
 
-        <!-- Pricing Cards — 6 tiers: Free → Basic → Premium → Pro → Platinum → Enterprise -->
-        <div class="row g-3 align-items-stretch">
-            <!-- 🆓 Free Tier -->
-            <div class="col-xl-2 col-lg-4 col-md-6">
-                <div class="pricing-card h-100 d-flex flex-column">
-                    <div class="text-center">
-                        <h3 class="pricing-title">Free</h3>
-                        <div class="pricing-price">
-                            <span class="monthly-price">&pound;0</span>
-                            <span class="annual-price" style="display: none;">&pound;0</span>
-                            <span>/month</span>
+        <!-- Pricing cards: the plans on sale, with what is enforced for each -->
+        <div class="row g-3 align-items-stretch justify-content-center">
+            <?php foreach ($plans as $slug => $plan):
+                if ($slug === 'enterprise') {
+                    continue;
+                }
+                $free = (float) $plan['monthlyPrice'] <= 0 && (float) $plan['yearlyPrice'] <= 0; ?>
+                <div class="col-xl col-lg-4 col-md-6">
+                    <div class="pricing-card h-100 d-flex flex-column<?php echo !empty($plan['badge']) ? ' featured' : ''; ?>">
+                        <div class="text-center">
+                            <?php if (!empty($plan['badge'])): ?>
+                                <span class="pricing-badge"><?php echo htmlspecialchars($plan['badge']); ?></span>
+                            <?php endif; ?>
+                            <h3 class="pricing-title"><?php echo htmlspecialchars($plan['tierName']); ?></h3>
+                            <?php $priceBlock($slug); ?>
                         </div>
-                        <p class="text-secondary mb-4">Perfect for personal use</p>
-                    </div>
-
-                    <ul class="pricing-features flex-grow-1">
-                        <li><i class="fas fa-check"></i> 1 User Account</li>
-                        <li><i class="fas fa-check"></i> Basic Authentication</li>
-                        <li><i class="fas fa-check"></i> 2 OAuth Providers</li>
-                        <li><i class="fas fa-check"></i> Community Support</li>
-                        <li><i class="fas fa-check"></i> 1,000 API Calls/mo</li>
-                        <li><i class="fas fa-times text-muted"></i> MFA</li>
-                        <li><i class="fas fa-times text-muted"></i> PassKeys</li>
-                    </ul>
-
-                    <div class="text-center mt-4">
-                        <a href="https://signula.id/register" class="btn btn-outline-primary w-100">
-                            Get Started Free
-                        </a>
+                        <ul class="pricing-features flex-grow-1">
+                            <?php foreach (Entitlements::words((int) $plan['tierID']) as $line): ?>
+                                <li><i class="fas fa-check"></i> <?php echo htmlspecialchars($line); ?></li>
+                            <?php endforeach; ?>
+                        </ul>
+                        <div class="text-center mt-4">
+                            <a href="https://signula.id/register<?php echo $free ? '' : '?plan=' . urlencode($slug); ?>"
+                               class="btn <?php echo $free ? 'btn-outline-primary' : 'btn-primary'; ?> w-100">
+                                <?php echo $free ? 'Get Started Free' : 'Choose ' . htmlspecialchars($plan['tierName']); ?>
+                            </a>
+                        </div>
                     </div>
                 </div>
-            </div>
-
-            <!-- 💼 Basic Tier -->
-            <div class="col-xl-2 col-lg-4 col-md-6">
+            <?php endforeach; ?>
+            <div class="col-xl col-lg-4 col-md-6">
                 <div class="pricing-card h-100 d-flex flex-column">
                     <div class="text-center">
-                        <h3 class="pricing-title">Basic</h3>
-                        <?php $priceBlock('basic'); ?>
-                        <p class="text-secondary mb-4">For individuals</p>
-                    </div>
-
-                    <ul class="pricing-features flex-grow-1">
-                        <li><i class="fas fa-check"></i> 10 Team Members</li>
-                        <li><i class="fas fa-check"></i> All Auth Methods</li>
-                        <li><i class="fas fa-check"></i> MFA &amp; PassKeys</li>
-                        <li><i class="fas fa-check"></i> Email Support</li>
-                        <li><i class="fas fa-check"></i> 10,000 API Calls/mo</li>
-                        <li><i class="fas fa-check"></i> Custom Branding</li>
-                        <li><i class="fas fa-check"></i> Webhooks</li>
-                    </ul>
-
-                    <div class="text-center mt-4">
-                        <a href="https://signula.id/register?plan=basic" class="btn btn-primary w-100">
-                            Choose Basic
-                        </a>
-                    </div>
-                </div>
-            </div>
-
-            <!-- ⭐ Premium Tier (Featured) -->
-            <div class="col-xl-2 col-lg-4 col-md-6">
-                <div class="pricing-card featured h-100 d-flex flex-column">
-                    <div class="text-center">
-                        <span class="pricing-badge">Most Popular</span>
-                        <h3 class="pricing-title">Premium</h3>
-                        <?php $priceBlock('premium'); ?>
-                        <p class="text-secondary mb-4">For growing teams</p>
-                    </div>
-
-                    <ul class="pricing-features flex-grow-1">
-                        <li><i class="fas fa-check"></i> 25 Team Members</li>
-                        <li><i class="fas fa-check"></i> Priority Support</li>
-                        <li><i class="fas fa-check"></i> 50,000 API Calls/mo</li>
-                        <li><i class="fas fa-check"></i> Advanced Analytics</li>
-                        <li><i class="fas fa-check"></i> SSO Enforcement</li>
-                        <li><i class="fas fa-check"></i> Audit Log Export</li>
-                        <li><i class="fas fa-check"></i> Organization Mgmt</li>
-                    </ul>
-
-                    <div class="text-center mt-4">
-                        <a href="https://signula.id/register?plan=premium" class="btn btn-primary w-100">
-                            Choose Premium
-                        </a>
-                    </div>
-                </div>
-            </div>
-
-            <!-- 🚀 Pro Tier -->
-            <div class="col-xl-2 col-lg-4 col-md-6">
-                <div class="pricing-card h-100 d-flex flex-column">
-                    <div class="text-center">
-                        <h3 class="pricing-title">Pro</h3>
-                        <?php $priceBlock('pro'); ?>
-                        <p class="text-secondary mb-4">For businesses</p>
-                    </div>
-
-                    <ul class="pricing-features flex-grow-1">
-                        <li><i class="fas fa-check"></i> 50 Team Members</li>
-                        <li><i class="fas fa-check"></i> Phone &amp; Email Support</li>
-                        <li><i class="fas fa-check"></i> 200,000 API Calls/mo</li>
-                        <li><i class="fas fa-check"></i> Custom Webhooks</li>
-                        <li><i class="fas fa-check"></i> Role-based Access</li>
-                        <li><i class="fas fa-check"></i> Usage Analytics</li>
-                        <li><i class="fas fa-check"></i> Bulk User Mgmt</li>
-                    </ul>
-
-                    <div class="text-center mt-4">
-                        <a href="https://signula.id/register?plan=pro" class="btn btn-primary w-100">
-                            Choose Pro
-                        </a>
-                    </div>
-                </div>
-            </div>
-
-            <!-- 💎 Platinum Tier -->
-            <div class="col-xl-2 col-lg-4 col-md-6">
-                <div class="pricing-card featured h-100 d-flex flex-column">
-                    <div class="text-center">
-                        <span class="pricing-badge bg-success">Best Value</span>
-                        <h3 class="pricing-title">Platinum</h3>
-                        <?php $priceBlock('platinum'); ?>
-                        <p class="text-secondary mb-4">For scaling orgs</p>
-                    </div>
-
-                    <ul class="pricing-features flex-grow-1">
-                        <li><i class="fas fa-check"></i> 200 Team Members</li>
-                        <li><i class="fas fa-check"></i> Dedicated Manager</li>
-                        <li><i class="fas fa-check"></i> 500,000 API Calls/mo</li>
-                        <li><i class="fas fa-check"></i> SAML SSO &amp; SCIM</li>
-                        <li><i class="fas fa-check"></i> Compliance Reports</li>
-                        <li><i class="fas fa-check"></i> White-label Branding</li>
-                        <li><i class="fas fa-check"></i> Data Residency</li>
-                    </ul>
-
-                    <div class="text-center mt-4">
-                        <a href="https://signula.id/register?plan=platinum" class="btn btn-primary w-100">
-                            Choose Platinum
-                        </a>
-                    </div>
-                </div>
-            </div>
-
-            <!-- 🏢 Enterprise Tier -->
-            <div class="col-xl-2 col-lg-4 col-md-6">
-                <div class="pricing-card h-100 d-flex flex-column">
-                    <div class="text-center">
-                        <span class="pricing-badge bg-dark">Custom</span>
                         <h3 class="pricing-title">Enterprise</h3>
-                        <div class="pricing-price">
-                            <span style="font-size: 1.5rem;">Custom</span>
-                        </div>
-                        <p class="text-secondary mb-4">For large organizations</p>
+                        <div class="pricing-price"><span style="font-size: 1.5rem;">Contact us</span></div>
+                        <p class="text-secondary mb-4">For needs beyond these plans</p>
                     </div>
-
-                    <ul class="pricing-features flex-grow-1">
-                        <li><i class="fas fa-check"></i> Unlimited Users</li>
-                        <li><i class="fas fa-check"></i> Unlimited API Calls</li>
-                        <li><i class="fas fa-check"></i> Dedicated Support</li>
-                        <li><i class="fas fa-check"></i> Custom SLA</li>
-                        <li><i class="fas fa-check"></i> On-premise Option</li>
-                        <li><i class="fas fa-check"></i> Custom Contracts</li>
-                        <li><i class="fas fa-check"></i> SAML/SCIM/Custom</li>
-                    </ul>
-
-                    <div class="text-center mt-4">
-                        <a href="/contact" class="btn btn-outline-primary w-100">
-                            Contact Sales
-                        </a>
+                    <div class="text-center mt-auto">
+                        <a href="/contact" class="btn btn-outline-primary w-100">Contact us</a>
                     </div>
                 </div>
+            </div>
+        </div>
+        <div class="row mt-4">
+            <div class="col-12 text-center">
+                <p class="text-secondary mb-0">All security features are on every plan, including Free.
+                    A limit only stops something new being added: what you already have keeps working.</p>
             </div>
         </div>
 
@@ -261,192 +138,6 @@ $priceBlock = static function (string $slug) use ($plans): void {
                 <p class="text-secondary mb-0">
                     <small>Some paid plans include a free trial when you pay by card. The checkout page shows it before you pay.</small>
                 </p>
-            </div>
-        </div>
-    </div>
-</section>
-
-<!-- ========================================================================
-     FEATURE COMPARISON TABLE
-     ======================================================================== -->
-<section class="section-padding bg-light">
-    <div class="container">
-        <!-- Section Header -->
-        <div class="row mb-5">
-            <div class="col-12 text-center">
-                <h2 class="display-5 fw-bold mb-3">
-                    <span class="gradient-text">Detailed Feature Comparison</span>
-                </h2>
-                <p class="lead text-secondary">
-                    Compare features across all plans
-                </p>
-            </div>
-        </div>
-
-        <!-- Comparison Table -->
-        <div class="row">
-            <div class="col-12">
-                <div class="table-responsive">
-                    <table class="table table-bordered bg-white">
-                        <thead class="table-primary">
-                            <tr>
-                                <th scope="col" style="width: 22%;">Feature</th>
-                                <th scope="col" class="text-center">Free</th>
-                                <th scope="col" class="text-center">Basic</th>
-                                <th scope="col" class="text-center">Premium</th>
-                                <th scope="col" class="text-center">Pro</th>
-                                <th scope="col" class="text-center">Platinum</th>
-                                <th scope="col" class="text-center">Enterprise</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <tr>
-                                <td><strong>Team Members</strong></td>
-                                <td class="text-center">5</td>
-                                <td class="text-center">10</td>
-                                <td class="text-center">25</td>
-                                <td class="text-center">50</td>
-                                <td class="text-center">200</td>
-                                <td class="text-center">Unlimited</td>
-                            </tr>
-                            <tr>
-                                <td><strong>API Calls / Month</strong></td>
-                                <td class="text-center">1,000</td>
-                                <td class="text-center">10,000</td>
-                                <td class="text-center">50,000</td>
-                                <td class="text-center">200,000</td>
-                                <td class="text-center">500,000</td>
-                                <td class="text-center">Unlimited</td>
-                            </tr>
-                            <tr>
-                                <td><strong>Storage</strong></td>
-                                <td class="text-center">1 GB</td>
-                                <td class="text-center">10 GB</td>
-                                <td class="text-center">50 GB</td>
-                                <td class="text-center">100 GB</td>
-                                <td class="text-center">500 GB</td>
-                                <td class="text-center">Unlimited</td>
-                            </tr>
-                            <tr>
-                                <td><strong>Password Authentication</strong></td>
-                                <td class="text-center"><i class="fas fa-check text-success"></i></td>
-                                <td class="text-center"><i class="fas fa-check text-success"></i></td>
-                                <td class="text-center"><i class="fas fa-check text-success"></i></td>
-                                <td class="text-center"><i class="fas fa-check text-success"></i></td>
-                                <td class="text-center"><i class="fas fa-check text-success"></i></td>
-                                <td class="text-center"><i class="fas fa-check text-success"></i></td>
-                            </tr>
-                            <tr>
-                                <td><strong>Multi-Factor Authentication</strong></td>
-                                <td class="text-center"><i class="fas fa-times text-danger"></i></td>
-                                <td class="text-center"><i class="fas fa-check text-success"></i></td>
-                                <td class="text-center"><i class="fas fa-check text-success"></i></td>
-                                <td class="text-center"><i class="fas fa-check text-success"></i></td>
-                                <td class="text-center"><i class="fas fa-check text-success"></i></td>
-                                <td class="text-center"><i class="fas fa-check text-success"></i></td>
-                            </tr>
-                            <tr>
-                                <td><strong>PassKeys / WebAuthn</strong></td>
-                                <td class="text-center"><i class="fas fa-times text-danger"></i></td>
-                                <td class="text-center"><i class="fas fa-check text-success"></i></td>
-                                <td class="text-center"><i class="fas fa-check text-success"></i></td>
-                                <td class="text-center"><i class="fas fa-check text-success"></i></td>
-                                <td class="text-center"><i class="fas fa-check text-success"></i></td>
-                                <td class="text-center"><i class="fas fa-check text-success"></i></td>
-                            </tr>
-                            <tr>
-                                <td><strong>OAuth Providers</strong></td>
-                                <td class="text-center">2</td>
-                                <td class="text-center">Unlimited</td>
-                                <td class="text-center">Unlimited</td>
-                                <td class="text-center">Unlimited</td>
-                                <td class="text-center">Unlimited</td>
-                                <td class="text-center">Unlimited + Custom</td>
-                            </tr>
-                            <tr>
-                                <td><strong>Activity Logging</strong></td>
-                                <td class="text-center">30 days</td>
-                                <td class="text-center">90 days</td>
-                                <td class="text-center">1 year</td>
-                                <td class="text-center">2 years</td>
-                                <td class="text-center">Unlimited</td>
-                                <td class="text-center">Unlimited</td>
-                            </tr>
-                            <tr>
-                                <td><strong>Support</strong></td>
-                                <td class="text-center">Community</td>
-                                <td class="text-center">Email</td>
-                                <td class="text-center">Priority</td>
-                                <td class="text-center">Phone &amp; Email</td>
-                                <td class="text-center">Dedicated Mgr</td>
-                                <td class="text-center">Dedicated Team</td>
-                            </tr>
-                            <tr>
-                                <td><strong>Organization Management</strong></td>
-                                <td class="text-center"><i class="fas fa-times text-danger"></i></td>
-                                <td class="text-center"><i class="fas fa-times text-danger"></i></td>
-                                <td class="text-center"><i class="fas fa-check text-success"></i></td>
-                                <td class="text-center"><i class="fas fa-check text-success"></i></td>
-                                <td class="text-center"><i class="fas fa-check text-success"></i></td>
-                                <td class="text-center"><i class="fas fa-check text-success"></i></td>
-                            </tr>
-                            <tr>
-                                <td><strong>Usage Analytics</strong></td>
-                                <td class="text-center"><i class="fas fa-times text-danger"></i></td>
-                                <td class="text-center"><i class="fas fa-times text-danger"></i></td>
-                                <td class="text-center"><i class="fas fa-check text-success"></i></td>
-                                <td class="text-center"><i class="fas fa-check text-success"></i></td>
-                                <td class="text-center"><i class="fas fa-check text-success"></i></td>
-                                <td class="text-center"><i class="fas fa-check text-success"></i></td>
-                            </tr>
-                            <tr>
-                                <td><strong>Role-based Access Control</strong></td>
-                                <td class="text-center"><i class="fas fa-times text-danger"></i></td>
-                                <td class="text-center"><i class="fas fa-times text-danger"></i></td>
-                                <td class="text-center"><i class="fas fa-times text-danger"></i></td>
-                                <td class="text-center"><i class="fas fa-check text-success"></i></td>
-                                <td class="text-center"><i class="fas fa-check text-success"></i></td>
-                                <td class="text-center"><i class="fas fa-check text-success"></i></td>
-                            </tr>
-                            <tr>
-                                <td><strong>SAML SSO &amp; SCIM</strong></td>
-                                <td class="text-center"><i class="fas fa-times text-danger"></i></td>
-                                <td class="text-center"><i class="fas fa-times text-danger"></i></td>
-                                <td class="text-center"><i class="fas fa-times text-danger"></i></td>
-                                <td class="text-center"><i class="fas fa-times text-danger"></i></td>
-                                <td class="text-center"><i class="fas fa-check text-success"></i></td>
-                                <td class="text-center"><i class="fas fa-check text-success"></i></td>
-                            </tr>
-                            <tr>
-                                <td><strong>White-label / Custom Branding</strong></td>
-                                <td class="text-center"><i class="fas fa-times text-danger"></i></td>
-                                <td class="text-center"><i class="fas fa-times text-danger"></i></td>
-                                <td class="text-center"><i class="fas fa-times text-danger"></i></td>
-                                <td class="text-center"><i class="fas fa-times text-danger"></i></td>
-                                <td class="text-center"><i class="fas fa-check text-success"></i></td>
-                                <td class="text-center"><i class="fas fa-check text-success"></i></td>
-                            </tr>
-                            <tr>
-                                <td><strong>Usage-based / Hybrid Billing</strong></td>
-                                <td class="text-center"><i class="fas fa-times text-danger"></i></td>
-                                <td class="text-center"><i class="fas fa-times text-danger"></i></td>
-                                <td class="text-center"><i class="fas fa-check text-success"></i></td>
-                                <td class="text-center"><i class="fas fa-check text-success"></i></td>
-                                <td class="text-center"><i class="fas fa-check text-success"></i></td>
-                                <td class="text-center"><i class="fas fa-check text-success"></i></td>
-                            </tr>
-                            <tr>
-                                <td><strong>SLA Guarantee</strong></td>
-                                <td class="text-center"><i class="fas fa-times text-danger"></i></td>
-                                <td class="text-center">99%</td>
-                                <td class="text-center">99.9%</td>
-                                <td class="text-center">99.95%</td>
-                                <td class="text-center">99.99%</td>
-                                <td class="text-center">Custom</td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </div>
             </div>
         </div>
     </div>
@@ -507,7 +198,7 @@ $priceBlock = static function (string $slug) use ($plans): void {
                         </h2>
                         <div id="faq3" class="accordion-collapse collapse" data-bs-parent="#pricingFAQ">
                             <div class="accordion-body">
-                                We accept all major credit cards (Visa, MasterCard, American Express), Apple Pay and Google Pay. Enterprise customers can also arrange for invoice billing.
+                                We accept all major credit cards (Visa, MasterCard, American Express), Apple Pay and Google Pay.
                             </div>
                         </div>
                     </div>
@@ -516,54 +207,14 @@ $priceBlock = static function (string $slug) use ($plans): void {
                     <div class="accordion-item">
                         <h2 class="accordion-header">
                             <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#faq4">
-                                What happens if I exceed my plan limits?
+                                What happens if I reach a plan limit?
                             </button>
                         </h2>
                         <div id="faq4" class="accordion-collapse collapse" data-bs-parent="#pricingFAQ">
                             <div class="accordion-body">
-                                We'll notify you when you're approaching your plan limits. You can ask support about a higher tier, or about usage-based or hybrid billing where you only pay for what you use (capped at your tier price). We won't automatically charge you for overages &mdash; you're always in control.
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- FAQ 5 -->
-                    <div class="accordion-item">
-                        <h2 class="accordion-header">
-                            <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#faq5">
-                                Do you offer discounts for non-profits or education?
-                            </button>
-                        </h2>
-                        <div id="faq5" class="accordion-collapse collapse" data-bs-parent="#pricingFAQ">
-                            <div class="accordion-body">
-                                Yes! We offer special pricing for qualified non-profit organizations and educational institutions. Contact our sales team for more information.
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- FAQ 6 -->
-                    <div class="accordion-item">
-                        <h2 class="accordion-header">
-                            <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#faq6">
-                                What is usage-based and hybrid billing?
-                            </button>
-                        </h2>
-                        <div id="faq6" class="accordion-collapse collapse" data-bs-parent="#pricingFAQ">
-                            <div class="accordion-body">
-                                In addition to fixed monthly/annual pricing, Premium plans and above support flexible billing modes. <strong>Usage-based</strong> billing charges only for what you use (API calls, storage, etc.). <strong>Hybrid</strong> billing combines usage-based pricing with a cap &mdash; you pay based on usage, but never more than the fixed tier price. This means low-usage months cost less, while heavy-usage months are capped at the standard rate.
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- FAQ 7 -->
-                    <div class="accordion-item">
-                        <h2 class="accordion-header">
-                            <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#faq7">
-                                Can I create custom pricing tiers?
-                            </button>
-                        </h2>
-                        <div id="faq7" class="accordion-collapse collapse" data-bs-parent="#pricingFAQ">
-                            <div class="accordion-body">
-                                Yes! Partners and resellers can create custom subscription tiers with bespoke pricing, features, and usage limits tailored to their customers. Custom tiers can use fixed, usage-based, or hybrid billing modes. Contact your account manager or visit the Partner portal to get started.
+                                Apps and team members you already have keep working, and you cannot add more until you
+                                remove some or change plan. API requests over the hourly number are refused for a while.
+                                Nothing extra is charged.
                             </div>
                         </div>
                     </div>
@@ -586,10 +237,10 @@ $priceBlock = static function (string $slug) use ($plans): void {
                 </p>
                 <div class="d-flex gap-3 justify-content-center flex-wrap">
                     <a href="https://signula.id/register" class="btn btn-light btn-lg px-5 py-3">
-                        <i class="fas fa-user-plus me-2"></i>Start Free Trial
+                        <i class="fas fa-user-plus me-2"></i>Get Started Free
                     </a>
                     <a href="/contact" class="btn btn-outline-light btn-lg px-5 py-3">
-                        <i class="fas fa-envelope me-2"></i>Contact Sales
+                        <i class="fas fa-envelope me-2"></i>Contact us
                     </a>
                 </div>
             </div>

@@ -9,7 +9,7 @@ _Last updated: 2027-01-02 · working branch `claude/alpha-wip` (from `alpha`)_
 - `alpha` has the first roll-out fixes (PR #169) on the old-branch work (#160), and the automatic renewal work
   up to 63ccfd2. `beta`, `release-candidate` and `main` do not.
 - Tested on PHP 8.3 with MariaDB (older work also MySQL 8). **Not** tested on PHP 8.4, DreamHost/Apache, or real
-  email, payment or sign-in providers. Deploying needs migrations 051 to 085.
+  email, payment or sign-in providers. Deploying needs migrations 051 to 086.
 - PayPal, crypto, app password sign-in and API registration are off.
 - Standing test failures: #173. The CORS tests in `Unit/API/ResponseTest` also fail now and then. Some unit
   tests leave `php -S` servers running.
@@ -41,15 +41,12 @@ links to it. What is left is listed on each issue.
 Open follow-ups: #225, #230, #241, #245, #246 (refunds while blocked), #247 (partner keys).
 
 ## Plan limits and partner sign-up
-Plan: **`_docs/PLAN_LIMITS_PLAN.md`** (build from it; no limit is built yet).
-**Owner's decisions (2027-01-02):** sell Free, Basic, Premium, Pro; Enterprise "Contact us"; other plans off sale.
-Apps 2/5/10/20, team 5/10/25/50, API requests an hour 1000/10000/50000/75000, history 30d/90d/1y/2y. Above a
-limit: everything keeps working, nothing more added. History kept for the period paid for. E-mail support only, no
-uptime or reply promises. Paused plan = Free limits. Launch with these.
-
-Its item 8 is built: partner sign-up, API keys, dashboard, team invitations, admin "Change Tier" and "Reinstate"
-(#179, test `Integration/Pages/PartnerSignUpPagesTest.php`; whole `Integration/Pages` passed, 604 tests, MariaDB).
-An independent check (Claude) found two faults; both fixed, the fixes not re-checked.
+Built (#179, #254), on `claude/alpha-wip`, migration 086. Plan (with the owner's decisions of 2027-01-02):
+`_docs/PLAN_LIMITS_PLAN.md`. Limits are **watched, not enforced**, until the owner sets `entitlements.log_only`
+to `false` (`BILLING_SETUP.md`, "Plan limits"). `billing/Entitlements.php` is the one place limits are read.
+An independent check (Claude) found it not clean (history deleted after a refund or withdrawal; old feature claims
+at checkout); a re-check was not clean either. Both rounds are fixed; the second round's fixes are not re-checked. Not tried: two additions at the same moment, real
+email, MySQL. Still broken on the Plans page: saving the custom-tier settings, and reordering (#255).
 **Still broken:** creating and changing discount codes (`partners/api/discount-actions.php`, refused with 503).
 Before repairing it, checkout must honour a partner's code only for that partner's sales
 (`PaymentManager::validateDiscountCode` does not look at the partner). Also: `BaseController::getUserByApiKey`

@@ -23,6 +23,17 @@ class BillingSetupPageTest extends PageTestCase
         $this->sql("DELETE FROM tblSettings WHERE settingKey LIKE 'cron.%'");
     }
 
+    /** @var int[] plans other tests left on sale, set aside while these run */
+    private array $leftOver = [];
+
+    protected function tearDown(): void
+    {
+        foreach ($this->leftOver as $tierID) {
+            $this->sql('UPDATE tblSubscriptionTiers SET isActive = 1 WHERE tierID = ?', [$tierID]);
+        }
+        parent::tearDown();
+    }
+
     /** Everything the server can see is in order */
     private function setUpBilling(): void
     {
@@ -32,7 +43,7 @@ class BillingSetupPageTest extends PageTestCase
             'payment.stripe.webhook_secret' => 'whsec_SECRETVALUE', 'payment.cron.secret_token' => self::TOKEN,
             'payment.invoice.company_name' => 'Seller Ltd', 'payment.invoice.contact_email' => 'help@example.com',
             'payment.invoice.company_address' => '{"line1":"1 High Street","postcode":"LS1 1AA"}',
-            'payment.tax_enabled' => '0', 'app.url' => 'https://signula.test',
+            'payment.tax_enabled' => '0', 'app.url' => 'https://signula.test', 'entitlements.log_only' => 'false',
             'email.provider' => 'smtp', 'email.smtp.host' => '127.0.0.1', 'email.smtp.username' => 'x',
             'email.smtp.password' => 'x', 'email.smtp.from_email' => 'noreply@example.org',
         ] as $key => $value) {
@@ -42,6 +53,12 @@ class BillingSetupPageTest extends PageTestCase
         foreach (['last_run.billing', 'previous_run.billing', 'last_run.billing_clean', 'last_run.email_queue',
             'last_run.maintenance', 'last_run.compliance'] as $key) {
             $this->setting('cron.' . $key, $now);
+        }
+        // Their plans have no limits recorded, which this page rightly blocks on
+        $this->leftOver = array_column($this->sql("SELECT tierID FROM tblSubscriptionTiers WHERE isActive = 1
+             AND tierSlug NOT IN ('free', 'basic', 'premium', 'pro')"), 'tierID');
+        foreach ($this->leftOver as $tierID) {
+            $this->sql('UPDATE tblSubscriptionTiers SET isActive = 0 WHERE tierID = ?', [$tierID]);
         }
     }
 
@@ -142,6 +159,25 @@ class BillingSetupPageTest extends PageTestCase
 
         $this->setting('payment.stripe.enabled', '0');
         $this->assertState('Must be fixed', 'No way to pay is ready', $this->page());
+    }
+
+    public function testPlanLimitsMustBeEnforcedAndRecorded(): void
+    {
+        $this->setUpBilling();
+        $this->login($this->user(['isSuperAdmin' => 1])['userID']);
+        $this->assertState('OK', 'Plan limits are enforced', $this->page());
+
+        $this->setting('entitlements.log_only', 'true');
+        $this->assertState('Must be fixed', 'Plan limits are only being watched', $this->page());
+
+        $rows = "FROM tblRateLimitConfig WHERE identifierType = 'api_key' AND endpoint = 'global' AND tier = 'basic'";
+        $before = $this->sql("SELECT * {$rows}")[0];
+        $this->sql("DELETE {$rows}");
+        try {
+            $this->assertState('Must be fixed', 'A plan on sale has no limits recorded', $this->page());
+        } finally {
+            $this->insertRecord('tblRateLimitConfig', $before);
+        }
     }
 
     public function testAnUpdateRecordedAsAppliedButMissingIsCaught(): void

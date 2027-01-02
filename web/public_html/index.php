@@ -279,8 +279,8 @@ $pageDescription = 'Secure, universal single sign-on authentication for all your
         </div>
         <div class="col-md-3">
             <h2 class="display-4 fw-bold"><i class="fas fa-globe"></i></h2>
-            <h3>24/7</h3>
-            <p>Available</p>
+            <h3>SSO</h3>
+            <p>One Account</p>
         </div>
     </div>
 </div>

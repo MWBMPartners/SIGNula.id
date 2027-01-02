@@ -65,6 +65,7 @@ require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_
 // @see web/_backend/AccessControl.php
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '_backend' . DIRECTORY_SEPARATOR . 'AccessControl.php';
 require_once dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'payments' . DIRECTORY_SEPARATOR . 'Vat.php';
+require_once SIGNULA_ROOT . DIRECTORY_SEPARATOR . 'private_html' . DIRECTORY_SEPARATOR . 'billing' . DIRECTORY_SEPARATOR . 'Entitlements.php';
 
 // ============================================================================
 // 🔐 AUTHENTICATION & AUTHORIZATION
@@ -83,6 +84,18 @@ if (!$sessionManager->isLoggedIn()) {
 
 // 🛡️ Super Admin check — only super admins can manage global tiers
 $accessControl->requireSuperAdmin();
+
+// What a plan allows. Its own form posting here, because these numbers are enforced
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $tier = SecurityUtils::verifyCSRFToken($_POST['csrf_token'] ?? '') && is_string($_POST['limits_tier'] ?? null)
+        ? Database::fetchOne('SELECT tierID, tierSlug FROM tblSubscriptionTiers WHERE tierID = ?', [(int) $_POST['limits_tier']], 'i')
+        : null;
+    if ($tier !== null) {
+        Entitlements::record((int) $tier['tierID'], (string) $tier['tierSlug'], $_POST);
+    }
+    header('Location: /admin/payments/tiers?limits=' . ($tier !== null ? 'saved' : 'not-saved'));
+    exit;
+}
 
 // ============================================================================
 // 📊 SERVER-SIDE STATISTICS — Quick stats for initial page render
@@ -172,28 +185,6 @@ $tierSettings = [];
 foreach ($settingsResult as $row) {
     $tierSettings[$row['settingKey']] = $row['settingValue'];
 }
-
-// 🌐 Supported currencies for the dropdown selector
-// ISO 4217 currency codes — expand as needed
-// @see https://en.wikipedia.org/wiki/ISO_4217
-$supportedCurrencies = [
-    'GBP' => 'GBP (£) - British Pound',
-    'USD' => 'USD ($) - US Dollar',
-    'EUR' => 'EUR (€) - Euro',
-    'CAD' => 'CAD ($) - Canadian Dollar',
-    'AUD' => 'AUD ($) - Australian Dollar',
-    'NZD' => 'NZD ($) - New Zealand Dollar',
-    'JPY' => 'JPY (¥) - Japanese Yen',
-    'CHF' => 'CHF (Fr) - Swiss Franc',
-    'SEK' => 'SEK (kr) - Swedish Krona',
-    'NOK' => 'NOK (kr) - Norwegian Krone',
-    'DKK' => 'DKK (kr) - Danish Krone',
-    'SGD' => 'SGD ($) - Singapore Dollar',
-    'HKD' => 'HKD ($) - Hong Kong Dollar',
-    'INR' => 'INR (₹) - Indian Rupee',
-    'BRL' => 'BRL (R$) - Brazilian Real',
-    'ZAR' => 'ZAR (R) - South African Rand',
-];
 
 // 💱 Currency symbol map for display in tier cards
 $currencySymbols = [
@@ -806,20 +797,28 @@ $badgeColors = [
                                 </p>
                                 <?php endif; ?>
 
-                                <!-- 📊 Limits summary (team, API, storage) -->
+                                <!-- What is enforced, and printed on the price pages -->
                                 <div class="mb-3">
-                                    <small class="text-muted d-block">
-                                        <i class="fas fa-users me-1"></i>Team:
-                                        <?php echo $tier['teamMemberLimit'] !== null ? (int)$tier['teamMemberLimit'] : 'Unlimited'; ?>
-                                    </small>
-                                    <small class="text-muted d-block">
-                                        <i class="fas fa-bolt me-1"></i>API:
-                                        <?php echo $tier['apiCallsPerMonth'] !== null ? number_format((int)$tier['apiCallsPerMonth']) . '/mo' : 'Unlimited'; ?>
-                                    </small>
-                                    <small class="text-muted d-block">
-                                        <i class="fas fa-database me-1"></i>Storage:
-                                        <?php echo $tier['storageGB'] !== null ? number_format((float)$tier['storageGB'], 1) . ' GB' : 'Unlimited'; ?>
-                                    </small>
+                                    <?php foreach (Entitlements::words((int) $tier['tierID']) as $line): ?>
+                                        <small class="text-muted d-block"><?php echo htmlspecialchars($line); ?></small>
+                                    <?php endforeach; ?>
+                                    <details class="mt-2">
+                                        <summary class="small">Change the limits</summary>
+                                        <form method="post" action="/admin/payments/tiers" class="mt-2">
+                                            <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars(SecurityUtils::generateCSRFToken(), ENT_QUOTES, 'UTF-8'); ?>">
+                                            <input type="hidden" name="limits_tier" value="<?php echo (int) $tier['tierID']; ?>">
+                                            <?php $recorded = Entitlements::recorded((int) $tier['tierID'], (string) $tier['tierSlug']);
+                                            foreach (['apps' => 'Registered apps', 'team' => 'Team members', 'perHour' => 'API requests an hour'] as $name => $label): ?>
+                                                <label class="form-label small mb-1 d-block"><?php echo $label; ?>
+                                                    <input type="number" min="0" step="1" class="form-control form-control-sm"
+                                                           name="<?php echo $name; ?>" value="<?php echo htmlspecialchars((string) ($recorded[$name] ?? '')); ?>">
+                                                </label>
+                                            <?php endforeach; ?>
+                                            <div class="form-text mb-2">Empty apps or team members: no limit. Empty API requests: left as recorded.
+                                                History kept follows the plan's slug.</div>
+                                            <button class="btn btn-sm btn-primary">Save limits</button>
+                                        </form>
+                                    </details>
                                 </div>
 
                                 <!-- ✅ Features list (show first 5) -->
@@ -864,7 +863,7 @@ $badgeColors = [
 
                                     <!-- 📋 Duplicate button -->
                                     <button class="btn btn-sm btn-outline-secondary"
-                                            onclick="duplicateTier(<?php echo (int)$tier['tierID']; ?>, '<?php echo htmlspecialchars($tier['tierName'], ENT_QUOTES); ?>')"
+                                            onclick="duplicateTier(<?php echo (int)$tier['tierID']; ?>, <?php echo htmlspecialchars(json_encode($tier['tierName']), ENT_QUOTES); ?>)"
                                             title="Duplicate this tier">
                                         <i class="fas fa-copy me-1"></i>Duplicate
                                     </button>
@@ -872,14 +871,14 @@ $badgeColors = [
                                     <?php if (!empty($tier['isActive'])): ?>
                                     <!-- 🚫 Deactivate button (only for active tiers) -->
                                     <button class="btn btn-sm btn-outline-warning"
-                                            onclick="toggleTierStatus(<?php echo (int)$tier['tierID']; ?>, '<?php echo htmlspecialchars($tier['tierName'], ENT_QUOTES); ?>', false)"
+                                            onclick="toggleTierStatus(<?php echo (int)$tier['tierID']; ?>, <?php echo htmlspecialchars(json_encode($tier['tierName']), ENT_QUOTES); ?>, false)"
                                             title="Deactivate this tier">
                                         <i class="fas fa-eye-slash me-1"></i>Deactivate
                                     </button>
                                     <?php else: ?>
                                     <!-- ✅ Activate button (only for inactive tiers) -->
                                     <button class="btn btn-sm btn-outline-success"
-                                            onclick="toggleTierStatus(<?php echo (int)$tier['tierID']; ?>, '<?php echo htmlspecialchars($tier['tierName'], ENT_QUOTES); ?>', true)"
+                                            onclick="toggleTierStatus(<?php echo (int)$tier['tierID']; ?>, <?php echo htmlspecialchars(json_encode($tier['tierName']), ENT_QUOTES); ?>, true)"
                                             title="Reactivate this tier">
                                         <i class="fas fa-eye me-1"></i>Activate
                                     </button>
@@ -888,7 +887,7 @@ $badgeColors = [
                                     <?php if (empty($tier['isDefault']) && !empty($tier['isActive'])): ?>
                                     <!-- ⭐ Set as default button -->
                                     <button class="btn btn-sm btn-outline-success"
-                                            onclick="setDefaultTier(<?php echo (int)$tier['tierID']; ?>, '<?php echo htmlspecialchars($tier['tierName'], ENT_QUOTES); ?>')"
+                                            onclick="setDefaultTier(<?php echo (int)$tier['tierID']; ?>, <?php echo htmlspecialchars(json_encode($tier['tierName']), ENT_QUOTES); ?>)"
                                             title="Set as default tier for new subscribers">
                                         <i class="fas fa-star me-1"></i>Set Default
                                     </button>
@@ -896,8 +895,8 @@ $badgeColors = [
 
                                     <!-- 🗑️ Delete button -->
                                     <button class="btn btn-sm btn-outline-danger"
-                                            onclick="deleteTier(<?php echo (int)$tier['tierID']; ?>, '<?php echo htmlspecialchars($tier['tierName'], ENT_QUOTES); ?>')"
-                                            title="Permanently delete this tier">
+                                            onclick="deleteTier(<?php echo (int)$tier['tierID']; ?>, <?php echo htmlspecialchars(json_encode($tier['tierName']), ENT_QUOTES); ?>)"
+                                            title="Take this plan off sale">
                                         <i class="fas fa-trash me-1"></i>Delete
                                     </button>
                                 </div>
@@ -1006,15 +1005,15 @@ $badgeColors = [
                                                         title="Edit"><i class="fas fa-edit"></i></button>
                                                 <?php if (!empty($cTier['isActive'])): ?>
                                                 <button class="btn btn-outline-warning"
-                                                        onclick="toggleTierStatus(<?php echo (int)$cTier['tierID']; ?>, '<?php echo htmlspecialchars($cTier['tierName'], ENT_QUOTES); ?>', false)"
+                                                        onclick="toggleTierStatus(<?php echo (int)$cTier['tierID']; ?>, <?php echo htmlspecialchars(json_encode($cTier['tierName']), ENT_QUOTES); ?>, false)"
                                                         title="Deactivate"><i class="fas fa-eye-slash"></i></button>
                                                 <?php else: ?>
                                                 <button class="btn btn-outline-success"
-                                                        onclick="toggleTierStatus(<?php echo (int)$cTier['tierID']; ?>, '<?php echo htmlspecialchars($cTier['tierName'], ENT_QUOTES); ?>', true)"
+                                                        onclick="toggleTierStatus(<?php echo (int)$cTier['tierID']; ?>, <?php echo htmlspecialchars(json_encode($cTier['tierName']), ENT_QUOTES); ?>, true)"
                                                         title="Activate"><i class="fas fa-eye"></i></button>
                                                 <?php endif; ?>
                                                 <button class="btn btn-outline-danger"
-                                                        onclick="deleteTier(<?php echo (int)$cTier['tierID']; ?>, '<?php echo htmlspecialchars($cTier['tierName'], ENT_QUOTES); ?>')"
+                                                        onclick="deleteTier(<?php echo (int)$cTier['tierID']; ?>, <?php echo htmlspecialchars(json_encode($cTier['tierName']), ENT_QUOTES); ?>)"
                                                         title="Delete"><i class="fas fa-trash"></i></button>
                                             </div>
                                         </td>
@@ -1194,19 +1193,6 @@ $badgeColors = [
                                                    value="0.00" min="0" step="0.01" oninput="updatePreview();">
                                         </div>
                                     </div>
-                                    <div class="col-md-4">
-                                        <label for="formCurrency" class="form-label fw-bold">
-                                            <i class="fas fa-coins me-1"></i>Currency
-                                        </label>
-                                        <select class="form-select" id="formCurrency" onchange="updateCurrencySymbol(); updatePreview();">
-                                            <?php foreach ($supportedCurrencies as $code => $label): ?>
-                                            <option value="<?php echo htmlspecialchars($code); ?>"
-                                                    <?php echo $code === 'GBP' ? 'selected' : ''; ?>>
-                                                <?php echo htmlspecialchars($label); ?>
-                                            </option>
-                                            <?php endforeach; ?>
-                                        </select>
-                                    </div>
                                 </div>
 
                                 <!-- ✅ Features (Tag Input) -->
@@ -1359,7 +1345,7 @@ $badgeColors = [
                                             </label>
                                         </div>
                                         <div class="form-text">
-                                            Mark as custom if this tier was created for a specific partner.
+                                            A custom plan is not listed on the price pages and cannot be bought at checkout.
                                         </div>
                                     </div>
                                     <div class="col-md-6">
@@ -1378,19 +1364,6 @@ $badgeColors = [
                                     </div>
                                 </div>
 
-                                <!-- ⭐ Is Default Checkbox -->
-                                <div class="mb-3">
-                                    <div class="form-check form-switch">
-                                        <input class="form-check-input" type="checkbox" id="formIsDefault" role="switch">
-                                        <label class="form-check-label fw-bold" for="formIsDefault">
-                                            <i class="fas fa-star me-1 text-warning"></i>Set as Default Tier
-                                        </label>
-                                    </div>
-                                    <div class="form-text">
-                                        Default tiers are automatically assigned to new subscribers.
-                                        Setting this will unset any existing default tier.
-                                    </div>
-                                </div>
                             </form>
                         </div>
 
@@ -1508,9 +1481,6 @@ $badgeColors = [
 
         /** @type {string[]} Array of current feature strings in the form */
         let currentFeatures = [];
-
-        /** @type {Object} Currency code to symbol mapping */
-        const currencySymbols = <?php echo json_encode($currencySymbols); ?>;
 
         /** @type {string} API endpoint for tier actions */
         const apiEndpoint = '/admin/api/tier-actions.php';
@@ -1791,21 +1761,6 @@ $badgeColors = [
         }
 
         // ================================================================
-        // 💱 CURRENCY SYMBOL UPDATER
-        // ================================================================
-
-        /**
-         * 💱 Update the currency symbol displayed in the price input fields
-         */
-        function updateCurrencySymbol() {
-            const currency = document.getElementById('formCurrency').value;
-            const symbol = currencySymbols[currency] || '£';
-
-            document.getElementById('currencySymbolDisplay').textContent = symbol;
-            document.getElementById('currencySymbolDisplay2').textContent = symbol;
-        }
-
-        // ================================================================
         // 🔮 LIVE PREVIEW UPDATER
         // ================================================================
 
@@ -1829,12 +1784,6 @@ $badgeColors = [
             // 💵 Monthly price
             const monthlyPrice = parseFloat(document.getElementById('formMonthlyPrice').value) || 0;
             document.getElementById('previewMonthlyPrice').textContent = monthlyPrice.toFixed(2);
-
-            // 💱 Currency symbol
-            const currency = document.getElementById('formCurrency').value;
-            const symbol = currencySymbols[currency] || '£';
-            document.getElementById('previewCurrency').textContent = symbol;
-            document.getElementById('previewCurrency2').textContent = symbol;
 
             // 📅 Yearly price + savings calculation
             const yearlyPrice = parseFloat(document.getElementById('formYearlyPrice').value) || 0;
@@ -1923,7 +1872,6 @@ $badgeColors = [
             document.getElementById('formTierDescription').value = '';
             document.getElementById('formMonthlyPrice').value = '0.00';
             document.getElementById('formYearlyPrice').value = '0.00';
-            document.getElementById('formCurrency').value = 'GBP';
             document.getElementById('formBillingMode').value = 'fixed';
             document.getElementById('formTeamMemberLimit').value = '';
             document.getElementById('formApiCallsPerMonth').value = '';
@@ -1934,16 +1882,12 @@ $badgeColors = [
             document.getElementById('formBadgeColor').value = '';
             document.getElementById('formIsCustom').checked = false;
             document.getElementById('formParentTierID').value = '';
-            document.getElementById('formIsDefault').checked = false;
 
             // 🧹 Reset feature tags, feature limits, and usage limits
             currentFeatures = [];
             renderFeatureTags();
             document.getElementById('featureLimitsContainer').innerHTML = '';
             document.getElementById('usageLimitsContainer').innerHTML = '';
-
-            // 💱 Reset currency symbol display
-            updateCurrencySymbol();
 
             // 🔮 Update preview to blank state
             updatePreview();
@@ -1968,10 +1912,10 @@ $badgeColors = [
                     return;
                 }
 
-                const tier = result.data;
+                const tier = result.data.tier;
 
                 // 🏷️ Update modal title and save button text
-                document.getElementById('modalTitleText').textContent = 'Edit Tier: ' + escapeHtml(tier.tierName);
+                document.getElementById('modalTitleText').textContent = 'Edit Tier: ' + tier.tierName;
                 document.getElementById('saveBtnText').textContent = 'Save Changes';
 
                 // 📝 Populate form fields with existing tier data
@@ -1981,7 +1925,6 @@ $badgeColors = [
                 document.getElementById('formTierDescription').value = tier.tierDescription || '';
                 document.getElementById('formMonthlyPrice').value = parseFloat(tier.monthlyPrice || 0).toFixed(2);
                 document.getElementById('formYearlyPrice').value = parseFloat(tier.yearlyPrice || 0).toFixed(2);
-                document.getElementById('formCurrency').value = tier.currency || 'GBP';
                 document.getElementById('formBillingMode').value = tier.billingMode || 'fixed';
                 document.getElementById('formTeamMemberLimit').value = tier.teamMemberLimit ?? '';
                 document.getElementById('formApiCallsPerMonth').value = tier.apiCallsPerMonth ?? '';
@@ -1992,7 +1935,6 @@ $badgeColors = [
                 document.getElementById('formBadgeColor').value = tier.badgeColor || '';
                 document.getElementById('formIsCustom').checked = !!tier.isCustom;
                 document.getElementById('formParentTierID').value = tier.parentTierID || '';
-                document.getElementById('formIsDefault').checked = !!tier.isDefault;
 
                 // 🏷️ Populate feature tags
                 let features = tier.features;
@@ -2026,9 +1968,6 @@ $badgeColors = [
                     });
                 }
 
-                // 💱 Update currency symbol display
-                updateCurrencySymbol();
-
                 // 🔮 Update live preview with populated data
                 updatePreview();
 
@@ -2057,9 +1996,10 @@ $badgeColors = [
             const tierName = document.getElementById('formTierName').value.trim();
             const tierSlug = document.getElementById('formTierSlug').value.trim();
             const tierDescription = document.getElementById('formTierDescription').value.trim();
-            const monthlyPrice = parseFloat(document.getElementById('formMonthlyPrice').value) || 0;
-            const yearlyPrice = parseFloat(document.getElementById('formYearlyPrice').value) || 0;
-            const currency = document.getElementById('formCurrency').value;
+            const monthlyText = document.getElementById('formMonthlyPrice').value.trim();
+            const yearlyText = document.getElementById('formYearlyPrice').value.trim();
+            const monthlyPrice = Number(monthlyText);
+            const yearlyPrice = Number(yearlyText);
             const billingMode = document.getElementById('formBillingMode').value;
             const teamMemberLimit = document.getElementById('formTeamMemberLimit').value.trim();
             const apiCallsPerMonth = document.getElementById('formApiCallsPerMonth').value.trim();
@@ -2070,7 +2010,6 @@ $badgeColors = [
             const badgeColor = document.getElementById('formBadgeColor').value;
             const isCustom = document.getElementById('formIsCustom').checked;
             const parentTierID = document.getElementById('formParentTierID').value;
-            const isDefault = document.getElementById('formIsDefault').checked;
 
             // 🛡️ Client-side validation
             if (!tierName) {
@@ -2091,6 +2030,12 @@ $badgeColors = [
                 return;
             }
 
+            // 💰 An empty or impossible price is not a price of 0
+            if ([monthlyText, yearlyText].includes('') || ![monthlyPrice, yearlyPrice].every(p => Number.isFinite(p) && p >= 0)) {
+                showAlert('Enter both prices (0 for free).', 'warning');
+                return;
+            }
+
             // ⚙️ Collect limits from key-value rows
             const featureLimits = collectFeatureLimits();
             const usageLimits = collectUsageLimits();
@@ -2099,13 +2044,12 @@ $badgeColors = [
             const payload = {
                 action: tierID ? 'update_tier' : 'create_tier',
                 csrf_token: csrfToken,
-                tierData: {
+                ...{ // the API reads these from the top level
                     tierName: tierName,
                     tierSlug: tierSlug,
                     tierDescription: tierDescription,
                     monthlyPrice: monthlyPrice,
                     yearlyPrice: yearlyPrice,
-                    currency: currency,
                     billingMode: billingMode,
                     features: currentFeatures,
                     featureLimits: Object.keys(featureLimits).length > 0 ? featureLimits : null,
@@ -2118,8 +2062,7 @@ $badgeColors = [
                     badge: badge || null,
                     badgeColor: badgeColor || null,
                     isCustom: isCustom,
-                    parentTierID: parentTierID ? parseInt(parentTierID) : null,
-                    isDefault: isDefault
+                    parentTierID: parentTierID ? parseInt(parentTierID) : null
                 }
             };
 
@@ -2178,7 +2121,7 @@ $badgeColors = [
             const actionVerb = activate ? 'activate' : 'deactivate';
             if (!confirm(`Are you sure you want to ${actionVerb} the "${tierName}" tier?\n\n${activate
                 ? 'This will make the tier visible again.'
-                : 'Deactivating will hide this tier from new subscribers, but existing subscriptions continue.'}`)) {
+                : 'Deactivating takes this plan off sale. It is refused for the default plan and for a plan with running subscriptions.'}`)) {
                 return;
             }
 
@@ -2304,7 +2247,7 @@ $badgeColors = [
          * @param {string} tierName - The tier name (for confirmation dialog)
          */
         async function deleteTier(tierID, tierName) {
-            if (!confirm(`⚠️ PERMANENTLY DELETE the "${tierName}" tier?\n\nThis cannot be undone. Existing subscriptions on this tier may be affected.`)) {
+            if (!confirm(`Take the "${tierName}" plan off sale?\n\nIt can be activated again. It is refused for the default plan and for a plan with running subscriptions.`)) {
                 return;
             }
 

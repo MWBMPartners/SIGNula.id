@@ -164,9 +164,10 @@ class PlanRuleReadersPagesTest extends PageTestCase
         $this->plan(-3, tier: $left);
         $path = '/admin/api/tier-actions.php';
 
-        // The page answers a refusal with a general message
-        [$status] = $this->admin($path, ['action' => 'delete_tier', 'tierID' => $held]);
-        $this->assertSame(500, $status);
+        // and says why it refused
+        [$status, $answer] = $this->admin($path, ['action' => 'delete_tier', 'tierID' => $held]);
+        $this->assertSame(422, $status, json_encode($answer));
+        $this->assertStringContainsString('running subscription', (string) ($answer['message'] ?? ''));
         [$status, $answer] = $this->admin($path, ['action' => 'delete_tier', 'tierID' => $left]);
         $this->assertSame(200, $status, json_encode($answer));
         $this->assertSame(0, (int) $this->value('SELECT isActive FROM tblSubscriptionTiers WHERE tierID = ?', [$left]));

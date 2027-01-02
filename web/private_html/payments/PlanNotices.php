@@ -30,6 +30,7 @@ require_once __DIR__ . DIRECTORY_SEPARATOR . 'PaymentManager.php';
 require_once __DIR__ . DIRECTORY_SEPARATOR . 'SubscriptionBilling.php';
 require_once __DIR__ . DIRECTORY_SEPARATOR . 'PlanChanges.php';
 require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'email' . DIRECTORY_SEPARATOR . 'EmailService.php';
+require_once dirname(__DIR__) . DIRECTORY_SEPARATOR . 'billing' . DIRECTORY_SEPARATOR . 'Entitlements.php';
 
 class PlanNotices
 {
@@ -233,6 +234,7 @@ class PlanNotices
             $sent += (int) self::once($plan, 'ended', $date, 'plan_ended', [
                 'planName'   => $plan['tierName'],
                 'endDate'    => SubscriptionBilling::day($date),
+                'afterwards' => implode(' ', Entitlements::afterwards((int) $plan['userID'], (int) $plan['tierID'])),
                 'billingURL' => self::url('/settings/billing'),
             ]);
         }
@@ -253,7 +255,8 @@ class PlanNotices
                 self::once($plan, $cancelled ? 'cancelled' : 'renewal_off', gmdate('Y-m-d'), 'renewal_off', [
                     'planName'   => $plan['tierName'],
                     'change'     => $cancelled ? 'subscription cancelled' : 'automatic renewal turned off',
-                    'status'     => $status,
+                    'status'     => implode(' ', array_merge([$status],
+                        Entitlements::afterwards((int) $plan['userID'], (int) $plan['tierID']))),
                     'billingURL' => self::url('/settings/billing'),
                 ]);
             }

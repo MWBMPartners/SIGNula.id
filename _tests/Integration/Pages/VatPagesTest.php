@@ -37,7 +37,7 @@ class VatPagesTest extends PageTestCase
             $this->vat(false, 'exclusive');
             $page = $this->read($path);
             $this->assertStringContainsString('£9.99', $page, $path);
-            $this->assertStringContainsString('£799.99', $page, $path);
+            $this->assertStringContainsString('£499.99', $page, $path); // Pro, the dearest on sale
             $this->assertStringNotContainsString('VAT', $page, $path);
 
             $this->vat(true);
