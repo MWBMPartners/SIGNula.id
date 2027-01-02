@@ -234,7 +234,11 @@ final class SignulaClient
      * sign-in the person chose to keep. Ignore a 'jti' you have already handled.
      * Answer 200, or 400 if this throws.
      *
-     * @return array{provider:string,sub:?string,sid:?string,jti:string,expires:int,clientId:string}
+     * 'accountDeleted' true: their SIGNula account is gone. Also remove your
+     * link between that 'sub' and your own account. Do NOT delete or lock your
+     * own account: deleting a SIGNula account only unlinks it.
+     *
+     * @return array{provider:string,sub:?string,sid:?string,jti:string,expires:int,clientId:string,accountDeleted:bool}
      */
     public function validateLogoutToken(#[\SensitiveParameter] string $token): array
     {
@@ -263,6 +267,8 @@ final class SignulaClient
         return [
             'provider' => $this->config['issuer'], 'sub' => $sub, 'sid' => $sid, 'jti' => $jti,
             'expires' => $claims['exp'] + self::LEEWAY, 'clientId' => $claims['aud'],
+            // The OpenID RISC "account purged" event, sent beside the logout event
+            'accountDeleted' => isset($events->{'https://schemas.openid.net/secevent/risc/event-type/account-purged'}),
         ];
     }
 

@@ -69,7 +69,11 @@ Never log `$_GET` on your callback, or any token.
    whoever was still signed in on that browser.
 4. Keep `sub`, `sid` and `client_id` with each session you start. A logout token
    with a `sid` ends that session; without one, end that `sub`'s sessions of the
-   token's `clientId` only.
+   token's `clientId` only. If it also says `accountDeleted`, their SIGNula
+   account is gone: remove your link to that `sub`, and nothing else. **Deleting
+   a SIGNula account only unlinks it; your own account stays usable.** Make sure
+   somebody who only ever signed in with SIGNula can still get in (for example
+   by your "forgotten password" e-mail).
 5. SIGNula does not prove anybody's age. Keep your own age checks.
 6. Do not require a surname or picture: with SIGNula's age rule on, under-18s
    have neither, and an app that is not SIGNula's own is refused for a child

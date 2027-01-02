@@ -35,10 +35,20 @@ sends it a `POST` with one form field, `logout_token`.
   too. The same can happen after an ordinary sign-out followed by a password
   reset: if the late token arrives after the person has signed in to your app
   again, it can end that newer session.
+- **Account deleted.** When somebody's SIGNula account is deleted, the token
+  (without `sid`) carries a second event beside the logout one:
+  `https://schemas.openid.net/secevent/risc/event-type/account-purged` (OpenID
+  RISC). End their sessions and **remove your link** between that `sub` and your
+  own account. **Deleting a SIGNula account only unlinks it: do not delete, lock
+  or empty your own account, which stays usable.** An app that does not look for
+  the event still signs them out. This notice is retried for about four and a
+  half days (the times below, then once a day four more times). The `sub` is
+  never used again.
 - Answer `200` or `204`. Anything else, or no answer within 5 seconds, is tried
   again (after 1 minute, 5 minutes, 30 minutes, 2 hours and 12 hours). While
   your address gives no answer at all, other messages for you wait too. A
-  delivery is given up after the sixth failed try (about 15 hours). A message
+  delivery is given up after the sixth failed try (about 15 hours; a deletion
+  notice after the tenth). A message
   never tried (the scheduled job not running) is dropped after 30 days.
 - Redirects are not followed, and the address must be on the public internet.
 
@@ -67,7 +77,7 @@ use Firebase\JWT\JWK;
 use Firebase\JWT\JWT;
 
 /**
- * @return array{sub:?string,sid:?string} what to end
+ * @return array{sub:?string,sid:?string,deleted:bool} what to end
  * @throws Exception when the token must be refused
  */
 function readLogoutToken(string $token, array $jwks, string $issuer, string $clientId): array
@@ -86,6 +96,8 @@ function readLogoutToken(string $token, array $jwks, string $issuer, string $cli
     if (!isset($events['http://schemas.openid.net/event/backchannel-logout'])) {
         throw new Exception('Not a logout event');
     }
+    // Beside it for a deleted account: unlink, but keep your own account
+    $deleted = isset($events['https://schemas.openid.net/secevent/risc/event-type/account-purged']);
     if (isset($claims['nonce'])) {
         throw new Exception('A logout token never has a nonce');
     }
@@ -94,7 +106,8 @@ function readLogoutToken(string $token, array $jwks, string $issuer, string $cli
         throw new Exception('Claims missing');
     }
 
-    return ['sub' => $claims['sub'] ?? null, 'sid' => $claims['sid'] ?? null, 'jti' => $claims['jti']];
+    return ['sub' => $claims['sub'] ?? null, 'sid' => $claims['sid'] ?? null, 'jti' => $claims['jti'],
+        'deleted' => $deleted];
 }
 
 // The endpoint:
@@ -104,6 +117,7 @@ function readLogoutToken(string $token, array $jwks, string $issuer, string $cli
 //     $logout = readLogoutToken($_POST['logout_token'] ?? '', $jwks, 'https://signula.id', 'YOUR-CLIENT-ID');
 //     if (!$seenJti($logout['jti'])) {
 //         $endSessions($logout['sub'], $logout['sid']);
+//         if ($logout['deleted']) { $unlink($logout['sub']); } // your account stays
 //     }
 //     http_response_code(200);
 // } catch (Exception $e) {

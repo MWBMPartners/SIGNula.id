@@ -640,6 +640,16 @@ final class SignulaClientTest extends TestCase
         $this->assertNull($this->client()->validateLogoutToken($phone)['sid']);
     }
 
+    public function testADeletedAccountIsReported(): void
+    {
+        $this->assertFalse($this->client()->validateLogoutToken($this->token($this->logoutClaims(), 'logout+jwt'))['accountDeleted']);
+        $events = $this->logoutClaims()['events']
+            + ['https://schemas.openid.net/secevent/risc/event-type/account-purged' => new stdClass()];
+        $notice = $this->client()->validateLogoutToken($this->token($this->logoutClaims(['events' => $events, 'sid' => null]), 'logout+jwt'));
+        $this->assertTrue($notice['accountDeleted']);
+        $this->assertSame('person-1', $notice['sub']);
+    }
+
     public static function badLogoutTokens(): array
     {
         return [

@@ -13,7 +13,6 @@
 # Every statement here is about what the code does today, and
 # _tests/e2e/spec_vs_http.py calls each address and compares the answer with
 # this file. If you change an endpoint, change this file in the same commit.
-# Account-deleted notices are not built, so they are not described.
 # =============================================================================
 openapi: 3.1.0
 
@@ -446,9 +445,19 @@ webhooks:
         a `jti` you have seen.
         Answer `200` or `204` within 5 seconds.
 
+        **Account deleted.** When the SIGNula account has been deleted, `events`
+        also holds
+        `https://schemas.openid.net/secevent/risc/event-type/account-purged`
+        (OpenID RISC, an empty object; the person is the token's `sub`). End the
+        sessions and remove your link between that `sub` and your own account.
+        Deleting a SIGNula account only unlinks it: your own account stays
+        usable. An app that ignores the event still signs the person out.
+
         If delivery fails it is tried again after about 1 minute, 5 minutes,
         30 minutes, 2 hours and 12 hours: six tries over about 15 hours, then it
-        is given up. It needs the operator's five-minute scheduled job.
+        is given up. An account-deleted notice is then tried once a day four
+        more times (about four and a half days). It needs the operator's
+        five-minute scheduled job.
       requestBody:
         required: true
         content:

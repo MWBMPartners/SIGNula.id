@@ -37,5 +37,10 @@ store(static function (array &$data) use ($notice): void {
     // A sign-in still waiting for "Connect" ends too, or pressing it would start
     // a session that no later notice could end.
     $data['pending'] = array_filter($data['pending'], static fn (array $p): bool => !$ends($p['signin'], $p['signin']['client_id']));
+    // Their SIGNula account was deleted: forget the link. The local account and
+    // its password stay, and stay usable.
+    if ($notice['accountDeleted'] && $notice['sub'] !== null) {
+        unset($data['links'][$notice['provider'] . '|' . $notice['sub']]);
+    }
 });
 http_response_code(200);

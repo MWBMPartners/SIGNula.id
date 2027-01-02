@@ -18,6 +18,10 @@
  * oidc.logout.revoke_offline_access changes that). Password reset or change,
  * a closed or suspended account and "sign out everywhere" revoke them all.
  *
+ * A deleted account's message also says so (the RISC "account purged" event),
+ * and is retried for days rather than hours. An app that does not know the
+ * event still just signs the person out.
+ *
  * Front-channel logout is not offered: it depends on the browser loading every
  * app in hidden frames, which third-party cookie blocking makes unreliable.
  *
@@ -36,12 +40,18 @@ if (!defined('SIGNULA_INIT')) {
 class LogoutService
 {
     public const EVENT = 'http://schemas.openid.net/event/backchannel-logout';
+    /** Added beside EVENT when the SIGNula account has been deleted (OpenID RISC) */
+    public const PURGED_EVENT = 'https://schemas.openid.net/secevent/risc/event-type/account-purged';
+    /** The stored reason of a message about a deleted account */
+    private const DELETED = 'account_deleted';
 
     /** How post() starts its reason when the app did answer */
     private const ANSWERED = 'The app answered HTTP ';
 
     /** Seconds to wait after the 1st, 2nd ... failed attempt; then give up */
     private const RETRY_DELAYS = [60, 300, 1800, 7200, 43200];
+    /** A deletion cannot be told again later, so it is tried for about 4.5 days */
+    private const DELETED_RETRY_DELAYS = [60, 300, 1800, 7200, 43200, 86400, 86400, 86400, 86400];
 
     private static ?bool $ready = null;
 
@@ -450,7 +460,9 @@ class LogoutService
             );
 
             $attempts = (int) $row['attempts'];
-            if ($attempts > count(self::RETRY_DELAYS) + 1) {
+            $deleted = $row['reason'] === self::DELETED;
+            $delays = $deleted ? self::DELETED_RETRY_DELAYS : self::RETRY_DELAYS;
+            if ($attempts > count($delays) + 1) {
                 // Every attempt was used up without one ever reporting back
                 Database::query(
                     "UPDATE tblOAuthLogoutDeliveries SET failedAt = NOW(), lastError = 'Gave up: sending never finished'
@@ -483,7 +495,7 @@ class LogoutService
                         continue;
                     }
                 }
-                $token = self::logoutToken($row['clientIdentifier'], $row['sub'], $row['sid']);
+                $token = self::logoutToken($row['clientIdentifier'], $row['sub'], $row['sid'], $deleted);
                 $error = self::post($row['backchannelLogoutURI'], ['logout_token' => $token]);
             } catch (\Throwable $e) {
                 $error = $e->getMessage();
@@ -500,7 +512,7 @@ class LogoutService
                 continue;
             }
 
-            $delay = self::RETRY_DELAYS[$attempts - 1] ?? null;
+            $delay = $delays[$attempts - 1] ?? null;
             Database::query(
                 "UPDATE tblOAuthLogoutDeliveries
                  SET lastError = ?, failedAt = IF(?, NOW(), NULL), nextAttemptAt = NOW() + INTERVAL ? SECOND
@@ -528,9 +540,12 @@ class LogoutService
     }
 
     /** A logout token: short-lived, no nonce (Back-Channel Logout 1.0 section 2.4) */
-    public static function logoutToken(string $clientIdentifier, string $sub, ?string $sid): string
+    public static function logoutToken(string $clientIdentifier, string $sub, ?string $sid, bool $purged = false): string
     {
         $claims = ['sub' => $sub, 'events' => [self::EVENT => new \stdClass()]];
+        if ($purged) {
+            $claims['events'][self::PURGED_EVENT] = new \stdClass();
+        }
         if ($sid !== null && $sid !== '') {
             $claims['sid'] = $sid;
         }
